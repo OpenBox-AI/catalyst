@@ -1,0 +1,37 @@
+{
+  "source": "developer-runtime",
+  "event_type": "ActivityCompleted",
+  "activity_type": "llm_completion",
+  "activity_id": "sess-golden-0001:turn:0",
+  "workflow_id": "example-co/example-workspace",
+  "run_id": "sess-golden-0001",
+  "workflow_type": "developer-session",
+  "activity_output": {
+    "content": "I refactored the spool; all 11 modules are green.",
+    "model": "claude-opus-4-8",
+    "reply_text": "I refactored the spool; all 11 modules are green.",
+    "thinking": "The spool writer is called from two hooks, so the lock has to be held across the rename.",
+    "usage": {
+      "cache_creation_input_tokens": 4096,
+      "cache_read_input_tokens": 58210,
+      "input_tokens": 1204,
+      "output_tokens": 318
+    }
+  },
+  "duration_ms": 12000,
+  "timestamp": "2026-07-31T09:00:12Z",
+  "metadata": {
+    "event_id": "ev-20",
+    "model": "claude-opus-4-8",
+    "provider": "claude-code",
+    "tokens": {
+      "input": 1204,
+      "output": 318,
+      "total": 63828,
+      "cache_creation_input": 4096,
+      "cache_read": 58210
+    },
+    "tool_name": "claude-code",
+    "turn_index": 0
+  }
+}

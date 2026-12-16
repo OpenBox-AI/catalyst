@@ -1,0 +1,106 @@
+{
+  "providers": {
+    "claude": {
+      "entrypoint": "claude/claude.exe",
+      "files": {
+        "claude/claude.exe": "12042740540c184b351274c11aa808252796770626ce990be740dd0d11d67e5b"
+      },
+      "source": {
+        "allowed_hosts": [
+          "downloads.claude.ai"
+        ],
+        "format": "binary",
+        "macos_team": null,
+        "sha256": "12042740540c184b351274c11aa808252796770626ce990be740dd0d11d67e5b",
+        "size": 360077472,
+        "url": "https://downloads.claude.ai/claude-code-releases/2.1.326/win32-arm64/claude.exe",
+        "windows_publisher": "Anthropic, PBC"
+      },
+      "version": "2.1.326"
+    },
+    "codex": {
+      "entrypoint": "codex/bin/codex.exe",
+      "files": {
+        "codex/bin/codex-code-mode-host.exe": "4cf17c05a0cda5d23843d8e58f54d5b5ce6b992e3074419259d0c044f3229120",
+        "codex/bin/codex-exec-server.exe": "49e55dae8fa5e3bd0e77890ee5f5b4e0246d4bc282f36f15ef103dd15dfdf31c",
+        "codex/bin/codex.exe": "e84e514bc87bd84292d835bc03d037d4b97c40677e368e4c9cadf88113be9015",
+        "codex/codex-package.json": "f5530b793939dc18d79421688afccd89b48c71121169e5916f036fd72fa45531",
+        "codex/codex-path/rg.exe": "d33a29a9ef03c9f4c03be9e8d88498e6e2d2e566d64cdbdef97f9afc8f13120c",
+        "codex/codex-resources/codex-command-runner.exe": "fc62ae18a2f4bce23910e2cef125c9425d161a03c6004ec5c47913ea46a2dfc8",
+        "codex/codex-resources/codex-windows-sandbox-setup.exe": "e2105fd1a24bd7acebaf93692c4733bdf87c9c67fe9eb4aaf8d9e28490207687",
+        "codex/codex-resources/voice/NOTICE.md": "473fcf8ccb68ce726111d016d133f0555adba730d057591512f3f71fb46aeb6e",
+        "codex/codex-resources/voice/bin/codex-voice-host.exe": "e43b5c18005b4c472b5670696d91a4765d00605c84659ba521c04f1cd7525b41",
+        "codex/codex-resources/voice/bin/gio-2.0-0.dll": "247736a2f478b53aa436025d543e884e8705bafbf93d057fc2784081473c1562",
+        "codex/codex-resources/voice/bin/glib-2.0-0.dll": "e001c24b1ca2ce8c2ad9390a497db55e74eb22c8465e102facb169986c26348e",
+        "codex/codex-resources/voice/bin/gmodule-2.0-0.dll": "bcb69e9c208aec0158091f7277ddc8165a25342c6a09dadaaaa45d36a11fcd59",
+        "codex/codex-resources/voice/bin/gobject-2.0-0.dll": "8636e45406aeb5cf5f02b31d633ec1524638b1ff74bbc69218734134e6d61266",
+        "codex/codex-resources/voice/bin/gstapp-1.0-0.dll": "c93eb552ee8af34fb03f881ec965978684bf69fe21e7e8afc1dde94751ee7909",
+        "codex/codex-resources/voice/bin/gstapp.dll": "dde19465c563404c0fe19b7d5ea5c80175e426dc00e65b1146dfe7f4b69d4fcf",
+        "codex/codex-resources/voice/bin/gstaudio-1.0-0.dll": "c920d0dcb3e9eb9ec592931b5825e5dc5b0b14b209aecb652fa9bee1dd97b4fa",
+        "codex/codex-resources/voice/bin/gstaudioconvert.dll": "2796efbf2640a5ce69c163ab3a558f501df63ec13e264ea4bf3eded6ff15dcd8",
+        "codex/codex-resources/voice/bin/gstaudioresample.dll": "fc62c9f3be0c18406c7eaf1ae8764e2069cfd9dbdfc1a280cdd0a065a6c818b0",
+        "codex/codex-resources/voice/bin/gstbase-1.0-0.dll": "b0bdf9e57950c656aaa30afde8328c5e7c1267849dbae510ad13b0f0b8c24a1f",
+        "codex/codex-resources/voice/bin/gstcoreelements.dll": "744464e4a4c5f40e4b19962038784dd81320e5eb6972ac979081d6711bd4eee8",
+        "codex/codex-resources/voice/bin/gstnet-1.0-0.dll": "3e674a42331af048b9e22359037858e0c7f3688684c0fcb0b774fa50bc0f871d",
+        "codex/codex-resources/voice/bin/gstopus.dll": "7ef37e169ca54294ffa191dea2f7893178f7a2bf44df9eb448f8a5a6b7c2dda5",
+        "codex/codex-resources/voice/bin/gstpbutils-1.0-0.dll": "2a830b05e53b054fbb081aaeaa5492490f1f9df0afd6da0689bdc2e481a2149f",
+        "codex/codex-resources/voice/bin/gstreamer-1.0-0.dll": "535275060405b1bb621a43fb475a5f548da8cf183083e8dda3e71e4a7b173cb7",
+        "codex/codex-resources/voice/bin/gstrtp-1.0-0.dll": "a59f97315e5b0bab06b38f553600134a0d79a1147eb44d9fa9eca7fc0edfb97d",
+        "codex/codex-resources/voice/bin/gstrtp.dll": "508213499d072fa77d7058cfd6ac88d50b3acc66b1a7f9644805c4d7bcb6d897",
+        "codex/codex-resources/voice/bin/gstrtpmanager.dll": "39e6f830c1706fdd27b989643ff01dee6e490b568252db5ae4508c39e8e87bcc",
+        "codex/codex-resources/voice/bin/gsttag-1.0-0.dll": "c265fefa95f46383d274cadad88b2522d6fdd6f5b302aac8ef116449e011a783",
+        "codex/codex-resources/voice/bin/gstvideo-1.0-0.dll": "24556988ad55c5a782cbae0624de7724a459a5a9297c0a3f22882c072e7717db",
+        "codex/codex-resources/voice/bin/intl-8.dll": "c1b35c4dfceb81839f8c02ca290ae2a21aaf584cee1c7d67084e612869109e33",
+        "codex/codex-resources/voice/bin/libffi-8.dll": "a13097b0cc79ee724aca6ec4587702c3ae7720ac0178cf9f19578afca557c2b8",
+        "codex/codex-resources/voice/bin/opus.dll": "624f5082b18abaffc00a037b891850ab74c2e6f0ed19a8f5487c5b24d1147940",
+        "codex/codex-resources/voice/bin/pcre2-8.dll": "cacdd499fb074331b4a90d5588b21e47e1c286463ec63f09a4aa3193117c11fc",
+        "codex/codex-resources/voice/bin/vcruntime140.dll": "6d987d8cb2a47cff9c29c1fcbb853e7ef273c545f7d822728f7d2d448ca18758",
+        "codex/codex-resources/voice/bin/z.dll": "98247deebcf9435d367f2f4d50eb99343ed346c883eca2c531ebc07359e30576",
+        "codex/codex-resources/voice/licenses/LGPL-2.1.txt": "c7ce1276717604c29c5469179a2f368eac42846557be671bb52f4e16e884b2ad",
+        "codex/codex-resources/voice/licenses/Opus.txt": "cbd8bd07329a234413710c02b19d22c0cf78fc451882593e817130779b5455e3",
+        "codex/codex-resources/voice/licenses/PCRE2.md": "4195c519dcfe4a4ffedc4b8ccc5d49e4dd02efd5ece6b69a4fba5d20080902a9",
+        "codex/codex-resources/voice/licenses/libffi.txt": "e2a9b884b1c5d718efd6121457a1fbe7ece431352ca75c901260cef2e7d040e5",
+        "codex/codex-resources/voice/licenses/proxy-libintl.txt": "aa092600e3f475f0a55821fb9c529583d8e23e41bf0461254f02fcf94d3a32c2",
+        "codex/codex-resources/voice/licenses/sljit.txt": "37c7a090fc61388430d63fc97bf8a22ffce92d3ca2249aac572cfaf411d3070f",
+        "codex/codex-resources/voice/licenses/zlib.txt": "439c75ab12b340c5362b9d4b08ff05ec3a4d0eb7667a6fff49a9b16d8795c78e",
+        "codex/codex-resources/voice/manifest.json": "96a00fd5045173a08cf2a12eedff0181455b3aa6b32422d146b730de29311ce2",
+        "codex/codex-resources/voice/runtime.json": "c7572aab6f22c3083af6de442b3fb013b0185d3f1c2caffc7819465f767ac6e7",
+        "codex/codex-resources/voice/sources.json": "5613f37012effc3e28cdad52a7c88b9098aaaf7aae43f3cb7199f55ffbb15908",
+        "codex/codex-resources/voice/windows-crt.json": "d16939bc85da395ded5411724fed84ffd36810b78d47c756cf094b0956bc3892"
+      },
+      "source": {
+        "allowed_hosts": [
+          "github.com",
+          "release-assets.githubusercontent.com"
+        ],
+        "format": "tar.gz",
+        "macos_team": null,
+        "sha256": "6aa686d9ac16cc171b8207273ac20eb9321bf3963f2801722045e906c00ea804",
+        "size": 201213323,
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-aarch64-pc-windows-msvc.tar.gz",
+        "windows_publisher": "OpenAI OpCo, LLC"
+      },
+      "version": "0.172.0"
+    },
+    "muse": {
+      "entrypoint": "muse/muse.exe",
+      "files": {
+        "muse/muse.exe": "8d325fc949a7e8c525e52526f2b84d5885b5c6c5b9cffea726cd4b8d0ae695ba"
+      },
+      "source": {
+        "allowed_hosts": [
+          "lookaside.facebook.com"
+        ],
+        "format": "binary",
+        "macos_team": null,
+        "sha256": "8d325fc949a7e8c525e52526f2b84d5885b5c6c5b9cffea726cd4b8d0ae695ba",
+        "size": 378382584,
+        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.25-R9361.1&file=muse-aarch64-windows.exe",
+        "windows_publisher": "Meta Platforms, Inc."
+      },
+      "version": "1.4.25-R9361.1"
+    }
+  },
+  "schema_version": 2,
+  "target": "aarch64-pc-windows-msvc"
+}

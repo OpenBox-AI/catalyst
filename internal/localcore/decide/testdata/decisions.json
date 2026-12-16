@@ -1,0 +1,2767 @@
+{
+  "version": "openbox-constraint-decisions/v1",
+  "description": "Frozen transition matrix of the authored-constraint leg (execution contract E03/E04/E05). Every case's expectation is written by hand; the reference decider and the live leg must both produce it. Unresolved findings are listed in rule_uid order, then occurrence order.",
+  "cases": [
+    {
+      "name": "ready_empty_adds_nothing",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready-empty",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": []
+        },
+        "facts": null
+      },
+      "want": {
+        "verdict": 0,
+        "approver": "",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "uninitialized_is_a_retryable_deny",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "uninitialized",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 3,
+        "approver": "",
+        "retryable": true,
+        "reason": "constraint_policy_not_ready",
+        "unresolved": [],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "stale_is_a_retryable_deny",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "stale",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 3,
+        "approver": "",
+        "retryable": true,
+        "reason": "constraint_policy_not_ready",
+        "unresolved": [],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "failed_is_a_retryable_deny",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "failed",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 3,
+        "approver": "",
+        "retryable": true,
+        "reason": "constraint_policy_not_ready",
+        "unresolved": [],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "policy_hash_mismatch_refreshes",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "pass"
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 3,
+        "approver": "",
+        "retryable": true,
+        "reason": "constraint_policy_changed",
+        "unresolved": [],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "generation_mismatch_refreshes",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 6,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "pass"
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 3,
+        "approver": "",
+        "retryable": true,
+        "reason": "constraint_policy_changed",
+        "unresolved": [],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "result_for_another_revision_refreshes",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b0",
+              "result": "pass"
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 3,
+        "approver": "",
+        "retryable": true,
+        "reason": "constraint_facts_unknown_rule",
+        "unresolved": [],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "missing_facts_make_every_rule_unavailable",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": null
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "constraint_facts_missing",
+        "unresolved": [
+          {
+            "label": "no-backend",
+            "result": "unavailable",
+            "approver": "self",
+            "replies": [
+              "exception"
+            ]
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "missing_result_for_one_rule_is_unavailable",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            },
+            {
+              "rule_uid": "r-f",
+              "rule_revision_uid": "rv-f1",
+              "label": "frontend-only",
+              "instruction": "rule frontend-only",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "pass"
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "frontend-only",
+            "result": "unavailable",
+            "approver": "self",
+            "replies": [
+              "exception"
+            ]
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "all_pass_allows",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            },
+            {
+              "rule_uid": "r-f",
+              "rule_revision_uid": "rv-f1",
+              "label": "frontend-only",
+              "instruction": "rule frontend-only",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "pass"
+            },
+            {
+              "rule_uid": "r-f",
+              "rule_revision_uid": "rv-f1",
+              "result": "not_applicable"
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 0,
+        "approver": "",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "two_rules_violate_two_self_findings",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            },
+            {
+              "rule_uid": "r-f",
+              "rule_revision_uid": "rv-f1",
+              "label": "frontend-only",
+              "instruction": "rule frontend-only",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            },
+            {
+              "rule_uid": "r-f",
+              "rule_revision_uid": "rv-f1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "no-backend",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-backend/src/a.ts"
+          },
+          {
+            "label": "frontend-only",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-backend/src/a.ts"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "one_session_exception_leaves_the_other",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            },
+            {
+              "rule_uid": "r-f",
+              "rule_revision_uid": "rv-f1",
+              "label": "frontend-only",
+              "instruction": "rule frontend-only",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            },
+            {
+              "rule_uid": "r-f",
+              "rule_revision_uid": "rv-f1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        },
+        "grants": [
+          {
+            "kind": "session_exception",
+            "rule_revision_uid": "rv-b1"
+          }
+        ]
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "frontend-only",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-backend/src/a.ts"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "both_session_exceptions_allow",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            },
+            {
+              "rule_uid": "r-f",
+              "rule_revision_uid": "rv-f1",
+              "label": "frontend-only",
+              "instruction": "rule frontend-only",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            },
+            {
+              "rule_uid": "r-f",
+              "rule_revision_uid": "rv-f1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        },
+        "grants": [
+          {
+            "kind": "session_exception",
+            "rule_revision_uid": "rv-b1"
+          },
+          {
+            "kind": "session_exception",
+            "rule_revision_uid": "rv-f1"
+          }
+        ]
+      },
+      "want": {
+        "verdict": 0,
+        "approver": "",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "session_exception_for_an_old_revision_does_not_resolve",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        },
+        "grants": [
+          {
+            "kind": "session_exception",
+            "rule_revision_uid": "rv-b0"
+          }
+        ]
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "no-backend",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-backend/src/a.ts"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "two_occurrences_are_two_findings",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-t",
+              "rule_revision_uid": "rv-t1",
+              "label": "design-tokens",
+              "instruction": "rule design-tokens",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "design_tokens",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-t",
+              "rule_revision_uid": "rv-t1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-fe/src/login.tsx",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                },
+                {
+                  "path": "example-fe/src/login.tsx",
+                  "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "design-tokens",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-fe/src/login.tsx"
+          },
+          {
+            "label": "design-tokens",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-fe/src/login.tsx"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "suppression_resolves_only_its_occurrence",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-t",
+              "rule_revision_uid": "rv-t1",
+              "label": "design-tokens",
+              "instruction": "rule design-tokens",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "design_tokens",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-t",
+              "rule_revision_uid": "rv-t1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-fe/src/login.tsx",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                },
+                {
+                  "path": "example-fe/src/login.tsx",
+                  "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        },
+        "suppressions": [
+          {
+            "rule_revision_uid": "rv-t1",
+            "repo": "github.com/example-co/example-fe",
+            "path": "example-fe/src/login.tsx",
+            "check_kind": "design_tokens",
+            "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "design-tokens",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-fe/src/login.tsx"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "suppression_for_another_revision_does_not_match",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-t",
+              "rule_revision_uid": "rv-t1",
+              "label": "design-tokens",
+              "instruction": "rule design-tokens",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "design_tokens",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-t",
+              "rule_revision_uid": "rv-t1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-fe/src/login.tsx",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        },
+        "suppressions": [
+          {
+            "rule_revision_uid": "rv-t0",
+            "repo": "github.com/example-co/example-fe",
+            "path": "example-fe/src/login.tsx",
+            "check_kind": "design_tokens",
+            "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "design-tokens",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-fe/src/login.tsx"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "suppression_for_another_repo_does_not_match",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-t",
+              "rule_revision_uid": "rv-t1",
+              "label": "design-tokens",
+              "instruction": "rule design-tokens",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "design_tokens",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-t",
+              "rule_revision_uid": "rv-t1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-fe/src/login.tsx",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        },
+        "suppressions": [
+          {
+            "rule_revision_uid": "rv-t1",
+            "repo": "github.com/example-co/example-backend",
+            "path": "example-fe/src/login.tsx",
+            "check_kind": "design_tokens",
+            "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "design-tokens",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-fe/src/login.tsx"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "admin_rule_requires_admin_approval",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-a",
+              "rule_revision_uid": "rv-a1",
+              "label": "payments-approval",
+              "instruction": "rule payments-approval",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "approve",
+              "on_timeout": "block"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-a",
+              "rule_revision_uid": "rv-a1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "admin",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "payments-approval",
+            "result": "violation",
+            "approver": "admin",
+            "replies": [],
+            "path": "example-backend/src/a.ts"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "admin_and_self_tie_stays_admin",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-a",
+              "rule_revision_uid": "rv-a1",
+              "label": "payments-approval",
+              "instruction": "rule payments-approval",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "approve",
+              "on_timeout": "block"
+            },
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-a",
+              "rule_revision_uid": "rv-a1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            },
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "admin",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "payments-approval",
+            "result": "violation",
+            "approver": "admin",
+            "replies": [],
+            "path": "example-backend/src/a.ts"
+          },
+          {
+            "label": "no-backend",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-backend/src/a.ts"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "block_rule_blocks",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-s",
+              "rule_revision_uid": "rv-s1",
+              "label": "no-secrets",
+              "instruction": "rule no-secrets",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "block",
+              "on_timeout": "block"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-s",
+              "rule_revision_uid": "rv-s1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 3,
+        "approver": "",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "no-secrets",
+            "result": "violation",
+            "approver": "none",
+            "replies": [],
+            "path": "example-backend/src/a.ts"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "block_beats_admin_and_self",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-s",
+              "rule_revision_uid": "rv-s1",
+              "label": "no-secrets",
+              "instruction": "rule no-secrets",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "block",
+              "on_timeout": "block"
+            },
+            {
+              "rule_uid": "r-a",
+              "rule_revision_uid": "rv-a1",
+              "label": "payments-approval",
+              "instruction": "rule payments-approval",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "approve",
+              "on_timeout": "block"
+            },
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-s",
+              "rule_revision_uid": "rv-s1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            },
+            {
+              "rule_uid": "r-a",
+              "rule_revision_uid": "rv-a1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            },
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 3,
+        "approver": "",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "payments-approval",
+            "result": "violation",
+            "approver": "admin",
+            "replies": [],
+            "path": "example-backend/src/a.ts"
+          },
+          {
+            "label": "no-backend",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-backend/src/a.ts"
+          },
+          {
+            "label": "no-secrets",
+            "result": "violation",
+            "approver": "none",
+            "replies": [],
+            "path": "example-backend/src/a.ts"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "unavailable_with_timeout_allow_allows_and_reports_coverage_loss",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-l",
+              "rule_revision_uid": "rv-l1",
+              "label": "lint-like",
+              "instruction": "rule lint-like",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "allow"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-l",
+              "rule_revision_uid": "rv-l1",
+              "result": "unavailable",
+              "reason_code": "unsupported_mutation"
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 0,
+        "approver": "",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [],
+        "consumed_once": [],
+        "coverage_lost": 1
+      }
+    },
+    {
+      "name": "unavailable_with_timeout_block_blocks",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-x",
+              "rule_revision_uid": "rv-x1",
+              "label": "strict",
+              "instruction": "rule strict",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "block"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-x",
+              "rule_revision_uid": "rv-x1",
+              "result": "unavailable",
+              "reason_code": "unsupported_mutation"
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 3,
+        "approver": "",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "strict",
+            "result": "unavailable",
+            "approver": "none",
+            "replies": []
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "unavailable_takes_only_a_once_exception",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "unavailable",
+              "reason_code": "opaque_shell_write"
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "no-backend",
+            "result": "unavailable",
+            "approver": "self",
+            "replies": [
+              "exception"
+            ]
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "once_grant_admits_the_matching_retry",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "unavailable",
+              "reason_code": "opaque_shell_write"
+            }
+          ],
+          "managed_settings": true
+        },
+        "grants": [
+          {
+            "kind": "once",
+            "rule_revision_uid": "rv-b1",
+            "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "expires_at": "2026-11-04T12:10:00Z"
+          }
+        ]
+      },
+      "want": {
+        "verdict": 0,
+        "approver": "",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [],
+        "consumed_once": [
+          0
+        ],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "once_grant_does_not_admit_another_input",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "unavailable",
+              "reason_code": "opaque_shell_write"
+            }
+          ],
+          "managed_settings": true
+        },
+        "grants": [
+          {
+            "kind": "once",
+            "rule_revision_uid": "rv-b1",
+            "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "expires_at": "2026-11-04T12:10:00Z"
+          }
+        ]
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "no-backend",
+            "result": "unavailable",
+            "approver": "self",
+            "replies": [
+              "exception"
+            ]
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "expired_once_grant_does_not_admit",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "unavailable",
+              "reason_code": "opaque_shell_write"
+            }
+          ],
+          "managed_settings": true
+        },
+        "grants": [
+          {
+            "kind": "once",
+            "rule_revision_uid": "rv-b1",
+            "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "expires_at": "2026-11-04T11:50:00Z"
+          }
+        ]
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "no-backend",
+            "result": "unavailable",
+            "approver": "self",
+            "replies": [
+              "exception"
+            ]
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "consumed_once_grant_does_not_admit_a_fresh_identical_call",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "unavailable",
+              "reason_code": "opaque_shell_write"
+            }
+          ],
+          "managed_settings": true
+        },
+        "grants": [
+          {
+            "kind": "once",
+            "rule_revision_uid": "rv-b1",
+            "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "expires_at": "2026-11-04T12:10:00Z",
+            "consumed": true
+          }
+        ]
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "no-backend",
+            "result": "unavailable",
+            "approver": "self",
+            "replies": [
+              "exception"
+            ]
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "unlinked_wrong_once_resolves_the_matching_violation",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        },
+        "grants": [
+          {
+            "kind": "once",
+            "rule_revision_uid": "rv-b1",
+            "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "expires_at": "2026-11-04T12:10:00Z",
+            "path": "example-backend/src/a.ts",
+            "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      },
+      "want": {
+        "verdict": 0,
+        "approver": "",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [],
+        "consumed_once": [
+          0
+        ],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "advisory_status_never_blocks",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-v",
+              "rule_revision_uid": "rv-v1",
+              "label": "trial",
+              "instruction": "rule trial",
+              "owner": "team",
+              "status": "advisory",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-v",
+              "rule_revision_uid": "rv-v1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        }
+      },
+      "want": {
+        "verdict": 0,
+        "approver": "",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "claude_code_without_managed_settings_enforces_active_rules",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": false
+        }
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "no-backend",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-backend/src/a.ts"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "claude_code_with_unknown_managed_settings_enforces_active_rules",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "no-backend",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-backend/src/a.ts"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "codex_enforces_active_rules",
+      "input": {
+        "provider": "codex",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "no-backend",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-backend/src/a.ts"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "judged_under_cap_requires_acknowledgement",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-j",
+              "rule_revision_uid": "rv-j1",
+              "label": "reuse",
+              "instruction": "rule reuse",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "judged",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-j",
+              "rule_revision_uid": "rv-j1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-fe/src/NewButton.tsx",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        },
+        "judged_interruptions": 4
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "reuse",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-fe/src/NewButton.tsx"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "judged_at_cap_is_capped_and_advisory",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-j",
+              "rule_revision_uid": "rv-j1",
+              "label": "reuse",
+              "instruction": "rule reuse",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "judged",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-j",
+              "rule_revision_uid": "rv-j1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-fe/src/NewButton.tsx",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        },
+        "judged_interruptions": 5
+      },
+      "want": {
+        "verdict": 0,
+        "approver": "",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "cap_never_relaxes_deterministic_rules",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-j",
+              "rule_revision_uid": "rv-j1",
+              "label": "reuse",
+              "instruction": "rule reuse",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "judged",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            },
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-j",
+              "rule_revision_uid": "rv-j1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-fe/src/NewButton.tsx",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            },
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        },
+        "judged_interruptions": 9
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "no-backend",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-backend/src/a.ts"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "two_once_grants_are_both_spent",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            },
+            {
+              "rule_uid": "r-f",
+              "rule_revision_uid": "rv-f1",
+              "label": "frontend-only",
+              "instruction": "rule frontend-only",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            },
+            {
+              "rule_uid": "r-f",
+              "rule_revision_uid": "rv-f1",
+              "result": "unavailable",
+              "reason_code": "opaque_shell_write"
+            }
+          ],
+          "managed_settings": true
+        },
+        "grants": [
+          {
+            "kind": "once",
+            "rule_revision_uid": "rv-b1",
+            "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "path": "example-backend/src/a.ts",
+            "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+            "expires_at": "2026-11-04T12:10:00Z"
+          },
+          {
+            "kind": "once",
+            "rule_revision_uid": "rv-f1",
+            "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "expires_at": "2026-11-04T12:10:00Z"
+          }
+        ]
+      },
+      "want": {
+        "verdict": 0,
+        "approver": "",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [],
+        "consumed_once": [
+          0,
+          1
+        ],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "once_grant_resolves_only_its_occurrence",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                },
+                {
+                  "path": "example-backend/src/b.ts",
+                  "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        },
+        "grants": [
+          {
+            "kind": "once",
+            "rule_revision_uid": "rv-b1",
+            "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "path": "example-backend/src/a.ts",
+            "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+            "expires_at": "2026-11-04T12:10:00Z"
+          }
+        ]
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "no-backend",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-backend/src/b.ts"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    },
+    {
+      "name": "unavailable_once_grant_does_not_resolve_a_violation",
+      "input": {
+        "provider": "claude-code",
+        "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "now": "2026-11-04T12:00:00Z",
+        "snapshot": {
+          "readiness": "ready",
+          "generation": 7,
+          "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rules": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "label": "no-backend",
+              "instruction": "rule no-backend",
+              "owner": "team",
+              "status": "active",
+              "check_kind": "path_scope",
+              "on_violation": "acknowledge",
+              "on_timeout": "acknowledge"
+            }
+          ]
+        },
+        "facts": {
+          "action_id": "act-1",
+          "attempt_id": "att-1",
+          "repo": "github.com/example-co/example-fe",
+          "pack_generation": 7,
+          "pack_policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "results": [
+            {
+              "rule_uid": "r-b",
+              "rule_revision_uid": "rv-b1",
+              "result": "violation",
+              "occurrences": [
+                {
+                  "path": "example-backend/src/a.ts",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+              ]
+            }
+          ],
+          "managed_settings": true
+        },
+        "grants": [
+          {
+            "kind": "once",
+            "rule_revision_uid": "rv-b1",
+            "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "expires_at": "2026-11-04T12:10:00Z"
+          }
+        ]
+      },
+      "want": {
+        "verdict": 2,
+        "approver": "self",
+        "retryable": false,
+        "reason": "",
+        "unresolved": [
+          {
+            "label": "no-backend",
+            "result": "violation",
+            "approver": "self",
+            "replies": [
+              "exception",
+              "wrong"
+            ],
+            "path": "example-backend/src/a.ts"
+          }
+        ],
+        "consumed_once": [],
+        "coverage_lost": 0
+      }
+    }
+  ]
+}

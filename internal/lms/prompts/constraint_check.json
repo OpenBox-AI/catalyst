@@ -1,0 +1,54 @@
+{
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "pathScope",
+        "designTokens",
+        "judged",
+        "advisory"
+      ],
+      "description": "pathScope, designTokens, judged or advisory"
+    },
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "effect": {
+            "type": "string",
+            "enum": [
+              "onlyThese",
+              "neverThese"
+            ],
+            "description": "onlyThese for an exclusive permitted list; neverThese for a forbidden list"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "EVERY name, path or glob in this list, exact spelling"
+          }
+        },
+        "required": [
+          "effect",
+          "targets"
+        ],
+        "additionalProperties": false
+      },
+      "description": "path rules grouped by the model's selected effect; [] for no path scope"
+    },
+    "needsJudge": {
+      "type": "boolean",
+      "description": "true only for judged"
+    }
+  },
+  "required": [
+    "kind",
+    "scopes",
+    "needsJudge"
+  ],
+  "additionalProperties": false
+}

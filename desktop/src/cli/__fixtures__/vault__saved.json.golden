@@ -1,0 +1,1 @@
+{"account":{"name":"openai","kind":"apikey","max_minutes":120,"scopes":["full","read"],"api_url":"https://api.openai.com/v1","key_env":"OPENAI_API_KEY","base_env":"OPENAI_BASE_URL"},"schema_version":1}

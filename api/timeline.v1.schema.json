@@ -1,0 +1,2011 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openbox.ai/schemas/timeline.v1.schema.json",
+  "title": "Local developer session timeline",
+  "description": "New local evidence only. Governance, applied enforcement, execution and delivery are independent. Bodies are capture-gated; tokens are opaque and session-scoped.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/list"
+    },
+    {
+      "$ref": "#/$defs/activity"
+    },
+    {
+      "$ref": "#/$defs/evidence"
+    },
+    {
+      "$ref": "#/$defs/raw"
+    },
+    {
+      "$ref": "#/$defs/raw_fresh"
+    },
+    {
+      "$ref": "#/$defs/snapshot"
+    },
+    {
+      "$ref": "#/$defs/turns"
+    }
+  ],
+  "$defs": {
+    "index": {
+      "type": "object",
+      "description": "The store was read without a current ingest heartbeat.",
+      "properties": {
+        "stale": {
+          "const": true
+        },
+        "as_of": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "stale"
+      ],
+      "additionalProperties": false
+    },
+    "withheldReason": {
+      "enum": ["safety_check_incomplete", "private_session", "private_response", "redaction_failed", "command_unavailable"]
+    },
+    "availability": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "captured",
+            "capture_disabled",
+            "provider_unreported",
+            "not_recorded",
+            "unreadable"
+          ]
+        },
+        "withheld_reason": {
+          "$ref": "#/$defs/withheldReason"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "redacted": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "required": ["withheld_reason"] },
+          "then": { "properties": { "state": { "const": "not_recorded" } } }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "captured"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "redacted",
+              "truncated"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "value"
+                  ]
+                },
+                {
+                  "required": [
+                    "redacted"
+                  ]
+                },
+                {
+                  "required": [
+                    "truncated"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "content": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "captured",
+            "capture_disabled",
+            "provider_unreported",
+            "not_recorded",
+            "unreadable"
+          ]
+        },
+        "withheld_reason": {
+          "$ref": "#/$defs/withheldReason"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "redacted": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": "string"
+        },
+        "representation_truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "required": ["withheld_reason"] },
+          "then": { "properties": { "state": { "const": "not_recorded" } } }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "captured"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "redacted",
+              "truncated",
+              "value"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "value"
+                  ]
+                },
+                {
+                  "required": [
+                    "redacted"
+                  ]
+                },
+                {
+                  "required": [
+                    "truncated"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "governance": {
+      "type": "object",
+      "properties": {
+        "verdict": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "applied": {
+          "type": "string"
+        },
+        "emitted": {
+          "type": "boolean"
+        },
+        "refused": {
+          "type": "boolean"
+        },
+        "write_state": {
+          "enum": [
+            "not_rendered",
+            "empty",
+            "complete",
+            "failed",
+            "partial",
+            "aborted"
+          ]
+        },
+        "bytes_expected": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes_written": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "evaluated_session_ref": {
+          "type": "string",
+          "pattern": "^sref1_[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "verdict",
+        "source",
+        "applied",
+        "emitted",
+        "refused"
+      ],
+      "additionalProperties": false
+    },
+    "usage": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "call",
+            "turn",
+            "session",
+            "evaluation",
+            "unknown",
+            "observation"
+          ]
+        },
+        "input": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_read": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_creation": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "additionalProperties": false
+    },
+    "timing": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "hook",
+            "call",
+            "turn",
+            "session",
+            "evaluation",
+            "observation"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "enum": [
+            "ms",
+            "s"
+          ]
+        },
+        "value": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "scope",
+        "unit",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "correlation": {
+      "type": "object",
+      "properties": {
+        "session_context_ref": {
+          "type": "string",
+          "pattern": "^sref1_[0-9a-f]{64}$"
+        },
+        "tool_call_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "turn_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "thread_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "parent_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "wire_activity_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "launch_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "request_identity": {
+          "type": "string",
+          "enum": [
+            "synthetic_observation"
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "activity_evidence": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "prompt",
+            "tool",
+            "model",
+            "goal",
+            "review",
+            "lifecycle",
+            "observation"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "hook",
+            "model",
+            "inference",
+            "openbox"
+          ]
+        },
+        "tool": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "execution": {
+          "type": "string",
+          "enum": [
+            "succeeded",
+            "failed",
+            "cancelled",
+            "unreported",
+            "not_observed",
+            "prevented",
+            "started",
+            "result_received"
+          ]
+        },
+        "governance": {
+          "$ref": "#/$defs/governance"
+        },
+        "delivery": {
+          "type": "string",
+          "enum": [
+            "recorded_local",
+            "accepted",
+            "attempted",
+            "queued",
+            "failed",
+            "unknown",
+            "queue_refused"
+          ]
+        },
+        "usage": {
+          "$ref": "#/$defs/usage"
+        },
+        "timing": {
+          "$ref": "#/$defs/timing"
+        },
+        "content_availability": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/availability"
+          }
+        },
+        "labels": {
+          "description": "Structural facts a hook already sends as allowlisted metadata (hook name, settings file, compaction trigger). Never free text.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "kind",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "coverage": {
+      "type": "object",
+      "properties": {
+        "completeness": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "partial",
+            "unknown"
+          ]
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "retained_from": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "retained_until": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "completeness",
+        "gaps"
+      ],
+      "additionalProperties": false
+    },
+    "activity": {
+      "type": "object",
+      "properties": {
+        "archived": {
+          "const": true,
+          "description": "This session is imported, read-only history."
+        },
+        "backup_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The backup that supplied the archived session envelope.",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "projection_version": {
+          "const": 2
+        },
+        "session_ref": {
+          "type": "string",
+          "pattern": "^sref1_[0-9a-f]{64}$"
+        },
+        "mode": {
+          "const": "activity"
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "activity": {
+          "$ref": "#/$defs/activity_item"
+        },
+        "content": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/content"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/governance"
+          }
+        },
+        "usage": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/usage"
+          }
+        },
+        "timing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/timing"
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fact"
+          }
+        },
+        "representation_truncated": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "occurrences": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "properties": {
+              "occurrence_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "check": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "rule": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "action": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "marked_wrong": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "occurrence_id",
+              "check",
+              "rule",
+              "action",
+              "marked_wrong"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "projection_version",
+        "session_ref",
+        "mode",
+        "snapshot",
+        "activity",
+        "content",
+        "checks",
+        "usage",
+        "timing",
+        "evidence",
+        "facts"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "archived": [
+          "backup_id"
+        ],
+        "backup_id": [
+          "archived"
+        ]
+      }
+    },
+    "raw_record": {
+      "type": "object",
+      "properties": {
+        "ts": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "stage": {
+          "type": "string"
+        },
+        "session_ref": {
+          "type": "string",
+          "pattern": "^sref1_[0-9a-f]{64}$"
+        },
+        "hook_invocation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "correlation": {
+          "$ref": "#/$defs/correlation"
+        },
+        "activity": {
+          "$ref": "#/$defs/activity_evidence"
+        }
+      },
+      "required": [
+        "ts",
+        "stage"
+      ],
+      "additionalProperties": true
+    },
+    "evidence": {
+      "type": "object",
+      "properties": {
+        "archived": {
+          "const": true,
+          "description": "This session is imported, read-only history."
+        },
+        "backup_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The backup that supplied the archived session envelope.",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "projection_version": {
+          "const": 1
+        },
+        "session_ref": {
+          "type": "string",
+          "pattern": "^sref1_[0-9a-f]{64}$"
+        },
+        "mode": {
+          "const": "evidence"
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence_item"
+        }
+      },
+      "required": [
+        "schema_version",
+        "projection_version",
+        "session_ref",
+        "mode",
+        "snapshot",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "archived": [
+          "backup_id"
+        ],
+        "backup_id": [
+          "archived"
+        ]
+      }
+    },
+    "list": {
+      "type": "object",
+      "properties": {
+        "archived": {
+          "const": true,
+          "description": "This session is imported, read-only history."
+        },
+        "backup_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The backup that supplied the archived session envelope.",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        },
+        "index": {
+          "$ref": "#/$defs/index"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "projection_version": {
+          "const": 2
+        },
+        "session_ref": {
+          "type": "string",
+          "pattern": "^sref1_[0-9a-f]{64}$"
+        },
+        "mode": {
+          "const": "list"
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "recorded_as_of": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "session": {
+          "description": "Shown once for the whole session: the instruction files loaded at session start.",
+          "type": "object",
+          "properties": {
+            "instruction_files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "memory_type": {
+                    "type": "string",
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "instruction_files"
+          ],
+          "additionalProperties": false
+        },
+        "items": {
+          "description": "List lines: actions (tools, model calls OpenBox evaluated or relayed, agent denials, a prompt OpenBox did not simply allow) and markers. page.total counts them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/activity_item"
+          }
+        },
+        "groups": {
+          "description": "Turns and markers, oldest first. A turn's prompt, goal, model, entries and summary cover the whole turn and are identical on every page.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "turn",
+                  "marker"
+                ]
+              },
+              "turn_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "activity_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                }
+              },
+              "continued_before": {
+                "type": "boolean"
+              },
+              "continued_after": {
+                "type": "boolean"
+              },
+              "thread_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "prompt": {
+                "description": "state: captured (text shown); capture_disabled (capture was off for it); withheld (recorded but not shown: safety-private, not recorded, unreadable); injected (the turn's only prompts were the agent's own, or it had none); none (the group has no turn id). text only when captured; args may appear with any state when the command arguments were captured.",
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "captured",
+                      "capture_disabled",
+                      "withheld",
+                      "injected",
+                      "none"
+                    ]
+                  },
+                  "activity_id": {
+                    "description": "The prompt's own activity, for the detail. Absent when no typed prompt is shown (injected, none).",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "truncated": {
+                    "description": "The list cut text; the prompt's activity holds the full text. Only with text; absent when the text is whole.",
+                    "const": true
+                  },
+                  "command": {
+                    "type": "string",
+                    "maxLength": 1024
+                  },
+                  "args": {
+                    "type": "string",
+                    "maxLength": 512
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "if": {
+                  "required": [
+                    "text"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "state": {
+                      "const": "captured"
+                    }
+                  }
+                },
+                "dependentRequired": {
+                  "truncated": [
+                    "text"
+                  ]
+                },
+                "additionalProperties": false
+              },
+              "goal": {
+                "type": "string",
+                "maxLength": 1024
+              },
+              "model": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "entries": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/turn_entry"
+                }
+              },
+              "omitted_messages": {
+                "description": "How many of the turn's messages past the list's cap (50) entries leaves out; the earliest are kept. Absent when none were.",
+                "type": "integer",
+                "minimum": 1
+              },
+              "summary": {
+                "type": "object",
+                "properties": {
+                  "actions": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "blocked": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "failed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "denied": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "stops": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "actions",
+                  "blocked",
+                  "failed",
+                  "denied",
+                  "stops"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "kind",
+              "activity_ids",
+              "continued_before",
+              "continued_after"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "const": "marker"
+                    }
+                  }
+                },
+                "then": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "prompt"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "entries"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "summary"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "turn_id"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "else": {
+                  "required": [
+                    "entries",
+                    "summary"
+                  ]
+                }
+              }
+            ],
+            "additionalProperties": false
+          }
+        },
+        "page": {
+          "type": "object",
+          "properties": {
+            "size": {
+              "const": 25
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "next_cursor": {
+              "type": "string"
+            },
+            "previous_cursor": {
+              "description": "Reads the lines just older than this page. Absent when the page starts at the session's oldest line.",
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "size",
+            "total",
+            "next_cursor"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema_version",
+        "projection_version",
+        "session_ref",
+        "mode",
+        "snapshot",
+        "recorded_as_of",
+        "session",
+        "items",
+        "groups",
+        "page"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "archived": [
+          "backup_id"
+        ],
+        "backup_id": [
+          "archived"
+        ]
+      }
+    },
+    "turn_entry": {
+      "description": "One conversation step of a turn, in time order. Text is untrusted, capture-gated, cleaned of control and bidi characters, and capped (message 1024, reply 2048, question 512 bytes).",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "message",
+            "reply",
+            "stop",
+            "could_not_review"
+          ]
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "activity_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "truncated": {
+          "description": "The list cut a message's or reply's text; the activity (activity_id) holds the full text. Absent when the text is whole.",
+          "const": true
+        },
+        "question": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "reached": {
+          "type": "boolean"
+        },
+        "flagged": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "kind",
+        "at",
+        "activity_id"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "stop"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reached"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "could_not_review"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "flagged"
+            ]
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "raw": {
+      "type": "object",
+      "properties": {
+        "archived": {
+          "const": true,
+          "description": "This session is imported, read-only history."
+        },
+        "backup_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The backup that supplied the archived session envelope.",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "projection_version": {
+          "const": 1
+        },
+        "session_ref": {
+          "type": "string",
+          "pattern": "^sref1_[0-9a-f]{64}$"
+        },
+        "mode": {
+          "const": "raw"
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence_item"
+          }
+        },
+        "page": {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "next_cursor": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "size",
+            "total",
+            "next_cursor"
+          ],
+          "additionalProperties": false
+        },
+        "coverage": {
+          "$ref": "#/$defs/coverage"
+        }
+      },
+      "required": [
+        "schema_version",
+        "projection_version",
+        "session_ref",
+        "mode",
+        "snapshot",
+        "rows",
+        "page",
+        "coverage"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "archived": [
+          "backup_id"
+        ],
+        "backup_id": [
+          "archived"
+        ]
+      }
+    },
+    "raw_fresh": {
+      "type": "object",
+      "properties": {
+        "archived": {
+          "const": true,
+          "description": "This session is imported, read-only history."
+        },
+        "backup_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The backup that supplied the archived session envelope.",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "projection_version": {
+          "const": 1
+        },
+        "session_ref": {
+          "type": "string",
+          "pattern": "^sref1_[0-9a-f]{64}$"
+        },
+        "mode": {
+          "const": "raw_fresh"
+        },
+        "read_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence_item"
+          }
+        },
+        "page": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "size": {
+              "const": 10
+            },
+            "has_more": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "number",
+            "size",
+            "has_more"
+          ],
+          "additionalProperties": false
+        },
+        "coverage": {
+          "$ref": "#/$defs/coverage"
+        }
+      },
+      "required": [
+        "schema_version",
+        "projection_version",
+        "session_ref",
+        "mode",
+        "read_at",
+        "rows",
+        "page",
+        "coverage"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "archived": [
+          "backup_id"
+        ],
+        "backup_id": [
+          "archived"
+        ]
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "properties": {
+        "archived": {
+          "const": true,
+          "description": "This session is imported, read-only history."
+        },
+        "backup_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The backup that supplied the archived session envelope.",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        },
+        "index": {
+          "$ref": "#/$defs/index"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "projection_version": {
+          "const": 1
+        },
+        "session_ref": {
+          "type": "string",
+          "pattern": "^sref1_[0-9a-f]{64}$"
+        },
+        "mode": {
+          "const": "snapshot"
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "valid": {
+          "type": "boolean"
+        },
+        "expired": {
+          "type": "boolean"
+        },
+        "has_new_evidence": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema_version",
+        "projection_version",
+        "session_ref",
+        "mode",
+        "snapshot",
+        "valid",
+        "expired",
+        "has_new_evidence"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "archived": [
+          "backup_id"
+        ],
+        "backup_id": [
+          "archived"
+        ]
+      }
+    },
+    "activity_item": {
+      "type": "object",
+      "properties": {
+        "activity_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "prompt",
+            "tool",
+            "model",
+            "goal",
+            "review",
+            "lifecycle",
+            "observation"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "hook",
+            "model",
+            "inference",
+            "openbox"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "preview": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "preview_truncated": {
+          "type": "boolean"
+        },
+        "thread_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "turn_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "recorded_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "governance": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/governance"
+          }
+        },
+        "execution": {
+          "type": "string",
+          "enum": [
+            "succeeded",
+            "failed",
+            "cancelled",
+            "unreported",
+            "not_observed",
+            "prevented",
+            "started",
+            "result_received"
+          ]
+        },
+        "delivery": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "recorded_local",
+              "accepted",
+              "attempted",
+              "queued",
+              "failed",
+              "unknown",
+              "queue_refused"
+            ]
+          }
+        },
+        "evidence_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "content_availability": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/availability"
+          }
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          }
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tool": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "check_reason": {
+          "type": "string",
+          "description": "A static explanation of an undecided check or a confirmed block by an identified built-in protection."
+        },
+        "status": {
+          "description": "The one mark the list shows, first match wins in this order; absent means no decision (or a Codex result_received) and no mark. not_checked is quiet: a check could not decide and noted the action without interrupting.",
+          "type": "string",
+          "enum": [
+            "halted",
+            "block_not_applied",
+            "conflicting",
+            "blocked",
+            "held",
+            "allowed",
+            "failed",
+            "warning",
+            "unknown",
+            "denied",
+            "snapshotted",
+            "not_checked",
+            "reminded",
+            "ok"
+          ]
+        },
+        "snapshot": {
+          "description": "The work tree OpenBox saved before this tool call ran, when it let a local destructive git command run on the strength of the snapshot. `openbox restore <id>` puts the files back.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{12}$"
+            },
+            "files": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "id",
+            "files"
+          ],
+          "additionalProperties": false
+        },
+        "more_snapshots": {
+          "description": "The other work trees a call that saved several saved, in the order taken: every snapshot id is on the timeline, the first as `snapshot`.",
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{12}$"
+              },
+              "files": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "files"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "snapshot_partial": {
+          "description": "Present and true when this call saved a snapshot while another snapshot of the same call was skipped or failed: some of its work trees are not saved, and the status does not read `snapshotted`.",
+          "type": "boolean"
+        },
+        "findings": {
+          "description": "Recorded check triggers associated with this action. Tool-output findings were detected after the tool returned.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "properties": {
+              "category": {
+                "enum": ["security", "constraint", "rule", "goal"]
+              },
+              "rule_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "tool_output": {
+                "type": "boolean"
+              }
+            },
+            "required": ["category"],
+            "additionalProperties": false
+          }
+        },
+        "hold_outcome": {
+          "description": "The recorded decision and matching retry evidence for a held action. Its original governance and execution remain available.",
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "object",
+              "properties": {
+                "actor": {
+                  "const": "coding_agent"
+                },
+                "outcome": {
+                  "enum": [
+                    "agent_proceed_once",
+                    "agent_stopped"
+                  ]
+                },
+                "reason": {
+                  "description": "The recorded reason, available in activity detail when content capture permits.",
+                  "type": "string"
+                },
+                "reason_availability": {
+                  "enum": [
+                    "captured",
+                    "capture_disabled",
+                    "provider_unreported",
+                    "not_recorded",
+                    "unreadable"
+                  ]
+                }
+              },
+              "required": [
+                "actor",
+                "outcome"
+              ],
+              "additionalProperties": false
+            },
+            "source": {
+              "const": "catalyst"
+            },
+            "final_decision": {
+              "description": "Present when the final gate authorized the exact retry.",
+              "const": "allow"
+            },
+            "retry_execution": {
+              "enum": [
+                "not_observed",
+                "succeeded",
+                "failed",
+                "cancelled",
+                "result_received",
+                "prevented"
+              ]
+            }
+          },
+          "required": [
+            "retry_execution"
+          ],
+          "additionalProperties": false
+        },
+        "goal_check": {
+          "description": "Where the goal check OpenBox runs after this tool call stands. Its verdict reaches the agent on the next call, as that call's own decision.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "queued",
+                "answered",
+                "not_answered"
+              ]
+            },
+            "goal": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "breaks",
+                "unsure"
+              ]
+            },
+            "rules_broken": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "additionalProperties": false
+        },
+        "marker": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "resume",
+                "clear",
+                "compact",
+                "settings",
+                "instructions"
+              ]
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "trigger": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "file": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "decision": {
+              "type": "string",
+              "enum": [
+                "halt",
+                "block",
+                "hold",
+                "warn",
+                "allow"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "activity_id",
+        "kind",
+        "source",
+        "title",
+        "recorded_at",
+        "execution",
+        "governance",
+        "delivery",
+        "evidence_count",
+        "content_availability",
+        "provenance"
+      ],
+      "additionalProperties": false
+    },
+    "evidence_item": {
+      "type": "object",
+      "properties": {
+        "evidence_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "record": {
+          "$ref": "#/$defs/raw_record"
+        },
+        "representation": {
+          "type": "object",
+          "properties": {
+            "truncated": {
+              "type": "boolean"
+            },
+            "body_limit": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "truncated",
+            "body_limit"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "evidence_id",
+        "record",
+        "representation"
+      ],
+      "additionalProperties": false
+    },
+    "fact": {
+      "type": "object",
+      "properties": {
+        "evidence_id": {
+          "type": "string",
+          "pattern": "^e1_[0-9a-f]{64}$"
+        },
+        "tool": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "governance": {
+          "$ref": "#/$defs/governance"
+        },
+        "execution": {
+          "type": "string",
+          "enum": [
+            "succeeded",
+            "failed",
+            "cancelled",
+            "unreported",
+            "not_observed",
+            "prevented",
+            "started",
+            "result_received"
+          ]
+        },
+        "delivery": {
+          "type": "string",
+          "enum": [
+            "recorded_local",
+            "accepted",
+            "attempted",
+            "queued",
+            "failed",
+            "unknown",
+            "queue_refused"
+          ]
+        },
+        "usage": {
+          "$ref": "#/$defs/usage"
+        },
+        "timing": {
+          "$ref": "#/$defs/timing"
+        },
+        "content": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/content"
+          }
+        },
+        "representation_truncated": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        }
+      },
+      "required": [
+        "evidence_id"
+      ],
+      "additionalProperties": false
+    },
+    "turns": {
+      "description": "What happened in each requested turn, for labelling usage measured against the same native turn id. The prompt value is the list preview of a captured prompt field, cut to 120 characters; any other state carries no value.",
+      "type": "object",
+      "properties": {
+        "archived": {
+          "const": true,
+          "description": "This session is imported, read-only history."
+        },
+        "backup_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The backup that supplied the archived session envelope.",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        },
+        "index": {
+          "$ref": "#/$defs/index"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "projection_version": {
+          "const": 1
+        },
+        "session_ref": {
+          "type": "string",
+          "pattern": "^sref1_[0-9a-f]{64}$"
+        },
+        "mode": {
+          "const": "turns"
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "turns": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "turn_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "started_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "prompt": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "captured",
+                      "capture_disabled",
+                      "provider_unreported",
+                      "not_recorded",
+                      "unreadable"
+                    ]
+                  },
+                  "value": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "truncated": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "additionalProperties": false,
+                "if": {
+                  "properties": {
+                    "state": {
+                      "const": "captured"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "value"
+                  ]
+                },
+                "else": {
+                  "not": {
+                    "required": [
+                      "value"
+                    ]
+                  }
+                }
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "count"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "activity_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^a1_[0-9a-f]{64}$"
+                }
+              }
+            },
+            "required": [
+              "turn_id",
+              "prompt",
+              "tools",
+              "activity_ids"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "missing": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "projection_version",
+        "session_ref",
+        "mode",
+        "snapshot",
+        "turns",
+        "missing"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "archived": [
+          "backup_id"
+        ],
+        "backup_id": [
+          "archived"
+        ]
+      }
+    }
+  }
+}

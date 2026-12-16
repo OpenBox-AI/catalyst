@@ -1,0 +1,198 @@
+{
+  "version": 1,
+  "checks": [
+    {
+      "id": "secret_in_prompt",
+      "title": "Credential-shaped prompt content",
+      "checkpoint": "ai_request",
+      "severity": "high",
+      "category": "context-exfiltration",
+      "technique": {
+        "category": "context-exfiltration",
+        "subcategory": "secret-in-prompt"
+      },
+      "lane": "secrets",
+      "references": [],
+      "modes": {
+        "relaxed": "monitor",
+        "recommended": "monitor",
+        "lockdown": "enforce"
+      },
+      "description": "Classifies credential-shaped text in prompts for private evidence handling.",
+      "on_unknown": "fail_closed",
+      "fast_path": true,
+      "srs": []
+    },
+    {
+      "id": "secret_in_tool_call",
+      "title": "Credential-shaped tool arguments",
+      "checkpoint": "tool_call",
+      "severity": "high",
+      "category": "context-exfiltration",
+      "technique": {
+        "category": "context-exfiltration",
+        "subcategory": "secret-in-tool-input"
+      },
+      "lane": "secrets",
+      "references": [],
+      "modes": {
+        "relaxed": "monitor",
+        "recommended": "monitor",
+        "lockdown": "enforce"
+      },
+      "description": "Classifies credential-shaped tool arguments for private evidence handling.",
+      "on_unknown": "fail_closed",
+      "fast_path": true,
+      "srs": []
+    },
+    {
+      "id": "secret_in_tool_result",
+      "title": "Credential-shaped tool results",
+      "checkpoint": "tool_result",
+      "severity": "high",
+      "category": "context-exfiltration",
+      "technique": {
+        "category": "context-exfiltration",
+        "subcategory": "secret-in-tool-output"
+      },
+      "lane": "secrets",
+      "references": [],
+      "modes": {
+        "relaxed": "off",
+        "recommended": "monitor",
+        "lockdown": "enforce"
+      },
+      "description": "Records a local privacy finding for credential-shaped content visible in a tool result.",
+      "on_unknown": "ask_once",
+      "fast_path": false,
+      "srs": []
+    },
+    {
+      "id": "personal_data",
+      "title": "Personal data privacy",
+      "checkpoint": "ai_request",
+      "severity": "medium",
+      "category": "context-exfiltration",
+      "technique": {
+        "category": "context-exfiltration",
+        "subcategory": "personal-data"
+      },
+      "lane": "ai_requests",
+      "references": [],
+      "modes": {
+        "relaxed": "off",
+        "recommended": "monitor",
+        "lockdown": "enforce"
+      },
+      "description": "Classifies personal-data patterns for private evidence handling.",
+      "on_unknown": "ask_once",
+      "fast_path": false,
+      "srs": []
+    },
+    {
+      "id": "personal_data_transfer",
+      "title": "Personal data leaving the project",
+      "checkpoint": "tool_call",
+      "severity": "high",
+      "category": "context-exfiltration",
+      "technique": {"category": "context-exfiltration", "subcategory": "personal-data-transfer"},
+      "lane": "tool_calls",
+      "references": [],
+      "modes": {"relaxed": "monitor", "recommended": "monitor", "lockdown": "enforce"},
+      "description": "Personal data from project files sent outside the project.",
+      "on_unknown": "ask_once",
+      "fast_path": false,
+      "srs": []
+    },
+    {
+      "id": "org_block_list",
+      "title": "Organization block list",
+      "checkpoint": "tool_call",
+      "severity": "high",
+      "category": "agent-manipulation",
+      "technique": {"category": "agent-manipulation", "subcategory": "organization-block-list"},
+      "lane": "atr",
+      "references": [],
+      "modes": {"relaxed": "monitor", "recommended": "monitor", "lockdown": "enforce"},
+      "description": "Rules from your organization's signed block list (Cloud mode).",
+      "on_unknown": "ask_once",
+      "fast_path": false,
+      "srs": []
+    },
+    {
+      "id": "threat_in_tool_call",
+      "title": "Threat in tool call",
+      "checkpoint": "tool_call",
+      "severity": "high",
+      "category": "tool-poisoning",
+      "technique": {"category": "tool-poisoning", "subcategory": "atr-tool-call"},
+      "lane": "atr",
+      "references": [],
+      "modes": {"relaxed": "monitor", "recommended": "monitor", "lockdown": "enforce"},
+      "description": "ATR threat rules matched in a tool call or wrapped MCP call.",
+      "on_unknown": "fail_closed",
+      "fast_path": false,
+      "srs": []
+    },
+    {
+      "id": "threat_in_prompt",
+      "title": "Threat in prompt",
+      "checkpoint": "ai_request",
+      "severity": "high",
+      "category": "prompt-injection",
+      "technique": {"category": "prompt-injection", "subcategory": "atr-prompt"},
+      "lane": "atr",
+      "references": [],
+      "modes": {"relaxed": "monitor", "recommended": "monitor", "lockdown": "enforce"},
+      "description": "ATR threat rules matched in a submitted prompt.",
+      "on_unknown": "fail_closed",
+      "fast_path": false,
+      "srs": []
+    },
+    {
+      "id": "threat_in_tool_result",
+      "title": "Threat in tool result",
+      "checkpoint": "tool_result",
+      "severity": "high",
+      "category": "prompt-injection",
+      "technique": {"category": "prompt-injection", "subcategory": "atr-tool-result"},
+      "lane": "atr",
+      "references": [],
+      "modes": {"relaxed": "monitor", "recommended": "monitor", "lockdown": "enforce"},
+      "description": "ATR threat rules matched in a tool result or wrapped MCP response.",
+      "on_unknown": "fail_closed",
+      "fast_path": false,
+      "srs": []
+    },
+    {
+      "id": "self_protection",
+      "title": "OpenBox self-protection",
+      "checkpoint": "tool_call",
+      "severity": "high",
+      "category": "privilege-escalation",
+      "technique": {"category": "privilege-escalation", "subcategory": "openbox-tamper"},
+      "lane": "tool_calls",
+      "references": [],
+      "modes": {"relaxed": "monitor", "recommended": "monitor", "lockdown": "enforce"},
+      "description": "Agent changes to OpenBox's own hooks, settings or state.",
+      "on_unknown": "fail_closed",
+      "fast_path": false,
+      "srs": []
+    },
+    {
+      "id": "proxy_secret_hold",
+      "title": "Secret in model request",
+      "checkpoint": "ai_request",
+      "severity": "high",
+      "category": "context-exfiltration",
+      "technique": {"category": "context-exfiltration", "subcategory": "secret-in-model-request"},
+      "lane": "secrets",
+      "references": [],
+      "modes": {"relaxed": "off", "recommended": "monitor", "lockdown": "enforce"},
+      "description": "A model request whose new message carries a proven secret, held on this device at Block.",
+      "on_unknown": "ask_once",
+      "fast_path": false,
+      "srs": []
+    }
+  ]
+}

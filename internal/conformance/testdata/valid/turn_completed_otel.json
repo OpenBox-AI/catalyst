@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.12",
+  "event_id": "evt-0022",
+  "event_type": "TurnCompleted",
+  "openbox_session_id": "sess-abc123",
+  "developer_did": "did:aip:7f3c9b2e-0000-5000-a000-000000000001",
+  "timestamp": "2026-08-28T09:20:11Z",
+  "started_at": "2026-08-28T09:20:04Z",
+  "ended_at": "2026-08-28T09:20:11Z",
+  "tool": {
+    "name": "claude-code",
+    "kind": "shell"
+  },
+  "otel_request_id": "req_011CSxKq9mNp",
+  "model": "claude-opus-4-8",
+  "tokens": {
+    "input": 1204,
+    "output": 318,
+    "cache_read": 58210,
+    "total": 59732
+  },
+  "metadata": {
+    "query_source": "conversation",
+    "prompt_id": "req_011CSxKq9mNp"
+  }
+}

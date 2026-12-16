@@ -1,0 +1,170 @@
+{
+  "candidate": {
+    "compiled": {
+      "check": {
+        "applies_to": {
+          "kinds": [
+            "change"
+          ],
+          "paths": [
+            "example-backend/**"
+          ]
+        },
+        "condition": {
+          "args": [
+            "example-backend/**"
+          ],
+          "call": "changed"
+        },
+        "engine": "cel",
+        "examples": [
+          {
+            "action": "Edit example-backend/src/app.ts",
+            "expect": "block"
+          },
+          {
+            "action": "Edit example-fe/src/app.tsx",
+            "expect": "allow"
+          }
+        ],
+        "expr": "changed(\"example-backend/**\")",
+        "input_version": 1
+      },
+      "examples": [
+        {
+          "action": "Edit example-backend/src/app.ts",
+          "agrees": true,
+          "expect": "block",
+          "got": "block"
+        },
+        {
+          "action": "Edit example-fe/src/app.tsx",
+          "agrees": true,
+          "expect": "allow",
+          "got": "allow"
+        }
+      ],
+      "explanation": "Blocks changes to example-backend/**.",
+      "method": "exact",
+      "model": "afm/test"
+    },
+    "current": {
+      "check": {
+        "criterion": "Keep changes out of example-backend",
+        "engine": "judge",
+        "family": "text-criterion"
+      },
+      "check_revision_uid": "170561d0-b376-54b3-9ce0-c20db45cb440",
+      "corrected_by": null,
+      "explanation": "The existing check asks the selected model.",
+      "id": "guard",
+      "key": "61cedfde03582b3b301092878ff35ffd3a286c99e3d28b6b618abedee438ba38",
+      "method": "judged",
+      "model": "previous-model",
+      "prompt_version": "previous-prompt"
+    },
+    "expected_revision": "fd0cb047e46b78a19bc12cb191d537e95b2327f5a67be0c4fce59872df1c4177",
+    "id": "guard",
+    "rule": {
+      "on_violation": "approve",
+      "owner": "team",
+      "paths": [
+        "src/**"
+      ],
+      "reference": "team-policy",
+      "status": "active",
+      "text": "Keep changes out of example-backend"
+    }
+  },
+  "check": {
+    "applies_to": {
+      "kinds": [
+        "change"
+      ],
+      "paths": [
+        "example-backend/**"
+      ]
+    },
+    "condition": {
+      "args": [
+        "example-backend/**"
+      ],
+      "call": "changed"
+    },
+    "engine": "cel",
+    "examples": [
+      {
+        "action": "Edit example-backend/src/app.ts",
+        "expect": "block"
+      },
+      {
+        "action": "Edit example-fe/src/app.tsx",
+        "expect": "allow"
+      }
+    ],
+    "expr": "changed(\"example-backend/**\")",
+    "input_version": 1
+  },
+  "examples": [
+    {
+      "action": "Edit example-backend/src/app.ts",
+      "agrees": true,
+      "expect": "block",
+      "got": "block"
+    },
+    {
+      "action": "Edit example-fe/src/app.tsx",
+      "agrees": true,
+      "expect": "allow",
+      "got": "allow"
+    }
+  ],
+  "explanation": "Blocks changes to example-backend/**.",
+  "history": {
+    "counts_only": false,
+    "days": [],
+    "diff": {
+      "compared": false,
+      "evidence": "no recorded evidence for this rule",
+      "marked_real": 0,
+      "marked_real_checked": 0,
+      "marked_real_not_replayable": 0,
+      "marked_real_passed_count": 0,
+      "newly_held_count": 0,
+      "newly_passed_count": 0,
+      "note": "A judged check is decided only on a sample, so the two rules are not compared action by action.",
+      "replaces": "guard"
+    },
+    "in_scope": 0,
+    "matched": 0,
+    "message": "not enough history: 0 replayable recorded actions in this repository in the window, fewer than the 20 a replay needs to mean much",
+    "not_held_then": 0,
+    "not_replayable": {
+      "capture_off": 0,
+      "no_input": 0,
+      "private": 0,
+      "total": 0
+    },
+    "recorded": 0,
+    "replayable": 0,
+    "rule": {
+      "action": "acknowledge",
+      "id": "guard",
+      "method": "exact",
+      "source": "rule"
+    },
+    "status": "not_enough_history",
+    "unplaced": 0,
+    "until": "2026-12-07T12:00:00Z",
+    "window": {
+      "days": 7,
+      "from": "2026-12-01T00:00:00Z",
+      "requested_days": 7,
+      "retained_days": 7,
+      "short": false
+    }
+  },
+  "method": "exact",
+  "model": "afm/test",
+  "schema_version": 1
+}

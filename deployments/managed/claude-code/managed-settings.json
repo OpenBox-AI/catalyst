@@ -1,0 +1,49 @@
+{
+  "//": "OpenBox managed settings for Claude Code. Deploy root-owned and user-unwritable to /etc/claude-code/managed-settings.json (Linux), /Library/Application Support/ClaudeCode/ (macOS), or C:\\Program Files\\ClaudeCode\\ (Windows; the older ProgramData path is no longer read). See ../README.md for what each key does and does not guarantee.",
+
+  "//hooks": "Admin-defined OpenBox hooks. The binary path below is absolute because a managed hook cannot depend on the provider's working directory; fill it in when you deploy this file. UserPromptSubmit and PreToolUse are the gated events: 30 s matches the installer (the hook budgets its evaluation inside it) and onFailure block stops the action when the hook itself fails.",
+  "hooks": {
+    "SessionStart": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "OPENBOX_BIN hook claude-code --managed SessionStart", "timeout": 5 } ] }
+    ],
+    "UserPromptSubmit": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "OPENBOX_BIN hook claude-code --managed UserPromptSubmit", "timeout": 30, "onFailure": "block" } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "OPENBOX_BIN hook claude-code --managed PreToolUse", "timeout": 30, "onFailure": "block" } ] }
+    ],
+    "PostToolUse": [
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "OPENBOX_BIN hook claude-code --managed PostToolUse", "timeout": 5 } ] }
+    ],
+    "SessionEnd": [
+      { "matcher": "", "hooks": [ { "type": "command", "command": "OPENBOX_BIN hook claude-code --managed SessionEnd", "timeout": 15 } ] }
+    ]
+  },
+
+  "//mandate": "No allowManagedHooksOnly and no strictPluginOnlyCustomization: the developer's own hooks keep running beside OpenBox's. A user or project hook config cannot remove or switch off these managed hooks, and --managed marks them so a leftover user-level OpenBox entry stands down instead of running twice.",
+  "allowManagedPermissionRulesOnly": true,
+  "disableBypassPermissionsMode": "disable",
+  "disableSideloadFlags": true,
+
+  "//sandbox": "failIfUnavailable makes the tool refuse to run rather than silently degrade to unsandboxed; allowUnsandboxedCommands:false makes the per-command escape a no-op.",
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false
+  },
+
+  "//permissions": "Deny rules that do not depend on OpenBox policy being fresh — defence in depth for the classes that matter most (credential exfiltration, remote-piped shell).",
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./**/id_rsa)",
+      "Read(./**/id_ed25519)",
+      "Read(~/.aws/credentials)",
+      "Read(~/.ssh/**)"
+    ]
+  },
+
+  "//version-floor": "onFailure (block the action when the gated hook cannot start, crashes, times out or prints invalid output) needs Claude Code 2.1.295; older releases ignore it and the gated hooks fail open. This floor names that release but FAILS OPEN upstream (an unmet value is stripped, not enforced), so it is not a control: pin the fleet to 2.1.295 or later through MDM or the package manager.",
+  "minimumVersion": "2.1.295"
+}

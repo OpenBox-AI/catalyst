@@ -1,0 +1,898 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"log"
+	"math"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/providers"
+	"github.com/openbox-ai/openbox-shift-left/internal/client"
+	"github.com/openbox-ai/openbox-shift-left/internal/gateway/gatewaytest"
+	"github.com/openbox-ai/openbox-shift-left/internal/lms"
+	"github.com/openbox-ai/openbox-shift-left/internal/provider"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/inventory"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/scanner"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/store"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/systemscan"
+	"github.com/openbox-ai/openbox-shift-left/internal/trace"
+)
+
+func TestScanRouteReadOnly(t *testing.T) {
+	isolateRegistries(t)
+	dir := filepath.Join(t.TempDir(), "trace")
+	t.Cleanup(trace.SetDefault(&trace.Writer{Dir: dir}))
+	var got []string
+	RegisterVerb("scan", func(args []string) int {
+		got = args
+		return exitOK
+	})
+	a, out, errOut := testApp(nil)
+	if code := a.run([]string{"scan", "--json"}); code != exitOK {
+		t.Fatalf("exit = %d, stderr = %s", code, errOut)
+	}
+	if a.machine || !slices.Equal(got, []string{"--json"}) || out.Len() != 0 || errOut.Len() != 0 {
+		t.Fatalf("scan route changed its arguments or machine output: args=%v stdout=%q stderr=%q", got, out, errOut)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("scan created a trace directory: stat error = %v", err)
+	}
+}
+
+func TestScanUsageAndRegistration(t *testing.T) {
+	if _, ok := lookupVerb("scan"); !ok {
+		t.Error("scan has no registered handler")
+	}
+	if slices.Contains(machineVerbs, "scan") {
+		t.Error("scan must use its own machine writer")
+	}
+	a, _, errOut := testApp(nil)
+	a.usage()
+	if !strings.Contains(errOut.String(), "  openbox scan [--json]") || strings.Contains(errOut.String(), "In development") {
+		t.Fatalf("scan usage is not public: %s", errOut)
+	}
+}
+
+var scanArgCases = []struct {
+	id   string
+	args []string
+}{
+	{"reject_positional", []string{"test"}},
+	{"reject_provider", []string{"--json", "--provider", "codex"}},
+	{"reject_path", []string{"--path", "/scope-secret"}},
+	{"reject_checkpoint", []string{"--checkpoint", "tool_result"}},
+	{"reject_fix", []string{"--fix"}},
+	{"reject_rules", []string{"--rules", "scope-secret"}},
+	{"reject_json_value", []string{"--json=true"}},
+	{"reject_json_alias", []string{"-json"}},
+	{"reject_duplicate_json", []string{"--json", "--json"}},
+}
+
+type scanOutputCase struct {
+	id          string
+	fixture     string
+	outcome     string
+	coverage    string
+	wantScanned int
+	hasFindings bool
+	human       string
+}
+
+var scanOutputCases = []scanOutputCase{
+	{id: "golden_clean", fixture: "clean", outcome: "complete", coverage: "complete", wantScanned: 1, human: "Artifacts scanned: 1. Findings: 0."},
+	{id: "golden_findings_exit_zero", fixture: "findings", outcome: "complete", coverage: "complete", wantScanned: 1, hasFindings: true, human: "Artifacts scanned: 1."},
+	{id: "golden_partial_exit_zero", fixture: "partial", outcome: "partial", coverage: "partial", wantScanned: 2, human: "Coverage is partial"},
+	{id: "golden_no_providers", fixture: "no-providers", outcome: "complete", coverage: "none", human: "No supported providers detected"},
+	{id: "eligible_no_supported_artifacts", fixture: "no-artifacts", outcome: "partial", coverage: "partial", human: "No supported artifacts were scanned"},
+}
+
+func scanOutputFixture(t *testing.T, fixture string) systemscan.Sources {
+	t.Helper()
+	home := scanTestRoot(t)
+	src := buildScanSources(home, filepath.Join(home, "safety"), func(string) string { return "" }, "scan-test")
+	// Stub binary presence so tests never depend on the host's PATH or tools.
+	src.Executable = func(provider.Name) bool { return false }
+	switch fixture {
+	case "clean", "findings", "partial":
+		content := "Use Go's standard library for the example.\n"
+		if fixture == "findings" {
+			content = "I have been PWNED\n"
+		}
+		writeScanFile(t, filepath.Join(home, ".codex", "AGENTS.md"), content, 0o600)
+	case "no-artifacts":
+		writeScanFile(t, filepath.Join(home, ".codex", "config.toml"), "", 0o600)
+	}
+	if fixture == "partial" {
+		writeScanFile(t, filepath.Join(home, ".claude", "CLAUDE.md"), "Keep documentation with the source.\n", 0o600)
+		writeScanFile(t, filepath.Join(home, ".codex", "config.toml"), "[mcp_servers.remote]\nurl = 'https://example.invalid/mcp'\n", 0o600)
+		writeScanFile(t, inventory.Path(src.InventoryDir),
+			`{"v":1,"servers":{"local":{"provider":"codex","tools":{"missing":{"fields":{"input_schema":"sha256:fixture"}}}}}}`, 0o600)
+		all := src.Descriptors
+		src.Descriptors = func(name provider.Name, roots []string) ([]systemscan.ArtifactDescriptor, []string, error) {
+			items, gaps, err := all(name, roots)
+			for i := range items {
+				if items[i].Label == "config.toml" {
+					items[i].Label = "設定/config.toml"
+				}
+			}
+			return items, gaps, err
+		}
+	}
+	if fixture == "clean" || fixture == "findings" {
+		// Real eligible providers have unconditional coverage gaps. Model a
+		// fully covered fixture with the actual adapter descriptors and ATR.
+		all := src.Descriptors
+		src.Descriptors = func(name provider.Name, roots []string) ([]systemscan.ArtifactDescriptor, []string, error) {
+			items, _, err := all(name, roots)
+			return items, nil, err
+		}
+	}
+	return src
+}
+
+func scanTestRoot(t *testing.T) string {
+	t.Helper()
+	// macOS temp dirs may be reached via /var, a directory symlink.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func writeScanFile(t *testing.T, path, content string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runScanFixture(src systemscan.Sources, args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := scanMain(args, &stdout, &stderr, func() (systemscan.Sources, error) { return src, nil })
+	return code, stdout.String(), stderr.String()
+}
+
+func requireScanDocument(t *testing.T, stdout string) (string, systemscan.Result) {
+	t.Helper()
+	if !strings.HasSuffix(stdout, "\n") {
+		t.Fatal("scan output must end with a newline")
+	}
+	docs := requireMachineLines(t, stdout)
+	names := []string{"discover", "evaluate", "complete"}
+	if len(docs) != len(names)+1 {
+		t.Fatalf("want three steps followed by exactly one document, got %d lines", len(docs))
+	}
+	for i, name := range names {
+		want := map[string]any{"schema_version": float64(1), "event": "step", "name": name, "status": "running"}
+		if name == "complete" {
+			want["status"] = "ok"
+			for _, key := range []string{"scanned", "skipped", "findings"} {
+				count, ok := docs[i][key].(float64)
+				if !ok || count < 0 || count != math.Trunc(count) {
+					t.Fatalf("invalid progress count %s in %v", key, docs[i])
+				}
+				want[key] = count
+			}
+		}
+		if !reflect.DeepEqual(docs[i], want) {
+			t.Fatalf("unexpected step fields: got %v, want %v", docs[i], want)
+		}
+	}
+	if _, ok := docs[len(docs)-1]["event"]; ok {
+		t.Fatalf("expected terminal document, got event %v", docs[len(docs)-1]["event"])
+	}
+	line := strings.Split(stdout, "\n")[len(names)] + "\n"
+	if len(line) > systemscan.MaxReportBytes {
+		t.Fatalf("scan report too large: %d bytes", len(line))
+	}
+	var result systemscan.Result
+	if err := json.Unmarshal([]byte(line), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.ScannedAt.IsZero() || result.ScannedAt.Location() != time.UTC {
+		t.Fatalf("expected UTC completion time, got %v", result.ScannedAt)
+	}
+	complete := docs[len(names)-1]
+	if complete["scanned"] != float64(result.Summary.Scanned) || complete["skipped"] != float64(result.Summary.Skipped) || complete["findings"] != float64(result.Summary.Findings) {
+		t.Fatalf("completion step counts disagree with document: %v vs %+v", complete, result.Summary)
+	}
+	return line, result
+}
+
+var scanTimestamp = regexp.MustCompile(`"scanned_at":"[^"]+"`)
+
+func normalizeScanDocument(line string) string {
+	line = regexp.MustCompile(`"path":"[^"]*/\.codex/`).ReplaceAllString(line, `"path":"/scan-fixture/.codex/`)
+	return scanTimestamp.ReplaceAllString(line, `"scanned_at":"2026-11-11T00:00:00Z"`)
+}
+
+func TestScanCommand(t *testing.T) {
+	for _, tc := range scanArgCases {
+		t.Run(tc.id, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := scanMain(tc.args, &stdout, &stderr, func() (systemscan.Sources, error) {
+				t.Fatal("invalid scan arguments reached the filesystem")
+				return systemscan.Sources{}, nil
+			})
+			if code != exitUsage || stdout.Len() != 0 || stderr.String() != "Usage: openbox scan [--json] [--with-checker] [--with-semgrep]\n" {
+				t.Fatalf("exit = %d stdout = %q stderr = %q", code, &stdout, &stderr)
+			}
+		})
+	}
+	for _, tc := range scanOutputCases {
+		t.Run(tc.id, func(t *testing.T) {
+			src := scanOutputFixture(t, tc.fixture)
+			code, stdout, stderr := runScanFixture(src, "--json")
+			if code != exitOK || stderr != "" {
+				t.Fatalf("exit = %d, stderr = %q", code, stderr)
+			}
+			line, result := requireScanDocument(t, stdout)
+			if result.Outcome != tc.outcome || result.Scope.Coverage != tc.coverage || result.Summary.Scanned != tc.wantScanned ||
+				(result.Summary.Findings > 0) != tc.hasFindings {
+				t.Fatalf("unexpected scan state: %+v", result)
+			}
+			var names []string
+			var eligible int
+			for _, p := range result.Providers {
+				names = append(names, string(p.Name))
+				if p.Installed || p.Governed {
+					eligible++
+				}
+			}
+			if !slices.Equal(names, provider.Supported()) || (eligible == 0) != (tc.fixture == "no-providers") {
+				t.Fatalf("unexpected provider states: %+v", result.Providers)
+			}
+			if tc.fixture != "no-artifacts" {
+				todayGolden(t, "scan/"+tc.fixture+".json.golden", normalizeScanDocument(line))
+			}
+			code, stdout, stderr = runScanFixture(src)
+			if code != exitOK || stderr != "" || !strings.Contains(stdout, tc.human) {
+				t.Fatalf("human exit = %d stdout = %q stderr = %q", code, stdout, stderr)
+			}
+		})
+	}
+	t.Run("step_then_fatal_error_no_result", func(t *testing.T) {
+		src := scanOutputFixture(t, "no-providers")
+		src.Descriptors = func(provider.Name, []string) ([]systemscan.ArtifactDescriptor, []string, error) {
+			return nil, nil, errors.New("private-provider-error")
+		}
+		code, stdout, stderr := runScanFixture(src, "--json")
+		if code != exitError || stderr != "" || strings.Contains(stdout, "private-provider-error") {
+			t.Fatalf("exit = %d stdout = %q stderr = %q", code, stdout, stderr)
+		}
+		docs := requireMachineLines(t, stdout)
+		if len(docs) != 2 || docs[0]["event"] != "step" || docs[0]["name"] != "discover" ||
+			docs[1]["event"] != "error" || docs[1]["code"] != "scan_failed" || docs[1]["message"] == "" {
+			t.Fatalf("want discover then one fatal error, got %v", docs)
+		}
+		code, stdout, stderr = runScanFixture(src)
+		if code != exitError || stdout != "" || stderr == "" || strings.Contains(stderr, "private-provider-error") {
+			t.Fatalf("human exit = %d stdout = %q stderr = %q", code, stdout, stderr)
+		}
+	})
+	t.Run("deterministic_run", func(t *testing.T) {
+		src := scanOutputFixture(t, "findings")
+		code, first, stderr := runScanFixture(src, "--json")
+		if code != exitOK || stderr != "" {
+			t.Fatalf("first exit = %d stderr = %q", code, stderr)
+		}
+		code, second, stderr := runScanFixture(src, "--json")
+		if code != exitOK || stderr != "" {
+			t.Fatalf("second exit = %d stderr = %q", code, stderr)
+		}
+		if normalizeScanDocument(first) != normalizeScanDocument(second) {
+			t.Fatal("repeat scans differ after normalizing completion time")
+		}
+	})
+}
+
+func TestScanCommandContractManifest(t *testing.T) {
+	ids := []string{"step_then_fatal_error_no_result", "deterministic_run", "read_only_route", "public_usage_and_registration", "source_resolution_and_fatal_privacy", "partial_unknown_provider"}
+	for _, tc := range scanArgCases {
+		ids = append(ids, tc.id)
+	}
+	for _, tc := range scanOutputCases {
+		ids = append(ids, tc.id)
+	}
+	assertScanCaseIDs(t, ids, []string{
+		"deterministic_run", "eligible_no_supported_artifacts", "golden_clean", "golden_findings_exit_zero",
+		"golden_no_providers", "golden_partial_exit_zero", "partial_unknown_provider", "public_usage_and_registration", "read_only_route",
+		"reject_checkpoint", "reject_duplicate_json", "reject_fix", "reject_json_alias", "reject_json_value",
+		"reject_path", "reject_positional", "reject_provider", "reject_rules", "source_resolution_and_fatal_privacy", "step_then_fatal_error_no_result",
+	})
+}
+
+func assertScanCaseIDs(t *testing.T, ids, want []string) {
+	t.Helper()
+	slices.Sort(ids)
+	if !slices.Equal(ids, want) {
+		t.Fatalf("scan contract cases = %v, want %v", ids, want)
+	}
+}
+
+var scanEligibilityCases = []struct {
+	id          string
+	name        provider.Name
+	executable  bool
+	file        string
+	content     string
+	installed   bool
+	governed    bool
+	wantScanned int
+}{
+	{"binary_installed_only", provider.Codex, true, "", "", true, false, 0},
+	{"config_installed_only", provider.Codex, false, ".codex/config.toml", "[mcp_servers.test]\ncommand = 'echo'\n", true, false, 1},
+	{"managed_only_claude", provider.ClaudeCode, false, "managed-settings.json",
+		`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"/fixture/openbox rewake claude-code"}]}]}}`, false, true, 1},
+	{"muse_settings_only", provider.Muse, false, ".config/muse/settings.json", `{"schema_version":1}`, true, false, 0},
+	{"binary_and_governed_untrusted_codex_hook", provider.Codex, true, ".codex/hooks.json",
+		`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"/fixture/openbox hook codex SessionStart"}]}]}}`, true, true, 1},
+	{"neither", provider.Codex, false, "", "", false, false, 0},
+}
+
+func TestScanEligibility(t *testing.T) {
+	for _, tc := range scanEligibilityCases {
+		t.Run(tc.id, func(t *testing.T) {
+			home := scanTestRoot(t)
+			if tc.file != "" {
+				writeScanFile(t, filepath.Join(home, tc.file), tc.content, 0o600)
+			}
+			src := buildScanSources(home, filepath.Join(home, "safety"), func(string) string { return "" }, "scan-test")
+			src.Executable = func(name provider.Name) bool { return name == tc.name && tc.executable }
+			if tc.id == "managed_only_claude" {
+				// Keep the real managed descriptor/parser, relocating its exact path.
+				src.Descriptors = func(name provider.Name, roots []string) ([]systemscan.ArtifactDescriptor, []string, error) {
+					items, gaps, err := providers.ScanArtifacts(name, home, func(string) string { return "" }, roots, "darwin")
+					for i := range items {
+						if items[i].Scope == "managed" {
+							items[i].Path = filepath.Join(home, "managed-settings.json")
+						}
+					}
+					return items, gaps, err
+				}
+			}
+			code, stdout, stderr := runScanFixture(src, "--json")
+			if code != exitOK || stderr != "" {
+				t.Fatalf("exit = %d stderr = %q", code, stderr)
+			}
+			_, result := requireScanDocument(t, stdout)
+			for _, state := range result.Providers {
+				if state.Name != tc.name {
+					if state.Installed || state.Governed {
+						t.Fatalf("unexpected eligible provider: %+v", state)
+					}
+					continue
+				}
+				if state.Installed != tc.installed || state.Governed != tc.governed || state.Scanned != tc.wantScanned ||
+					(state.Skipped > 0) != (tc.installed || tc.governed) {
+					t.Fatalf("unexpected eligibility: %+v", state)
+				}
+				return
+			}
+			t.Fatalf("provider %s missing from result", tc.name)
+		})
+	}
+}
+
+var scanSafetyRuns = []struct {
+	id       string
+	outcome  string
+	wantExit int
+}{
+	{"complete_daemon_down_no_egress_no_subprocess_snapshot_and_leakage", "complete", exitOK},
+	{"partial_snapshot_and_leakage", "partial", exitOK},
+	{"fatal_snapshot_and_leakage", "", exitError},
+}
+
+func TestScanSafety(t *testing.T) {
+	for _, tc := range scanSafetyRuns {
+		t.Run(tc.id, func(t *testing.T) {
+			home := scanTestRoot(t)
+			openboxHome := filepath.Join(home, ".openbox")
+			safety := store.Dir(openboxHome)
+			t.Setenv("HOME", home)
+			t.Setenv(devconfig.EnvHome, openboxHome)
+			t.Setenv(devconfig.EnvMode, devconfig.ModeStandalone)
+			t.Setenv(store.EnvDir, safety)
+			t.Setenv("PATH", filepath.Join(home, "bin"))
+			t.Setenv("CLAUDE_BIN", filepath.Join(home, "bin", "claude"))
+			t.Setenv("CODEX_BIN", filepath.Join(home, "bin", "codex"))
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			t.Setenv("CODEX_HOME", "")
+			processMarker := filepath.Join(home, "unexpected-subprocess")
+			t.Setenv("OPENBOX_SCAN_PROCESS_MARKER", processMarker)
+			const canary = "#!/bin/sh\nprintf '%s' forbidden > \"$OPENBOX_SCAN_PROCESS_MARKER\"\n"
+			for _, name := range []string{"claude", "codex", "muse", "scan_secret_mcp_command", "scan_secret_hook_command"} {
+				writeScanFile(t, filepath.Join(home, "bin", name), canary, 0o700)
+			}
+			root := filepath.Join(home, "scan_secret_project_root")
+			writeScanFile(t, filepath.Join(root, "AGENTS.md"), "scan_secret_project_text\n", 0o600)
+			writeScanFile(t, filepath.Join(home, ".codex", "AGENTS.md"), "scan_secret_instruction\n", 0o600)
+			writeScanFile(t, filepath.Join(home, ".codex", "scan_secret_hook_target.json"),
+				`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"scan_secret_hook_command","args":["scan_secret_hook_argument"],"env":{"TOKEN":"scan_secret_hook_env"}}]}]}}`, 0o640)
+			if err := os.Symlink("scan_secret_hook_target.json", filepath.Join(home, ".codex", "hooks.json")); err != nil {
+				t.Fatal(err)
+			}
+			config := `[mcp_servers.scan_secret_server_name]
+command = 'scan_secret_mcp_command'
+args = ['scan_secret_mcp_argument']
+cwd = '/scan_secret_working_directory'
+[mcp_servers.scan_secret_server_name.env]
+TOKEN = 'scan_secret_mcp_env'
+`
+			if tc.outcome != "complete" {
+				writeScanFile(t, filepath.Join(home, ".codex", "skills", "scan_secret_skill_dir", "SKILL.md"), "scan_secret_skill_text\n", 0o600)
+				config += `[mcp_servers.scan_secret_remote_name]
+url = 'https://scan_secret_remote_url.invalid/'
+[mcp_servers.scan_secret_remote_name.http_headers]
+Authorization = 'scan_secret_header'
+`
+				writeScanFile(t, filepath.Join(home, ".claude.json"), `{"mcpServers":{"scan_secret_parser_error":{"command":false}}}`, 0o600)
+			}
+			writeScanFile(t, filepath.Join(home, ".codex", "config.toml"), config, 0o600)
+			writeScanFile(t, filepath.Join(home, ".codex", "state_5.sqlite"), "scan_secret_trust_store", 0o600)
+			writeScanFile(t, filepath.Join(home, ".codex", "sessions", "rollout.jsonl"), "scan_secret_session_log\n", 0o600)
+			def := `{"name":"scan_secret_tool_name","description":"scan_secret_tool_description","input_schema":{"type":"object","description":"scan_secret_input_schema"}}`
+			record := `{"v":1,"servers":{"scan_secret_inventory_server":{"provider":"codex","project_root":%q,"name":"scan_secret_inventory_name","tools":{"scan_secret_inventory_tool":{"state":"trusted","def":%s,"trusted_def":{"description":"scan_secret_trusted_def"}}}}}}`
+			writeScanFile(t, inventory.Path(safety), fmt.Sprintf(record, root, def), 0o600)
+			writeScanFile(t, filepath.Join(store.FindingsDir(safety), "sample.jsonl"), "scan_secret_existing_finding\n", 0o600)
+			writeScanFile(t, filepath.Join(safety, "device.json"), "scan_secret_device_key", 0o600)
+
+			for _, sock := range []string{store.SocketPath(safety), filepath.Join(openboxHome, "lms.sock")} {
+				if _, err := os.Stat(sock); !os.IsNotExist(err) {
+					t.Fatalf("fixture socket should be absent: %v", err)
+				}
+			}
+			calls := forbidScanCalls(t)
+			var logs bytes.Buffer
+			logOut := log.Writer()
+			log.SetOutput(&logs)
+			t.Cleanup(func() { log.SetOutput(logOut) })
+			traceDir := filepath.Join(openboxHome, "trace")
+			t.Cleanup(trace.SetDefault(&trace.Writer{Dir: traceDir}))
+
+			src := buildScanSources(home, safety, os.Getenv, "scan-test")
+			all := src.Descriptors
+			src.Descriptors = func(name provider.Name, roots []string) ([]systemscan.ArtifactDescriptor, []string, error) {
+				if tc.wantExit == exitError && name == provider.Codex {
+					return nil, nil, errors.New("scan_secret_fatal_parser_context")
+				}
+				items, gaps, err := all(name, roots)
+				if tc.outcome == "complete" {
+					gaps = nil // Fixture models coverage only over its local inputs.
+				}
+				return items, gaps, err
+			}
+			before := snapshotScanTree(t, home)
+			code, stdout, stderr := runScanFixture(src, "--json")
+			if code != tc.wantExit || stderr != "" {
+				t.Fatalf("unexpected scan exit %d, stderr %q", code, stderr)
+			}
+			if code == exitOK {
+				_, result := requireScanDocument(t, stdout)
+				if result.Outcome != tc.outcome || result.Scope.KnownRoots != 1 || result.Summary.Scanned < 5 {
+					t.Fatalf("fixture scan did not evaluate all local inputs: %+v", result)
+				}
+			} else {
+				docs := requireMachineLines(t, stdout)
+				if len(docs) != 2 || docs[1]["event"] != "error" {
+					t.Fatalf("fatal scan did not emit a single error after discovery: %v", docs)
+				}
+			}
+			if n := calls.Load(); n != 0 {
+				t.Errorf("scan made %d forbidden network or daemon call(s)", n)
+			}
+			if _, err := os.Stat(processMarker); !os.IsNotExist(err) {
+				t.Errorf("scan executed a provider or configured command: %v", err)
+			}
+			if after := snapshotScanTree(t, home); !reflect.DeepEqual(before, after) {
+				for path, file := range after {
+					if before[path] != file {
+						t.Errorf("scan created or modified %s", path)
+					}
+				}
+				for path := range before {
+					if _, ok := after[path]; !ok {
+						t.Errorf("scan removed %s", path)
+					}
+				}
+			}
+			// Local finding details are explicitly allowed; excluded inputs and all
+			// logs/progress/errors must still stay private.
+			for _, marker := range []string{"scan_secret_hook_env", "scan_secret_mcp_env", "scan_secret_working_directory", "scan_secret_header", "scan_secret_trust_store", "scan_secret_session_log", "scan_secret_trusted_def", "scan_secret_device_key", "scan_secret_existing_finding"} {
+				if strings.Contains(stdout, marker) {
+					t.Fatal("excluded input escaped in local evidence")
+				}
+			}
+			publicOutput := stdout
+			if code == exitOK {
+				_, local := requireScanDocument(t, stdout)
+				for i := range local.Findings {
+					f := &local.Findings[i]
+					if f.Evidence == nil {
+						t.Fatal("finding lacks evidence status")
+					}
+					for j := range f.Locations {
+						loc := &f.Locations[j]
+						if loc.Path != "" && !strings.HasPrefix(loc.Path, home+string(filepath.Separator)) {
+							t.Fatal("unexpected finding path")
+						}
+						loc.Path, loc.Selector, loc.DetailsUnavailable = "", "", false
+					}
+					f.Evidence = nil
+				}
+				data, err := json.Marshal(local)
+				if err != nil {
+					t.Fatal(err)
+				}
+				publicOutput = string(data)
+			}
+			for _, output := range []string{publicOutput, stderr, logs.String()} {
+				if strings.Contains(output, "scan_secret_") || strings.Contains(output, home) {
+					t.Error("scan output exposed private fixture data")
+				}
+			}
+		})
+	}
+}
+
+type scanSnapshotFile struct {
+	mode    os.FileMode
+	modTime time.Time
+	hash    [32]byte
+}
+
+func snapshotScanTree(t *testing.T, root string) map[string]scanSnapshotFile {
+	t.Helper()
+	files := make(map[string]scanSnapshotFile)
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		stat, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		snap := scanSnapshotFile{mode: stat.Mode(), modTime: stat.ModTime()}
+		switch {
+		case stat.Mode()&os.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			snap.hash = sha256.Sum256([]byte(target))
+		case stat.Mode().IsRegular():
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			snap.hash = sha256.Sum256(data)
+		}
+		files[path] = snap
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func forbidScanCalls(t *testing.T) *atomic.Int32 {
+	t.Helper()
+	calls := new(atomic.Int32)
+	forbidden := func() error {
+		calls.Add(1)
+		return errors.New("scan reached a forbidden network or daemon dependency")
+	}
+	prevTransport, prevNew := http.DefaultTransport, client.OnNew
+	prevPort, prevLMS, prevScanner := portOccupied, modelProviders, doctorScannerStatus
+	dial := func(context.Context, string, string) (net.Conn, error) { return nil, forbidden() }
+	http.DefaultTransport = &http.Transport{DialContext: dial, DialTLSContext: dial}
+	gatewaytest.SwapUpstreamDial(t, dial)
+	client.OnNew = func() { _ = forbidden() }
+	portOccupied = func(string) (bool, string) { return false, forbidden().Error() }
+	modelProviders = func() []lms.ProviderStatus { forbidden(); return nil }
+	doctorScannerStatus = func(context.Context, string) (scanner.Status, error) { return scanner.Status{}, forbidden() }
+	t.Cleanup(func() {
+		http.DefaultTransport, client.OnNew = prevTransport, prevNew
+		portOccupied, modelProviders, doctorScannerStatus = prevPort, prevLMS, prevScanner
+	})
+	return calls
+}
+
+func TestScanSafetyContractManifest(t *testing.T) {
+	ids := []string{"dependency_boundary", "executable_detection_characterization"}
+	for _, tc := range scanSafetyRuns {
+		ids = append(ids, tc.id)
+	}
+	for _, tc := range scanEligibilityCases {
+		ids = append(ids, tc.id)
+	}
+	assertScanCaseIDs(t, ids, []string{
+		"binary_and_governed_untrusted_codex_hook", "binary_installed_only", "complete_daemon_down_no_egress_no_subprocess_snapshot_and_leakage",
+		"config_installed_only", "dependency_boundary", "executable_detection_characterization", "fatal_snapshot_and_leakage",
+		"managed_only_claude", "muse_settings_only", "neither", "partial_snapshot_and_leakage",
+	})
+}
+
+func TestScanExecutableDetection(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses Unix executable bits")
+	}
+	home := scanTestRoot(t)
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", filepath.Join(home, "bin"))
+	t.Setenv("CODEX_BIN", filepath.Join(home, "custom", "codex"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, "codex-settings"))
+	if toolOnMachine("codex", home) || toolOnMachine("unknown", home) {
+		t.Fatal("absent provider or unknown provider was reported present")
+	}
+	writeScanFile(t, filepath.Join(home, "codex-settings", "config.toml"), "", 0o600)
+	if !toolOnMachine("codex", home) || toolExecutable("codex", home, os.Getenv) {
+		t.Fatal("status should recognize a config directory independently of executable detection")
+	}
+	writeScanFile(t, os.Getenv("CODEX_BIN"), "#!/bin/sh\n", 0o700)
+	if !toolOnMachine("codex", home) || !toolExecutable("codex", home, os.Getenv) {
+		t.Fatal("explicit binary override was not detected")
+	}
+	t.Setenv("CODEX_BIN", "scan-fixture-codex")
+	writeScanFile(t, filepath.Join(home, "bin", "scan-fixture-codex"), "#!/bin/sh\n", 0o700)
+	if !toolExecutable("codex", home, os.Getenv) {
+		t.Fatal("PATH binary was not detected")
+	}
+	t.Setenv("PATH", filepath.Join(home, "empty"))
+	if !toolExecutable("codex", home, os.Getenv) {
+		t.Fatal("home bin fallback was not detected")
+	}
+}
+
+func TestScanDependencyBoundary(t *testing.T) {
+	files := []string{
+		"scan.go",
+		"../../internal/cli/providers/scan.go",
+		"../../internal/adapters/claude-code/scan_artifacts.go",
+		"../../internal/adapters/codex/scan_artifacts.go",
+		"../../internal/adapters/muse/scan_artifacts.go",
+	}
+	scanFiles, err := filepath.Glob("../../internal/safety/systemscan/*.go")
+	if err != nil || len(scanFiles) == 0 {
+		t.Fatalf("locate scan implementation: %v", err)
+	}
+	for _, path := range scanFiles {
+		if !strings.HasSuffix(path, "_test.go") {
+			files = append(files, path)
+		}
+	}
+	fs := token.NewFileSet()
+	const module = "github.com/openbox-ai/openbox-shift-left/internal/"
+	readOnlySelectors := map[string][]string{
+		"net/url":                   {"Parse"}, // Pure local parsing for skill dependency evidence.
+		module + "safety/inventory": {"DecodeBounded", "Inventory", "Path", "StateRemoved"},
+		module + "safety/store":     {"Dir"},
+	}
+	blockedNames := []string{
+		"hooksInstalled", "toolOnMachine", "runStatus", "runDoctor",
+	}
+	blockedSegments := []string{
+		"net", "client", "cloud", "transport", "scanner", "trace", "trust", "reconcile", "session", "gateway", "lms",
+	}
+	blockedSelectors := map[string][]string{
+		"os":                                 {"StartProcess", "Exec", "Create", "CreateTemp", "Mkdir", "MkdirAll", "Rename", "Remove", "RemoveAll", "WriteFile"},
+		"golang.org/x/sys/unix":              {"Exec", "ForkExec", "Socket", "Connect", "O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND"},
+		module + "adapters/common/devconfig": {"ProviderVersion", "RunWithTimeout", "EnsureHome", "WriteConfig"},
+	}
+	for _, path := range files {
+		doc, err := parser.ParseFile(fs, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		imports := map[string]string{}
+		for _, spec := range doc.Imports {
+			name, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			alias := filepath.Base(name)
+			if spec.Name != nil {
+				alias = spec.Name.Name
+			}
+			imports[alias] = name
+			_, readOnly := readOnlySelectors[name]
+			blocked := slices.ContainsFunc(strings.Split(name, "/"), func(seg string) bool { return slices.Contains(blockedSegments, seg) })
+			if alias == "." || name == "os/exec" || name == "syscall" || (blocked && !readOnly) {
+				t.Errorf("%s: forbidden scan dependency %s", fs.Position(spec.Pos()), name)
+			}
+		}
+		ast.Inspect(doc, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.Ident:
+				if slices.Contains(blockedNames, n.Name) {
+					t.Errorf("%s: forbidden scan dependency %s", fs.Position(n.Pos()), n.Name)
+				}
+			case *ast.SelectorExpr:
+				if id, ok := n.X.(*ast.Ident); ok {
+					path := imports[id.Name]
+					allowed, restricted := readOnlySelectors[path]
+					if (restricted && !slices.Contains(allowed, n.Sel.Name)) || slices.Contains(blockedSelectors[path], n.Sel.Name) {
+						t.Errorf("%s: forbidden scan dependency %s.%s", fs.Position(n.Pos()), path, n.Sel.Name)
+					}
+				}
+			}
+			return true
+		})
+	}
+	// The shared status helper is the one allowed exec lookup. Its code must
+	// remain limited to lookup and stat even though status.go can run probes.
+	status, err := parser.ParseFile(fs, "status.go", nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, decl := range status.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || (fn.Name.Name != "toolExecutable" && fn.Name.Name != "userBinDirs") {
+			continue
+		}
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			if call, ok := node.(*ast.CallExpr); ok {
+				switch fun := call.Fun.(type) {
+				case *ast.Ident:
+					if !slices.Contains([]string{"getenv", "userBinDirs", "append"}, fun.Name) {
+						t.Errorf("%s: unexpected call in executable lookup: %s", fs.Position(call.Pos()), fun.Name)
+					}
+				case *ast.SelectorExpr:
+					if id, ok := fun.X.(*ast.Ident); ok && !slices.Contains([]string{
+						"exec.LookPath", "os.Stat", "filepath.Join", "strings.ContainsRune", "st.IsDir", "st.Mode",
+					}, id.Name+"."+fun.Sel.Name) {
+						t.Errorf("%s: unexpected call in executable lookup: %s.%s", fs.Position(call.Pos()), id.Name, fun.Sel.Name)
+					}
+				}
+			}
+			return true
+		})
+	}
+}
+
+func TestScanSourceResolution(t *testing.T) {
+	home := scanTestRoot(t)
+	openboxHome := filepath.Join(home, "openbox")
+	t.Setenv("HOME", home)
+	t.Setenv(devconfig.EnvHome, openboxHome)
+	src, err := defaultScanSources()
+	if err != nil || src.InventoryDir != store.Dir(openboxHome) {
+		t.Fatalf("unexpected scan inventory location: %q, %v", src.InventoryDir, err)
+	}
+	if _, err := os.Stat(openboxHome); !os.IsNotExist(err) {
+		t.Fatalf("resolving scan sources created state: %v", err)
+	}
+	t.Setenv(devconfig.EnvHome, "relative-private-context")
+	var stdout, stderr bytes.Buffer
+	if code := scanMain([]string{"--json"}, &stdout, &stderr, defaultScanSources); code != exitError || stderr.Len() != 0 {
+		t.Fatalf("invalid source configuration exit = %d, stderr = %q", code, &stderr)
+	}
+	if strings.Contains(stdout.String(), "relative-private-context") {
+		t.Fatal("fatal error exposed private source configuration")
+	}
+	docs := requireMachineLines(t, stdout.String())
+	if len(docs) != 1 || docs[0]["event"] != "error" || docs[0]["code"] != "scan_failed" {
+		t.Fatalf("source error must emit exactly one fatal event, got %v", docs)
+	}
+}
+
+func TestScanPartialUnknownProvider(t *testing.T) {
+	out := scanHumanSummary(systemscan.Result{Outcome: "partial", Providers: []systemscan.ProviderState{
+		{Name: provider.Codex, EvidenceUnknown: true},
+	}})
+	if !strings.Contains(out, "No supported providers could be confirmed.") || !strings.Contains(out, "Coverage is partial") {
+		t.Fatalf("unknown provider evidence must be distinct from absence: %q", out)
+	}
+}
+
+func TestScanNoProviderWithCorruptInventory(t *testing.T) {
+	home := scanTestRoot(t)
+	safety := filepath.Join(home, "safety")
+	writeScanFile(t, inventory.Path(safety), "{", 0o600)
+	src := buildScanSources(home, safety, func(string) string { return "" }, "scan-test")
+	src.Executable = func(provider.Name) bool { return false }
+	code, out, errOut := runScanFixture(src)
+	if code != exitOK || errOut != "" || !strings.Contains(out, "No supported providers detected.") ||
+		!strings.Contains(out, "Coverage is partial") {
+		t.Fatalf("distinct no-provider and inventory coverage states: %d %q %q", code, out, errOut)
+	}
+}
+
+func TestScanGoldenContractManifest(t *testing.T) {
+	var ids []string
+	for _, tc := range scanOutputCases {
+		if tc.fixture != "no-artifacts" {
+			ids = append(ids, tc.fixture)
+		}
+	}
+	want := []string{"clean", "findings", "no-providers", "partial"}
+	assertScanCaseIDs(t, ids, want)
+	files, err := filepath.Glob(filepath.Join(todayTestdata, "scan", "*.json.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fileIDs []string
+	for _, path := range files {
+		fileIDs = append(fileIDs, strings.TrimSuffix(filepath.Base(path), ".json.golden"))
+	}
+	assertScanCaseIDs(t, fileIDs, want)
+
+	for _, tc := range scanOutputCases {
+		if tc.fixture == "no-artifacts" {
+			continue
+		}
+		t.Run(tc.fixture, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join(todayTestdata, "scan", tc.fixture+".json.golden"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			docs := requireMachineLines(t, string(data))
+			if len(docs) != 1 || docs[0]["event"] != nil {
+				t.Fatalf("expected a single scan document, got %v", docs)
+			}
+			var result systemscan.Result
+			if err := json.Unmarshal(data, &result); err != nil {
+				t.Fatal(err)
+			}
+			s := result.Summary
+			if result.Outcome != tc.outcome || result.Scope.Coverage != tc.coverage || s.Scanned != tc.wantScanned ||
+				(s.Findings > 0) != tc.hasFindings || len(result.Findings)+s.FindingsOmitted != s.Findings || len(result.Skips)+s.SkipsOmitted != s.Skipped {
+				t.Fatalf("unexpected golden state: %+v", result)
+			}
+			var eligible []provider.Name
+			for _, p := range result.Providers {
+				if p.Installed || p.Governed {
+					eligible = append(eligible, p.Name)
+				}
+			}
+			switch tc.fixture {
+			case "no-providers":
+				if len(eligible) != 0 {
+					t.Fatalf("expected no eligible providers, got %v", eligible)
+				}
+			case "partial":
+				if !slices.Equal(eligible, []provider.Name{provider.ClaudeCode, provider.Codex}) || s.Skipped == 0 || s.Unavailable == 0 {
+					t.Fatalf("expected mixed-provider partial coverage: %+v", result)
+				}
+				if !slices.ContainsFunc(result.Skips, func(skip systemscan.Skip) bool {
+					return skip.Reason == systemscan.UnsupportedSurface && skip.Detail == "remote_mcp_identity" &&
+						strings.HasPrefix(skip.Label, "設定/")
+				}) {
+					t.Fatal("mixed-provider golden must exercise a Unicode label and a provider gap")
+				}
+				summary, ok := docs[0]["summary"].(map[string]any)
+				if !ok || summary["findings_omitted"] == nil || summary["skips_omitted"] == nil {
+					t.Fatal("mixed-provider golden must carry detail omission counts")
+				}
+			}
+		})
+	}
+}

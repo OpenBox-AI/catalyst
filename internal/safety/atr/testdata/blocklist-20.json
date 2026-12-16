@@ -1,0 +1,25 @@
+{
+  "description": "benchmark block list: every sync-eligible stable rule admitted at tool_call (7 at v4.2.4), then the sync-eligible test-maturity rules admitted at tool_call with the most patterns, to 20",
+  "rules": [
+    "ATR-2026-00434",
+    "ATR-2026-01310",
+    "ATR-2026-01301",
+    "ATR-2026-01307",
+    "ATR-2026-01306",
+    "ATR-2026-01601",
+    "ATR-2026-01602",
+    "ATR-2026-00011",
+    "ATR-2026-00013",
+    "ATR-2026-02865",
+    "ATR-2026-00418",
+    "ATR-2026-01775",
+    "ATR-2026-00121",
+    "ATR-2026-00419",
+    "ATR-2026-00268",
+    "ATR-2026-00317",
+    "ATR-2026-00327",
+    "ATR-2026-00356",
+    "ATR-2026-02400",
+    "ATR-2026-02405"
+  ]
+}

@@ -1,0 +1,678 @@
+package constraints
+
+import (
+	"encoding/json"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig"
+)
+
+// A Catalyst hold with autonomous judging off is a numbered question in the
+// coding-agent chat, and the developer's typed answer is a receipt. The
+// question shares the drift questions' "Action N" numbering
+// (Drift.QuestionSequence), so one label never names two actions in a
+// session. An Allow once receipt releases exactly one attempt of the exact
+// action under the exact evaluation it was asked for, within
+// CatalystReceiptLife; it is spent by that attempt. A No receipt keeps the
+// exact action denied under the current goal.
+//
+// The list lives beside the drift questions rather than inside them: a
+// drift answer can grant a lasting exception, and an older engine that read
+// a Catalyst hold as a drift question could grant one for it. An older
+// engine ignores catalyst_chat, and one that saves the state drops it, which
+// only asks again.
+//
+// A hard block (a hold that bypasses a protection, CatalystQuestion.Bypass)
+// is never released by the chat alone: anything that can run the prompt
+// hook can type into it, including a coding-agent CLI the agent started
+// itself. Its explicit Allow once is signed (sigCatalystBypass) only after
+// the developer's out-of-band confirmation, and a receipt whose signature
+// does not check for this session releases nothing. The signature covers a
+// random nonce, and the spend records the nonce in the session's spent list
+// until the receipt would have lapsed: a receipt copied beside itself, or one
+// whose spent mark was cleared, does not release a second attempt. The state
+// file is the agent account's own, so a writer who saved the file before the
+// spend and restores all of it can still replay the receipt until it
+// lapses; only a store the agent cannot write would close that.
+//
+// "Action N: Wrong" is the developer saying the hold itself was mistaken. It
+// is a label, not an answer: it is kept beside the answers
+// (CatalystChat.Wrong), never among the Receipts, so it neither consumes the
+// question nor conflicts with its Allow once or No, in either order, and it
+// releases nothing. It is traced as a check.label with LabelChatWrong, a
+// value every count, flag and corpus export ignores (CheckLabelOf): anything
+// typed in the chat can be typed by a process the agent started, so it counts
+// toward nothing until the developer confirms it outside the chat with
+// `openbox checks wrong`. No reply text is kept.
+
+// Catalyst chat answer forms.
+const (
+	CatalystOnce    = "once"
+	CatalystDecline = "decline"
+)
+
+// Catalyst chat resolution statuses.
+const (
+	CatalystApplied        = "applied"
+	CatalystAlreadyApplied = "already_applied"
+	CatalystConflicting    = "conflicting"
+	CatalystStale          = "stale"
+	CatalystInvalid        = "invalid"
+	// CatalystNeedsExplicit is an Allow once for a hold that bypasses a
+	// protection, given without the explicit "Action N: Allow once" form.
+	CatalystNeedsExplicit = "needs_explicit"
+	// CatalystNeedsConfirmation is an explicit Allow once for a hold that
+	// bypasses a protection, in a process that cannot confirm it out of
+	// band (a hook), or one the developer did not confirm. Nothing was
+	// recorded; Err says why.
+	CatalystNeedsConfirmation = "needs_confirmation"
+	// CatalystUnverified is an Allow once for a hard block whose question's
+	// signature does not check: what the system prompt would show cannot be
+	// trusted, so nothing is shown or recorded.
+	CatalystUnverified = "unverified"
+)
+
+const (
+	// CatalystReceiptLife is how long an Allow once answer waits for its
+	// retry.
+	CatalystReceiptLife  = 10 * time.Minute
+	maxCatalystQuestions = 16
+	// maxCatalystReceipts bounds the Allow once answers kept; recorded
+	// declines are not counted (pruneCatalystChat).
+	maxCatalystReceipts = 32
+	maxCatalystRefs     = 8
+	// maxCatalystSpends bounds the spent hard-block nonces kept; each is
+	// one out-of-band confirmation, and each lapses with its receipt.
+	maxCatalystSpends     = 64
+	maxCatalystSummary    = 600
+	maxCatalystBypassText = 200
+	// MaxCatalystSubject bounds a hard block's subject, in runes: the caller
+	// fits the action within it, marking anything it cuts, so the stored
+	// subject is never cut again here.
+	MaxCatalystSubject = 130
+	// MaxCatalystProtection bounds the short protection label the system
+	// prompt names, in runes.
+	MaxCatalystProtection = 44
+	// MaxCatalystConfirmSummary bounds the system prompt's text, in runes:
+	// the label, the subject and the protection label always fit, so the
+	// action is never cut by the prompt's own limit.
+	MaxCatalystConfirmSummary = 215
+	// maxCatalystHeld bounds the checks a question names for its label.
+	maxCatalystHeld = 8
+	// maxCatalystHeldText bounds a held check's or rule's name, in runes.
+	maxCatalystHeldText = 120
+	// maxCatalystWrong bounds the chat labels kept, oldest dropped first:
+	// they only tell a repeated label from a new one.
+	maxCatalystWrong = 32
+)
+
+// CatalystChat is the session's Catalyst chat questions and their answers.
+// PromptAt is when the main session's last typed prompt arrived while a
+// question was open (MarkCatalystPrompt): a reply that names no action
+// answers only a question asked after it (CatalystBareAnswerable).
+type CatalystChat struct {
+	Questions []CatalystQuestion `json:"questions,omitempty"`
+	Receipts  []CatalystReceipt  `json:"receipts,omitempty"`
+	PromptAt  time.Time          `json:"prompt_at,omitzero"`
+	// Spent are the nonces of the hard-block releases already spent, kept
+	// until their receipts would have lapsed, apart from the receipts so
+	// pruning or editing a receipt does not forget its spend.
+	Spent []CatalystSpend `json:"spent,omitempty"`
+	// Wrong are the developer's "Action N: Wrong" labels, apart from the
+	// answers: a label consumes no question and conflicts with no answer.
+	Wrong []CatalystWrong `json:"wrong,omitempty"`
+}
+
+// CatalystHeldCheck names one check that held the action: its group (the
+// rule's source, the goal or security) and its rule or method, as the
+// trace names them. A "Wrong" label is traced once for each.
+type CatalystHeldCheck struct {
+	Check string `json:"check"`
+	Rule  string `json:"rule"`
+}
+
+// CatalystWrong is one recorded "Action N: Wrong" label. IDs are the label
+// ids traced, one per held check in the question's order: `openbox checks
+// wrong <id>` confirms one outside the chat. EventDigest makes a redelivered
+// prompt label once. Nothing the developer typed is kept.
+type CatalystWrong struct {
+	Sequence    uint64    `json:"sequence"`
+	QuestionID  string    `json:"question_id"`
+	IDs         []string  `json:"ids"`
+	EventDigest string    `json:"event_digest,omitempty"`
+	At          time.Time `json:"at"`
+}
+
+// CatalystSpend is one spent hard-block release: its signed nonce and when
+// its receipt lapses.
+type CatalystSpend struct {
+	Nonce   string    `json:"nonce"`
+	Expires time.Time `json:"expires"`
+}
+
+// CatalystQuestion is one held action waiting for the developer's answer.
+// Action is TextHash of the tool name and its exact native input, Basis the
+// evaluation basis and Findings a digest of the denying checks: an answer
+// releases only an attempt with all three unchanged. Bypass names, in plain
+// words, the protection a release bypasses; it is set for a hard block, which
+// only the explicit "Action N: Allow once" form releases. Refs and Thread
+// link the hold, the answer and the retry on the timeline.
+type CatalystQuestion struct {
+	ID           string `json:"id"`
+	Sequence     uint64 `json:"sequence"`
+	Action       string `json:"action"`
+	Basis        string `json:"basis"`
+	Findings     string `json:"findings"`
+	GoalRevision int    `json:"goal_revision"`
+	Bypass       string `json:"bypass,omitempty"`
+	Tool         string `json:"tool,omitempty"`
+	Summary      string `json:"summary,omitempty"`
+	// Subject is what the developer confirms a hard block's release for:
+	// the tool, its redacted command (cut in the middle, marked, when long)
+	// or every file it changes, and the directory; for a private session,
+	// structural labels only.
+	Subject string `json:"subject,omitempty"`
+	// Protection is the short label of the protection a hard block's
+	// release bypasses, as the system prompt names it.
+	Protection string `json:"protection,omitempty"`
+	// BypassDigest is TextHash of the full protection text, which Bypass
+	// keeps only cut: a release is matched to the hold on it.
+	BypassDigest string `json:"bypass_digest,omitempty"`
+	// SubjectSig signs a hard block's question as the hook asked it
+	// (catalystQuestionFields): the action, its subject and the protection.
+	// Only a question whose signature checks is shown in the system prompt,
+	// so an edit to the session file cannot change what the developer reads.
+	SubjectSig string `json:"subject_sig,omitempty"`
+	// Held are the checks that held the action, for a "Wrong" label.
+	Held   []CatalystHeldCheck `json:"held,omitempty"`
+	Refs   []string            `json:"refs,omitempty"`
+	Thread string              `json:"thread,omitempty"`
+	At     time.Time           `json:"at"`
+}
+
+// Label is how the developer names the question in chat.
+func (q CatalystQuestion) Label() string { return "Action " + strconv.FormatUint(q.Sequence, 10) }
+
+// CatalystReceipt is the developer's recorded answer to a question.
+type CatalystReceipt struct {
+	QuestionID   string `json:"question_id"`
+	Sequence     uint64 `json:"sequence"`
+	Action       string `json:"action"`
+	Basis        string `json:"basis"`
+	Findings     string `json:"findings"`
+	GoalRevision int    `json:"goal_revision"`
+	Form         string `json:"form"`
+	Bypass       string `json:"bypass,omitempty"`
+	BypassDigest string `json:"bypass_digest,omitempty"`
+	Subject      string `json:"subject,omitempty"`
+	Protection   string `json:"protection,omitempty"`
+	Tool         string `json:"tool,omitempty"`
+	// Held are the answered question's held checks: a "Wrong" label given
+	// after the answer names them.
+	Held        []CatalystHeldCheck `json:"held,omitempty"`
+	Refs        []string            `json:"refs,omitempty"`
+	Thread      string              `json:"thread,omitempty"`
+	EventDigest string              `json:"event_digest,omitempty"`
+	At          time.Time           `json:"at"`
+	Expires     time.Time           `json:"expires,omitzero"`
+	Spent       time.Time           `json:"spent,omitzero"`
+	// Sig signs an Allow once for a hard block (catalystBypassFields), made
+	// only after the developer's out-of-band confirmation. Nonce, which it
+	// covers, tells this release from a copy of it once it is spent.
+	Sig   string `json:"sig,omitempty"`
+	Nonce string `json:"nonce,omitempty"`
+}
+
+// CatalystAnswer is a developer's typed answer. Explicit marks the
+// "Action N: ..." form (or a bound dialog answer); EventID is the provider's
+// identity of the prompt, which makes a redelivered prompt answer once.
+type CatalystAnswer struct {
+	SessionID  string
+	QuestionID string
+	Explicit   bool
+	Form       string
+	EventID    string
+}
+
+// CatalystResolution is AnswerCatalyst's outcome. Question is the question
+// answered, or the one the answer was refused for. Err is set with
+// CatalystNeedsConfirmation: the *approvalsig.NeedsConfirmation a hook gets,
+// for the caller to hand to the out-of-band confirmation, or why the
+// confirmation or the signature failed.
+type CatalystResolution struct {
+	Status   string
+	Question CatalystQuestion
+	Receipt  CatalystReceipt
+	Err      error
+}
+
+// OpenCatalystQuestions are the questions still waiting for an answer under
+// the current goal, oldest first.
+func OpenCatalystQuestions(s State) []CatalystQuestion {
+	revision := s.EffectiveGoal().Revision
+	var open []CatalystQuestion
+	for _, q := range s.CatalystChat.Questions {
+		if q.GoalRevision == revision && q.Sequence > 0 && driftQuestionID.MatchString(q.ID) {
+			open = append(open, q)
+		}
+	}
+	return open
+}
+
+// InRunCatalystQuestions are the open questions asked during the current
+// run: a reply that names no action may only answer one of these.
+func InRunCatalystQuestions(s State) []CatalystQuestion {
+	return slices.DeleteFunc(OpenCatalystQuestions(s), func(q CatalystQuestion) bool { return q.At.Before(s.Run.StartedAt) })
+}
+
+// MarkCatalystPrompt records that a main-session prompt arrived while a
+// question was open, inside the caller's UpdateCtx, whether or not the
+// prompt answers anything.
+func MarkCatalystPrompt(s *State, now time.Time) {
+	s.CatalystChat.PromptAt = now.UTC().Round(0)
+}
+
+// CatalystBareAnswerable reports whether a reply that names no action may
+// answer q: it is the first prompt since q was asked (no prompt marked after
+// q.At, and q is in the current run), and no other question, Catalyst or
+// drift, was numbered after it. The developer then has just been shown q and
+// nothing else OpenBox asked; anything later needs the "Action N: ..." form.
+// s is the state before the reply's own MarkCatalystPrompt.
+func CatalystBareAnswerable(s State, q CatalystQuestion) bool {
+	return q.At.After(s.CatalystChat.PromptAt) && !q.At.Before(s.Run.StartedAt) && q.Sequence == s.Drift.QuestionSequence
+}
+
+// AskCatalyst records q as an open question, or returns the open question
+// already asked for the same action, basis and findings. An open question
+// for the same action under another basis or findings is replaced, with a
+// new number: its answer could not release this attempt. It reports false,
+// asking nothing, when the developer already declined the action.
+func AskCatalyst(s *State, q CatalystQuestion, now time.Time) (CatalystQuestion, bool) {
+	if q.Action == "" || CatalystDeclined(*s, q.Action) {
+		return CatalystQuestion{}, false
+	}
+	pruneCatalystChat(s, now)
+	q.BypassDigest = CatalystBypassDigest(q.Bypass)
+	q.Summary = cleanText(q.Summary, maxCatalystSummary)
+	q.Bypass = cleanText(q.Bypass, maxCatalystBypassText)
+	q.Subject = cleanText(q.Subject, MaxCatalystSubject)
+	q.Protection = cleanText(q.Protection, MaxCatalystProtection)
+	q.Held = cleanHeldChecks(q.Held)
+	c := &s.CatalystChat
+	for i, open := range c.Questions {
+		// A hard block's open question is asked again, under a new number,
+		// when what the system prompt would show changed or its signature
+		// no longer checks.
+		same := open.GoalRevision == s.EffectiveGoal().Revision && open.Action == q.Action && open.Basis == q.Basis && open.Findings == q.Findings &&
+			open.BypassDigest == q.BypassDigest && open.Subject == q.Subject && open.Protection == q.Protection
+		if same && (q.Bypass == "" || open.subjectSigned(*s)) {
+			// Each hold of the action links to the one answer.
+			for _, ref := range q.Refs {
+				if !slices.Contains(open.Refs, ref) {
+					open.Refs = append(open.Refs, ref)
+				}
+			}
+			if n := len(open.Refs); n > maxCatalystRefs {
+				open.Refs = open.Refs[n-maxCatalystRefs:]
+			}
+			c.Questions[i] = open
+			return open, true
+		}
+	}
+	c.Questions = slices.DeleteFunc(c.Questions, func(open CatalystQuestion) bool { return open.Action == q.Action })
+	d := &s.Drift
+	d.QuestionSequence = max(d.QuestionSequence, d.DecisionRevision) + 1
+	q.Sequence = d.QuestionSequence
+	q.ID = "D-" + strings.ToUpper(NewUID()[:16])
+	q.GoalRevision = s.EffectiveGoal().Revision
+	if len(q.Refs) > maxCatalystRefs {
+		q.Refs = q.Refs[:maxCatalystRefs]
+	}
+	q.At = now.UTC().Round(0)
+	q.SubjectSig = ""
+	if q.Bypass != "" {
+		// Signed by the hook that derived the subject from the action. A
+		// failure leaves it unsigned, and then the release cannot be
+		// confirmed (CatalystUnverified): the hard block stays.
+		q.SubjectSig, _ = approvalsig.Seal(sigCatalystQuestion, q.questionFields(*s))
+	}
+	c.Questions = append(c.Questions, q)
+	if n := len(c.Questions); n > maxCatalystQuestions {
+		c.Questions = c.Questions[n-maxCatalystQuestions:]
+	}
+	return q, true
+}
+
+// AnswerCatalyst records the developer's answer inside the caller's
+// UpdateCtx. Only an applied answer changes the state.
+func AnswerCatalyst(s *State, a CatalystAnswer, now time.Time) CatalystResolution {
+	a.QuestionID = strings.ToUpper(a.QuestionID)
+	out := CatalystResolution{Status: CatalystInvalid}
+	if s.SessionID == "" || a.SessionID != s.SessionID || (a.Form != CatalystOnce && a.Form != CatalystDecline) || !driftQuestionID.MatchString(a.QuestionID) {
+		return out
+	}
+	event := ""
+	if a.EventID != "" {
+		event = driftDigest(a.EventID)
+	}
+	for _, prior := range s.CatalystChat.Receipts {
+		if prior.QuestionID != a.QuestionID && (event == "" || prior.EventDigest != event) {
+			continue
+		}
+		out.Receipt = prior
+		if prior.Form != a.Form || prior.QuestionID != a.QuestionID {
+			out.Status = CatalystConflicting
+			return out
+		}
+		out.Status = CatalystAlreadyApplied
+		return out
+	}
+	open := OpenCatalystQuestions(*s)
+	i := slices.IndexFunc(open, func(q CatalystQuestion) bool { return q.ID == a.QuestionID })
+	if i < 0 {
+		out.Status = CatalystStale
+		return out
+	}
+	q := open[i]
+	out.Question = q
+	if a.Form == CatalystOnce && q.Bypass != "" && !a.Explicit {
+		out.Status = CatalystNeedsExplicit
+		return out
+	}
+	if a.Form == CatalystOnce && q.Bypass != "" && (q.Subject == "" || !q.subjectSigned(*s)) {
+		// The question is not the one the hook asked, or it does not say what
+		// the action is: what the system prompt would show cannot be trusted
+		// (the summary is the agent-facing text, outside the signature), so
+		// it is not shown at all.
+		out.Status, out.Err = CatalystUnverified, errCatalystQuestionUnverified
+		return out
+	}
+	now = now.UTC().Round(0)
+	r := CatalystReceipt{QuestionID: q.ID, Sequence: q.Sequence, Action: q.Action, Basis: q.Basis, Findings: q.Findings,
+		GoalRevision: q.GoalRevision, Form: a.Form, Bypass: q.Bypass, Tool: q.Tool, Held: q.Held, Refs: q.Refs, Thread: q.Thread,
+		EventDigest: event, At: now}
+	if q.Bypass != "" {
+		r.BypassDigest, r.Subject, r.Protection = q.BypassDigest, q.Subject, q.Protection
+	}
+	if a.Form == CatalystOnce {
+		r.Expires = now.Add(CatalystReceiptLife)
+	}
+	if a.Form == CatalystOnce && q.Bypass != "" {
+		// A hard block: the developer confirms out of band what the answer
+		// releases before it is recorded. A hook cannot confirm, so it gets
+		// the request to hand on and records nothing.
+		r.Nonce = NewUID()
+		sig, err := approvalsig.SealConfirmed(sigCatalystBypass, r.bypassFields(*s), catalystBypassSummary(q))
+		if err != nil {
+			out.Status, out.Err = CatalystNeedsConfirmation, confirmationError(err)
+			return out
+		}
+		r.Sig = sig
+	}
+	c := &s.CatalystChat
+	c.Questions = slices.DeleteFunc(c.Questions, func(open CatalystQuestion) bool { return open.ID == q.ID })
+	c.Receipts = append(c.Receipts, r)
+	pruneCatalystChat(s, now)
+	out.Status, out.Receipt = CatalystApplied, r
+	return out
+}
+
+// TakeCatalystRelease spends the developer's unspent, unexpired Allow once
+// for exactly this action, basis and findings under the current goal, inside
+// the caller's UpdateCtx. bypass is the full text of the protection the
+// current hold would bypass ("" for an ordinary hold): an answer given for
+// another protection, or for an ordinary hold that has since become a hard
+// block, releases nothing. The receipt keeps that text cut, so it is matched
+// on the cut text and on the digest of the whole. It reports false when
+// there is none. An Allow once for a hard block counts only with its
+// signature from the out-of-band confirmation, and only once
+// (catalystBypassUnspent).
+func TakeCatalystRelease(s *State, action, basis, findings, bypass string, now time.Time) (CatalystReceipt, bool) {
+	revision := s.EffectiveGoal().Revision
+	shown, digest := cleanText(bypass, maxCatalystBypassText), CatalystBypassDigest(bypass)
+	for i, r := range s.CatalystChat.Receipts {
+		if r.Form != CatalystOnce || !r.Spent.IsZero() || !now.Before(r.Expires) || r.GoalRevision != revision ||
+			r.Action != action || r.Basis != basis || r.Findings != findings || r.Bypass != shown || r.BypassDigest != digest {
+			continue
+		}
+		if r.Bypass != "" && (!r.bypassConfirmed(*s) || !catalystBypassUnspent(*s, r)) {
+			continue
+		}
+		r.Spent = now.UTC().Round(0)
+		s.CatalystChat.Receipts[i] = r
+		if r.Bypass != "" {
+			s.CatalystChat.Spent = append(s.CatalystChat.Spent, CatalystSpend{Nonce: r.Nonce, Expires: r.Expires})
+			pruneCatalystSpends(s, now)
+		}
+		return r, true
+	}
+	return CatalystReceipt{}, false
+}
+
+// catalystBypassUnspent reports a signed hard-block release whose nonce no
+// spend recorded and no other receipt carries: a copy of the receipt shares
+// its nonce and its signature, so neither copy releases anything.
+func catalystBypassUnspent(s State, r CatalystReceipt) bool {
+	if r.Nonce == "" || slices.ContainsFunc(s.CatalystChat.Spent, func(sp CatalystSpend) bool { return sp.Nonce == r.Nonce }) {
+		return false
+	}
+	return countFunc(s.CatalystChat.Receipts, func(o CatalystReceipt) bool { return o.Nonce == r.Nonce }) == 1
+}
+
+// pruneCatalystSpends drops the spends whose receipts have lapsed, and
+// bounds the rest to maxCatalystSpends, oldest first.
+func pruneCatalystSpends(s *State, now time.Time) {
+	c := &s.CatalystChat
+	c.Spent = slices.DeleteFunc(c.Spent, func(sp CatalystSpend) bool { return !now.Before(sp.Expires) })
+	if n := len(c.Spent); n > maxCatalystSpends {
+		c.Spent = c.Spent[n-maxCatalystSpends:]
+	}
+}
+
+// HasCatalystRelease reports an Allow once TakeCatalystRelease would spend,
+// without spending it.
+func HasCatalystRelease(s State, action, basis, findings, bypass string, now time.Time) bool {
+	s.CatalystChat.Receipts = slices.Clone(s.CatalystChat.Receipts)
+	s.CatalystChat.Spent = slices.Clone(s.CatalystChat.Spent)
+	_, ok := TakeCatalystRelease(&s, action, basis, findings, bypass, now)
+	return ok
+}
+
+// CatalystDeclined reports that the developer answered No for this exact
+// action under the current goal.
+func CatalystDeclined(s State, action string) bool {
+	revision := s.EffectiveGoal().Revision
+	return slices.ContainsFunc(s.CatalystChat.Receipts, func(r CatalystReceipt) bool {
+		return r.Form == CatalystDecline && r.Action == action && r.GoalRevision == revision
+	})
+}
+
+// CatalystReceiptForSequence is the recorded answer to the question with
+// this label, if any: a repeated reply is told it was already recorded.
+func CatalystReceiptForSequence(s State, sequence uint64) (CatalystReceipt, bool) {
+	for _, r := range slices.Backward(s.CatalystChat.Receipts) {
+		if r.Sequence == sequence {
+			return r, true
+		}
+	}
+	return CatalystReceipt{}, false
+}
+
+// CatalystWrongResolution is LabelCatalystWrong's outcome. Label names the
+// question ("Action N"); Open is set while the question still waits for its
+// Allow once or No. Tool and Held are what the label is traced for.
+type CatalystWrongResolution struct {
+	Status string
+	Label  string
+	Open   bool
+	Tool   string
+	Held   []CatalystHeldCheck
+	Wrong  CatalystWrong
+}
+
+// LabelCatalystWrong records the developer's "Action N: Wrong" for the
+// question numbered sequence inside the caller's UpdateCtx: an open question
+// under the current goal, or one already answered under it (its receipt). It
+// never touches the questions or the receipts, so the question stays open
+// for its answer and an answer already given stands. A label already given
+// for the question, or by the same prompt, is CatalystAlreadyApplied; an
+// expired or unknown number, or a question that names no check, is
+// CatalystStale. Only an applied label changes the state.
+func LabelCatalystWrong(s *State, sessionID string, sequence uint64, eventID string, now time.Time) CatalystWrongResolution {
+	out := CatalystWrongResolution{Status: CatalystInvalid, Label: "Action " + strconv.FormatUint(sequence, 10)}
+	if s.SessionID == "" || sessionID != s.SessionID || sequence == 0 {
+		return out
+	}
+	event := ""
+	if eventID != "" {
+		event = driftDigest(eventID)
+	}
+	revision := s.EffectiveGoal().Revision
+	var questionID string
+	open := OpenCatalystQuestions(*s)
+	if i := slices.IndexFunc(open, func(q CatalystQuestion) bool { return q.Sequence == sequence }); i >= 0 {
+		questionID, out.Open, out.Tool, out.Held = open[i].ID, true, open[i].Tool, open[i].Held
+	} else if r, ok := CatalystReceiptForSequence(*s, sequence); ok && r.GoalRevision == revision {
+		questionID, out.Tool, out.Held = r.QuestionID, r.Tool, r.Held
+	}
+	for _, prior := range s.CatalystChat.Wrong {
+		if prior.Sequence == sequence || (event != "" && prior.EventDigest == event) {
+			out.Status, out.Wrong = CatalystAlreadyApplied, prior
+			return out
+		}
+	}
+	if questionID == "" || len(out.Held) == 0 {
+		out.Status = CatalystStale
+		return out
+	}
+	w := CatalystWrong{Sequence: sequence, QuestionID: questionID, EventDigest: event, At: now.UTC().Round(0)}
+	for range out.Held {
+		w.IDs = append(w.IDs, NewCheckOccurrenceID())
+	}
+	c := &s.CatalystChat
+	c.Wrong = append(c.Wrong, w)
+	if n := len(c.Wrong); n > maxCatalystWrong {
+		c.Wrong = c.Wrong[n-maxCatalystWrong:]
+	}
+	out.Status, out.Wrong = CatalystApplied, w
+	return out
+}
+
+// cleanHeldChecks keeps the named checks, each once, cleaned and bounded.
+func cleanHeldChecks(held []CatalystHeldCheck) []CatalystHeldCheck {
+	var out []CatalystHeldCheck
+	for _, h := range held {
+		h = CatalystHeldCheck{Check: cleanText(h.Check, maxCatalystHeldText), Rule: cleanText(h.Rule, maxCatalystHeldText)}
+		if h.Check == "" || h.Rule == "" || slices.Contains(out, h) {
+			continue
+		}
+		if out = append(out, h); len(out) == maxCatalystHeld {
+			break
+		}
+	}
+	return out
+}
+
+// ClearCatalystChat drops every open question and unspent Allow once, after
+// the review mode changed: an answer given in one mode is never honoured in
+// the other. Recorded declines stay.
+func ClearCatalystChat(s *State) bool {
+	c := &s.CatalystChat
+	before := len(c.Questions) + len(c.Receipts)
+	c.Questions = nil
+	c.Receipts = slices.DeleteFunc(c.Receipts, func(r CatalystReceipt) bool { return r.Form == CatalystOnce && r.Spent.IsZero() })
+	return len(c.Receipts) != before
+}
+
+// HasCatalystChatGrants reports open questions or unspent Allow once answers.
+func HasCatalystChatGrants(s State) bool {
+	return len(s.CatalystChat.Questions) > 0 || slices.ContainsFunc(s.CatalystChat.Receipts, func(r CatalystReceipt) bool {
+		return r.Form == CatalystOnce && r.Spent.IsZero()
+	})
+}
+
+// pruneCatalystChat drops questions and answers about an earlier goal and
+// bounds the Allow once answers to maxCatalystReceipts: spent or expired ones
+// go first, then the oldest unspent one, so the answer just recorded is never
+// the one dropped. A recorded No is never pruned while its goal is current
+// and does not count against the bound: it is what keeps that exact action
+// denied (CatalystDeclined), and dropping it would ask the developer again.
+// Each No is one typed reply of the developer's, so they stay few; a new goal
+// clears them.
+func pruneCatalystChat(s *State, now time.Time) {
+	c := &s.CatalystChat
+	revision := s.EffectiveGoal().Revision
+	c.Questions = slices.DeleteFunc(c.Questions, func(q CatalystQuestion) bool { return q.GoalRevision != revision })
+	c.Receipts = slices.DeleteFunc(c.Receipts, func(r CatalystReceipt) bool { return r.GoalRevision != revision })
+	pruneCatalystSpends(s, now)
+	once := func(r CatalystReceipt) bool { return r.Form == CatalystOnce }
+	for countFunc(c.Receipts, once) > maxCatalystReceipts {
+		i := slices.IndexFunc(c.Receipts, func(r CatalystReceipt) bool {
+			return r.Form == CatalystOnce && (!r.Spent.IsZero() || !now.Before(r.Expires))
+		})
+		if i < 0 {
+			i = slices.IndexFunc(c.Receipts, once)
+		}
+		c.Receipts = slices.Delete(c.Receipts, i, i+1)
+	}
+}
+
+func countFunc[T any](s []T, f func(T) bool) int {
+	n := 0
+	for _, v := range s {
+		if f(v) {
+			n++
+		}
+	}
+	return n
+}
+
+// ShellRunDir is the directory a shell tool call's command starts in, as
+// self-protection resolves it (shellCwd): the tool's own workdir (Muse's
+// bash) when its input names one, else cwd. A hard block's subject names it,
+// so the developer confirms the folder the command runs in. When the named
+// workdir cannot be resolved, ok is false and dir is the workdir as written.
+func ShellRunDir(tool string, input json.RawMessage, cwd string) (dir string, ok bool) {
+	var in map[string]any
+	if !isShellTool(tool) || json.Unmarshal(input, &in) != nil {
+		return cwd, true
+	}
+	wd, _ := in["workdir"].(string)
+	if dir = shellCwd(in, cwd); dir == "" && wd != "" {
+		return wd, false
+	}
+	return dir, true
+}
+
+// CatalystBypassDigest is the digest a hard block's release is matched on:
+// TextHash of the full protection text, "" for an ordinary hold.
+func CatalystBypassDigest(bypass string) string {
+	if bypass == "" {
+		return ""
+	}
+	return TextHash(bypass)
+}
+
+// catalystBypassSummary is what the developer confirms for an Allow once
+// that bypasses a protection, on one bounded line: the action's label and
+// what the action is (its subject) first, so the developer need not rely on
+// the agent's description of it, then the short label of the protection. The
+// subject and the label are bounded so the line always fits
+// MaxCatalystConfirmSummary. Both come from the signed question: a question
+// with no subject is refused before this (CatalystUnverified), never shown
+// with the unsigned summary instead. A question with no short label shows
+// the protection text, which is signed too.
+func catalystBypassSummary(q CatalystQuestion) string {
+	what, protection := q.Subject, q.Protection
+	if protection == "" {
+		protection = q.Bypass
+	}
+	text := strings.Join(strings.Fields(q.Label()+": "+strings.TrimSuffix(what, ".")+". Bypasses "+protection+"."), " ")
+	if r := []rune(text); len(r) > MaxCatalystConfirmSummary {
+		return string(r[:MaxCatalystConfirmSummary-1]) + "…"
+	}
+	return text
+}

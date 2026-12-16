@@ -1,0 +1,211 @@
+# Data and privacy
+
+1. Choose [Personal](#standalone-mode) or Organization during setup.
+2. Review **Settings → Privacy** for each connected tool. Content and usage reporting default to on.
+3. Check the destinations below before enabling team features, model review or Browser Chats. See [local privacy](local-data-and-privacy.md) to manage history and backups.
+
+## Summary
+
+```mermaid
+flowchart TD
+    H["Governed agent action"] --> L["Local checks and history"]
+    L --> J["Eligible evidence scored by Jev on device"]
+    L -->|Organization mode| P["Policy and activity records to OpenBox"]
+    M["Extraction, rule compilation and FinOps naming"] -->|Either mode| C["Configured model provider"]
+    T["Optional team presence or Team Vault"] --> B["Organization backend"]
+```
+
+| Destination | What it can receive |
+|---|---|
+| Your machine | Session history, findings, tool metadata and local usage. Captured bodies may include prompts, commands and file text. |
+| Organization platform | Structural events even with capture off. With capture on, eligible prompts, replies, thinking, commands, tool outputs and file content. Usage has a separate switch. |
+| Model provider | Eligible context for enabled provider-backed work. A reason returned to the coding agent can also enter that agent’s native conversation. |
+| Other services | Configured personal vault APIs, model-price downloads, runtime downloads and optional desktop endpoints. See [machine footprint](footprint.md). |
+
+## Rule follow-through records
+
+The local follow-through record stores rule identifiers and revisions,
+receipt flags, evidence outcomes and digests. Checkout measurement for a
+handoff uses the local worktree observer. The follow-through record does not
+include raw file contents, terminal output or a copy of the rule text.
+
+When Codex excludes a session from recording, Catalyst keeps its handoff
+review in the same private state used for authored rule decisions. The
+session stays hidden from the session list, Timeline and Decisions. The
+Codex correction request explains this limit. An unresolved handoff stays
+pending there while the agent can correct the work. Decisions cannot grant
+an exception for that private session. Turning content capture off for a
+recorded session does not hide it from these views. Ordinary excluded edits
+do not save a follow-through ledger. Catalyst discards the private ledger
+when its review clears. Without an action history, earlier applicability
+can remain uncertain.
+
+## Goal and constraint inference
+
+The Default model receives eligible redacted prompts and context for goal and rule extraction,
+rule compilation and FinOps naming. Selecting another provider can change where this data goes.
+Initial setup of Jev downloads one model from the OpenBox-AI/catalyst GitHub release. The
+request identifies the selected model and sends no project content or prompts.
+Jev evaluates eligible bounded evidence locally for pre-action security, model rules and goal
+alignment. Optional scan model review can send redacted excerpts. Inspect the configured checker
+with `openbox lms status`.
+
+## How content is protected
+
+OpenBox normally detects and redacts recognized secrets locally, applies the capture
+setting, then limits eligible event bodies to 64 KB. Detection can miss a secret.
+[Gated-call exceptions](#what-an-enforced-call-sends) matter if your team puts credentials in commands.
+
+## Turning content capture off
+
+1. Open **Settings → Privacy** and change content capture for the affected tool.
+2. Run `openbox doctor` to inspect the effective setting. Managed policy can lock it.
+3. Check a new event. Eligible bodies disappear from platform reports and local Timeline
+   records. Paths, event types and timing remain. Local checks can still inspect
+   the action. A remote policy that needs command text may silently stop matching.
+
+To turn off content capture for Codex from your own terminal:
+
+```sh
+printf '%s\n' '{"provider":"codex","changes":{"content_capture":false}}' | openbox config set --json
+```
+
+Turning capture off does not remove previously stored records or the provider's own transcripts.
+
+## Usage capture
+
+The `finops` setting controls platform reporting of per-turn token counts and model IDs.
+Local usage recording continues. See [local FinOps](local-data-and-privacy.md#local-finops).
+
+## Thinking
+
+With capture enabled, supported providers can expose reasoning summaries or thinking
+alongside replies. They can repeat private prompt and file material. Coverage varies
+by [provider](coverage.md#1b-model-call-coverage-matrix).
+
+## What an enforced call sends
+
+1. The Organization policy gate receives available tool, operation, path and MCP metadata.
+2. On a recognized secret or personal-data match, the native hook withholds the private action body from model scoring and platform evaluation. A release does not lift that restriction.
+3. With capture enabled, an eligible Claude Code gated shell command or MCP input can reach Core **verbatim**. Codex can send gated non-file input as supplied. File bodies use redaction. A missed secret in a verbatim field can leave the device.
+
+The decision to hold or release an action is separate from recording its body.
+[Review and retry rules](operations.md#agent-decisions-for-catalyst-denials)
+
+## Model calls
+
+Loopback telemetry collects usage. When capture permits, Codex can attach selected
+rollout conversation items and Muse can attach request and response content. Claude
+Code's telemetry lane has no bodies. The optional macOS relay can see supported
+traffic that follows the system proxy. [Coverage by route](coverage.md#1b-model-call-coverage-matrix)
+
+## Muse Code
+
+Muse normally uses its telemetry export for model calls. OpenBox reads selected
+telemetry fields. Muse owns its sign-in. [Provider-specific coverage](coverage.md)
+
+## Account attribution
+
+In Organization mode a signed-in Claude account can contribute its email and
+organization UUID once per session. Content capture does not govern these identifiers.
+They are read from a user-editable file.
+
+## Team presence
+
+Off by default. On macOS or Linux, the resource service uses your saved organization
+login to send a heartbeat for each live session with a recognized origin, before
+the backend checks whether the repository is connected. The heartbeat includes
+repository, branch, tool, up to five work areas, a hashed session reference, audience
+and an eligible goal title. It excludes prompts, restrictions, file contents and
+checkout paths. The secret check may allow a confidential project name in a goal.
+
+Choose a group before turning it on if the organization-wide default is too broad.
+Published presence expires after 180 seconds without a heartbeat.
+[Setup and opt-out](operations.md#teammates-in-the-same-repository-team-presence)
+
+## Team Vault
+
+Enrollment sends the device's public approval key and a label, which defaults to
+the hostname. Set `--label NAME` to choose another. A signed grant request includes
+the account and device, purpose, scope, requested lifetime, and a local session
+reference that can include a process ID. Keep secrets out of the purpose.
+[Grant and credential handling](operations.md#the-team-vault-macos)
+
+## Org constraints (authored rules)
+
+Claude Code and Codex can fetch an organization rule pack and attach structural
+results, matched paths, fingerprints, rule IDs and reasons to governed events.
+Local goal text, matched values and suppressed-rule explanations stay out of
+these rule results. [Provider coverage](coverage.md) and [wire mapping](mapping.md)
+
+## Standalone mode
+
+Personal mode keeps governance records off the organization platform. Configured
+provider-backed features, price and runtime downloads, optional relay traffic and
+vault calls can still use the network. Local storage remains plaintext.
+
+## How this is checked
+
+The [provider conformance tests](../internal/adapters/claude-code/content_conformance_test.go)
+check the bytes sent with capture on and off. The [event contract](dev-event-contract.md)
+describes the receiving fields.
+
+## Local data retention
+
+[Choose a retention window](local-data-and-privacy.md#local-data-retention).
+
+## Local FinOps
+
+[Inspect local usage and totals](local-data-and-privacy.md#local-finops).
+
+## Desktop retention and processing disclosure
+
+[Review Desktop privacy settings](local-data-and-privacy.md#desktop-retention-and-processing-disclosure).
+
+## Local goal and constraint memory
+
+[Inspect session memory](local-data-and-privacy.md#local-goal-and-constraint-memory).
+
+### Local checks and acknowledgements
+
+[Review stored decisions](local-data-and-privacy.md#local-checks-and-acknowledgements).
+
+### Local drift and the judged reuse check
+
+[Understand local evidence](local-data-and-privacy.md#local-drift-and-the-judged-reuse-check).
+
+### Component-reuse judgment
+
+[Check model-processing scope](local-data-and-privacy.md#component-reuse-judgment).
+
+## Safety check
+
+[See what findings retain](local-data-and-privacy.md#safety-check).
+
+## System scan privacy
+
+[Check what scans read](local-data-and-privacy.md#system-scan-privacy).
+
+## Resource lane, vault and storage cleanup
+
+[Review workload records and scratch trash](local-data-and-privacy.md#resource-lane-vault-and-storage-cleanup).
+
+## Local files
+
+[Locate local records](local-data-and-privacy.md#local-files).
+
+## The local trace
+
+[Inspect trace records](local-data-and-privacy.md#the-local-trace).
+
+## History search
+
+[Search captured history](local-data-and-privacy.md#history-search).
+
+## Backups
+
+[Review backup exclusions](local-data-and-privacy.md#backups).
+
+## Uninstall
+
+[Choose which history to keep](operations.md#uninstall).

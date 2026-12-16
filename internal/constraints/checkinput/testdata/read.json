@@ -1,0 +1,29 @@
+{
+  "input_version": 1,
+  "action": {
+    "tool": "Read",
+    "kind": "read",
+    "changes": [],
+    "command": "",
+    "target": "README.md"
+  },
+  "session": {
+    "history": [
+      {
+        "tool": "Read",
+        "kind": "read",
+        "target": "docs/ticket.md"
+      }
+    ],
+    "ticket_key": "DEMO-12",
+    "tickets_read": [
+      "DEMO-12"
+    ],
+    "first_change": true,
+    "read_unprovable": false,
+    "goal": "Add a users endpoint"
+  },
+  "repo": {
+    "root": "/work/repo"
+  }
+}

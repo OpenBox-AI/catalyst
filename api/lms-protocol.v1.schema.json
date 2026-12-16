@@ -1,0 +1,1105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openbox.ai/schemas/lms-protocol/1/lms-protocol.v1.schema.json",
+  "title": "OpenBox Local Model Service protocol, version 1",
+  "description": "JSON-lines contract between the openbox hook (Go client, internal/lms) and the openbox-lms helper (Swift, tools/local-goal-helper/). Every request carries the session identity (provider, agent, checkout key, session, run, prompt and goal revisions) except status, and every answer echoes it. One request object per line on a same-uid Unix socket; one response object per line, matched by id. Every line is at most 1 MiB. session_id is required on every op except status, so no model transcript is ever shared between coding sessions. The payload `schema` field of extract is the extension point: session_goal, constraint_check and rule_compile. Additive changes keep v at 1; an older helper answers bad_request for an op or schema it does not know, which the client maps to unavailable.",
+  "x-protocol-version": 1,
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/response"
+    }
+  ],
+  "$defs": {
+    "request": {
+      "type": "object",
+      "required": [
+        "v",
+        "id",
+        "prompt_revision",
+        "goal_revision",
+        "op",
+        "budget_ms",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "provider": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,64}$"
+        },
+        "agent_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "checkout_key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the canonical checkout path; the path never crosses the socket."
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "run_id": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Fencing metadata; never part of the logical session."
+        },
+        "prompt_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "goal_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "op": {
+          "enum": [
+            "extract",
+            "judge",
+            "drift",
+            "status",
+            "finops_classify",
+            "finops_title",
+            "atr_security"
+          ]
+        },
+        "budget_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120000,
+          "description": "Remaining relative budget in milliseconds, measured by the helper from receipt."
+        },
+        "payload": {
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "status"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/statusPayload"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "provider"
+                  ]
+                },
+                {
+                  "required": [
+                    "agent_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "checkout_key"
+                  ]
+                },
+                {
+                  "required": [
+                    "session_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "run_id"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "provider",
+              "agent_id",
+              "checkout_key",
+              "session_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "extract"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/extractPayload"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "judge"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/judgePayload"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "drift"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/driftPayload"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "finops_classify"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "budget_ms": {
+                "maximum": 15000
+              },
+              "payload": {
+                "$ref": "#/$defs/finopsPayload"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "atr_security"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "type": "object",
+                "required": ["checkpoint", "content", "rule_ids"],
+                "additionalProperties": false,
+                "properties": {
+                  "checkpoint": {"enum": ["ai_request", "tool_call", "tool_result", "inventory"]},
+                  "tool": {"type": "string", "maxLength": 128},
+                  "content": {"type": "string", "maxLength": 8192},
+                  "rule_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 24,
+                    "items": {"type": "string", "pattern": "^ATR-[0-9]{4}-[0-9]{5}$"}
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "finops_title"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "budget_ms": {
+                "maximum": 15000
+              },
+              "payload": {
+                "$ref": "#/$defs/finopsTitlePayload"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "response": {
+      "type": "object",
+      "required": [
+        "v",
+        "id",
+        "prompt_revision",
+        "goal_revision",
+        "ok"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,64}$"
+        },
+        "agent_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "checkout_key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the canonical checkout path; the path never crosses the socket."
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "run_id": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Fencing metadata; never part of the logical session."
+        },
+        "prompt_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "goal_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "$ref": "#/$defs/error"
+        }
+      },
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "result"
+        ],
+        "not": {
+          "required": [
+            "error"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "error"
+        ],
+        "not": {
+          "required": [
+            "result"
+          ]
+        }
+      },
+      "description": "Echoes the request's id and session identity; a refusal of a request the helper could not parse echoes no identity."
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "rate_limited",
+            "guardrail",
+            "refusal",
+            "timeout",
+            "queue_pressure",
+            "context_overflow",
+            "model_not_ready",
+            "device_not_eligible",
+            "intelligence_disabled",
+            "unparseable",
+            "too_large",
+            "bad_request",
+            "busy"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 512
+        }
+      }
+    },
+    "statusPayload": {
+      "type": "object",
+      "maxProperties": 0
+    },
+    "statusResult": {
+      "type": "object",
+      "required": [
+        "state",
+        "reason",
+        "context_size",
+        "queue_depth",
+        "os_version",
+        "protocol_version"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "available",
+            "model_not_ready",
+            "device_not_eligible",
+            "intelligence_disabled"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "context_size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "queue_depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "os_version": {
+          "type": "string"
+        },
+        "protocol_version": {
+          "const": 1
+        },
+        "model": {
+          "description": "Requested inference selection and optional CLI-reported identity. Eligibility is evaluated independently.",
+          "type": "object",
+          "required": [
+            "variant",
+            "display_name"
+          ],
+          "properties": {
+            "variant": {
+              "type": "string",
+              "description": "Requested model identifier."
+            },
+            "display_name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "provider": {
+              "type": "string"
+            },
+            "effort": {
+              "type": "string"
+            },
+            "served_model": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "constraintRef": {
+      "type": "object",
+      "required": [
+        "id",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^C-[0-9]{1,3}$"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "sessionMemory": {
+      "type": "object",
+      "required": [
+        "text",
+        "constraints"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/constraintRef"
+          }
+        }
+      }
+    },
+    "extractPayload": {
+      "type": "object",
+      "required": [
+        "schema",
+        "revision",
+        "prompts",
+        "interpretation_version"
+      ],
+      "properties": {
+        "schema": {
+          "enum": [
+            "session_goal",
+            "constraint_check",
+            "rule_compile"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "current_goal": {
+          "$ref": "#/$defs/sessionMemory"
+        },
+        "accepted_memory": {
+          "$ref": "#/$defs/sessionMemory"
+        },
+        "prompts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "type": "string"
+          }
+        },
+        "interpretation_version": {
+          "const": 2
+        }
+      }
+    },
+    "extractResult": {
+      "type": "object",
+      "required": [
+        "revision",
+        "op",
+        "goal",
+        "new_constraints",
+        "released",
+        "non_goals",
+        "requirements",
+        "area_paths",
+        "interpretation_version",
+        "uncertainties"
+      ],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "op": {
+          "enum": [
+            "preserve",
+            "refine",
+            "replace",
+            "complete"
+          ]
+        },
+        "goal": {
+          "type": "string"
+        },
+        "new_constraints": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "released": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^C-[0-9]{1,3}$"
+          }
+        },
+        "non_goals": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "requirements": {
+          "description": "Specific details of the result (numbers, limits, behaviours, steps, deadlines). Re-told to the agent, never enforced.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "area_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "interpretation_version": {
+          "const": 2
+        },
+        "uncertainties": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Model-declared unresolved interpretations; never active rules."
+        }
+      }
+    },
+    "constraintCheckResult": {
+      "description": "Result of extract with schema constraint_check: the check kind for prompts[0] (one constraint's text) and the targets as named in it. Target names are resolved to directories by the client, never by the model.",
+      "type": "object",
+      "required": [
+        "kind",
+        "deny_targets",
+        "allow_targets",
+        "needs_judge",
+        "interpretation_version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "path_scope",
+            "design_tokens",
+            "judged",
+            "advisory"
+          ]
+        },
+        "deny_targets": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "allow_targets": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "needs_judge": {
+          "type": "boolean"
+        },
+        "interpretation_version": {
+          "const": 2
+        }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "required": [
+        "name",
+        "path"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "props": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "judgePayload": {
+      "type": "object",
+      "required": [
+        "rule_text",
+        "hunk",
+        "candidates"
+      ],
+      "properties": {
+        "rule_text": {
+          "type": "string"
+        },
+        "hunk": {
+          "type": "string"
+        },
+        "candidates": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "$ref": "#/$defs/candidate"
+          }
+        },
+        "family": {
+          "enum": [
+            "text-criterion",
+            "batch",
+            "adjudication"
+          ],
+          "description": "Absent for component reuse. text-criterion: rule_text is a plain-text rule put to the model verbatim, hunk is an action summary, candidates is empty. batch: items lists the criteria (and the goal) to judge in one call, hunk is the action summary, rule_text and candidates are empty. adjudication carries a foreground decision request bound to one attempt."
+        },
+        "adjudication": {
+          "$ref": "#/$defs/adjudicationPayload"
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "criterion"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "criterion": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            }
+          }
+        }
+      }
+    },
+    "adjudicationPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attempt", "action", "items"],
+      "properties": {
+        "attempt": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "action": {"type": "string", "minLength": 1, "maxLength": 6000},
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["criterion", "kind", "scope", "configured_action"],
+            "properties": {
+              "criterion": {"type": "string", "maxLength": 1400},
+              "kind": {"enum": ["exact", "contextual", "goal"]},
+              "scope": {"enum": ["session", "repo", "user"]},
+              "configured_action": {"enum": ["warn", "block", "require_approval"]},
+              "evidence": {"type": "string", "maxLength": 600}
+            }
+          }
+        }
+      }
+    },
+    "adjudicationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attempt", "verdicts"],
+      "properties": {
+        "attempt": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "verdicts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "result", "verdict", "reason"],
+            "properties": {
+              "id": {"type": "string", "enum": ["1", "2", "3", "4", "5", "6"]},
+              "result": {"enum": ["flagged", "compliant"]},
+              "verdict": {"enum": ["ALLOW", "DENY"]},
+              "reason": {"type": "string", "minLength": 1, "maxLength": 400}
+            }
+          }
+        }
+      }
+    },
+    "judgeResult": {
+      "type": "object",
+      "required": [
+        "verdict",
+        "reason"
+      ],
+      "properties": {
+        "verdict": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "UNSURE"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "verdict",
+              "reason"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "verdict": {
+                "enum": [
+                  "PASS",
+                  "FAIL",
+                  "UNSURE"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 512
+              }
+            }
+          }
+        }
+      }
+    },
+    "driftPayload": {
+      "type": "object",
+      "required": [
+        "goal",
+        "signals",
+        "paths"
+      ],
+      "properties": {
+        "goal": {
+          "type": "string"
+        },
+        "signals": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "driftResult": {
+      "type": "object",
+      "required": [
+        "question"
+      ],
+      "properties": {
+        "question": {
+          "type": "string"
+        }
+      }
+    },
+    "ruleCompileResult": {
+      "description": "Result of extract with schema rule_compile: prompts[0] is one rule's text, prompts[1] (optional) the scope and prompts[2] (optional) the developer's corrections. The model fills a bounded condition of helper calls (node 0 is the root; at most 12 nodes, depth at most 4) or says it cannot express the rule; the client renders the condition to CEL, type-checks it and runs the examples. Never a free-form expression.",
+      "type": "object",
+      "required": [
+        "interpretation_version",
+        "cannot_express",
+        "nodes",
+        "explanation",
+        "examples"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "interpretation_version": {
+          "const": 2
+        },
+        "cannot_express": {
+          "type": "boolean"
+        },
+        "nodes": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "required": [
+              "op"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "enum": [
+                  "all",
+                  "any",
+                  "not",
+                  "call"
+                ]
+              },
+              "call": {
+                "enum": [
+                  "changed",
+                  "changed_outside",
+                  "added_matches",
+                  "removed_matches",
+                  "command_matches",
+                  "history_has",
+                  "ticket_read",
+                  "ticket_mentioned",
+                  "token_violations"
+                ]
+              },
+              "args": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "maxLength": 512
+                }
+              },
+              "children": {
+                "type": "array",
+                "maxItems": 11,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 11
+                }
+              }
+            }
+          }
+        },
+        "explanation": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "examples": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "required": [
+              "action",
+              "expect"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "expect": {
+                "enum": [
+                  "breaks",
+                  "ok"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "finopsPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "context",
+        "current_title",
+        "candidates",
+        "evidence_ids"
+      ],
+      "description": "At most 8192 UTF-8 bytes after redaction; caller excludes private evidence and supplies same-project candidates only.",
+      "properties": {
+        "context": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "current_title": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "candidates": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              }
+            }
+          }
+        },
+        "evidence_ids": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"
+          }
+        }
+      }
+    },
+    "finopsTitlePayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "context"
+      ],
+      "description": "The opening of one capture-permitted prompt. The client redacts it and keeps at most 2048 UTF-8 bytes before it reaches the model.",
+      "properties": {
+        "context": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        }
+      }
+    },
+    "finopsTitleResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title"
+      ],
+      "description": "A 3 to 8 word task description; empty when the prompt states no task.",
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 60
+        }
+      }
+    },
+    "finopsResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "type",
+        "activity",
+        "continuation_id",
+        "confidence",
+        "reason",
+        "evidence_ids"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "type": {
+          "enum": [
+            "feature",
+            "bugfix",
+            "docs",
+            "style",
+            "refactor",
+            "test",
+            "other",
+            "unknown"
+          ]
+        },
+        "activity": {
+          "enum": [
+            "investigate",
+            "implement",
+            "test",
+            "document",
+            "review",
+            "rework",
+            "mixed",
+            "unknown"
+          ]
+        },
+        "continuation_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "confidence": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "evidence_ids": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 128
+          }
+        }
+      },
+      "description": "At most 1024 UTF-8 bytes; candidate and evidence IDs must be members of the request. This is a provisional suggestion, never a completion or continuation approval."
+    }
+  }
+}

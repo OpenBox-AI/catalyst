@@ -1,0 +1,61 @@
+{
+  "type": "object",
+  "properties": {
+    "goal": {
+      "type": "string",
+      "description": "Requested outcome, with its subject and circumstances. A rule-only update retains the previous extracted goal. Empty when there is no inferred task."
+    },
+    "constraints": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Restrictions the user states (do not, never, only, must not, without, avoid), including targets, conditions and exceptions. Never the requested change or its details. Copy retained extracted rules verbatim. Developer-accepted rules are read-only context."
+    },
+    "released": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "IDs of previously extracted rules explicitly and fully lifted by this message. Empty otherwise."
+    },
+    "review": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      },
+      "description": "Up to two source span numbers with unresolved meaning or possibly missed instructions; empty if clear"
+    },
+    "requirements": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Specific requested steps or deliverable details, including the files, elements, values and styles the change asks for; empty when none"
+    },
+    "areaPaths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Explicit repository names, paths or globs to work on. Exclude forbidden and reference paths. Leave unresolved descriptive names out."
+    },
+    "nonGoals": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Work the user explicitly postponed or excluded from the goal; empty when none"
+    }
+  },
+  "required": [
+    "goal",
+    "constraints",
+    "released",
+    "review",
+    "requirements",
+    "areaPaths",
+    "nonGoals"
+  ],
+  "additionalProperties": false
+}

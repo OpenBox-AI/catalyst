@@ -1,0 +1,54 @@
+{
+  "_fixture_provenance": "Hand-built from the field names of real Claude Code PostToolUse tool_response objects for Edit and Write (the key sets recorded in internal/checkcorpus/testdata/corpus.jsonl); every value is a placeholder, no file body is real.",
+  "edit": {
+    "filePath": "/repo/internal/example.go",
+    "oldString": "<old text>",
+    "newString": "<new text>",
+    "originalFile": "<the whole file before the edit>",
+    "structuredPatch": [
+      {
+        "oldStart": 10,
+        "oldLines": 3,
+        "newStart": 10,
+        "newLines": 3,
+        "lines": [" <context>", "-<old text>", "+<new text>", " <context>"]
+      }
+    ],
+    "userModified": false,
+    "replaceAll": false
+  },
+  "edit_not_in_model_context": {
+    "filePath": "/repo/internal/example.go",
+    "oldString": "<old text>",
+    "newString": "<new text>",
+    "originalFile": "<the whole file before the edit>",
+    "structuredPatch": [
+      {
+        "oldStart": 10,
+        "oldLines": 1,
+        "newStart": 10,
+        "newLines": 1,
+        "lines": ["-<old text>", "+<new text>"]
+      }
+    ],
+    "userModified": false,
+    "replaceAll": false,
+    "contentNotInModelContext": true
+  },
+  "write": {
+    "type": "update",
+    "filePath": "/repo/docs/example.md",
+    "content": "<the new file body>",
+    "structuredPatch": [
+      {
+        "oldStart": 1,
+        "oldLines": 1,
+        "newStart": 1,
+        "newLines": 1,
+        "lines": ["-<old line>", "+<new line>"]
+      }
+    ],
+    "originalFile": "<the whole file before the write>",
+    "userModified": false
+  }
+}

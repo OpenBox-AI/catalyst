@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "description": "Rule files and the content hash of each rule, shared by the CLI (rulefile.Parse) and the backend (parseConstraintsFile). A version 2 rule hashes only what people write; a version 1 rule keeps its check in the hash. lock_keys are rulelock.Key / lockKey.",
+  "files": [
+    {
+      "name": "v2-minimal",
+      "file": "version: 2\nrules:\n  - id: dont-change-example-backend\n    text: \"Don't change example-backend\"\n",
+      "rules": [
+        {
+          "id": "dont-change-example-backend",
+          "hash": "51734656df64530552ddd2de0412379c05459a1a7efe3588452f17fbb3cc43d4"
+        }
+      ]
+    },
+    {
+      "name": "v2-explicit-defaults",
+      "file": "version: 2\nrules:\n  - id: dont-change-example-backend\n    text: \"Don't change example-backend\"\n    status: active\n    owner: repository\n    on_violation: acknowledge\n    scope: { paths: [\"**\"] }\n",
+      "rules": [
+        {
+          "id": "dont-change-example-backend",
+          "hash": "51734656df64530552ddd2de0412379c05459a1a7efe3588452f17fbb3cc43d4"
+        }
+      ]
+    },
+    {
+      "name": "v2-full",
+      "file": "version: 2\nrules:\n  - id: new-api-endpoints-need-validation\n    text: \"  New API endpoints need input validation  \"\n    scope: { paths: [\"src/api/**\", \"lib/api/**\"] }\n    status: advisory\n    owner: api-team\n    on_violation: block\n    reference: https://example.com/api\n",
+      "rules": [
+        {
+          "id": "new-api-endpoints-need-validation",
+          "hash": "cbaa0df88f241182f0846f765e7dbd8ffe97ca163751f6c5af428b4fb1344cb5"
+        }
+      ]
+    },
+    {
+      "name": "v2-unicode-derived-id",
+      "file": "version: 2\nrules:\n  - text: \"Ünïcode rules ✓ — keep them\"\n",
+      "rules": [
+        {
+          "id": "n-code-rules-keep-them",
+          "hash": "c7ca871df9233632a7680dde71696450103ab2c9a2ac8b004b8151bc5b540ba4"
+        }
+      ]
+    },
+    {
+      "name": "v1-typed",
+      "file": "version: 1\nrules:\n  - label: no-backend\n    instruction: Do not change example-backend\n    check:\n      kind: path_scope\n      deny: [\"example-backend/**\"]\n    on_violation: acknowledge\n    on_timeout: acknowledge\n    owner: platform-team\n",
+      "rules": [
+        {
+          "id": "no-backend",
+          "hash": "a53fee9e8332d0a07bf788fbac76221f4751a56cec72ebad5ee99366949b12be"
+        }
+      ]
+    }
+  ],
+  "lock_keys": [
+    {
+      "text": "Don't change example-backend",
+      "paths": [
+        "**"
+      ],
+      "model": "afm/core3",
+      "prompt_version": "rule-compile-1",
+      "key": "c0c6190e549c9547d37305cda6640d54f59025b70a1c73cc1d443f844fddc5c7"
+    },
+    {
+      "text": "New API endpoints need input validation",
+      "paths": [
+        "lib/api/**",
+        "src/api/**"
+      ],
+      "model": "migration",
+      "prompt_version": "legacy-typed-check",
+      "key": "e24920814a245e0453ec37cb9f99e5967bf82efa5448b525032d4e6dc153dc77"
+    }
+  ]
+}

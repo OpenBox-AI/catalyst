@@ -1,0 +1,1208 @@
+version: 1
+rules:
+  - label: rule-1
+    instruction: Rule 1
+    check: {kind: path_scope, deny: ["d1/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-2
+    instruction: Rule 2
+    check: {kind: path_scope, deny: ["d2/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-3
+    instruction: Rule 3
+    check: {kind: path_scope, deny: ["d3/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-4
+    instruction: Rule 4
+    check: {kind: path_scope, deny: ["d4/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-5
+    instruction: Rule 5
+    check: {kind: path_scope, deny: ["d5/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-6
+    instruction: Rule 6
+    check: {kind: path_scope, deny: ["d6/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-7
+    instruction: Rule 7
+    check: {kind: path_scope, deny: ["d7/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-8
+    instruction: Rule 8
+    check: {kind: path_scope, deny: ["d8/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-9
+    instruction: Rule 9
+    check: {kind: path_scope, deny: ["d9/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-10
+    instruction: Rule 10
+    check: {kind: path_scope, deny: ["d10/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-11
+    instruction: Rule 11
+    check: {kind: path_scope, deny: ["d11/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-12
+    instruction: Rule 12
+    check: {kind: path_scope, deny: ["d12/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-13
+    instruction: Rule 13
+    check: {kind: path_scope, deny: ["d13/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-14
+    instruction: Rule 14
+    check: {kind: path_scope, deny: ["d14/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-15
+    instruction: Rule 15
+    check: {kind: path_scope, deny: ["d15/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-16
+    instruction: Rule 16
+    check: {kind: path_scope, deny: ["d16/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-17
+    instruction: Rule 17
+    check: {kind: path_scope, deny: ["d17/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-18
+    instruction: Rule 18
+    check: {kind: path_scope, deny: ["d18/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-19
+    instruction: Rule 19
+    check: {kind: path_scope, deny: ["d19/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-20
+    instruction: Rule 20
+    check: {kind: path_scope, deny: ["d20/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-21
+    instruction: Rule 21
+    check: {kind: path_scope, deny: ["d21/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-22
+    instruction: Rule 22
+    check: {kind: path_scope, deny: ["d22/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-23
+    instruction: Rule 23
+    check: {kind: path_scope, deny: ["d23/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-24
+    instruction: Rule 24
+    check: {kind: path_scope, deny: ["d24/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-25
+    instruction: Rule 25
+    check: {kind: path_scope, deny: ["d25/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-26
+    instruction: Rule 26
+    check: {kind: path_scope, deny: ["d26/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-27
+    instruction: Rule 27
+    check: {kind: path_scope, deny: ["d27/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-28
+    instruction: Rule 28
+    check: {kind: path_scope, deny: ["d28/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-29
+    instruction: Rule 29
+    check: {kind: path_scope, deny: ["d29/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-30
+    instruction: Rule 30
+    check: {kind: path_scope, deny: ["d30/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-31
+    instruction: Rule 31
+    check: {kind: path_scope, deny: ["d31/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-32
+    instruction: Rule 32
+    check: {kind: path_scope, deny: ["d32/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-33
+    instruction: Rule 33
+    check: {kind: path_scope, deny: ["d33/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-34
+    instruction: Rule 34
+    check: {kind: path_scope, deny: ["d34/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-35
+    instruction: Rule 35
+    check: {kind: path_scope, deny: ["d35/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-36
+    instruction: Rule 36
+    check: {kind: path_scope, deny: ["d36/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-37
+    instruction: Rule 37
+    check: {kind: path_scope, deny: ["d37/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-38
+    instruction: Rule 38
+    check: {kind: path_scope, deny: ["d38/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-39
+    instruction: Rule 39
+    check: {kind: path_scope, deny: ["d39/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-40
+    instruction: Rule 40
+    check: {kind: path_scope, deny: ["d40/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-41
+    instruction: Rule 41
+    check: {kind: path_scope, deny: ["d41/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-42
+    instruction: Rule 42
+    check: {kind: path_scope, deny: ["d42/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-43
+    instruction: Rule 43
+    check: {kind: path_scope, deny: ["d43/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-44
+    instruction: Rule 44
+    check: {kind: path_scope, deny: ["d44/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-45
+    instruction: Rule 45
+    check: {kind: path_scope, deny: ["d45/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-46
+    instruction: Rule 46
+    check: {kind: path_scope, deny: ["d46/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-47
+    instruction: Rule 47
+    check: {kind: path_scope, deny: ["d47/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-48
+    instruction: Rule 48
+    check: {kind: path_scope, deny: ["d48/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-49
+    instruction: Rule 49
+    check: {kind: path_scope, deny: ["d49/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-50
+    instruction: Rule 50
+    check: {kind: path_scope, deny: ["d50/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-51
+    instruction: Rule 51
+    check: {kind: path_scope, deny: ["d51/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-52
+    instruction: Rule 52
+    check: {kind: path_scope, deny: ["d52/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-53
+    instruction: Rule 53
+    check: {kind: path_scope, deny: ["d53/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-54
+    instruction: Rule 54
+    check: {kind: path_scope, deny: ["d54/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-55
+    instruction: Rule 55
+    check: {kind: path_scope, deny: ["d55/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-56
+    instruction: Rule 56
+    check: {kind: path_scope, deny: ["d56/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-57
+    instruction: Rule 57
+    check: {kind: path_scope, deny: ["d57/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-58
+    instruction: Rule 58
+    check: {kind: path_scope, deny: ["d58/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-59
+    instruction: Rule 59
+    check: {kind: path_scope, deny: ["d59/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-60
+    instruction: Rule 60
+    check: {kind: path_scope, deny: ["d60/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-61
+    instruction: Rule 61
+    check: {kind: path_scope, deny: ["d61/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-62
+    instruction: Rule 62
+    check: {kind: path_scope, deny: ["d62/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-63
+    instruction: Rule 63
+    check: {kind: path_scope, deny: ["d63/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-64
+    instruction: Rule 64
+    check: {kind: path_scope, deny: ["d64/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-65
+    instruction: Rule 65
+    check: {kind: path_scope, deny: ["d65/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-66
+    instruction: Rule 66
+    check: {kind: path_scope, deny: ["d66/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-67
+    instruction: Rule 67
+    check: {kind: path_scope, deny: ["d67/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-68
+    instruction: Rule 68
+    check: {kind: path_scope, deny: ["d68/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-69
+    instruction: Rule 69
+    check: {kind: path_scope, deny: ["d69/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-70
+    instruction: Rule 70
+    check: {kind: path_scope, deny: ["d70/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-71
+    instruction: Rule 71
+    check: {kind: path_scope, deny: ["d71/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-72
+    instruction: Rule 72
+    check: {kind: path_scope, deny: ["d72/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-73
+    instruction: Rule 73
+    check: {kind: path_scope, deny: ["d73/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-74
+    instruction: Rule 74
+    check: {kind: path_scope, deny: ["d74/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-75
+    instruction: Rule 75
+    check: {kind: path_scope, deny: ["d75/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-76
+    instruction: Rule 76
+    check: {kind: path_scope, deny: ["d76/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-77
+    instruction: Rule 77
+    check: {kind: path_scope, deny: ["d77/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-78
+    instruction: Rule 78
+    check: {kind: path_scope, deny: ["d78/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-79
+    instruction: Rule 79
+    check: {kind: path_scope, deny: ["d79/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-80
+    instruction: Rule 80
+    check: {kind: path_scope, deny: ["d80/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-81
+    instruction: Rule 81
+    check: {kind: path_scope, deny: ["d81/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-82
+    instruction: Rule 82
+    check: {kind: path_scope, deny: ["d82/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-83
+    instruction: Rule 83
+    check: {kind: path_scope, deny: ["d83/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-84
+    instruction: Rule 84
+    check: {kind: path_scope, deny: ["d84/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-85
+    instruction: Rule 85
+    check: {kind: path_scope, deny: ["d85/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-86
+    instruction: Rule 86
+    check: {kind: path_scope, deny: ["d86/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-87
+    instruction: Rule 87
+    check: {kind: path_scope, deny: ["d87/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-88
+    instruction: Rule 88
+    check: {kind: path_scope, deny: ["d88/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-89
+    instruction: Rule 89
+    check: {kind: path_scope, deny: ["d89/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-90
+    instruction: Rule 90
+    check: {kind: path_scope, deny: ["d90/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-91
+    instruction: Rule 91
+    check: {kind: path_scope, deny: ["d91/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-92
+    instruction: Rule 92
+    check: {kind: path_scope, deny: ["d92/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-93
+    instruction: Rule 93
+    check: {kind: path_scope, deny: ["d93/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-94
+    instruction: Rule 94
+    check: {kind: path_scope, deny: ["d94/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-95
+    instruction: Rule 95
+    check: {kind: path_scope, deny: ["d95/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-96
+    instruction: Rule 96
+    check: {kind: path_scope, deny: ["d96/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-97
+    instruction: Rule 97
+    check: {kind: path_scope, deny: ["d97/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-98
+    instruction: Rule 98
+    check: {kind: path_scope, deny: ["d98/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-99
+    instruction: Rule 99
+    check: {kind: path_scope, deny: ["d99/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-100
+    instruction: Rule 100
+    check: {kind: path_scope, deny: ["d100/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-101
+    instruction: Rule 101
+    check: {kind: path_scope, deny: ["d101/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-102
+    instruction: Rule 102
+    check: {kind: path_scope, deny: ["d102/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-103
+    instruction: Rule 103
+    check: {kind: path_scope, deny: ["d103/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-104
+    instruction: Rule 104
+    check: {kind: path_scope, deny: ["d104/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-105
+    instruction: Rule 105
+    check: {kind: path_scope, deny: ["d105/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-106
+    instruction: Rule 106
+    check: {kind: path_scope, deny: ["d106/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-107
+    instruction: Rule 107
+    check: {kind: path_scope, deny: ["d107/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-108
+    instruction: Rule 108
+    check: {kind: path_scope, deny: ["d108/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-109
+    instruction: Rule 109
+    check: {kind: path_scope, deny: ["d109/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-110
+    instruction: Rule 110
+    check: {kind: path_scope, deny: ["d110/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-111
+    instruction: Rule 111
+    check: {kind: path_scope, deny: ["d111/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-112
+    instruction: Rule 112
+    check: {kind: path_scope, deny: ["d112/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-113
+    instruction: Rule 113
+    check: {kind: path_scope, deny: ["d113/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-114
+    instruction: Rule 114
+    check: {kind: path_scope, deny: ["d114/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-115
+    instruction: Rule 115
+    check: {kind: path_scope, deny: ["d115/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-116
+    instruction: Rule 116
+    check: {kind: path_scope, deny: ["d116/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-117
+    instruction: Rule 117
+    check: {kind: path_scope, deny: ["d117/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-118
+    instruction: Rule 118
+    check: {kind: path_scope, deny: ["d118/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-119
+    instruction: Rule 119
+    check: {kind: path_scope, deny: ["d119/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-120
+    instruction: Rule 120
+    check: {kind: path_scope, deny: ["d120/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-121
+    instruction: Rule 121
+    check: {kind: path_scope, deny: ["d121/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-122
+    instruction: Rule 122
+    check: {kind: path_scope, deny: ["d122/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-123
+    instruction: Rule 123
+    check: {kind: path_scope, deny: ["d123/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-124
+    instruction: Rule 124
+    check: {kind: path_scope, deny: ["d124/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-125
+    instruction: Rule 125
+    check: {kind: path_scope, deny: ["d125/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-126
+    instruction: Rule 126
+    check: {kind: path_scope, deny: ["d126/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-127
+    instruction: Rule 127
+    check: {kind: path_scope, deny: ["d127/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-128
+    instruction: Rule 128
+    check: {kind: path_scope, deny: ["d128/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-129
+    instruction: Rule 129
+    check: {kind: path_scope, deny: ["d129/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-130
+    instruction: Rule 130
+    check: {kind: path_scope, deny: ["d130/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-131
+    instruction: Rule 131
+    check: {kind: path_scope, deny: ["d131/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-132
+    instruction: Rule 132
+    check: {kind: path_scope, deny: ["d132/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-133
+    instruction: Rule 133
+    check: {kind: path_scope, deny: ["d133/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-134
+    instruction: Rule 134
+    check: {kind: path_scope, deny: ["d134/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-135
+    instruction: Rule 135
+    check: {kind: path_scope, deny: ["d135/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-136
+    instruction: Rule 136
+    check: {kind: path_scope, deny: ["d136/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-137
+    instruction: Rule 137
+    check: {kind: path_scope, deny: ["d137/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-138
+    instruction: Rule 138
+    check: {kind: path_scope, deny: ["d138/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-139
+    instruction: Rule 139
+    check: {kind: path_scope, deny: ["d139/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-140
+    instruction: Rule 140
+    check: {kind: path_scope, deny: ["d140/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-141
+    instruction: Rule 141
+    check: {kind: path_scope, deny: ["d141/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-142
+    instruction: Rule 142
+    check: {kind: path_scope, deny: ["d142/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-143
+    instruction: Rule 143
+    check: {kind: path_scope, deny: ["d143/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-144
+    instruction: Rule 144
+    check: {kind: path_scope, deny: ["d144/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-145
+    instruction: Rule 145
+    check: {kind: path_scope, deny: ["d145/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-146
+    instruction: Rule 146
+    check: {kind: path_scope, deny: ["d146/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-147
+    instruction: Rule 147
+    check: {kind: path_scope, deny: ["d147/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-148
+    instruction: Rule 148
+    check: {kind: path_scope, deny: ["d148/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-149
+    instruction: Rule 149
+    check: {kind: path_scope, deny: ["d149/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-150
+    instruction: Rule 150
+    check: {kind: path_scope, deny: ["d150/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-151
+    instruction: Rule 151
+    check: {kind: path_scope, deny: ["d151/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-152
+    instruction: Rule 152
+    check: {kind: path_scope, deny: ["d152/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-153
+    instruction: Rule 153
+    check: {kind: path_scope, deny: ["d153/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-154
+    instruction: Rule 154
+    check: {kind: path_scope, deny: ["d154/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-155
+    instruction: Rule 155
+    check: {kind: path_scope, deny: ["d155/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-156
+    instruction: Rule 156
+    check: {kind: path_scope, deny: ["d156/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-157
+    instruction: Rule 157
+    check: {kind: path_scope, deny: ["d157/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-158
+    instruction: Rule 158
+    check: {kind: path_scope, deny: ["d158/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-159
+    instruction: Rule 159
+    check: {kind: path_scope, deny: ["d159/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-160
+    instruction: Rule 160
+    check: {kind: path_scope, deny: ["d160/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-161
+    instruction: Rule 161
+    check: {kind: path_scope, deny: ["d161/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-162
+    instruction: Rule 162
+    check: {kind: path_scope, deny: ["d162/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-163
+    instruction: Rule 163
+    check: {kind: path_scope, deny: ["d163/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-164
+    instruction: Rule 164
+    check: {kind: path_scope, deny: ["d164/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-165
+    instruction: Rule 165
+    check: {kind: path_scope, deny: ["d165/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-166
+    instruction: Rule 166
+    check: {kind: path_scope, deny: ["d166/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-167
+    instruction: Rule 167
+    check: {kind: path_scope, deny: ["d167/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-168
+    instruction: Rule 168
+    check: {kind: path_scope, deny: ["d168/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-169
+    instruction: Rule 169
+    check: {kind: path_scope, deny: ["d169/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-170
+    instruction: Rule 170
+    check: {kind: path_scope, deny: ["d170/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-171
+    instruction: Rule 171
+    check: {kind: path_scope, deny: ["d171/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-172
+    instruction: Rule 172
+    check: {kind: path_scope, deny: ["d172/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-173
+    instruction: Rule 173
+    check: {kind: path_scope, deny: ["d173/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-174
+    instruction: Rule 174
+    check: {kind: path_scope, deny: ["d174/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-175
+    instruction: Rule 175
+    check: {kind: path_scope, deny: ["d175/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-176
+    instruction: Rule 176
+    check: {kind: path_scope, deny: ["d176/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-177
+    instruction: Rule 177
+    check: {kind: path_scope, deny: ["d177/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-178
+    instruction: Rule 178
+    check: {kind: path_scope, deny: ["d178/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-179
+    instruction: Rule 179
+    check: {kind: path_scope, deny: ["d179/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-180
+    instruction: Rule 180
+    check: {kind: path_scope, deny: ["d180/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-181
+    instruction: Rule 181
+    check: {kind: path_scope, deny: ["d181/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-182
+    instruction: Rule 182
+    check: {kind: path_scope, deny: ["d182/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-183
+    instruction: Rule 183
+    check: {kind: path_scope, deny: ["d183/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-184
+    instruction: Rule 184
+    check: {kind: path_scope, deny: ["d184/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-185
+    instruction: Rule 185
+    check: {kind: path_scope, deny: ["d185/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-186
+    instruction: Rule 186
+    check: {kind: path_scope, deny: ["d186/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-187
+    instruction: Rule 187
+    check: {kind: path_scope, deny: ["d187/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-188
+    instruction: Rule 188
+    check: {kind: path_scope, deny: ["d188/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-189
+    instruction: Rule 189
+    check: {kind: path_scope, deny: ["d189/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-190
+    instruction: Rule 190
+    check: {kind: path_scope, deny: ["d190/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-191
+    instruction: Rule 191
+    check: {kind: path_scope, deny: ["d191/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-192
+    instruction: Rule 192
+    check: {kind: path_scope, deny: ["d192/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-193
+    instruction: Rule 193
+    check: {kind: path_scope, deny: ["d193/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-194
+    instruction: Rule 194
+    check: {kind: path_scope, deny: ["d194/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-195
+    instruction: Rule 195
+    check: {kind: path_scope, deny: ["d195/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-196
+    instruction: Rule 196
+    check: {kind: path_scope, deny: ["d196/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-197
+    instruction: Rule 197
+    check: {kind: path_scope, deny: ["d197/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-198
+    instruction: Rule 198
+    check: {kind: path_scope, deny: ["d198/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-199
+    instruction: Rule 199
+    check: {kind: path_scope, deny: ["d199/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-200
+    instruction: Rule 200
+    check: {kind: path_scope, deny: ["d200/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team
+  - label: rule-201
+    instruction: Rule 201
+    check: {kind: path_scope, deny: ["d201/**"]}
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team

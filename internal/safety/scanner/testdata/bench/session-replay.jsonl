@@ -1,0 +1,107 @@
+{"t_ms": 1656, "kind": "prompt", "bytes": 861}
+{"t_ms": 2535, "kind": "reply", "bytes": 4085}
+{"t_ms": 4921, "kind": "tool_result", "bytes": 537, "tool_use_id": "toolu_0001"}
+{"t_ms": 7939, "kind": "tool_result", "bytes": 35443, "tool_use_id": "toolu_0002"}
+{"t_ms": 9040, "kind": "tool_result", "bytes": 14957, "tool_use_id": "toolu_0003"}
+{"t_ms": 9956, "kind": "tool_result", "bytes": 13982, "tool_use_id": "toolu_0004"}
+{"t_ms": 11412, "kind": "tool_result", "bytes": 205958, "tool_use_id": "toolu_0005"}
+{"t_ms": 14142, "kind": "tool_result", "bytes": 76010, "tool_use_id": "toolu_0006"}
+{"t_ms": 15414, "kind": "tool_result", "bytes": 120339, "tool_use_id": "toolu_0007"}
+{"t_ms": 17406, "kind": "tool_result", "bytes": 2459, "tool_use_id": "toolu_0008"}
+{"t_ms": 19514, "kind": "tool_result", "bytes": 28241, "tool_use_id": "toolu_0009"}
+{"t_ms": 22353, "kind": "tool_result", "bytes": 158978, "tool_use_id": "toolu_0010"}
+{"t_ms": 25173, "kind": "tool_result", "bytes": 8806, "tool_use_id": "toolu_0011"}
+{"t_ms": 27823, "kind": "tool_result", "bytes": 870040, "tool_use_id": "toolu_0012"}
+{"t_ms": 29366, "kind": "tool_result", "bytes": 94111, "tool_use_id": "toolu_0013"}
+{"t_ms": 31030, "kind": "tool_result", "bytes": 899540, "tool_use_id": "toolu_0014"}
+{"t_ms": 32732, "kind": "prompt", "bytes": 1591}
+{"t_ms": 33269, "kind": "reply", "bytes": 1939}
+{"t_ms": 34117, "kind": "tool_result", "bytes": 151350, "tool_use_id": "toolu_0015"}
+{"t_ms": 36356, "kind": "tool_result", "bytes": 19575, "tool_use_id": "toolu_0016"}
+{"t_ms": 38947, "kind": "tool_result", "bytes": 2140, "tool_use_id": "toolu_0017"}
+{"t_ms": 41876, "kind": "tool_result", "bytes": 129352, "tool_use_id": "toolu_0018"}
+{"t_ms": 42726, "kind": "tool_result", "bytes": 24325, "tool_use_id": "toolu_0019"}
+{"t_ms": 45409, "kind": "tool_result", "bytes": 25427, "tool_use_id": "toolu_0020"}
+{"t_ms": 48468, "kind": "tool_result", "bytes": 5039, "tool_use_id": "toolu_0021"}
+{"t_ms": 51059, "kind": "tool_result", "bytes": 49177, "tool_use_id": "toolu_0022"}
+{"t_ms": 52287, "kind": "tool_result", "bytes": 21517, "tool_use_id": "toolu_0023"}
+{"t_ms": 54492, "kind": "tool_result", "bytes": 1016847, "tool_use_id": "toolu_0024"}
+{"t_ms": 55866, "kind": "tool_result", "bytes": 96397, "tool_use_id": "toolu_0025"}
+{"t_ms": 58864, "kind": "tool_result", "bytes": 238943, "tool_use_id": "toolu_0026"}
+{"t_ms": 60720, "kind": "tool_result", "bytes": 42049, "tool_use_id": "toolu_0027"}
+{"t_ms": 63040, "kind": "tool_result", "bytes": 817, "tool_use_id": "toolu_0028"}
+{"t_ms": 64165, "kind": "prompt", "bytes": 1919}
+{"t_ms": 65384, "kind": "reply", "bytes": 6432}
+{"t_ms": 68010, "kind": "tool_result", "bytes": 2648, "tool_use_id": "toolu_0029"}
+{"t_ms": 69227, "kind": "tool_result", "bytes": 4430, "tool_use_id": "toolu_0030"}
+{"t_ms": 70931, "kind": "tool_result", "bytes": 47203, "tool_use_id": "toolu_0031"}
+{"t_ms": 72103, "kind": "tool_result", "bytes": 68685, "tool_use_id": "toolu_0032"}
+{"t_ms": 75070, "kind": "tool_result", "bytes": 1283, "tool_use_id": "toolu_0033"}
+{"t_ms": 78082, "kind": "tool_result", "bytes": 8837, "tool_use_id": "toolu_0034"}
+{"t_ms": 79267, "kind": "tool_result", "bytes": 30504, "tool_use_id": "toolu_0035"}
+{"t_ms": 82349, "kind": "tool_result", "bytes": 43225, "tool_use_id": "toolu_0036"}
+{"t_ms": 84188, "kind": "tool_result", "bytes": 112578, "tool_use_id": "toolu_0037"}
+{"t_ms": 86659, "kind": "tool_result", "bytes": 90924, "tool_use_id": "toolu_0038"}
+{"t_ms": 88735, "kind": "tool_result", "bytes": 40429, "tool_use_id": "toolu_0039"}
+{"t_ms": 90502, "kind": "tool_result", "bytes": 4778, "tool_use_id": "toolu_0040"}
+{"t_ms": 93521, "kind": "tool_result", "bytes": 2302, "tool_use_id": "toolu_0041"}
+{"t_ms": 95611, "kind": "tool_result", "bytes": 85368, "tool_use_id": "toolu_0042"}
+{"t_ms": 98325, "kind": "prompt", "bytes": 1339}
+{"t_ms": 99357, "kind": "reply", "bytes": 5214}
+{"t_ms": 100864, "kind": "tool_result", "bytes": 1234, "tool_use_id": "toolu_0043"}
+{"t_ms": 102852, "kind": "tool_result", "bytes": 66732, "tool_use_id": "toolu_0044"}
+{"t_ms": 104324, "kind": "tool_result", "bytes": 552, "tool_use_id": "toolu_0045"}
+{"t_ms": 106204, "kind": "tool_result", "bytes": 980536, "tool_use_id": "toolu_0046"}
+{"t_ms": 107253, "kind": "tool_result", "bytes": 3835, "tool_use_id": "toolu_0047"}
+{"t_ms": 109892, "kind": "tool_result", "bytes": 15808, "tool_use_id": "toolu_0048"}
+{"t_ms": 111770, "kind": "tool_result", "bytes": 150981, "tool_use_id": "toolu_0049"}
+{"t_ms": 113168, "kind": "tool_result", "bytes": 76786, "tool_use_id": "toolu_0050"}
+{"t_ms": 115805, "kind": "tool_result", "bytes": 9585, "tool_use_id": "toolu_0051"}
+{"t_ms": 117726, "kind": "tool_result", "bytes": 1822, "tool_use_id": "toolu_0052"}
+{"t_ms": 119715, "kind": "tool_result", "bytes": 172306, "tool_use_id": "toolu_0053"}
+{"t_ms": 122230, "kind": "tool_result", "bytes": 835, "tool_use_id": "toolu_0054"}
+{"t_ms": 123135, "kind": "tool_result", "bytes": 4438, "tool_use_id": "toolu_0055"}
+{"t_ms": 125402, "kind": "tool_result", "bytes": 2152, "tool_use_id": "toolu_0056"}
+{"t_ms": 127276, "kind": "prompt", "bytes": 1614}
+{"t_ms": 128645, "kind": "reply", "bytes": 2985}
+{"t_ms": 131775, "kind": "tool_result", "bytes": 865995, "tool_use_id": "toolu_0057"}
+{"t_ms": 132612, "kind": "tool_result", "bytes": 538, "tool_use_id": "toolu_0058"}
+{"t_ms": 134717, "kind": "tool_result", "bytes": 230826, "tool_use_id": "toolu_0059"}
+{"t_ms": 135599, "kind": "tool_result", "bytes": 2082, "tool_use_id": "toolu_0060"}
+{"t_ms": 136793, "kind": "tool_result", "bytes": 2131, "tool_use_id": "toolu_0061"}
+{"t_ms": 138644, "kind": "tool_result", "bytes": 14396, "tool_use_id": "toolu_0062"}
+{"t_ms": 140282, "kind": "tool_result", "bytes": 396490, "tool_use_id": "toolu_0063"}
+{"t_ms": 141380, "kind": "tool_result", "bytes": 317232, "tool_use_id": "toolu_0064"}
+{"t_ms": 142883, "kind": "tool_result", "bytes": 7213, "tool_use_id": "toolu_0065"}
+{"t_ms": 145486, "kind": "tool_result", "bytes": 10805, "tool_use_id": "toolu_0066"}
+{"t_ms": 146669, "kind": "tool_result", "bytes": 22826, "tool_use_id": "toolu_0067"}
+{"t_ms": 148854, "kind": "tool_result", "bytes": 3004, "tool_use_id": "toolu_0068"}
+{"t_ms": 150447, "kind": "tool_result", "bytes": 28989, "tool_use_id": "toolu_0069"}
+{"t_ms": 151523, "kind": "tool_result", "bytes": 2261, "tool_use_id": "toolu_0070"}
+{"t_ms": 152959, "kind": "prompt", "bytes": 1394}
+{"t_ms": 154166, "kind": "reply", "bytes": 2352}
+{"t_ms": 154997, "kind": "tool_result", "bytes": 1557, "tool_use_id": "toolu_0071"}
+{"t_ms": 155911, "kind": "tool_result", "bytes": 1985, "tool_use_id": "toolu_0072"}
+{"t_ms": 158010, "kind": "tool_result", "bytes": 49410, "tool_use_id": "toolu_0073"}
+{"t_ms": 159994, "kind": "tool_result", "bytes": 8896, "tool_use_id": "toolu_0074"}
+{"t_ms": 160836, "kind": "tool_result", "bytes": 6562, "tool_use_id": "toolu_0075"}
+{"t_ms": 161747, "kind": "tool_result", "bytes": 21122, "tool_use_id": "toolu_0076"}
+{"t_ms": 163269, "kind": "tool_result", "bytes": 162047, "tool_use_id": "toolu_0077"}
+{"t_ms": 164139, "kind": "tool_result", "bytes": 1551, "tool_use_id": "toolu_0078"}
+{"t_ms": 166464, "kind": "tool_result", "bytes": 33010, "tool_use_id": "toolu_0079"}
+{"t_ms": 169114, "kind": "tool_result", "bytes": 57773, "tool_use_id": "toolu_0080"}
+{"t_ms": 170143, "kind": "tool_result", "bytes": 779, "tool_use_id": "toolu_0081"}
+{"t_ms": 171961, "kind": "tool_result", "bytes": 1895, "tool_use_id": "toolu_0082"}
+{"t_ms": 174669, "kind": "tool_result", "bytes": 53593, "tool_use_id": "toolu_0083"}
+{"t_ms": 176863, "kind": "tool_result", "bytes": 247363, "tool_use_id": "toolu_0084"}
+{"t_ms": 177664, "kind": "prompt", "bytes": 347}
+{"t_ms": 178395, "kind": "reply", "bytes": 7874}
+{"t_ms": 179377, "kind": "tool_result", "bytes": 48178, "tool_use_id": "toolu_0085"}
+{"t_ms": 181446, "kind": "tool_result", "bytes": 8088, "tool_use_id": "toolu_0086"}
+{"t_ms": 183757, "kind": "tool_result", "bytes": 778695, "tool_use_id": "toolu_0087"}
+{"t_ms": 186356, "kind": "tool_result", "bytes": 9643, "tool_use_id": "toolu_0088"}
+{"t_ms": 189084, "kind": "tool_result", "bytes": 241811, "tool_use_id": "toolu_0089"}
+{"t_ms": 190952, "kind": "tool_result", "bytes": 2378, "tool_use_id": "toolu_0090"}
+{"t_ms": 192727, "kind": "tool_result", "bytes": 529, "tool_use_id": "toolu_0091"}
+{"t_ms": 193743, "kind": "tool_result", "bytes": 2267, "tool_use_id": "toolu_0092"}
+{"t_ms": 194974, "kind": "tool_result", "bytes": 685927, "tool_use_id": "toolu_0093"}

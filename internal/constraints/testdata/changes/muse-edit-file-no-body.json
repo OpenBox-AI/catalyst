@@ -1,0 +1,7 @@
+{
+  "tool": "edit_file",
+  "input": {"path": "example-fe/src/login.ts"},
+  "want": [
+    {"path": "{{root}}/example-fe/src/login.ts", "canonical_path": "{{canon}}/example-fe/src/login.ts", "op": "edit", "coverage": "path_only", "reason_contains": "find/replace"}
+  ]
+}

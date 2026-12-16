@@ -1,0 +1,3502 @@
+{
+  "sessions": [
+    {
+      "instruction_files": [
+        {
+          "path": "$ROOT/example-0/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-1/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-2/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-3/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-4/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-5/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-6/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-7/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-8/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-9/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-10/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-11/instructions.md",
+          "memory_type": "User"
+        }
+      ],
+      "groups": [
+        {
+          "kind": "marker",
+          "at": "2025-01-01T00:00:00+00:00",
+          "marker": {
+            "kind": "resume",
+            "title": "Sample workspace"
+          }
+        },
+        {
+          "kind": "turn",
+          "at": "2025-01-01T00:00:01+00:00",
+          "entries": [
+            {
+              "kind": "message",
+              "at": "2025-01-01T00:00:01+00:00",
+              "text": "Review the example file."
+            },
+            {
+              "kind": "stop",
+              "at": "2025-01-01T00:00:02+00:00",
+              "reached": true,
+              "question": "a change it could not read"
+            }
+          ],
+          "items": [
+            {
+              "at": "2025-01-01T00:00:02+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-0.ts\"}",
+              "execution": "prevented",
+              "status": "blocked",
+              "checks": [
+                [
+                  "DENY",
+                  "evaluate",
+                  true
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:04+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-1.ts\"}",
+              "execution": "failed",
+              "status": "failed",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:06+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-2.ts\"}",
+              "execution": "failed",
+              "status": "failed",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:08+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-3.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:10+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-4.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:12+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-5.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:14+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-6.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:16+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-7.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:18+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-8.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:20+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-9.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:22+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-10.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:24+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-11.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:26+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-12.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:28+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-13.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:30+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-14.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:32+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-15.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:34+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-16.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:36+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-17.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:38+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-18.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:40+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-19.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:42+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-20.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:44+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-21.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:46+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-22.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:48+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-23.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:50+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-24.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:52+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-25.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:54+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-26.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:56+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-27.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:58+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-28.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:00+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-29.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:02+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-30.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:04+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-31.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:06+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-32.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:08+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-33.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:10+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-34.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:12+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-35.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:14+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-36.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:16+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-37.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:18+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-38.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:20+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-39.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:22+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-40.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:24+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-41.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:26+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-42.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:28+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-43.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:30+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-44.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:32+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-45.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:34+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-46.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:36+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-47.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:38+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-48.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:40+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-49.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:42+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-50.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:44+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-51.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:46+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-52.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:48+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-53.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:50+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-54.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:52+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-55.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:54+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-56.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:56+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-57.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:58+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-58.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            }
+          ],
+          "prompt": {
+            "state": "captured",
+            "text": "Review the example project and summarize the results."
+          },
+          "summary": {
+            "actions": 59,
+            "blocked": 1,
+            "failed": 2,
+            "denied": 0,
+            "stops": 1
+          }
+        },
+        {
+          "kind": "marker",
+          "at": "2025-01-01T00:02:01+00:00",
+          "marker": {
+            "kind": "compact",
+            "trigger": "auto"
+          }
+        }
+      ]
+    },
+    {
+      "instruction_files": [
+        {
+          "path": "$ROOT/example-0/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-1/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-2/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-3/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-4/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-5/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-6/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-7/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-8/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-9/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-10/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-11/instructions.md",
+          "memory_type": "User"
+        }
+      ],
+      "groups": [
+        {
+          "kind": "turn",
+          "at": "2025-01-01T00:00:00+00:00",
+          "entries": [
+            {
+              "kind": "message",
+              "at": "2025-01-01T00:00:00+00:00",
+              "text": "Review the example file."
+            }
+          ],
+          "items": [
+            {
+              "at": "2025-01-01T00:00:01+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-0.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:03+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-1.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:05+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-2.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:07+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-3.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:09+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-4.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:11+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-5.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:13+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-6.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:15+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-7.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:17+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-8.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:19+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-9.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:21+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-10.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:23+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-11.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:25+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-12.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:27+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-13.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:29+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-14.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:31+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-15.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:33+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-16.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:35+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-17.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:37+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-18.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:39+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-19.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:41+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-20.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:43+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-21.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:45+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-22.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:47+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-23.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:49+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-24.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:51+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-25.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:53+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-26.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:55+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-27.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:57+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-28.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:59+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-29.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:01+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-30.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:03+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-31.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:05+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-32.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:07+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-33.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:09+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-34.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            }
+          ],
+          "prompt": {
+            "state": "captured",
+            "text": "Review the example project and summarize the results."
+          },
+          "summary": {
+            "actions": 35,
+            "blocked": 0,
+            "failed": 0,
+            "denied": 0,
+            "stops": 0
+          }
+        },
+        {
+          "kind": "turn",
+          "at": "2025-01-01T00:01:40+00:00",
+          "entries": [
+            {
+              "kind": "message",
+              "at": "2025-01-01T00:01:40+00:00",
+              "text": "Review the example file."
+            }
+          ],
+          "items": [
+            {
+              "at": "2025-01-01T00:01:41+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-0.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:43+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-1.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:45+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-2.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:47+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-3.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:49+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-4.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:51+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-5.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:53+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-6.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:55+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-7.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:57+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-8.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:01:59+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-9.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:01+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-10.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:03+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-11.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:05+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-12.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:07+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-13.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:09+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-14.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:11+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-15.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:13+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-16.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:15+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-17.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:17+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-18.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:19+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-19.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:21+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-20.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:23+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-21.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:25+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-22.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:27+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-23.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:29+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-24.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:31+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-25.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:33+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-26.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:35+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-27.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:37+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-28.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:39+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-29.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:41+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-30.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:43+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-31.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:45+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-32.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:47+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-33.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:02:49+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-34.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            }
+          ],
+          "prompt": {
+            "state": "captured",
+            "text": "Review the example project and summarize the results."
+          },
+          "summary": {
+            "actions": 35,
+            "blocked": 0,
+            "failed": 0,
+            "denied": 0,
+            "stops": 0
+          }
+        },
+        {
+          "kind": "turn",
+          "at": "2025-01-01T00:03:20+00:00",
+          "entries": [
+            {
+              "kind": "message",
+              "at": "2025-01-01T00:03:20+00:00",
+              "text": "Review the example file."
+            },
+            {
+              "kind": "stop",
+              "at": "2025-01-01T00:03:21+00:00",
+              "reached": true,
+              "question": "a change it could not read"
+            }
+          ],
+          "items": [
+            {
+              "at": "2025-01-01T00:03:21+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-0.ts\"}",
+              "execution": "prevented",
+              "status": "blocked",
+              "checks": [
+                [
+                  "DENY",
+                  "evaluate",
+                  true
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:23+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-1.ts\"}",
+              "execution": "prevented",
+              "status": "blocked",
+              "checks": [
+                [
+                  "DENY",
+                  "evaluate",
+                  true
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:25+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-2.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:27+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-3.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:29+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-4.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:31+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-5.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:33+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-6.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:35+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-7.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:37+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-8.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:39+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-9.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:41+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-10.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:43+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-11.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:45+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-12.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:47+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-13.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:49+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-14.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:51+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-15.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:53+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-16.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:55+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-17.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:57+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-18.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:03:59+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-19.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:01+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-20.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:03+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-21.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:05+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-22.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:07+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-23.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:09+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-24.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:11+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-25.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:13+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-26.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:15+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-27.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:17+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-28.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:19+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-29.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:21+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-30.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:23+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-31.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:25+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-32.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:27+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-33.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:29+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-34.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:31+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-35.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:33+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-36.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:35+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-37.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:37+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-38.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:39+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-39.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:41+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-40.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:43+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-41.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:45+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-42.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:47+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-43.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:49+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-44.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:51+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-45.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:53+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-46.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:55+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-47.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:57+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-48.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:04:59+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-49.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:05:01+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-50.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:05:03+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-51.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:05:05+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-52.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:05:07+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-53.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:05:09+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-54.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:05:11+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-55.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:05:13+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-56.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:05:15+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-57.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:05:17+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-58.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:05:19+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-59.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            }
+          ],
+          "prompt": {
+            "state": "captured",
+            "text": "Review the example project and summarize the results."
+          },
+          "summary": {
+            "actions": 60,
+            "blocked": 2,
+            "failed": 0,
+            "denied": 0,
+            "stops": 1
+          }
+        },
+        {
+          "kind": "turn",
+          "at": "2025-01-01T00:06:40+00:00",
+          "entries": [
+            {
+              "kind": "message",
+              "at": "2025-01-01T00:06:40+00:00",
+              "text": "Review the example file."
+            }
+          ],
+          "items": [
+            {
+              "at": "2025-01-01T00:06:41+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-0.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:06:43+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-1.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:06:45+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-2.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:06:47+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-3.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:06:49+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-4.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:06:51+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-5.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:06:53+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-6.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:06:55+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-7.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:06:57+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-8.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:06:59+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-9.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:01+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-10.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:03+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-11.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:05+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-12.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:07+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-13.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:09+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-14.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:11+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-15.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:13+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-16.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:15+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-17.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:17+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-18.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:19+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-19.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:21+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-20.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:23+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-21.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:25+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-22.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:27+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-23.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:29+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-24.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:31+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-25.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:33+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-26.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:35+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-27.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:37+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-28.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:07:39+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-29.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            }
+          ],
+          "prompt": {
+            "state": "captured",
+            "text": "Review the example project and summarize the results."
+          },
+          "summary": {
+            "actions": 30,
+            "blocked": 0,
+            "failed": 0,
+            "denied": 0,
+            "stops": 0
+          }
+        }
+      ]
+    },
+    {
+      "instruction_files": [
+        {
+          "path": "$ROOT/example-0/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-1/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-2/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-3/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-4/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-5/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-6/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-7/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-8/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-9/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-10/instructions.md",
+          "memory_type": "User"
+        },
+        {
+          "path": "$ROOT/example-11/instructions.md",
+          "memory_type": "User"
+        }
+      ],
+      "groups": [
+        {
+          "kind": "turn",
+          "at": "2025-01-01T00:00:00+00:00",
+          "entries": [
+            {
+              "kind": "message",
+              "at": "2025-01-01T00:00:00+00:00",
+              "text": "Review the example file."
+            }
+          ],
+          "items": [
+            {
+              "at": "2025-01-01T00:00:01+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-0.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:03+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-1.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:05+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-2.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:07+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-3.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:09+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-4.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:11+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-5.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            },
+            {
+              "at": "2025-01-01T00:00:13+00:00",
+              "tool": "Read",
+              "input": "{\"file_path\": \"$ROOT/tour/sample-6.ts\"}",
+              "execution": "succeeded",
+              "status": "ok",
+              "checks": [
+                [
+                  "ALLOW",
+                  "evaluate",
+                  false
+                ]
+              ]
+            }
+          ],
+          "prompt": {
+            "state": "captured",
+            "text": "Review the example project and summarize the results."
+          },
+          "summary": {
+            "actions": 7,
+            "blocked": 0,
+            "failed": 0,
+            "denied": 0,
+            "stops": 0
+          }
+        }
+      ]
+    }
+  ]
+}

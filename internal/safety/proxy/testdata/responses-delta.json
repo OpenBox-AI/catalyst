@@ -1,0 +1,61 @@
+{
+ "model": "gpt-5-codex",
+ "instructions": "You are Codex, a coding agent.",
+ "tools": [
+  {
+   "type": "function",
+   "name": "shell",
+   "description": "Run a shell command.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "command": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   }
+  },
+  {
+   "type": "function",
+   "name": "mcp__fixture__lookup",
+   "description": "Look up a record by id.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "type": "custom",
+   "name": "apply_patch",
+   "description": "Apply a patch."
+  },
+  {
+   "type": "web_search"
+  }
+ ],
+ "previous_response_id": "resp_123",
+ "input": [
+  {
+   "type": "function_call_output",
+   "call_id": "call_9",
+   "output": "package main\n"
+  },
+  {
+   "type": "message",
+   "role": "user",
+   "content": [
+    {
+     "type": "input_text",
+     "text": "Explain it."
+    }
+   ]
+  }
+ ]
+}

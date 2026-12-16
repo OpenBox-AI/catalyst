@@ -1,0 +1,8 @@
+{
+  "tool": "Write",
+  "oversize_content_bytes": 600000,
+  "input": {"file_path": "{{root}}/example-fe/src/big.ts"},
+  "want": [
+    {"path": "{{root}}/example-fe/src/big.ts", "canonical_path": "{{canon}}/example-fe/src/big.ts", "op": "write", "coverage": "path_only", "reason_contains": "512 KiB"}
+  ]
+}

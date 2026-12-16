@@ -1,0 +1,16 @@
+{
+  "source": "developer-runtime",
+  "event_type": "ActivityStarted",
+  "activity_type": "llm_completion",
+  "activity_id": "sess-golden-0001:turn:0",
+  "workflow_id": "example-co/example-workspace",
+  "run_id": "sess-golden-0001",
+  "workflow_type": "developer-session",
+  "timestamp": "2026-07-31T09:00:00Z",
+  "metadata": {
+    "event_id": "ev-10",
+    "provider": "claude-code",
+    "tool_name": "claude-code",
+    "turn_index": 0
+  }
+}

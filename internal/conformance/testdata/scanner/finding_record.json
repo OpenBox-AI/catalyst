@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "ts": "2026-11-04T10:00:01Z",
+  "session_ref": "5f0c1e2a-7b3d-4c8e-9a1f-2d6b8e0c4a71",
+  "provider": "claude-code",
+  "request_id": "0a1b2c3d4e5f6071",
+  "safety": {
+    "finding_id": "3f9a1c2b4d5e6f70",
+    "rule_id": "sensitive_files",
+    "corpus_version": "builtin-1",
+    "category": "context-exfiltration",
+    "severity": "high",
+    "checkpoint": "tool_call",
+    "mode": "enforce",
+    "outcome": "blocked",
+    "fingerprint": "9b7c3e1f2a4d6b8c0e1f3a5b7c9d2e4f6a8b0c1d3e5f7a9b2c4d6e8f0a1b3c5d",
+    "key_id": "a1b2c3d4e5f60718",
+    "tool": "Bash",
+    "path": "~/.aws/credentials",
+    "truncated": false,
+    "source": "hook"
+  },
+  "dedupe_key": "656f5ebe59be0e19c62e905546634cb2e66570edeaf62c70a9ddf9d6310fd1d7"
+}

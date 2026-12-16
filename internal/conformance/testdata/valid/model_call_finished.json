@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.12",
+  "event_id": "evt-0041",
+  "event_type": "ModelCallFinished",
+  "openbox_session_id": "sess-abc123",
+  "developer_did": "did:aip:7f3c9b2e-0000-5000-a000-000000000001",
+  "timestamp": "2026-09-30T09:20:14Z",
+  "started_at": "2026-09-30T09:20:11Z",
+  "ended_at": "2026-09-30T09:20:14Z",
+  "tool": {
+    "name": "muse",
+    "kind": "shell"
+  },
+  "model_call_request_id": "req_01HZ.1",
+  "status": "completed",
+  "model": "muse-spark",
+  "metadata": {
+    "provider": "meta",
+    "finish_reason": "stop",
+    "response_id": "resp-9",
+    "tool_call_count": 1
+  }
+}

@@ -1,0 +1,153 @@
+{
+ "model": "claude-sonnet-4-5",
+ "max_tokens": 64,
+ "system": [
+  {
+   "type": "text",
+   "text": "You are Claude Code, a coding agent."
+  },
+  {
+   "type": "text",
+   "text": "Follow the repository's conventions.",
+   "cache_control": {
+    "type": "ephemeral"
+   }
+  }
+ ],
+ "tools": [
+  {
+   "name": "Bash",
+   "description": "Run a shell command.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "command": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "command"
+    ]
+   }
+  },
+  {
+   "name": "mcp__fixture__lookup",
+   "description": "Look up a record by id.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "mcp__fixture__store",
+   "description": "Store a record.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "value": {
+      "type": "string"
+     }
+    }
+   },
+   "cache_control": {
+    "type": "ephemeral"
+   }
+  }
+ ],
+ "messages": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Turn 1: The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds "
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Answer to turn 1."
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Turn 2: The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds "
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Answer to turn 2."
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Turn 3: The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds ",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Answer to turn 3."
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Turn 4: The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds "
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Answer to turn 4."
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Turn 5: one more change.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ]
+  }
+ ]
+}

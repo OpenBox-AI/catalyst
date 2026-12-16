@@ -1,0 +1,248 @@
+/*
+ * The tours' popover (ui/tour.ts): driver.js's own popover, buttons and keyboard handling,
+ * drawn with the design system's tokens so it matches a Card in both appearances.
+ *
+ * driver.js's sheet and these overrides sit in the components layer, under Tailwind's utilities, so the
+ * buttonVariants classes ui/tour.ts adds to driver.js's buttons win over its stock button look. Every
+ * value here is a token; there is no colour literal (design-system-conformance.test.ts checks it).
+ */
+@import "driver.js/dist/driver.css" layer(components);
+
+@layer components {
+  /* Under a page's header the popover takes room from the page: wider, it takes fewer lines and less room. */
+  .driver-popover.openbox-tour.openbox-tour-room {
+    max-width: min(calc(var(--spacing) * 180), calc(100vw - var(--spacing) * 8));
+  }
+  .driver-popover.openbox-tour {
+    box-sizing: border-box;
+    min-width: calc(var(--spacing) * 64);
+    max-width: calc(var(--spacing) * 80);
+    padding: calc(var(--spacing) * 4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background-color: var(--card);
+    color: var(--card-foreground);
+    box-shadow: var(--shadow-sm);
+    font-family: var(--font-sans);
+  }
+
+  .openbox-tour .driver-popover-title {
+    padding-right: calc(var(--spacing) * 6);
+    font-family: var(--font-heading);
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+    font-weight: var(--font-weight-semibold);
+    color: var(--card-foreground);
+  }
+
+  .openbox-tour .driver-popover-description {
+    margin-top: calc(var(--spacing) * 1);
+    font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
+    font-weight: var(--font-weight-normal);
+    color: var(--color-text-secondary);
+  }
+
+  .openbox-tour .driver-popover-footer {
+    margin-top: calc(var(--spacing) * 4);
+    gap: calc(var(--spacing) * 2);
+  }
+
+  .openbox-tour .driver-popover-progress-text {
+    font-size: var(--text-xs);
+    line-height: var(--text-xs--line-height);
+    color: var(--muted-foreground);
+  }
+
+  .openbox-tour .driver-popover-navigation-btns {
+    gap: calc(var(--spacing) * 2);
+  }
+
+  /* driver.js's stock button look, undone where buttonVariants sets nothing of its own. */
+  .openbox-tour .driver-popover-footer button,
+  .openbox-tour .driver-popover-close-btn {
+    border: 0;
+    text-shadow: none;
+    zoom: normal;
+    font-family: inherit;
+  }
+
+  .openbox-tour .driver-popover-navigation-btns button + button {
+    margin-left: 0;
+  }
+
+  .openbox-tour .driver-popover-close-btn {
+    top: calc(var(--spacing) * 3);
+    right: calc(var(--spacing) * 3);
+    color: var(--muted-foreground);
+    font-size: var(--text-base);
+  }
+
+  /* The arrow is the popover's own surface, pointing at the control it describes. */
+  .openbox-tour .driver-popover-arrow {
+    border-color: var(--card);
+  }
+  .openbox-tour .driver-popover-arrow-side-left {
+    border-color: transparent transparent transparent var(--card);
+  }
+  .openbox-tour .driver-popover-arrow-side-right {
+    border-color: transparent var(--card) transparent transparent;
+  }
+  .openbox-tour .driver-popover-arrow-side-top {
+    border-color: var(--card) transparent transparent transparent;
+  }
+  .openbox-tour .driver-popover-arrow-side-bottom {
+    border-color: transparent transparent var(--card) transparent;
+  }
+  /* Moved from where driver.js put it (below a page's header and tabs, or across its control), the
+     popover no longer sits by its control: no arrow. Hidden, not removed: driver.js measures the arrow to
+     place the popover, and one with no box would move the popover from under the move. */
+  .openbox-tour.openbox-tour-moved .driver-popover-arrow {
+    visibility: hidden;
+  }}
+
+/* Reduce Motion: ui/tour.ts already turns driver.js's animation off; this also stills the buttons'
+   hover transition, which is a Tailwind utility, so it sits outside the layers to win over it. */
+@media (prefers-reduced-motion: reduce) {
+  .driver-overlay,
+  .driver-popover,
+  .driver-popover * {
+    animation: none;
+    transition: none;
+  }
+}
+
+/*
+ * The first-run tours draw on the page: a rounded outline traced around what a step is about
+ * (ui/tour.ts drawOutline), as a pen would, instead of a plain highlight. It never takes a click.
+ */
+@layer components {
+  .openbox-tour-outline {
+    position: fixed;
+    z-index: 10001;
+    pointer-events: none;
+    overflow: visible;
+  }
+  .openbox-tour-outline rect {
+    fill: none;
+    stroke: var(--ring);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: openbox-tour-trace 0.9s ease-in-out 0.1s forwards;
+  }
+  /* A click step: where to click, a pointer with a ring pulsing out from its tip, over the control. */
+  .openbox-tour-click {
+    position: fixed;
+    z-index: 10002;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+  }
+  .openbox-tour-click svg {
+    position: absolute;
+    left: -2px;
+    top: -2px;
+    fill: var(--foreground);
+    stroke: var(--background);
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 1px 2px var(--scrim));
+    animation: openbox-tour-tap 1.6s ease-in-out infinite;
+  }
+  .openbox-tour-click-ring {
+    position: absolute;
+    left: -14px;
+    top: -14px;
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    border: 2px solid var(--ring);
+    animation: openbox-tour-ripple 1.6s ease-out infinite;
+  }
+  @keyframes openbox-tour-ripple {
+    0% { transform: scale(0.3); opacity: 0.9; }
+    70%, 100% { transform: scale(1.4); opacity: 0; }
+  }
+  @keyframes openbox-tour-tap {
+    0%, 100% { transform: translate(6px, 6px); }
+    40% { transform: translate(0, 0); }
+  }
+  .openbox-tour-click-hint {
+    margin-top: 0.5rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--primary);
+  }
+  /* Said once per tour, on its first step that moves on with a click on what is highlighted. */
+  .openbox-tour-tap-hint {
+    margin-top: 0.5rem;
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+  }
+  /* Skip sits apart from Back and Next, at the start of their row. */
+  .openbox-tour .openbox-tour-skip {
+    margin-right: auto;
+    color: var(--muted-foreground);
+  }
+  @keyframes openbox-tour-trace {
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  /* A practice decision inside a step's popover (ui/tours.ts SESSION_TOUR). */
+  .openbox-tour .openbox-practice {
+    margin-top: calc(var(--spacing) * 3);
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--spacing) * 2);
+  }
+  .openbox-tour .openbox-practice-command {
+    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background-color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+  .openbox-tour .openbox-practice-actions {
+    display: flex;
+    gap: calc(var(--spacing) * 2);
+  }
+  .openbox-tour .openbox-practice-result {
+    font-size: var(--text-sm);
+    color: var(--muted-foreground);
+  }
+
+  /* The one button a first-run screen wants pressed next breathes once in a while. */
+  .openbox-pulse {
+    animation: openbox-pulse 2.4s ease-in-out 1s infinite;
+  }
+  @keyframes openbox-pulse {
+    0%,
+    70%,
+    100% {
+      box-shadow: 0 0 0 0 transparent;
+    }
+    35% {
+      box-shadow: 0 0 0 calc(var(--spacing) * 1.5) var(--ring);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .openbox-tour-outline rect {
+      animation: none;
+      stroke-dashoffset: 0;
+    }
+    .openbox-tour-click svg,
+    .openbox-tour-click-ring {
+      animation: none;
+    }
+    .openbox-pulse {
+      animation: none;
+    }
+  }
+}

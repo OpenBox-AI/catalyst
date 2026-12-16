@@ -1,0 +1,10 @@
+version: 1
+rules:
+  - label: bad-kind
+    instruction: Use a regex check
+    check:
+      kind: regex
+      pattern: "TODO"
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team

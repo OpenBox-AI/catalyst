@@ -1,0 +1,47 @@
+# Local editor/agent tooling state (never project content)
+.claude/
+.fab7/
+.codegraph/
+.openbox/
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+
+# Build output (compiled Go binaries — built per-platform, never committed).
+# `go build ./...` in a `main` package writes the binary into the current
+# directory, so a cross-compile gate can leave one beside the source.
+bin/
+/openbox
+/cmd/openbox/openbox
+*.exe
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# `tools/` holds source only: goreleaser builds none of it, and a committed
+# binary is a supply chain nobody reviewed. Allow-list rather than
+# pattern-match the artefacts — `go build` with no -o drops a binary named
+# after its directory, which no extension rule can catch.
+/tools/**
+!/tools/**/
+!/tools/**/*.go
+!/tools/**/*.md
+# The ATR oracle container's build file and generator script are source too.
+!/tools/**/Dockerfile
+!/tools/**/*.mjs
+# Local model benchmarks, datasets and results.
+/tools/model-eval/
+/tools/local-goal-helper/eval/
+
+# GoReleaser output (config lives under build/, artefacts land in dist/).
+/dist/
+# The signed macOS helpers release.yml downloads for the darwin archives.
+# GoReleaser refuses to release from a tree with untracked files.
+/.release-helpers/

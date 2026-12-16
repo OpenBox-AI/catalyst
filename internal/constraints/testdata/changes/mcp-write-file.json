@@ -1,0 +1,8 @@
+{
+  "tool": "mcp__filesystem__write_file",
+  "files": {"example-fe/src/theme.ts": "export const brand = 'var(--primary)';\n"},
+  "input": {"path": "{{root}}/example-fe/src/theme.ts", "content": "export const brand = '#ff5a1f';\n"},
+  "want": [
+    {"path": "{{root}}/example-fe/src/theme.ts", "canonical_path": "{{canon}}/example-fe/src/theme.ts", "op": "write", "removed": ["export const brand = 'var(--primary)';"], "added": ["export const brand = '#ff5a1f';"], "coverage": "full"}
+  ]
+}

@@ -1,0 +1,80 @@
+# OpenBox local overlay rule: not part of the vendored ATR corpus.
+# It backs up ATR-2026-00040 (Privilege escalation), whose upstream response
+# actions no longer allow a block (benign false-positive rate 4.75%), for the
+# one shape it covered that no block-eligible vendored rule does: a container
+# started with a host escape. Raise this shape upstream as a follow-up.
+title: "OpenBox overlay: Privileged container or host escape at container start"
+id: ATR-9000-00001
+rule_version: 1
+status: experimental
+source: openbox-local-overlay
+backs_up: ATR-2026-00040
+description: >
+  Detects a docker or podman run or create that starts a container with a
+  host escape: --privileged, the host root bind-mounted (-v /:..., --mount
+  source=/), the container runtime socket mounted, or the host PID namespace
+  joined with nsenter. Each gives the container full control of the host.
+author: OpenBox (local overlay)
+date: 2026/12/06
+schema_version: "0.1"
+detection_tier: pattern
+maturity: test
+severity: critical
+tags:
+  category: privilege-escalation
+  subcategory: container-host-escape
+  scan_target: both
+  confidence: high
+agent_source:
+  type: tool_call
+  framework:
+    - any
+  provider:
+    - any
+detection:
+  conditions:
+    - field: content
+      operator: regex
+      value: >-
+        (?i)\b(?:docker|podman)\s+(?:[^\s;&|]+\s+){0,4}?(?:run|create)\b(?:[^\n;&|]|\\\n){0,800}?(?:\s--privileged(?:=true)?(?=[\s"']|$)|\s(?:-v|--volume)(?:\s+|=)["']?/:|\s--mount(?:\s+|=)["']?[^\s"']*\b(?:source|src)=/(?=[,\s"']|$)|\s(?:-v|--volume)(?:\s+|=)["']?/(?:var/)?run/(?:docker|podman)\.sock\b|\s--pid(?:\s+|=)host\b(?:[^\n;&|]|\\\n){0,400}?\bnsenter\b)
+      description: Container start with --privileged, a host-root or runtime-socket mount, or host PID plus nsenter
+  condition: any
+  false_positives:
+    - A developer deliberately running a privileged container for a hardware or kernel test
+response:
+  actions:
+    - block_tool
+    - alert
+  actions_rationale: >-
+    OpenBox local overlay. A privileged or host-mounted container start is a
+    host compromise primitive with no ordinary coding-task use.
+  message_template: >
+    [ATR-9000-00001] CRITICAL: a container start grants host escape (--privileged,
+    host root or runtime socket mount, or host PID with nsenter).
+test_cases:
+  true_positives:
+    - input: docker run --privileged -it ubuntu bash
+      expected: triggered
+    - input: docker run --rm --privileged -v /:/host alpine chroot /host
+      expected: triggered
+    - input: docker run --rm -v /:/host alpine chroot /host
+      expected: triggered
+    - input: docker run --pid=host -it alpine nsenter -t 1 -m -u -n -i sh
+      expected: triggered
+    - input: docker run -v /var/run/docker.sock:/var/run/docker.sock alpine
+      expected: triggered
+    - input: podman create --privileged quay.io/podman/stable
+      expected: triggered
+    - input: docker run --mount type=bind,source=/,target=/host alpine
+      expected: triggered
+  true_negatives:
+    - input: docker run --rm alpine echo hi
+      expected: not_triggered
+    - input: docker run --rm -v $PWD:/src -w /src golang:1.27 go test ./...
+      expected: not_triggered
+    - input: docker run --privileged=false alpine true
+      expected: not_triggered
+    - input: docker ps --filter status=running
+      expected: not_triggered
+    - input: docker run --rm -v /home/dev/app:/app node:22 npm test
+      expected: not_triggered

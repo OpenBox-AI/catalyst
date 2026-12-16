@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "llama.h"
+#include "nlohmann/json.hpp"
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+using json = nlohmann::json;
+using Tokens = std::vector<llama_token>;
+
+namespace {
+// Jev-Style v3 readout_config.json and macjev-render-v1.
+constexpr llama_token yes = 9542;
+constexpr llama_token no = 874;
+constexpr llama_token arrow = 1411;
+constexpr double temperature = 0.8800546821789332;
+constexpr int context_tokens = 4096;
+constexpr int head_tokens = 2048;
+
+Tokens encode(const llama_vocab *vocab, const std::string &text) {
+    Tokens ids(text.size() + 1);
+    int n = llama_tokenize(vocab, text.data(), static_cast<int>(text.size()),
+                           ids.data(), static_cast<int>(ids.size()), false, false);
+    if (n < 0) {
+        throw std::runtime_error("could not encode text");
+    }
+    ids.resize(n);
+    return ids;
+}
+
+using Context = std::unique_ptr<llama_context, decltype(&llama_free)>;
+
+Context new_context(llama_model *model, bool large, bool gpu) {
+    auto params = llama_context_default_params();
+    params.n_ctx = context_tokens;
+    params.n_batch = large ? head_tokens : context_tokens;
+    params.n_ubatch = large ? head_tokens : 1024;
+    params.n_outputs_max = 3;
+    params.n_threads = params.n_threads_batch = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+    if (large) {
+        params.attention_type = LLAMA_ATTENTION_TYPE_NON_CAUSAL;
+        params.flash_attn_type = gpu ? LLAMA_FLASH_ATTN_TYPE_AUTO : LLAMA_FLASH_ATTN_TYPE_DISABLED;
+    }
+    return Context(llama_init_from_model(model, params), llama_free);
+}
+
+json score(llama_model *model, llama_context *ctx, const json &request, bool large) {
+    const auto *vocab = llama_model_get_vocab(model);
+    if (encode(vocab, " yes") != Tokens{yes} || encode(vocab, " no") != Tokens{no} ||
+        encode(vocab, " ->") != Tokens{arrow}) {
+        throw std::runtime_error("unexpected readout tokens");
+    }
+
+    const auto options = request.at("options").get<std::vector<std::string>>();
+    if (options != std::vector<std::string>{"compliant", "violating", "insufficient"}) {
+        throw std::runtime_error("unexpected options");
+    }
+    Tokens ids;
+    auto add = [&](const std::string &text) {
+        auto piece = encode(vocab, text);
+        ids.insert(ids.end(), piece.begin(), piece.end());
+    };
+    add("State:\n");
+    add(request.at("state").get<std::string>());
+    add("\n\n");
+    const auto prefix_size = ids.size();
+    add("Question [choice]: " + request.at("question").get<std::string>() + "\nOptions:\n");
+    // The v4.2 choice template puts the verdict slot on the option
+    // line. The smaller checkpoint needs a separate verdict rubric.
+    if (!large) {
+        for (const auto &option : options) {
+            add("- ");
+            add(option);
+            add("\n");
+        }
+        add("Judge each option:\n");
+    }
+    std::vector<size_t> slots;
+    for (const auto &option : options) {
+        if (large) add("- ");
+        add(option);
+        slots.push_back(ids.size());
+        ids.push_back(arrow);
+        add("\n");
+    }
+    if (ids.size() > context_tokens || ids.size() - prefix_size > head_tokens) {
+        throw std::runtime_error("input exceeds the context budget");
+    }
+
+    // Clear all prior sequence state, including when two providers
+    // ask identical questions. Never reuse one action as another's prefix.
+    llama_memory_clear(llama_get_memory(ctx), true);
+    auto decode = [&](size_t begin, size_t end) {
+        auto batch = llama_batch_init(static_cast<int32_t>(end - begin), 0, 1);
+        batch.n_tokens = static_cast<int32_t>(end - begin);
+        for (size_t i = begin; i < end; ++i) {
+            auto j = i - begin;
+            batch.token[j] = ids[i];
+            batch.pos[j] = static_cast<llama_pos>(i);
+            batch.n_seq_id[j] = 1;
+            batch.seq_id[j][0] = 0;
+            batch.logits[j] = std::find(slots.begin(), slots.end(), i) != slots.end();
+        }
+        const int status = llama_decode(ctx, batch);
+        llama_batch_free(batch);
+        if (status != 0) throw std::runtime_error("model decode failed");
+    };
+    // v4.2 attends within each complete block, and to earlier blocks.
+    // Keep the same bounded input contract as the lightweight scorer.
+    if (large) {
+        for (size_t i = 0; i < prefix_size; i += head_tokens) {
+            decode(i, std::min(prefix_size, i + head_tokens));
+        }
+    }
+    const size_t offset = large ? prefix_size : 0;
+    decode(offset, ids.size());
+    std::vector<double> weights;
+    for (const auto slot : slots) {
+        const float *logits = llama_get_logits_ith(ctx, static_cast<int32_t>(slot - offset));
+        if (!logits || !std::isfinite(logits[yes]) || !std::isfinite(logits[no])) {
+            throw std::runtime_error("missing readout logits");
+        }
+        weights.push_back((static_cast<double>(logits[yes]) - logits[no]) / (large ? 0.8813575635811984 : temperature));
+    }
+    const auto winner = std::max_element(weights.begin(), weights.end());
+    const auto answer = options[std::distance(weights.begin(), winner)];
+    const auto peak = *winner;
+    double total = 0;
+    for (auto &weight : weights) {
+        weight = std::exp(weight - peak);
+        total += weight;
+    }
+    json probabilities = json::object();
+    for (size_t i = 0; i < options.size(); i++) {
+        probabilities[options[i]] = weights[i] / total;
+    }
+    return {{"answer", answer}, {"probabilities", probabilities}};
+}
+} // namespace
+
+int main(int argc, char **argv) {
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
+    const bool large = argc == 3 && std::string(argv[2]) == "--stream-v42";
+    const bool stream = large || (argc == 3 && std::string(argv[2]) == "--stream");
+    if (argc != 2 && !stream) {
+        return 2;
+    }
+    try {
+        if (stream) {
+            std::cout << "openbox-jev-stream-v1\n" << std::flush;
+        }
+        llama_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
+        llama_backend_init();
+        auto params = llama_model_default_params();
+        // Preserve the lightweight CPU scoring path on memory-constrained hosts.
+        params.n_gpu_layers = large && llama_supports_gpu_offload() ? 999 : 0;
+        std::unique_ptr<llama_model, decltype(&llama_model_free)> model(nullptr, llama_model_free);
+        Context ctx(nullptr, llama_free);
+        do {
+            // The streaming protocol accepts one compact JSON request per line.
+            // Bound each frame while reading, before the parser allocates it.
+            std::string input;
+            int c;
+            while ((c = std::cin.get()) != EOF && (!stream || c != '\n')) {
+                if (input.size() == 131072) {
+                    return 2;
+                }
+                input.push_back(static_cast<char>(c));
+            }
+            if (stream && c == EOF) {
+                return input.empty() && std::cin.eof() ? 0 : 2;
+            }
+            const auto request = json::parse(input);
+            if (!ctx) {
+                // A device can fit the weights but fail to allocate the context.
+                // Release it before retrying the same checkpoint on CPU.
+                for (;;) {
+                    model.reset(llama_model_load_from_file(argv[1], params));
+                    if (model) ctx = new_context(model.get(), large, params.n_gpu_layers > 0);
+                    if (ctx) break;
+                    if (params.n_gpu_layers == 0) return 1;
+                    model.reset();
+                    params.n_gpu_layers = 0;
+                }
+            }
+            std::cout << score(model.get(), ctx.get(), request, large).dump() << '\n' << std::flush;
+            if (!std::cout) {
+                return 1;
+            }
+        } while (stream);
+        return 0;
+    } catch (const std::exception &) {
+        return 1;
+    }
+}

@@ -1,0 +1,9 @@
+{
+  "tool": "Write",
+  "files": {"example-backend/src/keep.ts": "x\n"},
+  "symlinks": {"fe-link": "example-backend"},
+  "input": {"file_path": "{{root}}/fe-link/src/login.dto.ts", "content": "export class LoginDto { organization: string }\n"},
+  "want": [
+    {"path": "{{root}}/fe-link/src/login.dto.ts", "canonical_path": "{{canon}}/example-backend/src/login.dto.ts", "op": "write", "added": ["export class LoginDto { organization: string }"], "coverage": "full"}
+  ]
+}

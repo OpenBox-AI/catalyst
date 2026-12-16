@@ -1,0 +1,33 @@
+{
+  "conflicts_digest": "93468106125540fc7f830e1b480f25d153b8f77b405152cf288ecd62ec3a98a2",
+  "dry_run": false,
+  "plan": [
+    {
+      "action": "conflict",
+      "blob": "cbdb26224675cd069d191837b558b6e2aec8a1b3",
+      "current": "d58ed19c91e09e9cc931ac08e57009004eebcb52",
+      "mode": "100644",
+      "path": "a.txt",
+      "reason": "changed_after_command"
+    }
+  ],
+  "result": {
+    "deleted": [],
+    "failed": [],
+    "refused": [],
+    "restored": [
+      "a.txt"
+    ],
+    "safety_snapshot": "9d8c7b6a5f40"
+  },
+  "schema_version": 1,
+  "snapshot": {
+    "created": "2026-11-30T09:00:00Z",
+    "files": 2,
+    "id": "3fa9c1d2b4e6",
+    "repo": "/workspace/app",
+    "trigger": [
+      "dangerous_commands/git-checkout-discard"
+    ]
+  }
+}

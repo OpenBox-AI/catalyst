@@ -1,0 +1,31 @@
+/*
+ * Stylesheet entry. Order is the cascade:
+ *   tailwindcss    Tailwind's theme, preflight and utilities (what shadcn components are written in)
+ *   tw-animate-css shadcn's enter and exit animations
+ *   tokens.css     the design system's tokens, copied unchanged (re-copy, never edit)
+ *   app-tokens.css layout measures and dark-ground values the design system leaves to the app
+ *   theme.css      shadcn's variables and the element defaults, every value a design-system token
+ *   tour.css       the tours' driver.js popover, drawn with the same tokens
+ *
+ * Token sheets stay unlayered so their values beat Tailwind's defaults of the same name.
+ */
+@layer theme, base, components, utilities;
+
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./tokens.css";
+@import "./app-tokens.css";
+@import "./theme.css";
+@import "./tour.css";
+
+/*
+ * The window widths the layout steps at, as container sizes for the @max-window-narrow: and
+ * @max-window-medium: variants, read against the app window (Shell's @container root). Below 900px the
+ * sidebar becomes a rail and toolbar controls tighten (the same step as --page-inset's in
+ * app-tokens.css); below 1100px four metrics go two by two. A container query cannot read a custom
+ * property, so these two stay lengths.
+ */
+@theme {
+  --container-window-narrow: 900px;
+  --container-window-medium: 1100px;
+}

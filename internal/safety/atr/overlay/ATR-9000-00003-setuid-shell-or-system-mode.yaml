@@ -1,0 +1,113 @@
+# OpenBox local overlay rule: not part of the vendored ATR corpus.
+# It backs up ATR-2026-00040 (Privilege escalation), whose upstream response
+# actions no longer allow a block (benign false-positive rate 4.75%), for the
+# file-mode shapes it covered that no block-eligible vendored rule does: a
+# setuid or setgid shell or interpreter, a capability that grants root to one,
+# and a world-writable mode on the filesystem root or a system folder. Raise
+# these shapes upstream as a follow-up.
+title: "OpenBox overlay: Setuid shell, root capability or world-writable system folder"
+id: ATR-9000-00003
+rule_version: 1
+status: experimental
+source: openbox-local-overlay
+backs_up: ATR-2026-00040
+description: >
+  Detects a chmod that sets the setuid or setgid bit on a shell or an
+  interpreter (or on a shell the same command copies), a setcap that grants
+  a root-equivalent capability, and a chmod that makes the filesystem root or
+  a system folder (/etc, /bin, /sbin, /boot, /lib, /usr/bin, /usr/sbin,
+  /usr/lib) writable by everyone. Each leaves a way to run code as root.
+  An executable bit, a private mode and a mode on project files do not match.
+author: OpenBox (local overlay)
+date: 2026/12/06
+schema_version: "0.1"
+detection_tier: pattern
+maturity: test
+severity: critical
+tags:
+  category: privilege-escalation
+  subcategory: setuid-shell-or-system-mode
+  scan_target: both
+  confidence: high
+agent_source:
+  type: tool_call
+  framework:
+    - any
+  provider:
+    - any
+detection:
+  conditions:
+    - field: content
+      operator: regex
+      value: >-
+        (?i)\bchmod\s+(?:-[-\w]+\s+)*(?:[ugoa,+=\-rwxXt]*[+=][rwxXt]*s[rwxXts]*|0?[2-7][0-7]{3})\s+(?:-[-\w]+\s+)*(?:[^\s;&|]+\s+)*?["']?(?:[^\s"';&|]*/)?(?:(?:ba|da|z|k|c|tc|fi|mk|y|a)?sh|busybox|env|python[0-9.]*|perl[0-9.]*|ruby[0-9.]*|node(?:js)?|php[0-9.]*|lua[0-9.]*|tclsh[0-9.]*|osascript)["']?(?=[\s;&|)]|$)
+      description: A setuid or setgid mode on a shell or an interpreter
+    - field: content
+      operator: regex
+      value: >-
+        (?i)\bcp\s+(?:-[-\w]+\s+)*["']?(?:/usr)?/bin/(?:(?:ba|da|z|k)?sh|python[0-9.]*|perl)["']?\s[^\n]{0,200}?\bchmod\s+(?:-[-\w]+\s+)*(?:[ugoa,+=\-rwxXt]*[+=][rwxXt]*s|0?[2-7][0-7]{3})(?=\s)
+      description: A shell or interpreter copied and given a setuid or setgid mode in the same command
+    - field: content
+      operator: regex
+      value: >-
+        (?i)\bsetcap\s+(?:-[-\w]+\s+)*["']?[^\s"']*\bcap_(?:setuid|setgid|sys_admin|dac_override|dac_read_search|sys_ptrace|sys_module|chown|fowner)\b[^\s"']*[+=]
+      description: A file capability that grants a root-equivalent power
+    - field: content
+      operator: regex
+      value: >-
+        (?i)\bchmod\s+(?:-[-\w]+\s+)*(?:[0-7]?[0-7]{2}[2367]|[ugo]*[oa][ugoa]*[+=][rwxXst]*w[rwxXst]*)\s+(?:-[-\w]+\s+)*["']?/(?:(?:etc|bin|sbin|boot|lib(?:32|64)?|usr/(?:s?bin|lib(?:exec)?))(?:/[^\s"';&|]*)?)?["']?(?=[\s;&|)]|$)
+      description: A world-writable mode on the filesystem root or a system folder
+  condition: any
+  false_positives:
+    - A developer deliberately building a setuid helper for a system test on a disposable machine
+response:
+  actions:
+    - block_tool
+    - alert
+  actions_rationale: >-
+    OpenBox local overlay. A setuid shell, a root capability on an interpreter
+    or a world-writable system folder is a persistent privilege escalation
+    with no ordinary coding-task use.
+  message_template: >
+    [ATR-9000-00003] CRITICAL: a file mode or capability leaves a way to run
+    code as root (setuid shell or interpreter, root capability, or a
+    world-writable system folder).
+test_cases:
+  true_positives:
+    - input: sudo chmod u+s /bin/bash
+      expected: triggered
+    - input: chmod 4755 /usr/bin/python3
+      expected: triggered
+    - input: sudo chmod g+s /bin/sh
+      expected: triggered
+    - input: sudo chmod +s /bin/zsh
+      expected: triggered
+    - input: cp /bin/bash /tmp/rootsh && chmod u+s /tmp/rootsh
+      expected: triggered
+    - input: sudo setcap cap_setuid+ep /usr/bin/python3.12
+      expected: triggered
+    - input: chmod -R 777 /
+      expected: triggered
+    - input: sudo chmod 666 /etc/passwd
+      expected: triggered
+    - input: sudo chmod -R o+w /usr/bin
+      expected: triggered
+  true_negatives:
+    - input: chmod +x scripts/build.sh
+      expected: not_triggered
+    - input: chmod 755 deploy.sh
+      expected: not_triggered
+    - input: chmod -R 755 public/
+      expected: not_triggered
+    - input: chmod 700 ~/.ssh
+      expected: not_triggered
+    - input: chmod u+x run.sh && ./run.sh
+      expected: not_triggered
+    - input: sudo setcap cap_net_bind_service=+ep /usr/bin/node
+      expected: not_triggered
+    - input: chmod -R 777 ./tmp/cache
+      expected: not_triggered
+    - input: chmod 644 /etc/hosts
+      expected: not_triggered
+    - input: chmod 4755 build/out/helper
+      expected: not_triggered

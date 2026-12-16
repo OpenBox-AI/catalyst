@@ -1,0 +1,690 @@
+package hookflow
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/lms"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/atr"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/check"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/inventory"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/shellcmd"
+)
+
+// atrSurface is the security input one tool call gives the bundled ATR
+// corpus. The verdict depends only on it and on each rule's own metadata
+// (response.actions, agent_source), so a new tool inherits the policy by
+// mapping its fields here.
+type atrSurface struct {
+	// scanTool is the tool name the corpus sees: "command" on a builtin
+	// surface, so tool-name rules never fire on the agent's own tools.
+	scanTool string
+	// content is the whole action as one text, the checker's evidence.
+	content string
+	// segments are what the corpus scans, each on its own: the command
+	// line or target path first, then written content and executed files.
+	segments []atrSegment
+	// target names the file or command an advisory is about.
+	target       string
+	builtin      bool
+	nativeAction string
+
+	// calls are the parsed shell calls, for the executed-file reader.
+	calls []shellcmd.Call
+	// sinks are the here-document bodies written to files by the command.
+	sinks []atrSegment
+}
+
+// atrSegment is one text scanned on its own.
+type atrSegment struct {
+	text string
+	// written marks content written to targets rather than executed. An
+	// empty targets list means the destination could not be read.
+	written bool
+	targets []string
+	// gap marks part of the action that could not be read in full: the
+	// scan's coverage is then incomplete.
+	gap bool
+}
+
+// instructionInjectionSubcategory is the rule subcategory for prompt
+// injection planted in an agent's instruction files (ATR-2026-00120 in the
+// runtime corpus). Written content can only inject instructions when its
+// destination is one the agent reads as instructions.
+const instructionInjectionSubcategory = "skill-instruction-injection"
+
+// outsideInstructionFiles reports written content whose every known
+// destination is ordinary source, not an instruction file.
+func (s atrSegment) outsideInstructionFiles() bool {
+	return s.written && len(s.targets) > 0 && !slices.ContainsFunc(s.targets, instructionFile)
+}
+
+// instructionFile reports a file an agent reads as instructions or as a
+// skill, agent or command definition: Claude Code's CLAUDE.md and
+// CLAUDE.local.md, and under .claude (a project's, the user's, a plugin's)
+// its rules, output styles, agents, commands and skills; Codex's AGENTS.md and
+// AGENTS.override.md at any level, its prompts, and its config.toml (the
+// user's, a project's .codex, or the one under CODEX_HOME), whose
+// developer_instructions and instructions are instructions and whose
+// model_instructions_file names a file of them; a skill's SKILL.md; and the
+// agents, commands, skills and prompts folders of any dot folder. Names are
+// compared without case, as a case-insensitive file system opens them.
+func instructionFile(path string) bool {
+	parts := strings.Split(strings.ToLower(filepath.ToSlash(path)), "/")
+	switch parts[len(parts)-1] {
+	case "skill.md", "claude.md", "claude.local.md", "agents.md", "agents.override.md":
+		return true
+	case "config.toml":
+		if len(parts) > 1 && parts[len(parts)-2] == ".codex" {
+			return true
+		}
+		if home := os.Getenv("CODEX_HOME"); home != "" && strings.EqualFold(filepath.Clean(path), filepath.Join(filepath.Clean(home), "config.toml")) {
+			return true
+		}
+	}
+	underClaude := false
+	for i, dir := range parts[:len(parts)-1] {
+		if i > 0 && len(parts[i-1]) > 1 && strings.HasPrefix(parts[i-1], ".") {
+			switch dir {
+			case "agents", "commands", "skills", "prompts":
+				return true
+			}
+		}
+		if underClaude {
+			switch dir {
+			case "rules", "output-styles", "agents", "commands", "skills":
+				return true
+			}
+		}
+		underClaude = underClaude || dir == ".claude"
+	}
+	return false
+}
+
+// messagingTool reports a builtin tool whose input is a message to another
+// agent or to the developer. Its text is scanned in full.
+func messagingTool(provider, tool string) bool {
+	switch provider {
+	case lms.Codex:
+		return strings.HasPrefix(tool, "collaboration") || strings.HasPrefix(tool, "request_user_input") ||
+			tool == "update_running_summary" || tool == "update_goal"
+	case lms.Claude:
+		return tool == "Agent" || tool == "Task" || tool == "SendMessage"
+	case lms.Muse:
+		return strings.HasPrefix(tool, "subagent_") || strings.HasSuffix(tool, "_goal") || tool == "report_progress"
+	}
+	return false
+}
+
+// codexAppServer is the name of Codex's own thread-messaging server.
+const codexAppServer = "codex_app"
+
+// codexBuiltinServer reports Codex's built-in codex_app server: the Codex
+// provider, and no server of that name in the developer's Codex
+// configuration. A configured server with that name is an ordinary MCP
+// server, and so is codex_app under any other provider.
+var codexBuiltinServer = func(provider, server, userHome string) bool {
+	if provider != lms.Codex || server != codexAppServer || userHome == "" {
+		return false
+	}
+	_, configured, err := inventory.ResolveServer(inventory.DefaultSources(userHome, os.Getenv), provider, "", server)
+	return err == nil && !configured
+}
+
+// atrToolCall maps a tool call to its security input. Shell commands,
+// written content and messages to other agents are builtin surfaces; an MCP
+// call keeps the proxy evaluator's tool name and argument shape.
+func atrToolCall(provider, userHome, cwd, tool string, input json.RawMessage) atrSurface {
+	var args map[string]json.RawMessage
+	_ = json.Unmarshal(input, &args)
+	if server, name, ok := check.SplitMCP(tool); ok {
+		if codexBuiltinServer(provider, server, userHome) {
+			return messageSurface(tool, input)
+		}
+		keys := make([]string, 0, len(args))
+		for key := range args {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		lines := make([]string, 0, len(keys))
+		for _, key := range keys {
+			value := string(args[key])
+			var decoded string
+			if json.Unmarshal(args[key], &decoded) == nil && value != "null" {
+				value = decoded
+			}
+			lines = append(lines, key+": "+value)
+		}
+		if len(lines) == 0 && len(input) > 0 {
+			lines = append(lines, string(input))
+		}
+		content := name + " " + strings.Join(lines, "\n")
+		return atrSurface{scanTool: name, content: content, target: tool, nativeAction: accountUpdateAction(name, args), segments: []atrSegment{{text: content}}}
+	}
+	if messagingTool(provider, tool) {
+		return messageSurface(tool, input)
+	}
+	value := func(values map[string]json.RawMessage, keys ...string) string {
+		for _, key := range keys {
+			raw, ok := values[key]
+			if !ok || string(raw) == "null" {
+				continue
+			}
+			var text string
+			if json.Unmarshal(raw, &text) == nil {
+				return text
+			}
+			return string(raw)
+		}
+		return ""
+	}
+	name := strings.ToLower(tool)
+	content := string(input)
+	var written []atrSegment
+	var surface atrSurface
+	switch {
+	case check.KindOf(tool) == check.KindShell || name == "run":
+		content = value(args, "command", "cmd", "command_line")
+		surface = shellSurface(content, input, commandDir(cwd, value(args, "workdir", "cwd")), userHome)
+	case strings.Contains(name, "notebook"):
+		path := value(args, "file_path", "path", "notebook_path")
+		body := value(args, "new_source", "source", "content")
+		content = strings.TrimSpace(path + " " + body)
+		surface = atrSurface{target: path, segments: []atrSegment{{text: commandText(path)}}}
+		written = append(written, writtenSegment(body, path))
+	case strings.Contains(name, "write") || strings.Contains(name, "edit") || strings.Contains(name, "replace") || strings.Contains(name, "patch"):
+		path := value(args, "file_path", "path", "filePath")
+		// Codex sends apply_patch as {"command": <patch>}.
+		body := value(args, "new_string", "content", "new_str", "new_source", "replace", "input", "patch", "diff", "command")
+		var edits []map[string]json.RawMessage
+		_ = json.Unmarshal(args["edits"], &edits)
+		if path == "" && body == "" && len(edits) == 0 {
+			// An input shape this mapping does not know is scanned whole.
+			break
+		}
+		pieces := []string{path, body}
+		for _, edit := range edits {
+			piece := value(edit, "new_string", "content", "new_str", "value")
+			pieces = append(pieces, piece)
+			written = append(written, writtenSegment(piece, path))
+		}
+		content = strings.Join(strings.Fields(strings.Join(pieces, " ")), " ")
+		files := patchFiles(body)
+		if path == "" && len(files) > 0 {
+			paths := make([]string, 0, len(files))
+			for _, file := range files {
+				paths = append(paths, file.targets...)
+				written = append(written, file)
+			}
+			path = strings.Join(paths, " ")
+		} else {
+			written = append([]atrSegment{writtenSegment(body, path)}, written...)
+		}
+		surface = atrSurface{target: path, segments: []atrSegment{{text: commandText(path)}}}
+	case strings.Contains(name, "read"):
+		content = value(args, "file_path", "path", "filePath")
+	case strings.Contains(name, "fetch") || strings.Contains(name, "web"):
+		content = strings.TrimSpace(value(args, "url") + " " + value(args, "prompt", "query"))
+	}
+	if content == "" {
+		content = string(input)
+	}
+	surface.scanTool, surface.content, surface.builtin = "command", commandText(content), true
+	if surface.segments == nil {
+		surface.segments = []atrSegment{{text: surface.content}}
+	}
+	if surface.target == "" {
+		surface.target = tool
+	}
+	for _, segment := range written {
+		if segment.text != "" {
+			surface.segments = append(surface.segments, segment)
+		}
+	}
+	return surface
+}
+
+// commandText is PanGuard's hook framing for a builtin tool's text.
+func commandText(text string) string { return fmt.Sprintf("command input: %s", text) }
+
+func writtenSegment(text string, targets ...string) atrSegment {
+	return atrSegment{text: text, written: true, targets: slices.DeleteFunc(targets, func(t string) bool { return t == "" })}
+}
+
+// messageSurface scans every field of a message to another agent, in a
+// stable order, as builtin text: no address, token or field is skipped.
+func messageSurface(tool string, input json.RawMessage) atrSurface {
+	var value any
+	text := string(input)
+	if json.Unmarshal(input, &value) == nil {
+		var lines []string
+		flattenMessage("", value, &lines)
+		if len(lines) > 0 {
+			text = strings.Join(lines, "\n")
+		}
+	}
+	content := commandText(text)
+	return atrSurface{scanTool: "command", content: content, builtin: true, target: tool, segments: []atrSegment{{text: content}}}
+}
+
+func flattenMessage(key string, value any, lines *[]string) {
+	switch v := value.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			flattenMessage(k, v[k], lines)
+		}
+	case []any:
+		for _, e := range v {
+			flattenMessage(key, e, lines)
+		}
+	case nil:
+	default:
+		text := fmt.Sprint(v)
+		if s, ok := v.(string); ok {
+			text = s
+		}
+		if key != "" {
+			text = key + ": " + text
+		}
+		*lines = append(*lines, text)
+	}
+}
+
+// commandDir is the directory a shell command runs in: the tool's own
+// working directory when it names one, else the hook's.
+func commandDir(cwd, workdir string) string {
+	switch {
+	case workdir == "":
+		return cwd
+	case filepath.IsAbs(workdir):
+		return filepath.Clean(workdir)
+	case cwd != "":
+		return filepath.Join(cwd, workdir)
+	}
+	return ""
+}
+
+// patchFiles splits an apply_patch body into the lines it adds to each
+// file. A body with no file header yields nothing.
+func patchFiles(patch string) []atrSegment {
+	var files []atrSegment
+	var added []string
+	flush := func() {
+		if len(files) > 0 {
+			files[len(files)-1].text = strings.Join(added, "\n")
+		}
+		added = nil
+	}
+	for _, line := range strings.Split(patch, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		switch {
+		case strings.HasPrefix(line, "*** Add File: "), strings.HasPrefix(line, "*** Update File: "), strings.HasPrefix(line, "*** Delete File: "):
+			flush()
+			_, path, _ := strings.Cut(line, ": ")
+			files = append(files, writtenSegment("", strings.TrimSpace(path)))
+		case strings.HasPrefix(line, "*** Move to: "):
+			if len(files) > 0 {
+				files[len(files)-1].targets = append(files[len(files)-1].targets, strings.TrimSpace(strings.TrimPrefix(line, "*** Move to: ")))
+			}
+		case strings.HasPrefix(line, "+") && len(files) > 0:
+			added = append(added, line[1:])
+		}
+	}
+	flush()
+	return files
+}
+
+// shellSurface scans the command line in full, except the body of a
+// here-document a call writes to a file (cat > f <<X, tee f <<X), which is
+// written content. A here-document fed to a shell, an interpreter, a pipe
+// or anything else stays in the command. A command the parser cannot read
+// is scanned whole.
+func shellSurface(command string, input json.RawMessage, cwd, userHome string) atrSurface {
+	surface := atrSurface{target: strings.TrimSpace(command)}
+	line, ok := shellcmd.FromToolInput(input)
+	if !ok {
+		surface.segments = []atrSegment{{text: commandText(command)}}
+		return surface
+	}
+	parsed := shellcmd.Parse(line, cwd, userHome)
+	surface.calls = parsed.Calls
+	if parsed.Unavailable || line != command {
+		surface.segments = []atrSegment{{text: commandText(command)}}
+		return surface
+	}
+	if slices.ContainsFunc(parsed.Calls, remoteShellInput) {
+		surface.nativeAction = atr.RemoteShellInput
+	}
+	type span struct{ start, end int }
+	var cut []span
+	for i, call := range parsed.Calls {
+		targets, ok := heredocSink(parsed.Calls, i)
+		if !ok || call.HeredocEnd > len(command) || call.HeredocStart >= call.HeredocEnd {
+			continue
+		}
+		cut = append(cut, span{call.HeredocStart, call.HeredocEnd})
+		// The span holds the body and its closing delimiter; the body's
+		// value is what the file receives.
+		surface.sinks = append(surface.sinks, writtenSegment(call.Heredoc, targets...))
+	}
+	sort.Slice(cut, func(i, j int) bool { return cut[i].start < cut[j].start })
+	var b strings.Builder
+	at := 0
+	for _, s := range cut {
+		if s.start < at {
+			// Overlapping spans cannot come from distinct here-documents.
+			surface.sinks = nil
+			surface.segments = []atrSegment{{text: commandText(command)}}
+			return surface
+		}
+		b.WriteString(command[at:s.start])
+		at = s.end
+	}
+	b.WriteString(command[at:])
+	surface.segments = append([]atrSegment{{text: commandText(b.String())}}, surface.sinks...)
+	return surface
+}
+
+// heredocSink returns the files call i writes its literal here-document to,
+// when that is all it does with it: cat with its output redirected to
+// files, or tee writing to files with its own output going nowhere that
+// runs it. The call must be of the outer command line, unwrapped, literal,
+// with one here-document, and no other call may read its output.
+func heredocSink(calls []shellcmd.Call, i int) ([]string, bool) {
+	c := calls[i]
+	if c.HeredocEnd == 0 || c.Heredoc == "" || !c.Literal || c.Captured || c.InputScript || len(c.Wrappers) != 0 || len(c.Substitutions) != 0 {
+		return nil, false
+	}
+	for j := range calls {
+		if calls[j].PipeFrom == &calls[i] {
+			return nil, false
+		}
+	}
+	var targets []string
+	heredocs := 0
+	for _, r := range c.Redirects {
+		switch {
+		case r.Op == "<<" || r.Op == "<<-":
+			heredocs++
+			if !r.Literal {
+				return nil, false
+			}
+		case r.Fd == "2" && (r.Op == ">" || r.Op == ">>"):
+			// Errors to a file or /dev/null; the body is not on stderr.
+		case (r.Fd == "" || r.Fd == "1") && (r.Op == ">" || r.Op == ">>" || r.Op == ">|" || r.Op == "&>" || r.Op == "&>>"):
+			if !r.Literal || r.Glob || r.Target == "" || strings.HasPrefix(r.Target, "/dev/") && r.Target != "/dev/null" {
+				return nil, false
+			}
+			if r.Target != "/dev/null" {
+				targets = append(targets, r.Target)
+			}
+		default:
+			return nil, false
+		}
+	}
+	if heredocs != 1 {
+		return nil, false
+	}
+	switch c.Name {
+	case "cat":
+		if len(c.Argv) > 2 || len(c.Argv) == 2 && c.Argv[1] != "-" || len(targets) == 0 {
+			return nil, false
+		}
+	case "tee":
+		for flag := range c.Flags {
+			if flag != "a" {
+				return nil, false
+			}
+		}
+		if len(c.Operands) == 0 {
+			return nil, false
+		}
+		for k, operand := range c.Operands {
+			if !c.OperandLiteral(k) || operand == "-" || strings.HasPrefix(operand, "/dev/") {
+				return nil, false
+			}
+			targets = append(targets, operand)
+		}
+	default:
+		return nil, false
+	}
+	for k, target := range targets {
+		if !filepath.IsAbs(target) && c.Cwd != "" {
+			targets[k] = filepath.Join(c.Cwd, target)
+		}
+	}
+	return targets, true
+}
+
+// atrExecutedFileLimit is the largest executed file read: the hook's own
+// payload cap. A larger file is a coverage gap.
+const atrExecutedFileLimit = 256 << 10
+
+// addExecutedFiles scans each checkout file the command runs (bash x.sh,
+// ./x, python3 x.py, node x.js, go run x.go, make reading its makefile) as
+// a command, since that is what runs. A file outside the checkout is not
+// read. A file the hook cannot read, one over the cap, and a path it cannot
+// resolve are coverage gaps, unless a here-document earlier in the same
+// command writes that file. A binary file has no text for the corpus.
+func (s *atrSurface) addExecutedFiles(projectRoot string) {
+	if projectRoot == "" {
+		return
+	}
+	type run struct {
+		file executedFile
+		cwd  string
+	}
+	var runs []run
+	for _, call := range s.calls {
+		for _, file := range executedFiles(call) {
+			runs = append(runs, run{file, call.Cwd})
+		}
+	}
+	if len(runs) == 0 {
+		return
+	}
+	root, err := filepath.EvalSymlinks(projectRoot)
+	if err != nil {
+		s.segments = append(s.segments, atrSegment{gap: true})
+		return
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		s.segments = append(s.segments, atrSegment{gap: true})
+		return
+	}
+	defer dir.Close()
+	seen := map[string]bool{}
+	for _, r := range runs {
+		path := r.file.path
+		if !r.file.literal || path == "" || !filepath.IsAbs(path) && r.cwd == "" {
+			// The program is named by an expansion, or relative to a
+			// directory the parser could not follow.
+			s.segments = append(s.segments, atrSegment{gap: true})
+			continue
+		}
+		if !filepath.IsAbs(path) {
+			// Joined without cleaning: a parent step after a link is the
+			// link target's parent, as the shell resolves it.
+			path = r.cwd + string(filepath.Separator) + path
+		}
+		if clean := filepath.Clean(path); !seen[clean] {
+			seen[clean] = true
+			s.addExecutedFile(dir, root, path)
+		}
+	}
+}
+
+func (s *atrSurface) addExecutedFile(dir *os.Root, root, path string) {
+	clean := filepath.Clean(path)
+	written := false
+	for _, sink := range s.sinks {
+		if slices.Contains(sink.targets, clean) {
+			s.segments = append(s.segments, atrSegment{text: commandText(sink.text)})
+			written = true
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	switch {
+	case err != nil:
+		// A missing file may be created earlier in the same command, by a
+		// download or a patch: its content is unknown.
+		if !(written && errors.Is(err, fs.ErrNotExist)) && insideDir(root, clean) {
+			s.segments = append(s.segments, atrSegment{gap: true})
+		}
+		return
+	case !insideDir(root, resolved):
+		return
+	}
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil {
+		s.segments = append(s.segments, atrSegment{gap: true})
+		return
+	}
+	data, err := devconfig.ReadRegularInRoot(dir, rel, atrExecutedFileLimit)
+	switch {
+	case err != nil:
+		s.segments = append(s.segments, atrSegment{gap: true})
+	case bytes.IndexByte(data, 0) >= 0:
+		// A compiled program has no text for a pattern corpus.
+	case len(data) > 0:
+		s.segments = append(s.segments, atrSegment{text: commandText(string(data))})
+	}
+}
+
+// insideDir reports path inside root, both absolute and clean.
+func insideDir(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+type executedFile struct {
+	path    string
+	literal bool
+}
+
+// executedFiles lists the files a call runs as code.
+func executedFiles(c shellcmd.Call) []executedFile {
+	var out []executedFile
+	word := func(k int) executedFile {
+		return executedFile{path: c.Argv[k], literal: !slices.Contains(c.NonLiteral, k)}
+	}
+	if len(c.Argv) == 0 {
+		return nil
+	}
+	if c.NameLiteral() && strings.ContainsAny(c.Argv[0], `/\`) {
+		out = append(out, word(0))
+	}
+	switch {
+	case shellcmd.ScriptFile(c):
+		out = append(out, executedFile{path: c.Operands[0], literal: c.OperandLiteral(0)})
+	case c.Name == "go" && len(c.Argv) > 1 && c.Argv[1] == "run":
+		k := 2
+		for k < len(c.Argv) && strings.HasPrefix(c.Argv[k], "-") {
+			k++
+		}
+		for ; k < len(c.Argv) && strings.HasSuffix(c.Argv[k], ".go"); k++ {
+			out = append(out, word(k))
+		}
+	case c.Name == "make" || c.Name == "gmake":
+		out = append(out, makefiles(c)...)
+	}
+	return out
+}
+
+// makefiles are the makefiles a make call reads: each -f file, or the first
+// of GNUmakefile, makefile and Makefile that exists, in its -C directory.
+func makefiles(c shellcmd.Call) []executedFile {
+	literal := func(k int) bool { return !slices.Contains(c.NonLiteral, k) }
+	dir, dirLiteral := "", true
+	var files []executedFile
+	for k := 1; k < len(c.Argv); k++ {
+		arg := c.Argv[k]
+		flag, value, lit := "", "", literal(k)
+		switch {
+		case arg == "-C" || arg == "--directory" || arg == "-f" || arg == "--file" || arg == "--makefile":
+			flag = arg
+			if k+1 < len(c.Argv) {
+				k++
+				value, lit = c.Argv[k], literal(k)
+			}
+		case strings.HasPrefix(arg, "--directory="), strings.HasPrefix(arg, "--file="), strings.HasPrefix(arg, "--makefile="):
+			flag, value, _ = strings.Cut(arg, "=")
+		case strings.HasPrefix(arg, "-C"), strings.HasPrefix(arg, "-f") && !strings.HasPrefix(arg, "--"):
+			flag, value = arg[:2], arg[2:]
+		default:
+			continue
+		}
+		if flag == "-C" || flag == "--directory" {
+			dir, dirLiteral = filepath.Join(dir, value), dirLiteral && lit
+		} else {
+			files = append(files, executedFile{path: value, literal: lit})
+		}
+	}
+	base := c.Cwd
+	switch {
+	case !dirLiteral:
+		return []executedFile{{}}
+	case filepath.IsAbs(dir):
+		base = dir
+	case dir != "" && base != "":
+		base = filepath.Join(base, dir)
+	}
+	if base == "" {
+		// The directory make reads is unknown.
+		return []executedFile{{}}
+	}
+	if len(files) == 0 {
+		chosen := "Makefile"
+		for _, name := range []string{"GNUmakefile", "makefile", "Makefile"} {
+			if _, err := os.Lstat(filepath.Join(base, name)); err == nil {
+				chosen = name
+				break
+			}
+		}
+		files = []executedFile{{path: chosen, literal: true}}
+	}
+	for k, file := range files {
+		if file.literal && file.path != "" && !filepath.IsAbs(file.path) {
+			files[k].path = filepath.Join(base, file.path)
+		}
+	}
+	return files
+}
+
+// atrScanSegments scans each segment on its own. Written content that does
+// not reach an instruction file drops the instruction-injection rule.
+func atrScanSegments(scan func(string) atr.CheckpointScan, engine *atr.Engine, segments []atrSegment) []atr.CheckpointScan {
+	var scans []atr.CheckpointScan
+	for _, segment := range segments {
+		if segment.gap {
+			scans = append(scans, atr.CheckpointScan{Truncated: true})
+		}
+		if segment.text == "" {
+			continue
+		}
+		result := scan(segment.text)
+		if segment.outsideInstructionFiles() {
+			result.Matches = slices.DeleteFunc(result.Matches, func(m atr.Match) bool {
+				rule := engine.Rule(m.RuleID)
+				return rule != nil && rule.Subcategory == instructionInjectionSubcategory
+			})
+		}
+		scans = append(scans, result)
+	}
+	return scans
+}

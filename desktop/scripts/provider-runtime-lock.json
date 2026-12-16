@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "providers": {
+    "claude": {
+      "version": "2.1.326",
+      "macos_signing_team": "Q6L2SF6YDW",
+      "windows_publisher": "Anthropic, PBC",
+      "targets": {
+        "aarch64-apple-darwin": {"sha256": "e214ad76dcc0e846b03be28ed1c2734aacd4e27acb527cb7f8a9e2bed644e837", "size": 353037664},
+        "x86_64-apple-darwin": {"sha256": "bd8e26290f93353590b831600a7ced02d625018fbaa2a82d8817368d3e2d2f82", "size": 367809664},
+        "aarch64-pc-windows-msvc": {"sha256": "12042740540c184b351274c11aa808252796770626ce990be740dd0d11d67e5b", "size": 360077472},
+        "x86_64-pc-windows-msvc": {"sha256": "44e85ac6d3e36b924a0d631d3f69c13a6907491115d71e97c8eb6160c82b2aed", "size": 378067616}
+      }
+    },
+    "codex": {
+      "version": "0.172.0",
+      "macos_signing_team": "2DC432GLL2",
+      "windows_publisher": "OpenAI OpCo, LLC",
+      "ripgrep_version": "15.2.0",
+      "notices": {
+        "codex-LICENSE": "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc",
+        "codex-NOTICE": "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915",
+        "ripgrep-LICENSE-MIT": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f",
+        "ripgrep-UNLICENSE": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+      },
+      "targets": {
+        "aarch64-apple-darwin": {"sha256": "0970016d48209a09c4039139629ed79b4a31c5e3d864e792c043419d98fa6466", "size": 179280925},
+        "x86_64-apple-darwin": {"sha256": "b5e94828f45171f13d81de2b96cae05c0b7e6a7f2f7d3c9d4e748be3d3906c02", "size": 194297241},
+        "aarch64-pc-windows-msvc": {"sha256": "6aa686d9ac16cc171b8207273ac20eb9321bf3963f2801722045e906c00ea804", "size": 201213323},
+        "x86_64-pc-windows-msvc": {"sha256": "b723674d7caf26a3f55121a02d6cad8f3ac8ddf5860747a6edde1c904cf593af", "size": 218274372}
+      }
+    },
+    "muse": {
+      "version": "1.4.25-R9361.1",
+      "macos_signing_team": "V9WTTPBFK9",
+      "windows_publisher": "Meta Platforms, Inc.",
+      "manifest_url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.25-R9361.1&file=manifest.json",
+      "manifest_sha256": "392073ae9e7fb4c48400918ba5fc3506617e79ca508455111c4b19aa0f3e0b06",
+      "targets": {
+        "aarch64-apple-darwin": {"sha256": "d8faeec8b3a2507125d97f1a79ae18781d254e8cd376f26531587fb6e043c27d", "size": 478310160},
+        "x86_64-apple-darwin": {"sha256": "fb02e24b14958ead92325550f4dfef914bb4c496b6c504588e90c1e56fb166b0", "size": 507643952},
+        "aarch64-pc-windows-msvc": {"sha256": "8d325fc949a7e8c525e52526f2b84d5885b5c6c5b9cffea726cd4b8d0ae695ba", "size": 378382584},
+        "x86_64-pc-windows-msvc": {"sha256": "eb03512b06982dd02481fcf5f090442824d92ff6070607afe5c7228596f3b089", "size": 413176056}
+      }
+    }
+  }
+}

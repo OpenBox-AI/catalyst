@@ -1,0 +1,1 @@
+{"schema_version":1,"from":"sess-a","to":"sess-b","goal":"rework the OpenBox login page","goal_set":true,"added":["C-1 follow the OpenBox design system","C-2 do not change example-backend","C-3 only work on frontend code"],"already":0}

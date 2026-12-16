@@ -1,0 +1,14 @@
+{
+  "prices": [
+    {"id": "claude-opus-5-5", "vendor": "anthropic", "name": "Claude Opus 5.5", "input": 4, "output": 20, "input_cached": 0.2, "from_date": null, "to_date": null},
+    {"id": "claude-sonnet-5.5", "vendor": "anthropic", "name": "Claude Sonnet 5.5", "input": 2, "output": 10, "input_cached": 0.2, "from_date": null, "to_date": null},
+    {"id": "claude-haiku-5.5", "vendor": "anthropic", "name": "Claude Haiku 5.5 <=100k", "input": 0.1, "output": 0.5, "input_cached": 0.01, "from_date": null, "to_date": null},
+    {"id": "claude-haiku-5.5-100k", "vendor": "anthropic", "name": "Claude Haiku 5.5 >100k", "input": 0.5, "output": 2.5, "input_cached": 0.05, "from_date": null, "to_date": null},
+    {"id": "claude-fixture-dated", "vendor": "anthropic", "name": "Fixture model priced twice", "input": 5, "output": 25, "input_cached": null, "from_date": null, "to_date": "2026-11-10"},
+    {"id": "claude-fixture-dated", "vendor": "anthropic", "name": "Fixture model priced twice", "input": 3, "output": 15, "input_cached": null, "from_date": "2026-11-10", "to_date": null},
+    {"id": "gpt-6.1-sol", "vendor": "openai", "name": "GPT-6.1 Sol <=272k", "input": 2.0, "output": 10.0, "input_cached": 0.1, "from_date": null, "to_date": null},
+    {"id": "gpt-6.1-sol-272k", "vendor": "openai", "name": "GPT-6.1 Sol >272k", "input": 4.0, "output": 15.0, "input_cached": 0.2, "from_date": null, "to_date": null},
+    {"id": "gpt-fixture-fractional", "vendor": "openai", "name": "Fixture with a sub-nano price", "input": 0.1, "output": 0.5, "input_cached": 0.0125, "from_date": null, "to_date": null},
+    {"id": "gemini-fixture", "vendor": "google", "name": "Fixture from an unpriced vendor", "input": 1, "output": 5, "input_cached": 0.1, "from_date": null, "to_date": null}
+  ]
+}

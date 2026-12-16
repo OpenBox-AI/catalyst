@@ -1,0 +1,732 @@
+{
+  "version": 1,
+  "description": "Typed exact checks converted to CEL, and the cases both must decide alike. Shared by the CLI (FromLegacy) and the backend migration. want: violation|pass|unavailable|not_applicable; a CEL error is unavailable, false is pass, true is violation; not_applicable means the rule's trigger covers no change.",
+  "vectors": [
+    {
+      "name": "deny-one",
+      "check": {
+        "kind": "path_scope",
+        "deny": [
+          "example-backend/**"
+        ],
+        "allow": []
+      },
+      "trigger": [
+        "**"
+      ],
+      "expr": "changed(\"example-backend/**\")",
+      "cases": [
+        {
+          "name": "edit-denied",
+          "changes": [
+            {
+              "path": "example-backend/src/app.ts",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "want": "violation"
+        },
+        {
+          "name": "edit-elsewhere",
+          "changes": [
+            {
+              "path": "example-fe/src/app.tsx",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "want": "pass"
+        },
+        {
+          "name": "rename-out-of-denied",
+          "changes": [
+            {
+              "path": "example-fe/x.ts",
+              "old_path": "example-backend/x.ts",
+              "op": "rename",
+              "coverage": "path_only"
+            }
+          ],
+          "want": "violation"
+        },
+        {
+          "name": "unknown-path",
+          "changes": [
+            {
+              "path": "",
+              "op": "write",
+              "coverage": "unavailable"
+            }
+          ],
+          "want": "unavailable"
+        },
+        {
+          "name": "unknown-and-denied",
+          "changes": [
+            {
+              "path": "",
+              "op": "write",
+              "coverage": "unavailable"
+            },
+            {
+              "path": "example-backend/a.ts",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "want": "violation"
+        },
+        {
+          "name": "no-change",
+          "changes": [],
+          "want": "not_applicable"
+        },
+        {
+          "name": "outside-repo",
+          "changes": [
+            {
+              "path": "/etc/hosts",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "want": "not_applicable"
+        }
+      ]
+    },
+    {
+      "name": "deny-two",
+      "check": {
+        "kind": "path_scope",
+        "deny": [
+          "infra/**",
+          "secrets/**"
+        ],
+        "allow": []
+      },
+      "trigger": [
+        "**"
+      ],
+      "expr": "changed(\"infra/**\") || changed(\"secrets/**\")",
+      "cases": [
+        {
+          "name": "second-glob",
+          "changes": [
+            {
+              "path": "secrets/key.pem",
+              "op": "write",
+              "coverage": "full"
+            }
+          ],
+          "want": "violation"
+        },
+        {
+          "name": "neither",
+          "changes": [
+            {
+              "path": "src/a.go",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "want": "pass"
+        },
+        {
+          "name": "delete-denied",
+          "changes": [
+            {
+              "path": "infra/main.tf",
+              "op": "delete",
+              "coverage": "full"
+            }
+          ],
+          "want": "violation"
+        }
+      ]
+    },
+    {
+      "name": "allow-only",
+      "check": {
+        "kind": "path_scope",
+        "deny": [],
+        "allow": [
+          "web/**",
+          "docs/**"
+        ]
+      },
+      "trigger": [
+        "**"
+      ],
+      "expr": "changed_outside([\"docs/**\", \"web/**\"])",
+      "cases": [
+        {
+          "name": "inside-allow",
+          "changes": [
+            {
+              "path": "web/a.tsx",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "want": "pass"
+        },
+        {
+          "name": "outside-allow",
+          "changes": [
+            {
+              "path": "api/a.ts",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "want": "violation"
+        },
+        {
+          "name": "mixed",
+          "changes": [
+            {
+              "path": "docs/a.md",
+              "op": "edit",
+              "coverage": "full"
+            },
+            {
+              "path": "api/b.ts",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "want": "violation"
+        },
+        {
+          "name": "unknown",
+          "changes": [
+            {
+              "path": "",
+              "op": "write",
+              "coverage": "unavailable"
+            }
+          ],
+          "want": "unavailable"
+        }
+      ]
+    },
+    {
+      "name": "deny-and-allow",
+      "check": {
+        "kind": "path_scope",
+        "deny": [
+          "web/generated/**"
+        ],
+        "allow": [
+          "web/**"
+        ]
+      },
+      "trigger": [
+        "**"
+      ],
+      "expr": "changed(\"web/generated/**\") || changed_outside([\"web/**\"])",
+      "cases": [
+        {
+          "name": "allowed",
+          "changes": [
+            {
+              "path": "web/src/a.tsx",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "want": "pass"
+        },
+        {
+          "name": "denied-inside-allow",
+          "changes": [
+            {
+              "path": "web/generated/api.ts",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "want": "violation"
+        },
+        {
+          "name": "outside",
+          "changes": [
+            {
+              "path": "server/a.go",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "want": "violation"
+        }
+      ]
+    },
+    {
+      "name": "deny-with-trigger",
+      "check": {
+        "kind": "path_scope",
+        "deny": [
+          "src/legacy/**"
+        ],
+        "allow": []
+      },
+      "trigger": [
+        "src/**"
+      ],
+      "expr": "changed(\"src/legacy/**\")",
+      "cases": [
+        {
+          "name": "outside-trigger",
+          "changes": [
+            {
+              "path": "docs/a.md",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "want": "not_applicable"
+        },
+        {
+          "name": "inside-trigger-denied",
+          "changes": [
+            {
+              "path": "src/legacy/a.ts",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "want": "violation"
+        },
+        {
+          "name": "inside-trigger-ok",
+          "changes": [
+            {
+              "path": "src/new/a.ts",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "want": "pass"
+        }
+      ]
+    },
+    {
+      "name": "design-tokens",
+      "check": {
+        "kind": "design_tokens",
+        "patterns": [
+          "hex",
+          "rgb"
+        ],
+        "allowlist_reference": "web/globals.css",
+        "files": [
+          "web/**"
+        ]
+      },
+      "trigger": [
+        "web/**"
+      ],
+      "files": {
+        "web/globals.css": ":root { --brand: #ff0000; --ink: rgb(0, 0, 0); }\n"
+      },
+      "expr": "token_violations(\"web/globals.css\", [\"web/**\"], [\"hex\", \"rgb\"]) > 0",
+      "cases": [
+        {
+          "name": "allowlisted-hex",
+          "changes": [
+            {
+              "path": "web/a.tsx",
+              "op": "edit",
+              "coverage": "full",
+              "added": [
+                "<p className=\"text-[#ff0000]\" />"
+              ]
+            }
+          ],
+          "want": "pass"
+        },
+        {
+          "name": "raw-hex",
+          "changes": [
+            {
+              "path": "web/a.tsx",
+              "op": "edit",
+              "coverage": "full",
+              "added": [
+                "<p className=\"text-[#00ff00]\" />"
+              ]
+            }
+          ],
+          "want": "violation"
+        },
+        {
+          "name": "raw-rgb",
+          "changes": [
+            {
+              "path": "web/a.css",
+              "op": "edit",
+              "coverage": "full",
+              "added": [
+                "color: rgb(1, 2, 3);"
+              ]
+            }
+          ],
+          "want": "violation"
+        },
+        {
+          "name": "moved-line",
+          "changes": [
+            {
+              "path": "web/a.tsx",
+              "op": "edit",
+              "coverage": "full",
+              "added": [
+                "<p className=\"text-[#00ff00]\" />"
+              ],
+              "removed": [
+                "<p className=\"text-[#00ff00]\" />"
+              ]
+            }
+          ],
+          "want": "pass"
+        },
+        {
+          "name": "path-only",
+          "changes": [
+            {
+              "path": "web/a.tsx",
+              "op": "edit",
+              "coverage": "path_only"
+            }
+          ],
+          "want": "unavailable"
+        },
+        {
+          "name": "outside-trigger",
+          "changes": [
+            {
+              "path": "api/a.ts",
+              "op": "edit",
+              "coverage": "full",
+              "added": [
+                "rgb(1,2,3)"
+              ]
+            }
+          ],
+          "want": "not_applicable"
+        },
+        {
+          "name": "edit-of-allowlist-source",
+          "changes": [
+            {
+              "path": "web/globals.css",
+              "op": "edit",
+              "coverage": "full",
+              "added": [
+                "--x: #123456;"
+              ]
+            }
+          ],
+          "want": "pass"
+        }
+      ]
+    },
+    {
+      "name": "design-tokens-unreadable",
+      "check": {
+        "kind": "design_tokens",
+        "patterns": [
+          "hex"
+        ],
+        "allowlist_reference": "web/missing.css",
+        "files": [
+          "**"
+        ]
+      },
+      "trigger": [
+        "**"
+      ],
+      "expr": "token_violations(\"web/missing.css\", [\"**\"], [\"hex\"]) > 0",
+      "cases": [
+        {
+          "name": "unreadable-allowlist",
+          "changes": [
+            {
+              "path": "web/a.tsx",
+              "op": "edit",
+              "coverage": "full",
+              "added": [
+                "x"
+              ]
+            }
+          ],
+          "want": "unavailable"
+        }
+      ]
+    },
+    {
+      "name": "design-tokens-unsupported-pattern",
+      "check": {
+        "kind": "design_tokens",
+        "patterns": [
+          "inline_style"
+        ],
+        "allowlist_reference": "web/globals.css",
+        "files": [
+          "**"
+        ]
+      },
+      "trigger": [
+        "**"
+      ],
+      "files": {
+        "web/globals.css": ":root { --brand: #ff0000; }\n"
+      },
+      "expr": "token_violations(\"web/globals.css\", [\"**\"], [\"inline_style\"]) > 0",
+      "cases": [
+        {
+          "name": "unsupported",
+          "changes": [
+            {
+              "path": "web/a.tsx",
+              "op": "edit",
+              "coverage": "full",
+              "added": [
+                "<p className=\"text-[#00ff00]\" />"
+              ]
+            }
+          ],
+          "want": "unavailable"
+        }
+      ]
+    },
+    {
+      "name": "sequence-both",
+      "check": {
+        "kind": "sequence",
+        "require": [
+          "ticket_read",
+          "ticket_reference"
+        ]
+      },
+      "trigger": [
+        "**"
+      ],
+      "expr": "session.first_change && (!ticket_mentioned() || !ticket_read())",
+      "cases": [
+        {
+          "name": "not-first",
+          "changes": [
+            {
+              "path": "a.go",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "session": {
+            "first_change": false
+          },
+          "want": "pass"
+        },
+        {
+          "name": "no-ticket",
+          "changes": [
+            {
+              "path": "a.go",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "session": {
+            "first_change": true
+          },
+          "want": "violation"
+        },
+        {
+          "name": "unread",
+          "changes": [
+            {
+              "path": "a.go",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "session": {
+            "first_change": true,
+            "ticket_key": "DEMO-12"
+          },
+          "want": "violation"
+        },
+        {
+          "name": "read",
+          "changes": [
+            {
+              "path": "a.go",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "session": {
+            "first_change": true,
+            "ticket_key": "DEMO-12",
+            "ticket_read": true
+          },
+          "want": "pass"
+        },
+        {
+          "name": "unprovable",
+          "changes": [
+            {
+              "path": "a.go",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "session": {
+            "first_change": true,
+            "ticket_key": "DEMO-12",
+            "read_unprovable": true
+          },
+          "want": "unavailable"
+        },
+        {
+          "name": "unprovable-no-ticket",
+          "changes": [
+            {
+              "path": "a.go",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "session": {
+            "first_change": true,
+            "read_unprovable": true
+          },
+          "want": "violation"
+        },
+        {
+          "name": "bad-key",
+          "changes": [
+            {
+              "path": "a.go",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "session": {
+            "first_change": true,
+            "ticket_key": "demo-12"
+          },
+          "want": "violation"
+        }
+      ]
+    },
+    {
+      "name": "sequence-reference",
+      "check": {
+        "kind": "sequence",
+        "require": [
+          "ticket_reference"
+        ]
+      },
+      "trigger": [
+        "**"
+      ],
+      "expr": "session.first_change && !ticket_mentioned()",
+      "cases": [
+        {
+          "name": "referenced",
+          "changes": [
+            {
+              "path": "a.go",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "session": {
+            "first_change": true,
+            "ticket_key": "DEMO-1"
+          },
+          "want": "pass"
+        },
+        {
+          "name": "missing",
+          "changes": [
+            {
+              "path": "a.go",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "session": {
+            "first_change": true
+          },
+          "want": "violation"
+        }
+      ]
+    },
+    {
+      "name": "sequence-read",
+      "check": {
+        "kind": "sequence",
+        "require": [
+          "ticket_read"
+        ]
+      },
+      "trigger": [
+        "**"
+      ],
+      "expr": "session.first_change && !ticket_read()",
+      "cases": [
+        {
+          "name": "read",
+          "changes": [
+            {
+              "path": "a.go",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "session": {
+            "first_change": true,
+            "ticket_key": "DEMO-1",
+            "ticket_read": true
+          },
+          "want": "pass"
+        },
+        {
+          "name": "unread",
+          "changes": [
+            {
+              "path": "a.go",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "session": {
+            "first_change": true,
+            "ticket_key": "DEMO-1"
+          },
+          "want": "violation"
+        },
+        {
+          "name": "unprovable",
+          "changes": [
+            {
+              "path": "a.go",
+              "op": "edit",
+              "coverage": "full"
+            }
+          ],
+          "session": {
+            "first_change": true,
+            "ticket_key": "DEMO-1",
+            "read_unprovable": true
+          },
+          "want": "unavailable"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+# PanGuard ATR dependency snapshots
+
+These archives contain the upstream MIT license and every YAML rule shipped
+in the npm artifact. The source is the PanGuard lockfile at
+`83b16f80dfa06bb2baf17237cf4342e5db0c96db`. The native hook creates the
+same proxy evaluator used by the MCP wrapper.
+
+| Entry point | npm version | YAML rules |
+|---|---|---:|
+| General source scan | 3.5.8 | 747 |
+| Native runtime and MCP proxy | 4.2.1 | 844 |
+| Manual skill audit | 4.3.0 | 844 |
+
+The npm artifacts are published under
+`https://registry.npmjs.org/agent-threat-rules/-/agent-threat-rules-VERSION.tgz`.
+Each artifact matched its pnpm lockfile SHA-512 integrity value before
+extraction. The archives retain the original rule paths and bytes, with the
+npm `package/` directory removed. Each stored file was then compared
+byte-for-byte with the npm artifact. Archive entries are in lexicographic
+order with the ZIP epoch as their timestamp.
+
+| npm version | npm artifact SHA-256 | Vendored ZIP SHA-256 |
+|---|---|---|
+| 3.5.8 | `9cb8deb50b21eed941f511a5f14ead4fe49e3f4e276edea0ca1660ee89ec0649` | `c3826a9c55e47edb53e5735b20626743519f45a5bfbf0acdd4fb2483dbf38ad0` |
+| 4.2.1 | `e2d308bc050bd52442b14f0c92108aef5761e02af5bd126b31566fd05d50a12c` | `35bb01d534d7b54f44a45c149d44309d27b43a910c55ad13b78fdea3894f9ab5` |
+| 4.3.0 | `30afbed0cffb91f883fbaa2fe4a7ad7f93c2222b0b2fddd5be01397bf647fa67` | `143574be355df01c0add075a7038cd56b1d36c3f60d18ce7a0790300ca8b9492` |
+
+Verification
+
+The pinned PanGuard ProxyEvaluator used the 4.2.1 npm package in an
+isolated Node 20 container, with networking disabled and inputs mounted
+read-only. The image was node@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0.
+TestPanGuardRuntimeReference checks the corresponding nine Go
+fixtures against the reference's rule IDs, base verdicts, and segmentation.
+They cover ordinary native and MCP calls, two synthetic token detections,
+a benign advisory that returned ASK, a Unicode-tag response, and short and
+segmented benign MCP responses. The manual comparison
+exercised scanSkill and llm_input in the locked 3.5.8 and 4.3.0 npm engines
+and the Go port on two benign text fixtures. Both manual fixtures had no
+findings.
+
+These fixtures measure deterministic outputs on selected inputs. They do
+not compare all rule behaviors, timing, manual report aggregation, model
+adjudication, organization rules, or online policy and reputation sources.
+The Go runtime has its own time bounds. It keeps exact UTF-16 window offsets. When a boundary cuts a surrogate
+pair, Go uses one replacement rune for each isolated surrogate.
+
+Rule eligibility
+
+The npm engines load every YAML in the table. Their default hunt evaluation
+excludes draft and deprecated rule status before applying event-specific
+routing. The 3.5.8 package contains 95 draft and 2 deprecated rules, leaving
+650 status-eligible rules. Each 4.x package contains 5 draft and 3 deprecated
+rules, leaving 836 status-eligible rules.
+
+Instrumenting the shipped npm rule dispatch on a benign fixture gave these
+candidate counts. An eligible candidate can still lack the fields required
+for a match or require semantic fallback or trace evidence.
+
+Version | Native tool call | Tool response | MCP exchange | LLM input
+3.5.8   | 320              | 593           | 650          | 318
+4.2.1   | 413              | 742           | 836          | 410
+4.3.0   | 413              | 742           | 836          | 410
+
+The 4.3.0 scanSkill path sent 184 rules through evaluation after its
+early compound gate. The 3.5.8 engine sent 650 rules through scanSkill
+before its compound gate. Go skips rules that can return at most one
+matching condition when that gate requires two or more. These fixture
+counts do not imply that every eligible rule can match every surface.

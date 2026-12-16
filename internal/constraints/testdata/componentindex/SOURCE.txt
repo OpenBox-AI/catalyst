@@ -1,0 +1,3 @@
+Synthetic fixture written for the component index tests; no file is copied
+from any product repository. It covers each export and props form the lexical
+indexer reads, plus the forms it must skip (hooks, constants, types, comments).

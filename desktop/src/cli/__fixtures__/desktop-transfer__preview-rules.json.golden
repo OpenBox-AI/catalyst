@@ -1,0 +1,38 @@
+{
+  "id": "abababababababababababababababab",
+  "createdAt": "2026-11-25T09:30:00Z",
+  "sourceVersion": "0.9.0",
+  "retentionDays": 60,
+  "sessions": 12,
+  "finops": false,
+  "populated": true,
+  "destinationRetentionDays": 90,
+  "entries": 42,
+  "repositories": [
+    "/Users/dev/code/example-fe"
+  ],
+  "sourceMode": "standalone",
+  "sessionsOutsideSourceRetention": 0,
+  "sessionsOutsideDestinationRetention": 2,
+  "rules": {
+    "added": [
+      {
+        "id": "tests-first",
+        "title": "Run the tests before pushing"
+      }
+    ],
+    "removed": [
+      {
+        "id": "secrets",
+        "title": "Never commit files that hold secrets"
+      }
+    ],
+    "changed": [
+      {
+        "id": "no-force-push",
+        "title": "Never force-push a shared branch"
+      }
+    ],
+    "loosening": true
+  }
+}

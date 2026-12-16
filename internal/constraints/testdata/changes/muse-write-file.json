@@ -1,0 +1,9 @@
+{
+  "tool": "write_file",
+  "files": {"example-fe/src/login.ts": "export const a = 1\n"},
+  "input": {"path": "example-fe/src/login.ts", "content": "export const a = 2\nexport const b = 3\n"},
+  "want": [
+    {"path": "{{root}}/example-fe/src/login.ts", "canonical_path": "{{canon}}/example-fe/src/login.ts", "op": "write", "coverage": "full",
+     "removed": ["export const a = 1"], "added": ["export const a = 2", "export const b = 3"]}
+  ]
+}

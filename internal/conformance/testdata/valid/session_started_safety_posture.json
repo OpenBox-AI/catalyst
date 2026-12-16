@@ -1,0 +1,98 @@
+{
+  "schema_version": "1.12",
+  "event_id": "evt-0041",
+  "event_type": "SessionStarted",
+  "openbox_session_id": "sess-abc123",
+  "developer_did": "did:aip:7f3c9b2e-0000-5000-a000-000000000001",
+  "timestamp": "2026-07-07T12:00:00Z",
+  "tool": {
+    "name": "claude-code",
+    "kind": "shell"
+  },
+  "metadata": {
+    "provider": "claude-code",
+    "source": "startup",
+    "model": "claude-opus-4-8",
+    "cwd": "/home/dev/openbox-shift-left",
+    "permission_mode": "default",
+    "posture": {
+      "enforce": true,
+      "fail_closed": false,
+      "secret_detection": true,
+      "content_capture": true,
+      "findings": false,
+      "telemetry": true,
+      "finops": true,
+      "realtime_flush": true,
+      "adapter": "claude-code",
+      "decision_authority": "control_plane",
+      "failure_policy": "fail_open",
+      "config_source": {
+        "enforce": "default",
+        "fail_closed": "default",
+        "secret_detection": "default",
+        "content_capture": "default",
+        "findings": "default",
+        "telemetry": "default",
+        "finops": "default",
+        "realtime_flush": "default"
+      }
+    },
+    "openbox_safety_posture": {
+      "preset": "recommended",
+      "checks": {
+        "dangerous_commands": "enforce",
+        "sensitive_files": "enforce",
+        "secret_in_prompt": "enforce",
+        "secret_in_tool_call": "enforce",
+        "secret_in_tool_result": "monitor",
+        "uploads_and_metadata_addresses": "enforce",
+        "privilege_escalation": "monitor",
+        "packages_malicious": "enforce",
+        "personal_data": "monitor",
+        "tool_drift": "enforce",
+        "session.loop": "monitor",
+        "session.powerful_after_untrusted": "monitor",
+        "session.destructive_without_approval": "monitor",
+        "self_tamper": "enforce"
+      },
+      "atr_modes": {
+        "prompt-injection": "monitor",
+        "context-exfiltration": "monitor",
+        "tool-poisoning": "monitor",
+        "agent-manipulation": "monitor",
+        "privilege-escalation": "monitor",
+        "skill-compromise": "monitor",
+        "model-abuse": "monitor",
+        "excessive-autonomy": "monitor",
+        "data-poisoning": "monitor",
+        "model-security": "monitor"
+      },
+      "corpus_version": "v4.2.4",
+      "block_list_version": "bl-0",
+      "scanner_corpus_version": "v4.2.4",
+      "inventory": {
+        "servers": 2,
+        "tools": 14,
+        "skills": 3
+      },
+      "scanner": "reachable",
+      "transport": "present",
+      "coverage": {
+        "drift": "covered",
+        "ai_requests": "partial"
+      },
+      "enabled_source": "file",
+      "settings": "present",
+      "scanner_dropped_total": 0,
+      "local_counts": {
+        "hookless": 0,
+        "scan": 1
+      },
+      "bundle": "fresh",
+      "bundle_age_seconds": 3600,
+      "index_age_seconds": 86400,
+      "signing_pin": "present"
+    }
+  }
+}

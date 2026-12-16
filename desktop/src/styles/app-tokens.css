@@ -1,0 +1,139 @@
+/**
+ * App tokens, layered on the design system's tokens.css (which stays a verbatim copy).
+ * This is the only stylesheet besides tokens.css that may hold raw values, and it holds token values
+ * only (custom properties on :root and the dark theme, no other selectors): layout measures for the
+ * desktop window, surfaces the design system leaves to the product, and dark-ground values for
+ * things the design system defines once for both themes. theme.css reads these, never literals.
+ */
+
+:root {
+  /* Page frame: one inset and one content column for every screen. */
+  --page-inset: var(--container-padding-desktop);
+  --page-max: var(--container-max-width);
+  /* Resolved where it is used: full-bleed bands keep their edges while content stops at --page-max. */
+  --page-gutter: max(var(--page-inset), calc((100% - var(--page-max)) / 2));
+
+  /* Surfaces, back to front: the window behind the content, the cards and sidebar raised on it, and
+     the sunken bands inside a card (table header, technical details). Cards and controls keep the
+     design system's primary background, so a card reads as raised against the tinted window. */
+  --surface-page: var(--color-bg-secondary);
+  --surface-raised: var(--color-bg-primary);
+  --surface-sunken: var(--color-bg-secondary);
+  /* Dividers, and the edge of a control, which must reach 3:1 against its surface (WCAG 1.4.11). */
+  --line: var(--color-border-secondary);
+  /* neutral-400 alone is 3.2:1 on a card but 2.9:1 on the tinted page, where filter bars sit. */
+  --line-control: color-mix(in srgb, var(--color-neutral-400) 85%, var(--color-neutral-600));
+  /* The shade at the edge of a region that still scrolls sideways. */
+  --scroll-shade: color-mix(in srgb, var(--color-neutral-900) 28%, transparent);
+
+  /* The solid brand fill (primary buttons, the active tab's bar) and its label. The design system's
+     brand-600 under white text is 3.4:1, below AA for button-sized text; brand-700 is 5:1. */
+  --brand-solid: var(--color-brand-700);
+  --brand-solid-fg: var(--color-white);
+
+  /* Surfaces the design system leaves to the product. */
+  --brand-soft: var(--color-bg-brand-primary);
+  --brand-soft-fg: var(--color-brand-700);
+  --sidebar-hover: var(--color-bg-secondary-hover);
+  --snippet-bg: var(--color-neutral-950);
+  --snippet-fg: var(--color-neutral-100);
+  --logo-ink: var(--color-neutral-700);
+  --icon-tile: var(--color-white);
+  --icon-edge: var(--color-neutral-200);
+  --icon-mark: var(--color-brand-600);
+  /* The backdrop behind dialogs, alert dialogs and drawers. */
+  --scrim: color-mix(in srgb, var(--color-bg-overlay) 45%, transparent);
+
+  /* Coding-agent identity tiles keep each product's own mark colour. */
+  --tool-claude-code: #d97757;
+  --tool-codex: var(--color-neutral-900);
+  --tool-muse: #6172f3;
+  --tool-other: var(--color-neutral-600);
+  /* The initials on those tiles: white on every mark colour, in both themes. */
+  --tool-ink: var(--color-white);
+  /* Agents' official marks and the tiles behind them: Claude's terracotta, OpenAI's black, Meta's blue. */
+  --agent-claude-mark: var(--tool-claude-code);
+  --agent-claude-tile: #faf9f5;
+  --agent-codex-mark: var(--color-black);
+  --agent-codex-tile: var(--color-white);
+  --agent-muse-mark: #0467df;
+  --agent-muse-tile: var(--color-white);
+
+  /* The sidebar's current place: a brand tint a little stronger in light mode, so it reads at a glance. */
+  --nav-current: color-mix(in srgb, var(--color-brand-600) 14%, transparent);
+  /* A warning dot stays amber in both themes, so it never reads as an error. */
+  --dot-warning: var(--color-amber-500);
+}
+
+:root[data-theme="dark"] {
+  /* Layered depth instead of outlines: the window is the deepest ground, cards and the sidebar one
+     step lighter, sunken bands between the two. The design system's dark border is a saturated
+     neutral-600 on every edge, which reads as glare on a dark ground; dividers here are a quiet tint,
+     and only a control's edge is strong enough to find. */
+  --surface-page: var(--color-neutral-950);
+  --surface-raised: var(--color-bg-primary);
+  --surface-sunken: color-mix(in srgb, var(--color-neutral-800) 70%, var(--color-neutral-900));
+  --line: color-mix(in srgb, var(--color-neutral-300) 14%, transparent);
+  --line-control: color-mix(in srgb, var(--color-neutral-300) 50%, transparent);
+  /* A shadow does not read on a dark ground; the edge glows faintly instead. */
+  --scroll-shade: color-mix(in srgb, var(--color-neutral-300) 22%, transparent);
+
+  /* On a dark ground the brand reads as light: a pale fill under dark text, and the same pale blue
+     for links and the active tab, where brand-700 would be 3:1 against the card. */
+  --brand-solid: var(--color-brand-400);
+  --brand-solid-fg: var(--color-neutral-950);
+
+  --brand-soft: color-mix(in srgb, var(--color-brand-600) 16%, transparent);
+  --brand-soft-fg: var(--color-brand-300);
+  --sidebar-hover: color-mix(in srgb, var(--color-neutral-300) 8%, transparent);
+  --logo-ink: var(--color-white);
+  --agent-claude-tile: #262624;
+  --agent-codex-mark: var(--color-white);
+  --agent-codex-tile: var(--color-black);
+  --agent-muse-mark: #4c8dff;
+  --agent-muse-tile: var(--color-black);
+  --nav-current: var(--brand-soft);
+  --icon-tile: var(--color-neutral-800);
+  --icon-edge: var(--color-neutral-700);
+  --icon-mark: var(--color-white);
+  --scrim: color-mix(in srgb, var(--color-black) 60%, transparent);
+
+  /* The design system's focus ring has a white inner ring; on dark grounds it takes the surface colour. */
+  --shadow-focus-ring: 0 0 0 2px var(--color-bg-primary), 0 0 0 4px var(--color-brand-500);
+  --shadow-focus-ring-error: 0 0 0 2px var(--color-bg-primary), 0 0 0 4px var(--color-red-500);
+
+  /* Chips: the design system gives badges and verdicts one pale set for both themes. On dark
+     grounds those read as glaring pills, so dark mode uses tints of the same hues instead. */
+  --badge-brand-bg: color-mix(in srgb, var(--color-brand-600) 16%, transparent);
+  --badge-brand-fg: var(--color-brand-300);
+  --badge-brand-border: color-mix(in srgb, var(--color-brand-600) 36%, transparent);
+  --badge-neutral-bg: color-mix(in srgb, var(--color-neutral-400) 12%, transparent);
+  --badge-neutral-fg: var(--color-neutral-200);
+  --badge-neutral-border: color-mix(in srgb, var(--color-neutral-400) 30%, transparent);
+  --badge-success-bg: color-mix(in srgb, var(--color-teal-500) 14%, transparent);
+  --badge-success-fg: var(--color-teal-300);
+  --badge-success-border: color-mix(in srgb, var(--color-teal-500) 32%, transparent);
+  --badge-warning-bg: color-mix(in srgb, var(--color-amber-500) 14%, transparent);
+  --badge-warning-fg: var(--color-amber-300);
+  --badge-warning-border: color-mix(in srgb, var(--color-amber-500) 32%, transparent);
+  --badge-error-bg: color-mix(in srgb, var(--color-red-500) 14%, transparent);
+  --badge-error-fg: var(--color-red-300);
+  --badge-error-border: color-mix(in srgb, var(--color-red-500) 32%, transparent);
+  --verdict-allow-bg: color-mix(in srgb, var(--color-emerald-500) 16%, transparent);
+  --verdict-allow-fg: var(--color-emerald-300);
+  --verdict-constrain-bg: color-mix(in srgb, var(--color-amber-500) 16%, transparent);
+  --verdict-constrain-fg: var(--color-amber-300);
+  --verdict-require-approval-bg: color-mix(in srgb, var(--color-brand-600) 18%, transparent);
+  --verdict-require-approval-fg: var(--color-brand-300);
+  --verdict-block-bg: color-mix(in srgb, var(--color-orange-500) 16%, transparent);
+  --verdict-block-fg: var(--color-orange-300);
+  --verdict-halt-bg: color-mix(in srgb, var(--color-red-500) 18%, transparent);
+  --verdict-halt-fg: var(--color-red-300);
+}
+
+/* The window narrows to 720px; under 900px the page inset tightens. */
+@media (max-width: 900px) {
+  :root {
+    --page-inset: var(--spacing-6);
+  }
+}

@@ -1,0 +1,10 @@
+version: 1
+rules:
+  - label: no-backend
+    instruction: Do not change example-backend
+    check:
+      kind: path_scope
+      deny: ["example-backend/**"]
+    on_violation: acknowledge
+    on_timeout: acknowledge
+    owner: platform-team

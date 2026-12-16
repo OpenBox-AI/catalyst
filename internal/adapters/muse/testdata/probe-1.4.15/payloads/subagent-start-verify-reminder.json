@@ -1,0 +1,11 @@
+{
+  "hook_event_name": "SubagentStart",
+  "subagent_id": "verify-reminder",
+  "child_session_id": "sess-0002",
+  "session_id": "sess-0002",
+  "turn_id": "sess-0002",
+  "cwd": "/tmp/proj",
+  "transcript_path": null,
+  "model": "unknown",
+  "permission_mode": "default"
+}

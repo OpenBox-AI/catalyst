@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+# Exercise the real installer with isolated downloads, PATH, HOME and destinations.
+# No network, real OpenBox binary, provider configuration or system installation.
+set -euo pipefail
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+exec python3 - "$repo/install.sh" "$@" <<'PY'
+import hashlib
+import io
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+INSTALLER = Path(sys.argv.pop(1)).resolve()
+BASH = shutil.which("bash")
+HASH_TOOL = shutil.which("sha256sum") or shutil.which("shasum")
+
+
+class InstallerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="openbox-install-test-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.trace = self.root / "trace"
+        self.destination = self.root / "installed"
+        self.asset = "openbox_1.2.3_linux_amd64.tar.gz"
+        self.archive = self.root / "release.tar.gz"
+        payload = b'#!/bin/bash\nprintf "fixture-executed\\n" >> "$TRACE"\nprintf "fixture version\\n"\n'
+        with tarfile.open(self.archive, "w:gz") as archive:
+            member = tarfile.TarInfo("openbox")
+            member.mode = 0o755
+            member.size = len(payload)
+            archive.addfile(member, io.BytesIO(payload))
+        self.digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        self.sums = self.root / "checksums.txt"
+        self.sums.write_text(f"{self.digest}  {self.asset}\n")
+        # GNU tar launches gzip through PATH; BSD tar handles gzip internally.
+        for name in ("tr", "mktemp", "mkdir", "rm", "awk", "grep", "head", "cp", "chmod", "mv", "sed", "gzip"):
+            executable = shutil.which(name)
+            self.assertIsNotNone(executable, name)
+            (self.bin / name).symlink_to(executable)
+        self.assertIsNotNone(HASH_TOOL, "tests require sha256sum or shasum")
+        self.hash_name = Path(HASH_TOOL).name
+        (self.bin / self.hash_name).symlink_to(HASH_TOOL)
+        self.script("uname", 'case "$1" in -s) echo "${TEST_OS:-Linux}";; -m) echo x86_64;; esac\n')
+        self.script("tar", f'printf "extracted\\n" >> "$TRACE"\nexec "{shutil.which("tar")}" "$@"\n')
+        self.script("git", 'printf "source-fallback\\n" >> "$TRACE"\nprintf "git:" >> "$TRACE"\nprintf " <%s>" "$@" >> "$TRACE"\nprintf "\\n" >> "$TRACE"\nexit 91\n')
+        self.script("go", 'if [ "$1" = env ]; then echo go1.27.0; else printf "built\\n" >> "$TRACE"; exit 91; fi\n')
+        # Releases come only from the public catalyst repository; any other URL fails.
+        self.urls = self.root / "urls"
+        self.script("curl", '''out=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift 2;; *) url="$1"; shift;; esac
+done
+printf "%s\\n" "$url" >> "$URLS"
+releases="https://github.com/OpenBox-AI/catalyst/releases"
+case "$url" in
+  "$releases/latest") [ -n "${LATEST_TAG:-}" ] || exit 22; printf "%s/tag/%s" "$releases" "$LATEST_TAG";;
+  "$releases/download/"*/checksums.txt) [ "${MISSING_SUMS:-0}" = 0 ] || exit 22; cp "$SUMS" "$out";;
+  "$releases/download/"*.tar.gz) [ "${MISSING_ASSET:-0}" = 0 ] || exit 22; cp "$ARCHIVE" "$out";;
+  *) exit 99;;
+esac
+''')
+        self.env = {
+            "PATH": str(self.bin), "HOME": str(self.home), "TMPDIR": str(self.root),
+            "OPENBOX_INSTALL_DIR": str(self.destination), "OPENBOX_VERSION": "v1.2.3",
+            "TRACE": str(self.trace), "SUMS": str(self.sums), "ARCHIVE": str(self.archive),
+            "URLS": str(self.urls), "LC_ALL": "C",
+        }
+
+    def script(self, name, body):
+        path = self.bin / name
+        if path.exists():
+            path.unlink()
+        path.write_text("#!/bin/bash\nset -euo pipefail\n" + body)
+        path.chmod(0o755)
+
+    def run_installer(self):
+        return subprocess.run([BASH, str(INSTALLER)], cwd=self.root, env=self.env,
+                              text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              timeout=20)
+
+    def assert_rejected(self, message):
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(message, result.stdout)
+        self.assertFalse(self.trace.exists(), "extracted, executed, or fell back before rejection")
+        self.assertFalse(self.destination.exists(), "created an install destination before rejection")
+
+    def test_verified_archive_installs(self):
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Checksum verified", result.stdout)
+        self.assertTrue((self.destination / "openbox").is_file())
+        self.assertIn("extracted", self.trace.read_text())
+        self.assertIn("fixture-executed", self.trace.read_text())
+        self.assertNotIn("source-fallback", self.trace.read_text())
+        self.assertEqual(self.urls.read_text().splitlines(), [
+            f"https://github.com/OpenBox-AI/catalyst/releases/download/v1.2.3/{self.asset}",
+            "https://github.com/OpenBox-AI/catalyst/releases/download/v1.2.3/checksums.txt",
+        ])
+        self.assertIn("https://docs.openbox.ai/", result.stdout)
+        self.assertNotIn("openbox-shift-left", result.stdout)
+
+    def test_latest_release_resolved_from_catalyst(self):
+        self.env.pop("OPENBOX_VERSION")
+        self.env["LATEST_TAG"] = "v2.3.4"
+        self.run_installer()
+        self.assertEqual(self.urls.read_text().splitlines()[:2], [
+            "https://github.com/OpenBox-AI/catalyst/releases/latest",
+            f"https://github.com/OpenBox-AI/catalyst/releases/download/v2.3.4/{self.asset.replace('1.2.3', '2.3.4')}",
+        ])
+
+    def test_missing_checksums_rejected(self):
+        self.env["MISSING_SUMS"] = "1"
+        self.assert_rejected("could not download checksums.txt")
+
+    def test_invalid_checksum_entries_rejected(self):
+        for entries in (
+            "",
+            f"{self.digest}  another.tar.gz\n",
+            f"not-a-sha256  {self.asset}\n",
+            f"{self.digest[:-1]}  {self.asset}\n",
+            f"{self.digest}  {self.asset}\n{self.digest}  {self.asset}\n",
+            f"{self.digest}  {self.asset} extra\n",
+        ):
+            with self.subTest(entries=entries):
+                self.sums.write_text(entries)
+                self.assert_rejected("invalid checksum entry")
+
+    def test_mismatching_checksum_rejected(self):
+        self.sums.write_text(f"{'0' * 64}  {self.asset}\n")
+        self.assert_rejected("checksum mismatch")
+
+    def test_missing_hash_tool_rejected(self):
+        (self.bin / self.hash_name).unlink()
+        self.assert_rejected("could not compute SHA-256")
+
+    def test_failing_hash_tool_rejected(self):
+        # Even plausible output must not hide a failed hashing process.
+        self.script(self.hash_name, f'echo "{self.digest}  $1"\nexit 1\n')
+        self.assert_rejected("could not compute SHA-256")
+
+    def test_malformed_hash_output_rejected(self):
+        self.script(self.hash_name, 'echo "invalid  $1"\n')
+        self.assert_rejected("invalid SHA-256 output")
+
+    def test_missing_asset_keeps_source_fallback(self):
+        self.env["MISSING_ASSET"] = "1"
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("source-fallback", self.trace.read_text())
+        self.assertNotIn("extracted", self.trace.read_text())
+        self.assertFalse(self.destination.exists())
+
+    def assert_source_ref(self, expected):
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        trace = self.trace.read_text()
+        self.assertIn(f"<--branch> <{expected}>", trace)
+        self.assertNotIn("extracted", trace)
+        self.assertFalse(self.destination.exists())
+        # Use the public source and preserve the requested release ref.
+        self.assertIn("<https://github.com/OpenBox-AI/catalyst.git>", trace)
+        self.assertIn("OPENBOX_SRC=/path/to/catalyst", result.stdout)
+        self.assertIn("https://github.com/OpenBox-AI/catalyst/releases", result.stdout)
+
+    def test_explicit_version_preserved_in_source_fallback(self):
+        self.env["MISSING_ASSET"] = "1"
+        self.assert_source_ref("v1.2.3")
+
+    def test_resolved_latest_preserved_in_source_fallback(self):
+        self.env.pop("OPENBOX_VERSION")
+        self.env.update(LATEST_TAG="v2.3.4", MISSING_ASSET="1")
+        self.assert_source_ref("v2.3.4")
+
+    def test_explicit_ref_overrides_release_in_source_fallback(self):
+        self.env.update(OPENBOX_REF="release-fix", MISSING_ASSET="1")
+        self.assert_source_ref("release-fix")
+
+    def test_forced_source_preserves_explicit_version(self):
+        self.env["OPENBOX_FROM_SOURCE"] = "1"
+        self.assert_source_ref("v1.2.3")
+
+    def test_forced_source_explicit_ref_overrides_version(self):
+        self.env.update(OPENBOX_REF="release-fix", OPENBOX_FROM_SOURCE="1")
+        self.assert_source_ref("release-fix")
+
+    def test_no_release_defaults_to_main(self):
+        self.env.pop("OPENBOX_VERSION")
+        self.assert_source_ref("main")
+
+    def test_no_release_keeps_explicit_ref(self):
+        self.env.pop("OPENBOX_VERSION")
+        self.env["OPENBOX_REF"] = "release-fix"
+        self.assert_source_ref("release-fix")
+
+    def test_source_ref_cannot_be_git_option(self):
+        self.env.update(OPENBOX_REF="--orphan=unexpected", OPENBOX_FROM_SOURCE="1")
+        self.assert_rejected("source ref must not start with '-'")
+
+    def test_macos_missing_helper_rejected_with_source_instructions(self):
+        self.env["TEST_OS"] = "Darwin"
+        self.sums.write_text(f"{self.digest}  {self.asset.replace('linux', 'darwin')}\n")
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("missing signed openbox-confirm", result.stdout)
+        self.assertIn('OPENBOX_SRC="$PWD" bash install.sh', result.stdout)
+        self.assertIn("current source checkout", result.stdout)
+        self.assertIn("Rust", result.stdout)
+        self.assertIn("Xcode Command Line Tools", result.stdout)
+        self.assertEqual(self.trace.read_text(), "extracted\n")
+        self.assertFalse(self.destination.exists())
+
+    def test_macos_current_checkout_source_route_installs_fixture_helpers(self):
+        source = self.root / "checkout"
+        native_script = source / "desktop/scripts/native-approvals.sh"
+        native_script.parent.mkdir(parents=True)
+        (source / "go.mod").write_text("module fixture\n")
+        fixture = self.root / "fixture-cli"
+        fixture.write_text('''#!/bin/bash
+set -euo pipefail
+case "$*" in
+  version) printf "source-fixture-version\\n";;
+  "lms migrate") printf "fixture-migrate\\n" >> "$TRACE";;
+  *) exit 92;;
+esac
+''')
+        fixture.chmod(0o755)
+        native_script.write_text('''#!/bin/bash
+set -euo pipefail
+[ "$1" = x86_64-apple-darwin ]
+printf "native-helpers-built\\n" >> "$TRACE"
+cp "$FIXTURE_CLI" "$2/openbox-confirm"
+''')
+        native_script.chmod(0o755)
+        self.script("git", '''[ "$3" = describe ] || exit 91
+printf "v1.2.3-fixture\\n"
+''')
+        self.script("curl", 'printf "unexpected-download\\n" >> "$TRACE"\nexit 99\n')
+        self.script("rustc", 'printf "host: x86_64-apple-darwin\\n"\n')
+        self.script("cargo", "exit 91\n")
+        self.script("xcrun", '[ "$*" = "--find clang" ]\n')
+        self.script("codesign", '''case "$1" in
+  -d) printf "CDHash=0123456789abcdef0123456789abcdef01234567\\n";;
+  --verify) printf "helper-verified\\n" >> "$TRACE";;
+  --force) printf "engine-signed: %s\\n" "$*" >> "$TRACE";;
+  *) exit 91;;
+esac
+''')
+        self.script("go", '''if [ "$1" = env ]; then echo go1.27.0; exit 0; fi
+[ "$1" = build ] || exit 91
+printf "go-build: %s\\n" "$*" >> "$TRACE"
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = -o ]; then cp "$FIXTURE_CLI" "$2"; exit 0; fi
+  shift
+done
+exit 91
+''')
+        self.env.update(TEST_OS="Darwin", OPENBOX_SRC=str(source), FIXTURE_CLI=str(fixture))
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        trace = self.trace.read_text()
+        self.assertIn("native-helpers-built", trace)
+        self.assertIn("HelperCDHash=0123456789abcdef0123456789abcdef01234567", trace)
+        self.assertIn("helper-verified", trace)
+        self.assertIn("--options runtime --identifier ai.openbox.cli", trace)
+        self.assertIn("fixture-migrate", trace)
+        self.assertNotIn("unexpected-download", trace)
+        self.assertEqual((self.destination / "openbox").read_bytes(), fixture.read_bytes())
+        self.assertEqual((self.destination / "openbox-confirm").read_bytes(), fixture.read_bytes())
+
+    def test_macos_source_prerequisites_checked_before_clone(self):
+        self.env.update(TEST_OS="Darwin", OPENBOX_FROM_SOURCE="1")
+        for missing in ("rustc", "cargo", "codesign", "xcrun"):
+            with self.subTest(missing=missing):
+                for tool in ("rustc", "cargo", "codesign", "xcrun"):
+                    path = self.bin / tool
+                    if path.exists():
+                        path.unlink()
+                    if tool != missing:
+                        self.script(tool, "exit 0\n")
+                self.assert_rejected(f"{missing} is required for a macOS source build")
+
+    def test_unconfigured_macos_command_line_tools_rejected(self):
+        self.env.update(TEST_OS="Darwin", OPENBOX_FROM_SOURCE="1")
+        for tool in ("rustc", "cargo", "codesign"):
+            self.script(tool, "exit 0\n")
+        self.script("xcrun", "exit 1\n")
+        self.assert_rejected("Xcode Command Line Tools are not ready")
+
+
+unittest.main()
+PY

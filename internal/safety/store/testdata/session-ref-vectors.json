@@ -1,0 +1,60 @@
+{
+  "spec": {
+    "session_ref": "The bare provider session id from the carrier header (X-Claude-Code-Session-Id for claude-code, X-Client-Request-Id for codex). A value outside ^[A-Za-z0-9._-]{1,128}$ counts as absent. With no usable carrier, provider is other and session_ref is conv- plus 16 hex of a keyed HMAC, never a plain content hash. Never provider-prefixed.",
+    "file": "findings/<session_ref>.jsonl",
+    "dedupe_key": "hex(sha256(session_ref|rule_id|fingerprint))",
+    "finding_id": "hex(sha256(session_ref|source|rule_id|fingerprint|locator))[:16]",
+    "consumers": "The hook, the scanner and the relay produce the same values (TestSessionRef_Vectors in the hook and relay phases)."
+  },
+  "vectors": [
+    {
+      "name": "claude-code header",
+      "headers": {
+        "X-Claude-Code-Session-Id": "5f0c1e2a-7b3d-4c8e-9a1f-2d6b8e0c4a71"
+      },
+      "provider": "claude-code",
+      "session_ref": "5f0c1e2a-7b3d-4c8e-9a1f-2d6b8e0c4a71",
+      "file": "findings/5f0c1e2a-7b3d-4c8e-9a1f-2d6b8e0c4a71.jsonl",
+      "rule_id": "secret_in_prompt",
+      "fingerprint": "83027f173b1fbb2db0bf14b3ed276354e31887d28ebd47d68647748bc1af6f11",
+      "dedupe_key": "5cfd5fde660d8efe8d19d7a801abce722136d23d2e2bd6f36699ddec73decc99",
+      "source": "proxy",
+      "locator": "messages[4]",
+      "finding_id": "0737f9bfd4620adc"
+    },
+    {
+      "name": "codex header",
+      "headers": {
+        "X-Client-Request-Id": "019a4f2e-codex-req-7"
+      },
+      "provider": "codex",
+      "session_ref": "019a4f2e-codex-req-7",
+      "file": "findings/019a4f2e-codex-req-7.jsonl",
+      "rule_id": "ATR-2026-00121",
+      "fingerprint": "7ceb1c22b240aa65e47b2bdd8b5c9567b431bee0d38f3002773d65cc84b3e50c",
+      "dedupe_key": "1c0818c2e707388041e566bd5d6e04bd5209aabf1e45542448b00d39dd294e7f",
+      "source": "scanner",
+      "locator": "toolu_02def",
+      "finding_id": "53ba76a453e18e02"
+    },
+    {
+      "name": "no carrier header",
+      "headers": {
+        "X-Claude-Code-Session-Id": "bad value with spaces"
+      },
+      "provider": "other",
+      "session_ref": "conv-62f06aa9dcb20939",
+      "device_key": "5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b",
+      "system": "You are Claude Code, a coding agent.",
+      "first_message": "Add a unit test for the parser.",
+      "conv_formula": "\"conv-\" + hex(HMAC-SHA256(device key, \"conv|\" + hex(sha256(system)) + \"|\" + hex(sha256(first message))))[:16]",
+      "file": "findings/conv-62f06aa9dcb20939.jsonl",
+      "rule_id": "ATR-2026-00013",
+      "fingerprint": "fc2fea4e957980521280063f1d0d2126fe410baaa7b534ddda675ab934326193",
+      "dedupe_key": "9a924a2100c5f315550624753e20f559b84bde8df7d2fdbe5e4db00633b52024",
+      "source": "proxy",
+      "locator": "tools[3]",
+      "finding_id": "01c6669c896ac48c"
+    }
+  ]
+}

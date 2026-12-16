@@ -1,0 +1,63 @@
+{
+  "schema_version": "1.12",
+  "event_id": "evt-1012",
+  "event_type": "ToolCall",
+  "openbox_session_id": "sess-abc123",
+  "developer_did": "did:aip:7f3c9b2e-0000-5000-a000-000000000001",
+  "timestamp": "2026-07-07T12:00:10Z",
+  "started_at": "2026-07-07T12:00:10Z",
+  "tool": {
+    "name": "Edit",
+    "kind": "file"
+  },
+  "span": {
+    "semantic_type": "file_write",
+    "stage": "started",
+    "file_path": "cli/main.go",
+    "file_operation": "write"
+  },
+  "metadata": {
+    "tool_use_id": "toolu_01abc",
+    "openbox_constraints": {
+      "facts_version": 1,
+      "action_id": "7c4a1f2e-0c1d-4e8a-9b3f-1a2b3c4d5e6f",
+      "attempt_id": "0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b",
+      "repo": "github.com/example-co/example-fe",
+      "pack": {
+        "generation": 7,
+        "policy_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "etag": "\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\""
+      },
+      "coverage": "complete",
+      "results": [
+        {
+          "rule_uid": "11111111-1111-4111-8111-111111111111",
+          "rule_revision_uid": "21111111-1111-4111-8111-111111111111",
+          "result": "violation",
+          "occurrences": [
+            {
+              "path": "src/components/pages/login/organization-login-form.tsx",
+              "fingerprint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "count_before": 1,
+              "count_after": 2
+            }
+          ]
+        },
+        {
+          "rule_uid": "0aaaaaaa-1111-4111-8111-111111111111",
+          "rule_revision_uid": "2aaaaaaa-1111-4111-8111-111111111111",
+          "result": "not_applicable"
+        }
+      ],
+      "host": {
+        "managed_settings": true
+      },
+      "session": {
+        "branch": "feat/SHOP-118-login",
+        "ticket_key": "SHOP-118",
+        "ticket_read": false,
+        "first_mutation": true
+      }
+    }
+  }
+}

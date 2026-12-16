@@ -1,0 +1,2 @@
+OpenBox: finding b2672060104714a0 (secret_in_tool_call/aws-access-key, S-1 in session sess-1) is reported as a false alarm.
+The report is in your local findings; your reason stays on this machine (~/.openbox/safety/feedback.log).

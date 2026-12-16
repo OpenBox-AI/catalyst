@@ -1,0 +1,549 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openbox.ai/schemas/scanner-protocol/1/scanner-protocol.v1.schema.json",
+  "title": "OpenBox safety scanner socket protocol",
+  "description": "The local protocol between the resident safety scanner and its clients (the hooks, the transport relay and openbox scan). Transport: an AF_UNIX socket at <safety dir>/scanner.sock, mode 0600 on Unix and an inherited private DACL on Windows, accepted only from the same user account (Unix uid or Windows SID). Framing: newline-delimited JSON, one request per line and exactly one reply per request. Replies may include content-free admission and coverage status. The scanner writes finding records to findings/<session_ref>.jsonl. Nothing here leaves the device.",
+  "x-protocol-version": 1,
+  "$defs": {
+    "request": {
+      "description": "One client request. enqueue hands content to scan; status asks for the scanner's state; drain waits up to deadline_ms for queued work or a specific admission.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "op",
+        "id"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "enqueue",
+            "status",
+            "drain"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "Client-chosen request id, echoed in the reply."
+        },
+        "session_ref": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$",
+          "description": "Canonical session_ref: the bare provider session id, or conv-<16 hex> (a keyed HMAC) for hookless traffic. Never provider-prefixed."
+        },
+        "provider": {
+          "type": "string",
+          "enum": [
+            "claude-code",
+            "codex",
+            "muse",
+            "other"
+          ]
+        },
+        "checkpoint": {
+          "type": "string",
+          "enum": [
+            "ai_request",
+            "tool_call",
+            "tool_result",
+            "inventory",
+            "session"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "hook",
+            "proxy",
+            "scan"
+          ]
+        },
+        "tool": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "tool_use_id": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Whole tool occurrence identity. A repeat can share the same admission when resolved coverage and effective rule context agree."
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Structural locator, tail-kept like openbox_safety.path."
+        },
+        "blocks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/block"
+          }
+        },
+        "skip_categories": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "prompt-injection",
+              "context-exfiltration",
+              "tool-poisoning",
+              "agent-manipulation",
+              "privilege-escalation",
+              "skill-compromise",
+              "model-abuse",
+              "excessive-autonomy",
+              "data-poisoning",
+              "model-security"
+            ]
+          }
+        },
+        "deadline_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60000,
+          "description": "drain only."
+        },
+        "want_coverage": {
+          "type": "boolean",
+          "description": "Opt in to a content-free coverage acknowledgement on enqueue."
+        },
+        "coverage_ref": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "Opaque scanner-generated admission reference. Use on drain with session_ref to observe the admission from the current scanner instance."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "enqueue"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "session_ref",
+              "provider",
+              "checkpoint",
+              "source",
+              "blocks"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "drain"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "deadline_ms"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "deadline_ms"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "enum": [
+                  "status",
+                  "drain"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "blocks"
+              ]
+            }
+          }
+        },
+        {
+          "if": { "required": ["coverage_ref"] },
+          "then": {
+            "required": ["session_ref"],
+            "properties": { "op": { "const": "drain" } }
+          }
+        },
+        {
+          "if": {
+            "required": ["want_coverage"],
+            "properties": { "want_coverage": { "const": true } }
+          },
+          "then": {
+            "properties": { "op": { "const": "enqueue" } }
+          }
+        }
+      ]
+    },
+    "block": {
+      "description": "One piece of content to scan: inline text, or a file the scanner reads and deletes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field"
+      ],
+      "properties": {
+        "field": {
+          "type": "string",
+          "enum": [
+            "content",
+            "user_input",
+            "tool_args",
+            "tool_response",
+            "agent_output",
+            "tool_name",
+            "tool_description"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4194304
+        },
+        "file": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^(?:/.+/scanner/inbox/|[A-Za-z]:[\\\\/].+[\\\\/]scanner[\\\\/]inbox[\\\\/])[A-Za-z0-9._-]{1,128}$",
+          "description": "An absolute Unix path or local Windows drive path under <safety dir>/scanner/inbox/; the scanner verifies the opened file belongs to its account, rejects any other directory, reads the file and deletes it."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "The client cut the content before handing it over."
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "text"
+          ]
+        },
+        {
+          "required": [
+            "file"
+          ]
+        }
+      ]
+    },
+    "reply": {
+      "description": "The one reply to a request. An acknowledgement may carry coverage status and matched rule IDs, without finding records or text.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "id",
+        "ok"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "queued": {
+          "type": "boolean"
+        },
+        "duplicate": {
+          "type": "boolean"
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "coverage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": {
+            "ref": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+            "state": {
+              "type": "string",
+              "enum": ["pending", "completed", "partial", "failed", "dropped", "unavailable"]
+            },
+            "corpus_version": { "type": "string", "maxLength": 32 },
+            "rule_ids": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "type": "string", "pattern": "^ATR-[0-9]{4}-[0-9]{5}$" }
+            }
+          }
+        },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ],
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "bad_request",
+                "too_large",
+                "queue_full",
+                "internal"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        },
+        "status": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "corpus_version": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "binary_version": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "rules": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "lanes": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "re2": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "regexp2": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "compile_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queue_depth": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dropped_total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "budget_exceeded_total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "findings_written": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "uptime_s": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "finding_record": {
+      "description": "One line of findings/<session_ref>.jsonl. Every writer (scanner, relay, hook) sets dedupe_key, and the reader emits one finding per key.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "ts",
+        "session_ref",
+        "provider",
+        "request_id",
+        "safety",
+        "dedupe_key"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "session_ref": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$",
+          "description": "Canonical session_ref: the bare provider session id, or conv-<16 hex> (a keyed HMAC) for hookless traffic. Never provider-prefixed."
+        },
+        "provider": {
+          "type": "string",
+          "enum": [
+            "claude-code",
+            "codex",
+            "muse",
+            "other"
+          ]
+        },
+        "origin": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{64}|scanner|proxy)$",
+          "description": "Local delivery scope: the enrolled hook's (derived from its Core target and identity), or `scanner` / `proxy` for a finding no hook produced, which a cloud-mode hook drains alongside its own."
+        },
+        "run_id": { "type": "string", "maxLength": 128 },
+        "run_generation": { "type": "integer", "minimum": 0 },
+        "command": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "Local journal only, never delivered: the blocked action's command with secrets removed, written by the hook only while content capture is on, so the developer's own review can name it."
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "safety": {
+          "description": "One safety check finding (v1.12), on SafetyFinding only. Closed, 14 structural keys, no free text: matched text, commands, tool results, tool descriptions and skill contents never leave the device (INV-2), so nothing here is content-gated.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "finding_id",
+            "rule_id",
+            "corpus_version",
+            "category",
+            "severity",
+            "checkpoint",
+            "mode",
+            "outcome",
+            "truncated",
+            "source"
+          ],
+          "properties": {
+            "finding_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
+              "description": "hex(sha256(session_ref|source|rule_id|fingerprint|locator))[:16]; stable for one finding, and the reference a later outcome or feedback report carries."
+            },
+            "rule_id": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^(ATR-[0-9]{4}-[0-9]{5}|[a-z][a-z0-9_.]{2,63}(/[a-z][a-z0-9_-]{1,63})?)$",
+              "description": "An Agent Threat Rules id (ATR-YYYY-NNNNN) or a built-in check id, optionally with a /detector suffix."
+            },
+            "corpus_version": {
+              "type": "string",
+              "maxLength": 32,
+              "description": "The ATR corpus tag the rule came from, or the built-in catalogue version."
+            },
+            "category": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9_-]*$"
+            },
+            "severity": {
+              "type": "string",
+              "enum": [
+                "critical",
+                "high",
+                "medium",
+                "low",
+                "informational"
+              ]
+            },
+            "checkpoint": {
+              "type": "string",
+              "enum": [
+                "ai_request",
+                "tool_call",
+                "tool_result",
+                "inventory",
+                "session"
+              ]
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "off",
+                "monitor",
+                "enforce"
+              ]
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "blocked",
+                "held",
+                "allowed_once",
+                "allowed_always",
+                "watched",
+                "unavailable",
+                "reported_false_alarm",
+                "reported_real_attack"
+              ],
+              "description": "What happened. reported_false_alarm and reported_real_attack are terminal feedback on an earlier finding, carrying its finding_id."
+            },
+            "fingerprint": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "HMAC-SHA256 of the normalised match under the per-device key; never a plain hash of content."
+            },
+            "key_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
+              "description": "hex(sha256(key))[:16]; names the key, never carries it."
+            },
+            "tool": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "path": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "Structural locator (INV-2, like file_path): tail-kept with a leading ellipsis when longer than 128 characters; never gated."
+            },
+            "truncated": {
+              "type": "boolean",
+              "description": "The scanned input exceeded the scan window."
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "hook",
+                "scanner",
+                "proxy",
+                "scan",
+                "session"
+              ]
+            }
+          }
+        },
+        "dedupe_key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "A stable hash of the session, rule and fingerprint. For scanner tool results with a known call identity, it also binds the finding to that occurrence."
+        }
+      }
+    }
+  }
+}

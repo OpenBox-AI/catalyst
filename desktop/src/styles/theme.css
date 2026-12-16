@@ -1,0 +1,299 @@
+/*
+ * shadcn/ui theme on the OpenBox design system.
+ *
+ * shadcn components read their own variable names (--primary, --border, --ring, ...). This file is the
+ * only place those names meet the design system's: every value is a design-system token, never a
+ * literal, and the tokens already switch with [data-theme], so one :root block covers both themes.
+ *
+ * Deliberately absent: shadcn's radius formula (--radius-sm: calc(var(--radius) - 4px) ...). Tailwind's
+ * rounded-* utilities read --radius-*, which tokens.css defines with the design system's values.
+ */
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  --background: var(--color-bg-primary);
+  --foreground: var(--color-text-primary);
+  --card: var(--color-bg-primary);
+  --card-foreground: var(--color-text-primary);
+  --popover: var(--color-bg-primary);
+  --popover-foreground: var(--color-text-primary);
+  --primary: var(--brand-solid);
+  --primary-foreground: var(--brand-solid-fg);
+  --secondary: var(--surface-sunken);
+  --secondary-foreground: var(--color-text-secondary);
+  --muted: var(--surface-sunken);
+  --muted-foreground: var(--color-text-tertiary);
+  --accent: var(--color-bg-secondary-hover);
+  --accent-foreground: var(--color-text-primary);
+  --destructive: var(--color-bg-error-solid);
+  --border: var(--line);
+  --input: var(--line-control);
+  --ring: var(--color-border-brand);
+  --sidebar: var(--surface-raised);
+  --sidebar-foreground: var(--color-text-secondary);
+  --sidebar-primary: var(--brand-solid);
+  --sidebar-primary-foreground: var(--brand-solid-fg);
+  --sidebar-accent: var(--sidebar-hover);
+  --sidebar-accent-foreground: var(--color-text-primary);
+  --sidebar-border: var(--line);
+  --sidebar-ring: var(--color-border-brand);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* The window behind the screens' cards (bg-page): tinted in light, the deepest ground in dark. */
+  --color-page: var(--surface-page);
+
+  /* Verdict chips: the only utilities that may carry verdict colour. */
+  --color-verdict-allow: var(--verdict-allow-fg);
+  --color-verdict-allow-bg: var(--verdict-allow-bg);
+  --color-verdict-constrain: var(--verdict-constrain-fg);
+  --color-verdict-constrain-bg: var(--verdict-constrain-bg);
+  --color-verdict-require-approval: var(--verdict-require-approval-fg);
+  --color-verdict-require-approval-bg: var(--verdict-require-approval-bg);
+  --color-verdict-block: var(--verdict-block-fg);
+  --color-verdict-block-bg: var(--verdict-block-bg);
+  --color-verdict-halt: var(--verdict-halt-fg);
+  --color-verdict-halt-bg: var(--verdict-halt-bg);
+
+  /* Badge tones, straight from the design system's badge tokens. */
+  --color-badge-brand-bg: var(--badge-brand-bg);
+  --color-badge-brand-fg: var(--badge-brand-fg);
+  --color-badge-brand-border: var(--badge-brand-border);
+  --color-badge-neutral-bg: var(--badge-neutral-bg);
+  --color-badge-neutral-fg: var(--badge-neutral-fg);
+  --color-badge-neutral-border: var(--badge-neutral-border);
+  --color-badge-success-bg: var(--badge-success-bg);
+  --color-badge-success-fg: var(--badge-success-fg);
+  --color-badge-success-border: var(--badge-success-border);
+  --color-badge-warning-bg: var(--badge-warning-bg);
+  --color-badge-warning-fg: var(--badge-warning-fg);
+  --color-badge-warning-border: var(--badge-warning-border);
+  --color-badge-error-bg: var(--badge-error-bg);
+  --color-badge-error-fg: var(--badge-error-fg);
+  --color-badge-error-border: var(--badge-error-border);
+
+  /* Tinted surfaces for callouts, featured icons and error notes. */
+  --color-tint-brand: var(--brand-soft);
+  --color-tint-brand-foreground: var(--brand-soft-fg);
+  --color-tint-warning: var(--color-bg-warning-primary);
+  --color-tint-error: var(--color-bg-error-primary);
+  --color-tint-error-foreground: var(--color-text-error-primary);
+  --color-tint-error-icon: var(--color-fg-error-primary);
+  --color-tint-success: var(--color-bg-success-primary);
+  --color-tint-success-foreground: var(--color-fg-success-primary);
+  --color-tint-warning-foreground: var(--color-fg-warning-primary);
+
+  /* Terminal snippets: the same dark block in both themes. */
+  --color-snippet: var(--snippet-bg);
+  --color-snippet-foreground: var(--snippet-fg);
+
+  /* The backdrop behind overlays: the kit Drawer's own backdrop reads it as bg-scrim. */
+  --color-scrim: var(--scrim);
+
+  /* FinOps effort bar and legend: one data colour per activity, never a verdict colour. */
+  --color-activity-investigate: var(--color-brand-300);
+  --color-activity-implement: var(--color-brand-600);
+  --color-activity-test: var(--color-brand-400);
+  --color-activity-document: var(--color-brand-200);
+  --color-activity-review: var(--color-brand-800);
+  --color-activity-rework: var(--color-fg-warning-secondary);
+  --color-activity-unlabelled: var(--color-fg-quaternary);
+
+  /* Coding-agent identity tiles keep each product's own mark colour; used only by ToolLogo. */
+  --color-tool-claude-code: var(--tool-claude-code);
+  --color-tool-codex: var(--tool-codex);
+  --color-tool-muse: var(--tool-muse);
+  --color-tool-other: var(--tool-other);
+  --color-tool-edge: var(--color-neutral-alpha-800);
+  --color-tool-ink: var(--tool-ink);
+  /* Agents' official marks on their tiles; used only by ToolLogo (ui/agent-marks.tsx). */
+  --color-agent-claude-mark: var(--agent-claude-mark);
+  --color-agent-claude-tile: var(--agent-claude-tile);
+  --color-agent-codex-mark: var(--agent-codex-mark);
+  --color-agent-codex-tile: var(--agent-codex-tile);
+  --color-agent-muse-mark: var(--agent-muse-mark);
+  --color-agent-muse-tile: var(--agent-muse-tile);
+
+  /* The sidebar's current place, and its warning dot. */
+  --color-nav-current: var(--nav-current);
+  --color-dot-warning: var(--dot-warning);
+
+  /* Body in Inter, headings in IBM Plex Mono. */
+  --font-sans: var(--font-body);
+  --font-heading: var(--font-display);
+
+  /* Tailwind's type scale is the design system's: text-* for copy, 2xl and up for display. */
+  --text-xs: var(--font-size-text-xs);
+  --text-xs--line-height: var(--line-height-text-xs);
+  --text-sm: var(--font-size-text-sm);
+  --text-sm--line-height: var(--line-height-text-sm);
+  --text-base: var(--font-size-text-md);
+  --text-base--line-height: var(--line-height-text-md);
+  --text-lg: var(--font-size-text-lg);
+  --text-lg--line-height: var(--line-height-text-lg);
+  --text-xl: var(--font-size-text-xl);
+  --text-xl--line-height: var(--line-height-text-xl);
+  --text-2xl: var(--font-size-display-xs);
+  --text-2xl--line-height: var(--line-height-display-xs);
+  --text-3xl: var(--font-size-display-sm);
+  --text-3xl--line-height: var(--line-height-display-sm);
+  --text-4xl: var(--font-size-display-md);
+  --text-4xl--line-height: var(--line-height-display-md);
+  --text-5xl: var(--font-size-display-lg);
+  --text-5xl--line-height: var(--line-height-display-lg);
+  --text-6xl: var(--font-size-display-xl);
+  --text-6xl--line-height: var(--line-height-display-xl);
+}
+
+/*
+ * Element defaults on top of Tailwind's preflight, every value a design-system token. Layered `base`,
+ * so any utility on an element wins over them.
+ */
+@layer base {
+  /* Preflight leaves borders currentColor; shadcn's bare `border` expects the theme's border colour. */
+  *,
+  ::before,
+  ::after,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--border);
+  }
+
+  /* The window: the page surface, body copy in Inter at the design system's text-sm. */
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-body);
+    font-size: var(--font-size-text-sm);
+    line-height: var(--line-height-text-sm);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Headings in IBM Plex Mono, semibold, in the primary text colour, whatever size a screen gives them. */
+  h1,
+  h2,
+  h3,
+  h4 {
+    color: var(--color-text-primary);
+    font-family: var(--font-display);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  h4 {
+    font-size: var(--font-size-text-sm);
+    line-height: var(--line-height-text-sm);
+  }
+
+  /* Inline code and paths: mono, a step smaller than the text around it. */
+  code {
+    font-family: var(--font-mono);
+    font-size: var(--font-size-text-xs);
+  }
+
+  /* Tailwind v4 preflight gives buttons the default cursor. */
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  /* Keyboard focus on anything focusable that is not a shadcn control (rows, scroll regions, panels
+     focused by script) is the design system's focus ring too; an outline utility on it still wins. */
+  :where(a[href], button, [tabindex]):focus-visible {
+    outline: none;
+    box-shadow: var(--shadow-focus-ring);
+  }
+}
+
+/*
+ * Keyboard focus is always the design system's focus ring. Unlayered on purpose: it must win over
+ * shadcn's ring-[3px] utility, which lives in the utilities layer.
+ */
+:is(
+  [data-slot="badge"],
+  [data-slot="button"],
+  [data-slot="dialog-close"],
+  [data-slot="scroll-area-viewport"],
+  [data-slot="sidebar-group-action"],
+  [data-slot="sidebar-group-label"],
+  [data-slot="sidebar-menu-action"],
+  [data-slot="sidebar-menu-sub-button"],
+  [data-slot="input"],
+  [data-slot="textarea"],
+  [data-slot="select-trigger"],
+  [data-slot="native-select"],
+  [data-slot="checkbox"],
+  [data-slot="radio-group-item"],
+  [data-slot="switch"],
+  [data-slot="tabs-trigger"],
+  [data-slot="toggle"],
+  [data-slot="toggle-group-item"],
+  [data-slot="sidebar-menu-button"],
+  [data-slot="accordion-trigger"],
+  [data-slot="collapsible-trigger"],
+  [data-slot="pagination-link"]
+):focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus-ring);
+}
+
+:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"])[aria-invalid="true"]:focus-visible {
+  box-shadow: var(--shadow-focus-ring-error);
+}
+
+/*
+ * Every overlay dims the page with the app's scrim, not stock's bg-black/50 (a palette colour app code
+ * may not use, and lighter in dark mode than designed). Unlayered, so it wins over that utility.
+ */
+[data-slot="dialog-overlay"],
+[data-slot="sheet-overlay"],
+[data-slot="alert-dialog-overlay"] {
+  background-color: var(--scrim);
+}
+
+/*
+ * A region that scrolls sideways (a wide table, the page tabs) shades whichever edge still has
+ * content beyond it: macOS hides scrollbars until you scroll, so without this a clipped column reads
+ * as the end of the table. The `local` covers travel with the content and hide the `scroll` shades
+ * once that edge is reached. The covers are the surface the region sits on: a card unless an
+ * ancestor names another with --scroll-surface (a tinted panel, the page behind the tabs).
+ */
+[data-scroll-affordance] {
+  background:
+    linear-gradient(to right, var(--scroll-surface, var(--card)) 40%, transparent) left center / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--scroll-surface, var(--card)) 40%, transparent) right center / 2.5rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--scroll-shade), transparent) left center / 1.25rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--scroll-shade), transparent) right center / 1.25rem 100% no-repeat scroll;
+  background-color: var(--scroll-surface, var(--card));
+}
+
+[data-slot="tabs"][data-scroll-affordance] {
+  --scroll-surface: var(--surface-page);
+}

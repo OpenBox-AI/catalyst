@@ -1,0 +1,142 @@
+# OpenBox managed requirements for Codex CLI.
+#
+# Deploy root-owned and user-unwritable to /etc/codex/requirements.toml. Requirements
+# are the mandate layer: they pin what a local config is allowed to select. See
+# ../README.md for what each key does and does not guarantee.
+#
+# EVERY MANDATE KEY HERE IS TOP-LEVEL, AND THAT IS LOAD-BEARING. In TOML a bare key
+# written after a table header belongs to that table, so an earlier revision of this
+# file — which listed these below a `[hooks]` header — shipped them as
+# `hooks.allowed_approval_policies` and friends: parsed, ignored, and silently not in
+# effect, while `openbox doctor` and session posture still reported "managed". Keep
+# mandate keys above every table header.
+
+# The load-bearing pin: approval_policy = "never" would let tool calls auto-run, so
+# the enforce gate's deny would be the only thing standing in the way — and a local
+# config could otherwise select it. "never" is deliberately excluded.
+allowed_approval_policies = ["untrusted", "on-request", "on-failure"]
+
+# Sandboxing cannot be opted out of locally. danger-full-access is excluded.
+allowed_sandbox_modes = ["read-only", "workspace-write"]
+
+# No key here limits Codex to managed hooks only: the developer's own Codex hooks keep running beside
+# OpenBox's. The managed handlers below cannot be removed, disabled or left
+# untrusted by editing ~/.codex, and their --managed mark makes a leftover
+# user-level OpenBox entry stand down instead of running twice.
+
+# ── tables: every bare key must stay ABOVE this line ────────────────────────────
+
+# BEGIN OpenBox managed hooks (written by the OpenBox install; edits inside this block are replaced)
+
+# Pins the hooks feature on; a local `features.hooks = false` cannot turn the hook off.
+[features]
+hooks = true
+
+# The managed OpenBox hook, in the [hooks] requirements shape Codex 0.166.0 reads
+# (ManagedHooksRequirementsToml: one [[hooks.<Event>]] matcher group per event, each
+# with a [[hooks.<Event>.hooks]] command handler). Managed handlers skip hook trust,
+# so a Codex upgrade or a re-hash cannot silently leave them unapproved.
+#
+# Replace OPENBOX_BIN with the administrator-owned engine (/Library/Application
+# Support/OpenBox/bin/openbox on macOS, /opt/openbox/bin/openbox on Linux,
+# %ProgramFiles%\OpenBox\openbox.exe on Windows), quoted where the path has a
+# space; a managed hook cannot depend on the session's working directory, and a
+# copy the developer owns could be replaced by the agent.
+#
+# Timeouts are the ones `openbox init --provider codex` writes. The gated events
+# (UserPromptSubmit, PreToolUse, PermissionRequest) MUST stay at 30 s or more: the
+# hook budgets 29 s for its evaluation and answers deny before that, and Codex lets
+# the tool run when it kills a hook at its timeout. SessionEnd is 3 s because Codex
+# clamps it to 3 s; every other event is 5 s.
+#
+# Whether Codex honours this declaration on a deployed fleet, and what it does when
+# the hook is missing, crashes, hangs or prints invalid output, is pending live
+# confirmation; until then treat the Codex mandate as declared, not proven.
+
+[[hooks.SessionStart]]
+
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "OPENBOX_BIN hook codex --managed SessionStart"
+timeout = 5
+
+[[hooks.UserPromptSubmit]]
+
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = "OPENBOX_BIN hook codex --managed UserPromptSubmit"
+timeout = 30
+
+[[hooks.PreToolUse]]
+matcher = "*"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "OPENBOX_BIN hook codex --managed PreToolUse"
+timeout = 30
+
+[[hooks.PermissionRequest]]
+
+[[hooks.PermissionRequest.hooks]]
+type = "command"
+command = "OPENBOX_BIN hook codex --managed PermissionRequest"
+timeout = 30
+
+[[hooks.PostToolUse]]
+matcher = "*"
+
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = "OPENBOX_BIN hook codex --managed PostToolUse"
+timeout = 5
+
+[[hooks.Stop]]
+
+[[hooks.Stop.hooks]]
+type = "command"
+command = "OPENBOX_BIN hook codex --managed Stop"
+timeout = 5
+
+[[hooks.SubagentStart]]
+
+[[hooks.SubagentStart.hooks]]
+type = "command"
+command = "OPENBOX_BIN hook codex --managed SubagentStart"
+timeout = 5
+
+[[hooks.SubagentStop]]
+
+[[hooks.SubagentStop.hooks]]
+type = "command"
+command = "OPENBOX_BIN hook codex --managed SubagentStop"
+timeout = 5
+
+[[hooks.PreCompact]]
+
+[[hooks.PreCompact.hooks]]
+type = "command"
+command = "OPENBOX_BIN hook codex --managed PreCompact"
+timeout = 5
+
+[[hooks.PostCompact]]
+
+[[hooks.PostCompact.hooks]]
+type = "command"
+command = "OPENBOX_BIN hook codex --managed PostCompact"
+timeout = 5
+
+[[hooks.SessionEnd]]
+
+[[hooks.SessionEnd.hooks]]
+type = "command"
+command = "OPENBOX_BIN hook codex --managed SessionEnd"
+timeout = 3
+# END OpenBox managed hooks
+
+# Network egress allowlist. Off unless your org opts in — an allowlist is only
+# meaningful if it is shorter than "everything". This is the provider's egress
+# control, not OpenBox's: OpenBox records the posture, it does not proxy traffic.
+# Being a table, it must stay BELOW every bare key above.
+# [experimental_network]
+# enabled = true
+# allowed_domains = ["registry.npmjs.org", "pypi.org", "github.com"]

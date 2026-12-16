@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.12",
+  "event_id": "evt-0006",
+  "event_type": "SessionEnded",
+  "openbox_session_id": "sess-abc123",
+  "developer_did": "did:aip:7f3c9b2e-0000-5000-a000-000000000001",
+  "timestamp": "2026-07-07T12:30:00Z",
+  "ended_at": "2026-07-07T12:30:00Z",
+  "tool": {
+    "name": "claude-code",
+    "kind": "shell"
+  },
+  "metadata": {
+    "reason": "clear",
+    "evidence_state": "complete"
+  }
+}

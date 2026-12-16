@@ -1,0 +1,7 @@
+{"schema_version":1,"ts":"2026-11-12T09:00:06Z","pid":1,"proc":"hook","provider":"claude-code","session_id":"sess-timeline","summary":"Changed during the review: src/api/auth.ts","stage":"lms.review.done","outcome":"done"}
+{"schema_version":1,"ts":"2026-11-12T09:00:05Z","pid":1,"proc":"hook","provider":"claude-code","session_id":"sess-timeline","summary":"src/api/auth.ts","stage":"lms.review.sent","outcome":"sent"}
+{"schema_version":1,"ts":"2026-11-12T09:00:04Z","pid":1,"proc":"hook","provider":"claude-code","session_id":"sess-timeline","summary":"outside_area src/api/auth.ts","stage":"lms.drift.reminded","outcome":"reminded"}
+{"schema_version":1,"ts":"2026-11-12T09:00:03Z","pid":1,"proc":"hook","session_id":"sess-timeline","stage":"gate.verdict","outcome":"local_remind"}
+{"schema_version":1,"ts":"2026-11-12T09:00:02Z","pid":1,"proc":"hook","provider":"claude-code","session_id":"sess-timeline","summary":"hook=SubagentStart","stage":"lms.goal.retold","outcome":"written"}
+{"schema_version":1,"ts":"2026-11-12T09:00:01Z","pid":1,"proc":"hook","provider":"claude-code","session_id":"sess-timeline","summary":"revision=1 op=replace current_revision goal=\"rework the login page\"","stage":"lms.goal.apply","outcome":"applied"}
+{"schema_version":1,"page":{"number":1,"size":10,"total":6,"pages":1,"as_of":"2026-11-12T10:00:00Z"}}

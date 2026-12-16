@@ -1,0 +1,9 @@
+{
+  "tool": "edit_file",
+  "files": {"example-fe/src/login.ts": "export const a = 1\n"},
+  "input": {"path": "{{root}}/example-fe/src/login.ts", "find": "export const a = 1", "replace": "export const a = 2"},
+  "want": [
+    {"path": "{{root}}/example-fe/src/login.ts", "canonical_path": "{{canon}}/example-fe/src/login.ts", "op": "edit", "coverage": "full",
+     "removed": ["export const a = 1"], "added": ["export const a = 2"]}
+  ]
+}

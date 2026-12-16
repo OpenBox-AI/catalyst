@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "type", "activity", "continuation_id", "confidence", "reason", "evidence_ids"],
+  "properties": {
+    "title": {"type": "string", "maxLength": 160},
+    "type": {"type": "string", "enum": ["feature", "bugfix", "docs", "style", "refactor", "test", "other", "unknown"]},
+    "activity": {"type": "string", "enum": ["investigate", "implement", "test", "document", "review", "rework", "unknown"]},
+    "continuation_id": {"type": "string", "maxLength": 128},
+    "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+    "reason": {"type": "string", "maxLength": 240},
+    "evidence_ids": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "maxLength": 128}}
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "tool": "apply_patch",
+  "files": {"example-fe/src/a.ts": "export const a = 1;\n"},
+  "input": {"command": "*** Begin Patch\n*** Update File: example-fe/src/a.ts\n*** Move to: example-backend/src/a.ts\n@@\n-export const a = 1;\n+export const a = 2;\n*** End Patch"},
+  "want": [
+    {"path": "{{root}}/example-backend/src/a.ts", "canonical_path": "{{canon}}/example-backend/src/a.ts", "old_path": "{{root}}/example-fe/src/a.ts", "old_canonical_path": "{{canon}}/example-fe/src/a.ts", "op": "rename", "removed": ["export const a = 1;"], "added": ["export const a = 2;"], "coverage": "full"}
+  ]
+}

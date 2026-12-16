@@ -1,0 +1,102 @@
+{
+  "providers": {
+    "claude": {
+      "entrypoint": "claude/claude",
+      "files": {
+        "claude/claude": "bd8e26290f93353590b831600a7ced02d625018fbaa2a82d8817368d3e2d2f82"
+      },
+      "source": {
+        "allowed_hosts": [
+          "downloads.claude.ai"
+        ],
+        "format": "binary",
+        "macos_team": "Q6L2SF6YDW",
+        "sha256": "bd8e26290f93353590b831600a7ced02d625018fbaa2a82d8817368d3e2d2f82",
+        "size": 367809664,
+        "url": "https://downloads.claude.ai/claude-code-releases/2.1.326/darwin-x64/claude",
+        "windows_publisher": null
+      },
+      "version": "2.1.326"
+    },
+    "codex": {
+      "entrypoint": "codex/bin/codex",
+      "files": {
+        "codex/bin/codex": "1464635556e3092fc8a4a341013106491a6d38c024443a8c407129544f45686d",
+        "codex/bin/codex-code-mode-host": "cdd9fece9109a41c924b8552b670fed96f31d4358fb1ef735adcea3142ea26ff",
+        "codex/bin/codex-exec-server": "992bcbb5a9b4ef363b4007474f8b71af2ee7cbe3bd6c34d1f89eb9e7374740ec",
+        "codex/codex-package.json": "f6211467f262db925de9390464e4eb38543d741f0336c4ed5f25c7adda873013",
+        "codex/codex-path/rg": "82e2206a7d6c387933259deb30c369a0057ae260e12b5ee2a85a6d250eac710e",
+        "codex/codex-resources/voice/NOTICE.md": "40097a1799441051aa0b6645cdc819cceb19be73cdd265eb602aa2b15e0b1f48",
+        "codex/codex-resources/voice/bin/codex-voice-host": "81e23c22d50bd89f7144d4c5e4f662c0923e4116b6087e604f6f51792227a71b",
+        "codex/codex-resources/voice/lib/libffi.8.dylib": "62813fe3c1dd1a2f31abfa27168ada0c9b3c8a343e6d2021f4763b9b89ad3913",
+        "codex/codex-resources/voice/lib/libgio-2.0.0.dylib": "880458703afcb8c5a15c597b4e4a1d62b2dd906008648ba56f1309b574d79e27",
+        "codex/codex-resources/voice/lib/libglib-2.0.0.dylib": "13abfcaf1368e60d1bcf06b1f1cf6d355dc0f06f9c0e9540e922266a1aeedc48",
+        "codex/codex-resources/voice/lib/libgmodule-2.0.0.dylib": "54f5efec6ae96b54e5fc664f21594385e6273ab81c543a257c9c6e23f0511239",
+        "codex/codex-resources/voice/lib/libgobject-2.0.0.dylib": "a2952a458f9b9f21dbdc6f260ae2e334ad4fc5db0889ca3e397bf530510af858",
+        "codex/codex-resources/voice/lib/libgstapp-1.0.0.dylib": "7d488d6a4e6144a0309957f918a2215e1e2ce70523c41b08a6cbbb8691d5b9ef",
+        "codex/codex-resources/voice/lib/libgstaudio-1.0.0.dylib": "7137e164b51c057c7b20f7ba7fa0008d23776dbbe1912e7a7a257ea2f8645dca",
+        "codex/codex-resources/voice/lib/libgstbase-1.0.0.dylib": "4f366faf677aa02e558299f11b976e52ee1041c703b8b943a194f17416bf4f8d",
+        "codex/codex-resources/voice/lib/libgstnet-1.0.0.dylib": "c84a48c1bf6638e8a096e16315172749fb845f6841628b6d0c0b98c8a93c8fb1",
+        "codex/codex-resources/voice/lib/libgstpbutils-1.0.0.dylib": "81a6b01474b7d3d2cfea5c9e09515406e3721e292e917219411af1652169a29c",
+        "codex/codex-resources/voice/lib/libgstreamer-1.0.0.dylib": "dd995abe34c43bc68c778218a9471a4a78b1a3fcc1e3e0511ee6a28a5561bd23",
+        "codex/codex-resources/voice/lib/libgstrtp-1.0.0.dylib": "1a9ff1931a215827687c55602e58f8546da908dcf6dbb6a64116c4c27c041169",
+        "codex/codex-resources/voice/lib/libgsttag-1.0.0.dylib": "475366e57cc5c25f28691d427fabc08127d46cb324c79713b0a4041e85b84fc0",
+        "codex/codex-resources/voice/lib/libgstvideo-1.0.0.dylib": "75dd320b9397d87cef2ff70f45c933c3666ae46cc4a8f0ebb982feaa85832975",
+        "codex/codex-resources/voice/lib/libintl.8.dylib": "c0b9396df216c102842781cbfe88407317ab31da086ac59eeb624a1fcfed18d0",
+        "codex/codex-resources/voice/lib/libopus.0.dylib": "ae5ab8e3ce41bb87095c390f901b66097da4a0be1f2ad8d7a4c92560b9b8c2d1",
+        "codex/codex-resources/voice/lib/libpcre2-8.0.dylib": "6854978f70493143297c67d4b129ffb88f7bcddfd8ae0c1e0fcf42c1fc6165e5",
+        "codex/codex-resources/voice/lib/libz.1.dylib": "dd494a4a414028451baad3fe2f1dbd447e480aa07eb0eed1c79cdd4296cc0d7f",
+        "codex/codex-resources/voice/licenses/LGPL-2.1.txt": "ad2eec519ebd4b5df86ea84dff24ae3bfa2edea846a703b58902dd221ae375db",
+        "codex/codex-resources/voice/licenses/Opus.txt": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+        "codex/codex-resources/voice/licenses/PCRE2.md": "197d8a73ffee0d6b09adba2f9c677b5f5aede24edf89258a68e48248d010d811",
+        "codex/codex-resources/voice/licenses/libffi.txt": "17b64dc60f3b6897a60f971e288b973f655c2edcdf08b25f3c3dd5549857881c",
+        "codex/codex-resources/voice/licenses/proxy-libintl.txt": "d245807f90032872d1438d741ed21e2490e1175dc8aa3afa5ddb6c8e529b58e5",
+        "codex/codex-resources/voice/licenses/sljit.txt": "5f216505c0f6ea3273caec89e766eef93cdeb7bbb0c429f9360116d7c938feeb",
+        "codex/codex-resources/voice/licenses/zlib.txt": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2",
+        "codex/codex-resources/voice/manifest.json": "685065649706add51d8487401df6ff7163b1787985c37c44f3d43515eeb730d5",
+        "codex/codex-resources/voice/plugins/libgstapp.dylib": "4c0f7b5975f8cbfa65712e76200cdb6b55b36afab196ff6b805b14801fd098d5",
+        "codex/codex-resources/voice/plugins/libgstaudioconvert.dylib": "fc728a41876d0ae34b29e322b468fb271e48edcbe45b1ef3d7ae53400278e59e",
+        "codex/codex-resources/voice/plugins/libgstaudioresample.dylib": "3e70e442e03ac429e8e55c35fc62d054e63b1a0aefc64057d34937628ed14a43",
+        "codex/codex-resources/voice/plugins/libgstcoreelements.dylib": "47d441526d2694c348aadc013c994417594c013378dccdd669784374e5047437",
+        "codex/codex-resources/voice/plugins/libgstopus.dylib": "53b318826e67e4a8a3b0544cd7c20f6acb93150a05cdf96a897e54158ab27d04",
+        "codex/codex-resources/voice/plugins/libgstrtp.dylib": "b1f80743fabcc886f3e6dafc012ad803abedc465d9376c37207ddb287fa59fad",
+        "codex/codex-resources/voice/plugins/libgstrtpmanager.dylib": "de7202718d60ae9715137ffec1d850a88c22711537ff2bab35f22d443809a879",
+        "codex/codex-resources/voice/runtime.json": "5d46f6bb79bccf54903e546b3ba8ea9994c3f849c0d3447f8d03fcda029ac8a2",
+        "codex/codex-resources/voice/sources.json": "5613f37012effc3e28cdad52a7c88b9098aaaf7aae43f3cb7199f55ffbb15908"
+      },
+      "source": {
+        "allowed_hosts": [
+          "github.com",
+          "release-assets.githubusercontent.com"
+        ],
+        "format": "tar.gz",
+        "macos_team": "2DC432GLL2",
+        "sha256": "b5e94828f45171f13d81de2b96cae05c0b7e6a7f2f7d3c9d4e748be3d3906c02",
+        "size": 194297241,
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-x86_64-apple-darwin.tar.gz",
+        "windows_publisher": null
+      },
+      "version": "0.172.0"
+    },
+    "muse": {
+      "entrypoint": "muse/muse",
+      "files": {
+        "muse/muse": "fb02e24b14958ead92325550f4dfef914bb4c496b6c504588e90c1e56fb166b0"
+      },
+      "source": {
+        "allowed_hosts": [
+          "lookaside.facebook.com"
+        ],
+        "format": "binary",
+        "macos_team": "V9WTTPBFK9",
+        "sha256": "fb02e24b14958ead92325550f4dfef914bb4c496b6c504588e90c1e56fb166b0",
+        "size": 507643952,
+        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.25-R9361.1&file=muse-x86-macos",
+        "windows_publisher": null
+      },
+      "version": "1.4.25-R9361.1"
+    }
+  },
+  "schema_version": 2,
+  "target": "x86_64-apple-darwin"
+}

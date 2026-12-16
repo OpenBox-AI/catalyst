@@ -1,0 +1,2 @@
+secret_in_tool_result set to enforce in ~/.openbox/safety/settings.json.
+Note: Personal mode offers Off and Warn only, so secret_in_tool_result warns; Block applies in Cloud mode.

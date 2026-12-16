@@ -1,0 +1,16 @@
+{
+  "_fixture_provenance": "SYNTHETIC protocol fixture derived from TestMap_ToolStatusIsDerivedFromWhichHookFired and TestMap_StatusDerivationReadsNoToolOutput; not a live Claude Code capture.",
+  "hook_event_name": "PostToolUse",
+  "session_id": "s-fixture-timeline-01",
+  "cwd": "/repo",
+  "permission_mode": "default",
+  "prompt_id": "prompt_fixture_timeline_01",
+  "tool_name": "Bash",
+  "tool_use_id": "toolu_timeline_fixture_01",
+  "tool_input": {
+    "command": "go vet ./..."
+  },
+  "tool_response": {
+    "stdout": "<scrubbed: successful command output>"
+  }
+}

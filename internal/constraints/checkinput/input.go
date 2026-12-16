@@ -1,0 +1,241 @@
+// Package checkinput builds the one documented input every exact check (a
+// CEL expression) is evaluated over: the action a tool call takes, the
+// session it belongs to and the repository. See README.md for every field.
+// The input is built and evaluated on the Mac only; nothing in it leaves the
+// machine.
+package checkinput
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+)
+
+// Version is the input's version; a lock entry records the version its
+// expression was written against.
+const Version = 1
+
+// Action kinds.
+const (
+	KindChange  = "change"
+	KindCommand = "command"
+	KindRead    = "read"
+	KindSearch  = "search"
+	KindFetch   = "fetch"
+)
+
+// Bounds on what one input carries.
+const (
+	MaxHistory      = 200
+	MaxCommandBytes = 8 << 10
+	MaxTargetBytes  = 1 << 10
+	MaxLines        = 2000
+	MaxLineBytes    = 4 << 10
+)
+
+// Change is one file a call changes. Path and OldPath are repo-relative
+// with forward slashes inside the repository, absolute outside it, and
+// empty when the path is not known.
+type Change struct {
+	Path     string   `json:"path" cel:"path"`
+	OldPath  string   `json:"old_path" cel:"old_path"`
+	Op       string   `json:"op" cel:"op"`
+	Added    []string `json:"added" cel:"added"`
+	Removed  []string `json:"removed" cel:"removed"`
+	Coverage string   `json:"coverage" cel:"coverage"`
+}
+
+// Action is the call being checked.
+type Action struct {
+	Tool    string   `json:"tool" cel:"tool"`
+	Kind    string   `json:"kind" cel:"kind"`
+	Changes []Change `json:"changes" cel:"changes"`
+	Command string   `json:"command" cel:"command"`
+	Target  string   `json:"target" cel:"target"`
+}
+
+// Call is one earlier call of the session.
+type Call struct {
+	Tool   string `json:"tool" cel:"tool"`
+	Kind   string `json:"kind" cel:"kind"`
+	Target string `json:"target" cel:"target"`
+}
+
+// Session is what the session knows: its earlier calls (newest last), the
+// ticket the branch or prompts reference, the tickets read, whether this
+// is the session's first change, whether a read can be proven on this
+// host at all, and the goal.
+type Session struct {
+	History        []Call   `json:"history" cel:"history"`
+	TicketKey      string   `json:"ticket_key" cel:"ticket_key"`
+	TicketsRead    []string `json:"tickets_read" cel:"tickets_read"`
+	FirstChange    bool     `json:"first_change" cel:"first_change"`
+	ReadUnprovable bool     `json:"read_unprovable" cel:"read_unprovable"`
+	Goal           string   `json:"goal" cel:"goal"`
+}
+
+// Repo is the repository the call is checked against.
+type Repo struct {
+	Root string `json:"root" cel:"root"`
+}
+
+// Input is one check input.
+type Input struct {
+	InputVersion int     `json:"input_version" cel:"input_version"`
+	Action       Action  `json:"action" cel:"action"`
+	Session      Session `json:"session" cel:"session"`
+	Repo         Repo    `json:"repo" cel:"repo"`
+}
+
+// Params are what the hook knows about one call.
+type Params struct {
+	Tool      string
+	ToolInput json.RawMessage
+	RepoRoot  string // canonical checkout root
+	Changes   []constraints.FileChange
+	Session   Session
+}
+
+// Build builds the input for one call. Changes keep the order of
+// p.Changes, one for one, so a caller can pair each with its raw change.
+func Build(p Params) Input {
+	in := Input{InputVersion: Version, Repo: Repo{Root: filepath.ToSlash(p.RepoRoot)}}
+	in.Action.Tool = p.Tool
+	in.Action.Changes = make([]Change, 0, len(p.Changes))
+	for _, fc := range p.Changes {
+		in.Action.Changes = append(in.Action.Changes, Change{
+			Path: rel(p.RepoRoot, fc.CanonicalPath, fc.Path), OldPath: rel(p.RepoRoot, fc.OldCanonicalPath, fc.OldPath),
+			Op: fc.Op, Added: lines(fc.Added), Removed: lines(fc.Removed), Coverage: fc.Coverage,
+		})
+	}
+	in.Action.Kind = Kind(p.Tool, len(p.Changes) > 0)
+	fields := toolFields(p.ToolInput)
+	if in.Action.Kind == KindCommand {
+		command := fields["command"]
+		if native, present := fields["cmd"]; p.Tool == "exec_command" && present {
+			command = native
+		}
+		in.Action.Command = capBytes(command, MaxCommandBytes)
+	}
+	in.Action.Target = capBytes(target(in.Action, fields, p.RepoRoot), MaxTargetBytes)
+	s := p.Session
+	if len(s.History) > MaxHistory {
+		s.History = s.History[len(s.History)-MaxHistory:]
+	}
+	s.History = nonNil(s.History)
+	s.TicketsRead = nonNil(s.TicketsRead)
+	in.Session = s
+	return in
+}
+
+// Kind classifies a tool: a call that changes files is a change, a shell
+// command is a command, and the rest are reads, searches or fetches.
+func Kind(tool string, hasChanges bool) string {
+	switch tool {
+	case "Bash", "bash", "shell", "exec_command":
+		return KindCommand
+	case "Grep", "Glob", "LS":
+		return KindSearch
+	case "WebFetch", "WebSearch":
+		return KindFetch
+	}
+	if hasChanges {
+		return KindChange
+	}
+	return KindRead
+}
+
+func target(a Action, fields map[string]string, root string) string {
+	switch a.Kind {
+	case KindChange:
+		for _, c := range a.Changes {
+			if c.Path != "" {
+				return c.Path
+			}
+		}
+	case KindCommand:
+		return a.Command
+	case KindFetch:
+		for _, k := range []string{"url", "query"} {
+			if v := fields[k]; v != "" {
+				return v
+			}
+		}
+	case KindSearch:
+		for _, k := range []string{"pattern", "path"} {
+			if v := fields[k]; v != "" {
+				return v
+			}
+		}
+	}
+	for _, k := range []string{"file_path", "notebook_path", "path"} {
+		if v := fields[k]; v != "" {
+			return rel(root, "", v)
+		}
+	}
+	return ""
+}
+
+// toolFields reads the string fields of a tool input.
+func toolFields(raw json.RawMessage) map[string]string {
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	out := map[string]string{}
+	for k, v := range m {
+		s, _ := v.(string)
+		out[k] = s
+	}
+	return out
+}
+
+// rel is p relative to root with forward slashes when it is inside root,
+// the absolute path when outside, and "" when unknown.
+func rel(root, canonical, given string) string {
+	p := canonical
+	if p == "" {
+		p = given
+	}
+	if p == "" {
+		return ""
+	}
+	if root != "" && filepath.IsAbs(p) {
+		for _, r := range []string{root, constraints.Canonical(root)} {
+			if r2, err := filepath.Rel(r, p); err == nil && r2 != ".." && !strings.HasPrefix(r2, ".."+string(filepath.Separator)) && r2 != "." {
+				return filepath.ToSlash(r2)
+			}
+		}
+	}
+	return filepath.ToSlash(p)
+}
+
+// IsInRepo reports whether a change path is inside the repository.
+func IsInRepo(path string) bool {
+	return path != "" && !strings.HasPrefix(path, "/") && !filepath.IsAbs(filepath.FromSlash(path))
+}
+
+func lines(in []string) []string {
+	if len(in) > MaxLines {
+		in = in[:MaxLines]
+	}
+	out := make([]string, 0, len(in))
+	for _, l := range in {
+		out = append(out, capBytes(l, MaxLineBytes))
+	}
+	return out
+}
+
+func capBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "")
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}

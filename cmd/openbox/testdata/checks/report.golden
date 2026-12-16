@@ -1,0 +1,38 @@
+Check answers, 7 days (since 2026-11-02)
+
+CHECK   RULE                                   GRADE    FIRED  ANSWERS  WRONG  ALLOWED  REAL  CHAT WRONG  FLAG
+drift   outside_area                           proven   6      5        1      3        1     0           flagged: a fact the check relies on is wrong: fix the bug
+drift   unavailable                            unknown  1      1        0      1        0     0
+judged  component-reuse                        -        1      1        1      0        0     0
+repo    R-chat                                 -        0      0        0      0        0     1
+safety  dangerous_commands/remote-script-pipe  proven   2      1        0      1        0     0
+
+Recorded 0 emitted events with 0 rule outcomes, and 0 internal observations. Feedback: 0 matched, 8 legacy, 0 unmatched.
+  Goal check coverage gaps: 1
+    structural, unspecified: 1
+
+A rule is flagged at 5 or more answers with 20% or more of them marked wrong.
+Adding a name to a list fixes neither a proven nor an inferred flag.
+CHAT WRONG counts holds called wrong in the agent's chat; they count toward nothing. `openbox review` lists them to confirm.
+
+Catalyst checks, 7 days covered (since 2026-11-03)
+Checks that could not finish, by source
+  observation: 1
+Undecided judge answers by check and tool kind
+CHECK  TOOL KIND  INSUFFICIENT  COMPLIANT/MID  COMPLIANT/LOW  VIOLATING/MID  VIOLATING/LOW
+rules  shell      1             0              0              0              0
+
+GROUP       CALLS CHECKED  NOTHING SAID  NOTED    HELD OR DENIED
+all         8              2 (25%)       2 (25%)  4 (50%)
+rules       5              1 (20%)       2 (40%)  2 (40%)
+goal        1              1 (100%)      0 (0%)   0 (0%)
+security    8              7 (88%)       0 (0%)   1 (13%)
+org policy  2              1 (50%)       0 (0%)   1 (50%)
+Nothing said: the call went ahead and no finding reached the agent beyond the pass note.
+
+Hints (to help tune a rule; they change no check and count toward nothing)
+CHECK  RULE        EVALUATED  UNDECIDED  THEN PASSED  THEN ASKED  THEN BLOCKED  REPEATED  HINT
+repo   no-backend  2          0          0            0           0             1         repeated
+repo   plan-first  2          1          1            0           0             0
+repo   slow-rule   1          1          1            0           0             0
+Often undecided: 5 or more evaluations, 20% or more of them undecided. Repeated: holds of an action the rule already held in the same session, other than one you declined.

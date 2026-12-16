@@ -1,0 +1,8 @@
+{
+  "tool": "bash",
+  "files": {"example-backend/src/login.dto.ts": "export class LoginDto { org: string }\n"},
+  "input": {"command": "sed -i '' -e 's/org:/organization:/' src/login.dto.ts", "description": "rename the field", "workdir": "example-backend"},
+  "want": [
+    {"path": "{{root}}/example-backend/src/login.dto.ts", "canonical_path": "{{canon}}/example-backend/src/login.dto.ts", "op": "edit", "coverage": "path_only", "reason_contains": "sed"}
+  ]
+}

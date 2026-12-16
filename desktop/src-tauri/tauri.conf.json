@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OpenBox",
+  "mainBinaryName": "openbox-desktop",
+  "version": "0.0.0",
+  "identifier": "ai.openbox.desktop",
+  "build": {
+    "beforeDevCommand": "npm run sidecar && npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run sidecar && npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost",
+      "dangerousDisableAssetCspModification": ["style-src"],
+      "devCsp": "default-src 'self'; script-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420",
+      "freezePrototype": true
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMzN0ZDMkYyOTQyRDMzMzAKUldRd015MlU4c0ovdzZodHZXYkxyVkhzY3NaaVNqbFJDc3BqNXpFemlNNnA4ZzNJNENOVm4rRmgK",
+      "endpoints": ["https://github.com/OpenBox-AI/catalyst/releases/latest/download/latest.json"],
+      "requireSignedVersion": true
+    },
+    "analytics": {
+      "endpoint": "https://api.openbox.ai/analytics/desktop"
+    },
+    "feedback": {
+      "endpoint": ""
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "category": "DeveloperTool",
+    "resources": { "resources/jev-bundle": "jev-style" },
+    "externalBin": ["binaries/openbox"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "macOS": {
+      "minimumSystemVersion": "13.0"
+    }
+  }
+}

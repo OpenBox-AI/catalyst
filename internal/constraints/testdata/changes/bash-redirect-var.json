@@ -1,0 +1,7 @@
+{
+  "tool": "Bash",
+  "input": {"command": "echo 'bg-[#ff5a1f]' > $OUT"},
+  "want": [
+    {"op": "write", "coverage": "unavailable", "reason_contains": "$OUT"}
+  ]
+}

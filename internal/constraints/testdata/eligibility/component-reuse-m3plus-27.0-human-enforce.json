@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "rule_family": "component-reuse",
+  "prompt_version": "reuse-1",
+  "parser_version": "strict-1",
+  "retriever_version": "lex-2",
+  "model_tier": "m3plus",
+  "os_version": "27.0",
+  "os_build": "test-fixture",
+  "dataset_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "n_cases": 200,
+  "metrics": {
+    "fpr": {"value": 0.05, "ci_low": 0.02, "ci_high": 0.10},
+    "useful_completion_rate": {"value": 0.9, "ci_low": 0.85, "ci_high": 0.94},
+    "retrieval_recall_at_5": {"value": 0.95, "ci_low": 0.9, "ci_high": 0.98},
+    "unsure_rate": {"value": 0.02, "ci_low": 0.0, "ci_high": 0.05}
+  },
+  "thresholds": {
+    "enforce": {"fpr_ci_high_max": 0.15, "useful_completion_min": 0.8, "recall_at_5_min": 0.8},
+    "advise": {"fpr_ci_high_max": 0.33},
+    "deterministic_only_when": {"unsure_rate_above": 0.5, "recall_at_5_equals": 0.0}
+  },
+  "verdict": "enforce",
+  "label_provenance": "human-adjudicated",
+  "runner": "test fixture, not a measurement",
+  "run_at": "2026-11-03T00:00:00Z",
+  "git_sha": "test-fixture"
+}

@@ -1,0 +1,8 @@
+{
+  "tool": "NotebookEdit",
+  "files": {"example-fe/notebooks/palette.ipynb": "{\"cells\":[{\"id\":\"c1\",\"cell_type\":\"code\",\"source\":[\"a = '#142b57'\\n\",\"b = 1\"]},{\"id\":\"c2\",\"cell_type\":\"markdown\",\"source\":\"# notes\"}],\"nbformat\":4}"},
+  "input": {"notebook_path": "{{root}}/example-fe/notebooks/palette.ipynb", "cell_id": "c1", "new_source": "a = '#ff5a1f'\nb = 1", "edit_mode": "replace"},
+  "want": [
+    {"path": "{{root}}/example-fe/notebooks/palette.ipynb", "canonical_path": "{{canon}}/example-fe/notebooks/palette.ipynb", "op": "edit", "removed": ["a = '#142b57'", "b = 1"], "added": ["a = '#ff5a1f'", "b = 1"], "coverage": "full"}
+  ]
+}

@@ -1,0 +1,24 @@
+version: 1
+rules:
+  - label: design-system
+    status: advisory
+    instruction: "  Follow the design system  "
+    trigger:
+      paths: ["web/src/**/*.tsx", "web/src/**/*.css"]
+    check:
+      kind: design_tokens
+      patterns: [rgb, hex, hex, inline_style]
+      allowlist_reference: web/src/globals.css
+    on_violation: block
+    on_timeout: block
+    reason_policy: optional
+    owner: design-team
+    reference: https://example.com/design-system
+  - label: ticket-first
+    instruction: Reference and read the ticket before changing code
+    check:
+      kind: sequence
+      require: [ticket_read, ticket_reference]
+    on_violation: approve
+    on_timeout: block
+    owner: platform-team

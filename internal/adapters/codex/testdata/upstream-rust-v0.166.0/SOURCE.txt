@@ -1,0 +1,17 @@
+Upstream Codex hook output schemas, pinned as test fixtures (read by contract_upstream_test.go; never executed).
+repository: https://github.com/openai/codex
+tag: rust-v0.166.0 (annotated tag object 593389380740f7b4762771573c447ccfdc59742f)
+commit: 6ff1e1ca3b30fc8b914720681fcf5fe62e95f856
+retrieved: 2026-11-03 via gh api repos/openai/codex/contents/<path>?ref=rust-v0.166.0
+
+file | upstream path | blob sha
+pre-tool-use.command.output.schema.json | codex-rs/hooks/schema/generated/pre-tool-use.command.output.schema.json@rust-v0.166.0 | 6730b27fd4fc80f8075d64346a554a1cfc94470a
+  local git hash-object: 6730b27fd4fc80f8075d64346a554a1cfc94470a
+permission-request.command.output.schema.json | codex-rs/hooks/schema/generated/permission-request.command.output.schema.json@rust-v0.166.0 | 347820f7ed6059b654dc8210c3b3c016d61d2d4a
+  local git hash-object: 347820f7ed6059b654dc8210c3b3c016d61d2d4a
+user-prompt-submit.command.output.schema.json | codex-rs/hooks/schema/generated/user-prompt-submit.command.output.schema.json@rust-v0.166.0 | 97875c108b9345bbe5518bb1968ce12c67db7484
+  local git hash-object: 97875c108b9345bbe5518bb1968ce12c67db7484
+
+Parser rules beyond the schema (deny/block need a non-empty reason; ask and bare allow are invalid, and invalid output lets the tool run):
+  codex-rs/hooks/src/engine/output_parser.rs@rust-v0.166.0
+Raw URL form: https://raw.githubusercontent.com/openai/codex/rust-v0.166.0/codex-rs/hooks/schema/generated/<file>

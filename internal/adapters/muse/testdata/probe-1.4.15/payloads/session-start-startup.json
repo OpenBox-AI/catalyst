@@ -1,0 +1,9 @@
+{
+  "hook_event_name": "SessionStart",
+  "source": "startup",
+  "session_id": "sess-0001",
+  "cwd": "/tmp/proj",
+  "transcript_path": null,
+  "model": "unknown",
+  "permission_mode": "default"
+}

@@ -1,0 +1,167 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"strings"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/machine"
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/providers"
+	"github.com/openbox-ai/openbox-shift-left/internal/provider"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/store"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/systemscan"
+)
+
+func init() { RegisterVerb("scan", runScan) }
+
+func runScan(args []string) int {
+	return scanMain(args, os.Stdout, os.Stderr, defaultScanSources)
+}
+
+func defaultScanSources() (systemscan.Sources, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return systemscan.Sources{}, err
+	}
+	openboxHome, err := devconfig.Home()
+	if err != nil {
+		return systemscan.Sources{}, err
+	}
+	return buildScanSources(home, store.Dir(openboxHome), os.Getenv, runtime.GOOS), nil
+}
+
+func buildScanSources(home, safetyDir string, getenv func(string) string, goos string) systemscan.Sources {
+	return systemscan.Sources{
+		InventoryDir: safetyDir,
+		Executable: func(name provider.Name) bool {
+			return toolExecutable(string(name), home, getenv)
+		},
+		Descriptors: func(name provider.Name, roots []string) ([]systemscan.ArtifactDescriptor, []string, error) {
+			return providers.ScanArtifacts(name, home, getenv, roots, goos)
+		},
+	}
+}
+
+func scanMain(args []string, stdout, stderr io.Writer, sources func() (systemscan.Sources, error)) int {
+	var events *machine.Writer
+	var withChecker, withSemgrep bool
+	for _, arg := range args {
+		switch {
+		case arg == "--json" && events == nil:
+			events = machine.NewWriter(stdout)
+		case arg == "--with-checker" && !withChecker:
+			withChecker = true
+		case arg == "--with-semgrep" && !withSemgrep:
+			withSemgrep = true
+		default:
+			fmt.Fprintln(stderr, "Usage: openbox scan [--json] [--with-checker] [--with-semgrep]")
+			return exitUsage
+		}
+	}
+
+	fail := func() int {
+		const message = "The system scan could not produce a report."
+		if events == nil || events.Error("scan_failed", message, nil) != nil {
+			fmt.Fprintln(stderr, message)
+		}
+		return exitError
+	}
+	src, err := sources()
+	if err != nil {
+		return fail()
+	}
+
+	limits := systemscan.DefaultLimits()
+	if withSemgrep {
+		configureSemgrepScan(&src)
+		limits = systemscan.DeepScanLimits()
+	}
+	ctx, cancel := scanContext(withSemgrep)
+	defer cancel()
+	var progressErr error
+	result, err := systemscan.Run(ctx, src, limits, func(stage string) {
+		if events == nil || progressErr != nil {
+			return
+		}
+		progressErr = events.Event("step", map[string]any{"name": stage, "status": "running"})
+		if progressErr != nil {
+			cancel()
+		}
+	})
+	if err != nil || progressErr != nil {
+		return fail()
+	}
+	line, err := systemscan.Finalize(&result)
+	if err != nil {
+		return fail()
+	}
+	if withChecker {
+		result.CheckerAdvice = scanCheckerAdvice(ctx, result, reviewScanFindings)
+		if len(result.CheckerAdvice) > 0 {
+			line, err = systemscan.Finalize(&result)
+			if err != nil {
+				return fail()
+			}
+		}
+	}
+
+	if events == nil {
+		if _, err := io.WriteString(stdout, scanHumanSummary(result)); err != nil {
+			return fail()
+		}
+		return exitOK
+	}
+	if err := events.Event("step", map[string]any{
+		"name": "complete", "status": "ok",
+		"scanned": result.Summary.Scanned, "skipped": result.Summary.Skipped, "findings": result.Summary.Findings,
+	}); err != nil {
+		return fail()
+	}
+	if n, err := stdout.Write(line); err != nil || n != len(line) {
+		// The stream may already contain part of the document.
+		fmt.Fprintln(stderr, "The system scan could not write its report.")
+		return exitError
+	}
+	return exitOK
+}
+
+func scanHumanSummary(result systemscan.Result) string {
+	var out strings.Builder
+	var eligible int
+	var evidenceUnknown bool
+	for _, p := range result.Providers {
+		evidenceUnknown = evidenceUnknown || p.EvidenceUnknown
+		if p.Installed || p.Governed {
+			eligible++
+		}
+	}
+	switch {
+	case result.Summary.Scanned > 0:
+		fmt.Fprintf(&out, "Artifacts scanned: %d. Findings: %d.\n", result.Summary.Scanned, result.Summary.Findings)
+	case eligible == 0 && evidenceUnknown:
+		fmt.Fprintln(&out, "No supported providers could be confirmed.")
+	case eligible == 0:
+		fmt.Fprintln(&out, "No supported providers detected.")
+	default:
+		fmt.Fprintln(&out, "No supported artifacts were scanned.")
+	}
+	if result.Outcome == "partial" {
+		fmt.Fprintf(&out, "Coverage is partial (skipped: %d, truncated: %d, unavailable: %d).\n",
+			result.Summary.Skipped, result.Summary.Truncated, result.Summary.Unavailable)
+	}
+	printed := make(map[string]bool)
+	for _, skip := range result.Skips {
+		if (skip.Reason == systemscan.SkillDeepScanUnavailable || skip.Reason == systemscan.ProjectDeepScanUnavailable) &&
+			skip.Detail != "" && !printed[skip.Detail] {
+			fmt.Fprintln(&out, skip.Detail)
+			printed[skip.Detail] = true
+		}
+	}
+	for _, advice := range result.CheckerAdvice {
+		fmt.Fprintf(&out, "Checker review (%s): %s.\n", advice.Provider, strings.ReplaceAll(advice.Status, "_", " "))
+	}
+	return out.String()
+}

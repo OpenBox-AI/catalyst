@@ -1,0 +1,9 @@
+@theme inline {
+  --color-sky: #eef8ff;
+  --color-night: #142b57;
+  --color-sea: #19468f;
+  --color-day: #1750b6;
+  --color-ok: #32d583;
+  --color-error: #d92d20;
+  --radius-small: 4px;
+}

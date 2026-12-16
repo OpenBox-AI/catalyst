@@ -1,0 +1,13 @@
+
+Standalone (local policy and session storage)
+  mode         standalone (claude-code)
+  identity     agent $AGENT ($HOME/standalone/identity.json)
+  model        claude-code claude-sonnet-5-5 (low) model_not_ready run claude auth login, codex gpt-6-luna (low) model_not_ready run codex login
+  scanner      running (corpus v4.2.4, 312 rules)
+  safety       on, preset recommended (from file)
+               $HOME/safety/settings.json
+  signature    catalogue and block list verified (development key; not a release build)
+  block list   corpus v4.2.4, 1 rule(s), signed 2026-11-09
+  rules (repo) $CHECKOUT/.openbox/constraints.yaml: 1 rule(s) in force
+  rules (user) $HOME/rules.yaml absent
+  egress       Goal and constraint inference uses the configured CLI endpoint.

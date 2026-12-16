@@ -1,0 +1,7 @@
+{
+  "v": 1,
+  "op": "drain",
+  "id": "0a1b2c3d4e5f6073",
+  "session_ref": "5f0c1e2a-7b3d-4c8e-9a1f-2d6b8e0c4a71",
+  "deadline_ms": 250
+}

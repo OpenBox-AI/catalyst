@@ -1,0 +1,505 @@
+{
+  "version": "openbox-constraint-policy/v1",
+  "description": "Shared canonical-encoding and policy-hash vectors. Expected bytes come from an independent encoder (Python json.dumps with sort_keys, compact separators and ensure_ascii=False), not from either consumer. Core (Go) and Backend (TypeScript) must both reproduce every canonical string and hash.",
+  "encoding_rules": [
+    "object keys sorted by Unicode code point",
+    "no insignificant whitespace",
+    "escape only \" \\\\ and U+0000..U+001F; \\b \\f \\n \\r \\t short forms, others as lowercase \\u00xx",
+    "everything else, U+2028/U+2029 and non-BMP included, passes through as UTF-8",
+    "integers in plain decimal within the IEEE-754 safe range; no fractional numbers"
+  ],
+  "canonical": [
+    {
+      "name": "empty object",
+      "value": {},
+      "canonical": "{}",
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    {
+      "name": "empty array",
+      "value": [],
+      "canonical": "[]",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "name": "scalars",
+      "value": {
+        "t": true,
+        "f": false,
+        "n": null,
+        "i": 42,
+        "neg": -7,
+        "max_safe": 9007199254740991,
+        "zero": 0
+      },
+      "canonical": "{\"f\":false,\"i\":42,\"max_safe\":9007199254740991,\"n\":null,\"neg\":-7,\"t\":true,\"zero\":0}",
+      "sha256": "1e6c45514f96ddacafb9f4dc90c9071e0b90c2c27c6b502e394951f445e3c3d9"
+    },
+    {
+      "name": "key order is code point order",
+      "value": {
+        "b": 1,
+        "a": 2,
+        "B": 3,
+        "aa": 4,
+        "aé": 5
+      },
+      "canonical": "{\"B\":3,\"a\":2,\"aa\":4,\"aé\":5,\"b\":1}",
+      "sha256": "63bc0b7c3f1a2c207c6e58c47d34249a396cd4ad7328fcb4aa9ff4a0bacec5fd"
+    },
+    {
+      "name": "non-BMP key sorts after U+FFFF",
+      "value": {
+        "😀": "emoji",
+        "￿": "bmp-last",
+        "z": "ascii"
+      },
+      "canonical": "{\"z\":\"ascii\",\"￿\":\"bmp-last\",\"😀\":\"emoji\"}",
+      "sha256": "427fb59c0164de348c9be438d4907ecb88f9f6834cf09a3e09ddba0be2f36bba"
+    },
+    {
+      "name": "escapes",
+      "value": {
+        "s": "quote\" backslash\\ nl\n cr\r tab\t bs\b ff\f ctl\u0001 us\u001f del"
+      },
+      "canonical": "{\"s\":\"quote\\\" backslash\\\\ nl\\n cr\\r tab\\t bs\\b ff\\f ctl\\u0001 us\\u001f del\"}",
+      "sha256": "e58e60d8a768e603378d3399c1b166b3f6a92f6dce27dd048d490990720f4361"
+    },
+    {
+      "name": "line and paragraph separators pass through",
+      "value": {
+        "s": "a b c"
+      },
+      "canonical": "{\"s\":\"a b c\"}",
+      "sha256": "5b2dc062ac2d05c4b51a388dd0e99e9b161c6c6f0fefeef39629890a42902b84"
+    },
+    {
+      "name": "unicode passes through",
+      "value": {
+        "s": "Đăng nhập — 登录 — é — 🔒"
+      },
+      "canonical": "{\"s\":\"Đăng nhập — 登录 — é — 🔒\"}",
+      "sha256": "297678c8ebeb963971f085644e47d06203d5c7ef0dd07491ac88c820de8b248d"
+    },
+    {
+      "name": "nested arrays keep order",
+      "value": {
+        "a": [
+          3,
+          1,
+          2
+        ],
+        "b": [
+          [],
+          [
+            {}
+          ],
+          {
+            "y": 1,
+            "x": 2
+          }
+        ]
+      },
+      "canonical": "{\"a\":[3,1,2],\"b\":[[],[{}],{\"x\":2,\"y\":1}]}",
+      "sha256": "657c8509b616063cbcccbad857642941329847a7eb20c56c505a248873b371fa"
+    },
+    {
+      "name": "html-sensitive characters are not escaped",
+      "value": {
+        "s": "<script>&</script>"
+      },
+      "canonical": "{\"s\":\"<script>&</script>\"}",
+      "sha256": "5e03fbac103b1707efb96d4056cfa80c84f044ee85cfb30d8b1479ddf235e147"
+    }
+  ],
+  "policy": [
+    {
+      "name": "no members",
+      "members": [],
+      "settings": {
+        "judged_interruption_cap": 5
+      },
+      "canonical": "{\"members\":[],\"settings\":{\"judged_interruption_cap\":5},\"version\":\"openbox-constraint-policy/v1\"}",
+      "policy_hash": "e683cf61c967582dff033f6d66edf6fed493bbbfa5f9e2e649400c00fd541666"
+    },
+    {
+      "name": "one member",
+      "members": [
+        {
+          "rule_uid": "11111111-1111-4111-8111-111111111111",
+          "rule_revision_uid": "21111111-1111-4111-8111-111111111111",
+          "status_revision_uid": "31111111-1111-4111-8111-111111111111",
+          "status": "active",
+          "scope_type": "org",
+          "scope_ref": "",
+          "label": "no-backend",
+          "instruction": "Do not change example-backend",
+          "trigger": {
+            "paths": [
+              "**"
+            ]
+          },
+          "check": {
+            "kind": "path_scope",
+            "deny": [
+              "example-backend/**"
+            ],
+            "allow": []
+          },
+          "on_violation": "acknowledge",
+          "on_timeout": "acknowledge",
+          "reason_policy": "required",
+          "owner": "platform-team",
+          "reference": ""
+        }
+      ],
+      "settings": {
+        "judged_interruption_cap": 5
+      },
+      "canonical": "{\"members\":[{\"check\":{\"allow\":[],\"deny\":[\"example-backend/**\"],\"kind\":\"path_scope\"},\"instruction\":\"Do not change example-backend\",\"label\":\"no-backend\",\"on_timeout\":\"acknowledge\",\"on_violation\":\"acknowledge\",\"owner\":\"platform-team\",\"reason_policy\":\"required\",\"reference\":\"\",\"rule_revision_uid\":\"21111111-1111-4111-8111-111111111111\",\"rule_uid\":\"11111111-1111-4111-8111-111111111111\",\"scope_ref\":\"\",\"scope_type\":\"org\",\"status\":\"active\",\"status_revision_uid\":\"31111111-1111-4111-8111-111111111111\",\"trigger\":{\"paths\":[\"**\"]}}],\"settings\":{\"judged_interruption_cap\":5},\"version\":\"openbox-constraint-policy/v1\"}",
+      "policy_hash": "6c0a647de92526f22a81568cfe6a6e879e92938a41689d6661362b450280146f"
+    },
+    {
+      "name": "two members",
+      "members": [
+        {
+          "rule_uid": "11111111-1111-4111-8111-111111111111",
+          "rule_revision_uid": "21111111-1111-4111-8111-111111111111",
+          "status_revision_uid": "31111111-1111-4111-8111-111111111111",
+          "status": "active",
+          "scope_type": "org",
+          "scope_ref": "",
+          "label": "no-backend",
+          "instruction": "Do not change example-backend",
+          "trigger": {
+            "paths": [
+              "**"
+            ]
+          },
+          "check": {
+            "kind": "path_scope",
+            "deny": [
+              "example-backend/**"
+            ],
+            "allow": []
+          },
+          "on_violation": "acknowledge",
+          "on_timeout": "acknowledge",
+          "reason_policy": "required",
+          "owner": "platform-team",
+          "reference": ""
+        },
+        {
+          "rule_uid": "0aaaaaaa-1111-4111-8111-111111111111",
+          "rule_revision_uid": "2aaaaaaa-1111-4111-8111-111111111111",
+          "status_revision_uid": "3aaaaaaa-1111-4111-8111-111111111111",
+          "status": "active",
+          "scope_type": "group",
+          "scope_ref": "5f2b1c3d-0000-4000-8000-000000000001",
+          "label": "design-system",
+          "instruction": "Follow the OpenBox design system",
+          "trigger": {
+            "paths": [
+              "example-fe/src/**/*.{ts,tsx,css}"
+            ]
+          },
+          "check": {
+            "kind": "design_tokens",
+            "allowlist_reference": "example-fe/src/globals.css",
+            "patterns": [
+              "hex",
+              "rgb",
+              "arbitrary_value",
+              "inline_style"
+            ]
+          },
+          "on_violation": "acknowledge",
+          "on_timeout": "acknowledge",
+          "reason_policy": "required",
+          "owner": "design-team",
+          "reference": "example-fe/src/globals.css"
+        }
+      ],
+      "settings": {
+        "judged_interruption_cap": 5
+      },
+      "canonical": "{\"members\":[{\"check\":{\"allowlist_reference\":\"example-fe/src/globals.css\",\"kind\":\"design_tokens\",\"patterns\":[\"hex\",\"rgb\",\"arbitrary_value\",\"inline_style\"]},\"instruction\":\"Follow the OpenBox design system\",\"label\":\"design-system\",\"on_timeout\":\"acknowledge\",\"on_violation\":\"acknowledge\",\"owner\":\"design-team\",\"reason_policy\":\"required\",\"reference\":\"example-fe/src/globals.css\",\"rule_revision_uid\":\"2aaaaaaa-1111-4111-8111-111111111111\",\"rule_uid\":\"0aaaaaaa-1111-4111-8111-111111111111\",\"scope_ref\":\"5f2b1c3d-0000-4000-8000-000000000001\",\"scope_type\":\"group\",\"status\":\"active\",\"status_revision_uid\":\"3aaaaaaa-1111-4111-8111-111111111111\",\"trigger\":{\"paths\":[\"example-fe/src/**/*.{ts,tsx,css}\"]}},{\"check\":{\"allow\":[],\"deny\":[\"example-backend/**\"],\"kind\":\"path_scope\"},\"instruction\":\"Do not change example-backend\",\"label\":\"no-backend\",\"on_timeout\":\"acknowledge\",\"on_violation\":\"acknowledge\",\"owner\":\"platform-team\",\"reason_policy\":\"required\",\"reference\":\"\",\"rule_revision_uid\":\"21111111-1111-4111-8111-111111111111\",\"rule_uid\":\"11111111-1111-4111-8111-111111111111\",\"scope_ref\":\"\",\"scope_type\":\"org\",\"status\":\"active\",\"status_revision_uid\":\"31111111-1111-4111-8111-111111111111\",\"trigger\":{\"paths\":[\"**\"]}}],\"settings\":{\"judged_interruption_cap\":5},\"version\":\"openbox-constraint-policy/v1\"}",
+      "policy_hash": "2b393f00e44346d9d591a35756c8d02e062042850529216b0300779830e45641"
+    },
+    {
+      "name": "two members reordered (same hash)",
+      "members": [
+        {
+          "rule_uid": "0aaaaaaa-1111-4111-8111-111111111111",
+          "rule_revision_uid": "2aaaaaaa-1111-4111-8111-111111111111",
+          "status_revision_uid": "3aaaaaaa-1111-4111-8111-111111111111",
+          "status": "active",
+          "scope_type": "group",
+          "scope_ref": "5f2b1c3d-0000-4000-8000-000000000001",
+          "label": "design-system",
+          "instruction": "Follow the OpenBox design system",
+          "trigger": {
+            "paths": [
+              "example-fe/src/**/*.{ts,tsx,css}"
+            ]
+          },
+          "check": {
+            "kind": "design_tokens",
+            "allowlist_reference": "example-fe/src/globals.css",
+            "patterns": [
+              "hex",
+              "rgb",
+              "arbitrary_value",
+              "inline_style"
+            ]
+          },
+          "on_violation": "acknowledge",
+          "on_timeout": "acknowledge",
+          "reason_policy": "required",
+          "owner": "design-team",
+          "reference": "example-fe/src/globals.css"
+        },
+        {
+          "rule_uid": "11111111-1111-4111-8111-111111111111",
+          "rule_revision_uid": "21111111-1111-4111-8111-111111111111",
+          "status_revision_uid": "31111111-1111-4111-8111-111111111111",
+          "status": "active",
+          "scope_type": "org",
+          "scope_ref": "",
+          "label": "no-backend",
+          "instruction": "Do not change example-backend",
+          "trigger": {
+            "paths": [
+              "**"
+            ]
+          },
+          "check": {
+            "kind": "path_scope",
+            "deny": [
+              "example-backend/**"
+            ],
+            "allow": []
+          },
+          "on_violation": "acknowledge",
+          "on_timeout": "acknowledge",
+          "reason_policy": "required",
+          "owner": "platform-team",
+          "reference": ""
+        }
+      ],
+      "settings": {
+        "judged_interruption_cap": 5
+      },
+      "canonical": "{\"members\":[{\"check\":{\"allowlist_reference\":\"example-fe/src/globals.css\",\"kind\":\"design_tokens\",\"patterns\":[\"hex\",\"rgb\",\"arbitrary_value\",\"inline_style\"]},\"instruction\":\"Follow the OpenBox design system\",\"label\":\"design-system\",\"on_timeout\":\"acknowledge\",\"on_violation\":\"acknowledge\",\"owner\":\"design-team\",\"reason_policy\":\"required\",\"reference\":\"example-fe/src/globals.css\",\"rule_revision_uid\":\"2aaaaaaa-1111-4111-8111-111111111111\",\"rule_uid\":\"0aaaaaaa-1111-4111-8111-111111111111\",\"scope_ref\":\"5f2b1c3d-0000-4000-8000-000000000001\",\"scope_type\":\"group\",\"status\":\"active\",\"status_revision_uid\":\"3aaaaaaa-1111-4111-8111-111111111111\",\"trigger\":{\"paths\":[\"example-fe/src/**/*.{ts,tsx,css}\"]}},{\"check\":{\"allow\":[],\"deny\":[\"example-backend/**\"],\"kind\":\"path_scope\"},\"instruction\":\"Do not change example-backend\",\"label\":\"no-backend\",\"on_timeout\":\"acknowledge\",\"on_violation\":\"acknowledge\",\"owner\":\"platform-team\",\"reason_policy\":\"required\",\"reference\":\"\",\"rule_revision_uid\":\"21111111-1111-4111-8111-111111111111\",\"rule_uid\":\"11111111-1111-4111-8111-111111111111\",\"scope_ref\":\"\",\"scope_type\":\"org\",\"status\":\"active\",\"status_revision_uid\":\"31111111-1111-4111-8111-111111111111\",\"trigger\":{\"paths\":[\"**\"]}}],\"settings\":{\"judged_interruption_cap\":5},\"version\":\"openbox-constraint-policy/v1\"}",
+      "policy_hash": "2b393f00e44346d9d591a35756c8d02e062042850529216b0300779830e45641"
+    },
+    {
+      "name": "semantic change",
+      "members": [
+        {
+          "rule_uid": "11111111-1111-4111-8111-111111111111",
+          "rule_revision_uid": "21111111-1111-4111-8111-111111111111",
+          "status_revision_uid": "31111111-1111-4111-8111-111111111111",
+          "status": "active",
+          "scope_type": "org",
+          "scope_ref": "",
+          "label": "no-backend",
+          "instruction": "Do not change example-backend or example-core",
+          "trigger": {
+            "paths": [
+              "**"
+            ]
+          },
+          "check": {
+            "kind": "path_scope",
+            "deny": [
+              "example-backend/**"
+            ],
+            "allow": []
+          },
+          "on_violation": "acknowledge",
+          "on_timeout": "acknowledge",
+          "reason_policy": "required",
+          "owner": "platform-team",
+          "reference": ""
+        },
+        {
+          "rule_uid": "0aaaaaaa-1111-4111-8111-111111111111",
+          "rule_revision_uid": "2aaaaaaa-1111-4111-8111-111111111111",
+          "status_revision_uid": "3aaaaaaa-1111-4111-8111-111111111111",
+          "status": "active",
+          "scope_type": "group",
+          "scope_ref": "5f2b1c3d-0000-4000-8000-000000000001",
+          "label": "design-system",
+          "instruction": "Follow the OpenBox design system",
+          "trigger": {
+            "paths": [
+              "example-fe/src/**/*.{ts,tsx,css}"
+            ]
+          },
+          "check": {
+            "kind": "design_tokens",
+            "allowlist_reference": "example-fe/src/globals.css",
+            "patterns": [
+              "hex",
+              "rgb",
+              "arbitrary_value",
+              "inline_style"
+            ]
+          },
+          "on_violation": "acknowledge",
+          "on_timeout": "acknowledge",
+          "reason_policy": "required",
+          "owner": "design-team",
+          "reference": "example-fe/src/globals.css"
+        }
+      ],
+      "settings": {
+        "judged_interruption_cap": 5
+      },
+      "canonical": "{\"members\":[{\"check\":{\"allowlist_reference\":\"example-fe/src/globals.css\",\"kind\":\"design_tokens\",\"patterns\":[\"hex\",\"rgb\",\"arbitrary_value\",\"inline_style\"]},\"instruction\":\"Follow the OpenBox design system\",\"label\":\"design-system\",\"on_timeout\":\"acknowledge\",\"on_violation\":\"acknowledge\",\"owner\":\"design-team\",\"reason_policy\":\"required\",\"reference\":\"example-fe/src/globals.css\",\"rule_revision_uid\":\"2aaaaaaa-1111-4111-8111-111111111111\",\"rule_uid\":\"0aaaaaaa-1111-4111-8111-111111111111\",\"scope_ref\":\"5f2b1c3d-0000-4000-8000-000000000001\",\"scope_type\":\"group\",\"status\":\"active\",\"status_revision_uid\":\"3aaaaaaa-1111-4111-8111-111111111111\",\"trigger\":{\"paths\":[\"example-fe/src/**/*.{ts,tsx,css}\"]}},{\"check\":{\"allow\":[],\"deny\":[\"example-backend/**\"],\"kind\":\"path_scope\"},\"instruction\":\"Do not change example-backend or example-core\",\"label\":\"no-backend\",\"on_timeout\":\"acknowledge\",\"on_violation\":\"acknowledge\",\"owner\":\"platform-team\",\"reason_policy\":\"required\",\"reference\":\"\",\"rule_revision_uid\":\"21111111-1111-4111-8111-111111111111\",\"rule_uid\":\"11111111-1111-4111-8111-111111111111\",\"scope_ref\":\"\",\"scope_type\":\"org\",\"status\":\"active\",\"status_revision_uid\":\"31111111-1111-4111-8111-111111111111\",\"trigger\":{\"paths\":[\"**\"]}}],\"settings\":{\"judged_interruption_cap\":5},\"version\":\"openbox-constraint-policy/v1\"}",
+      "policy_hash": "ef69998de236af2e593cf968148d1e0fb1b38b32408ac043cf5b2acf134a716d"
+    },
+    {
+      "name": "status-only change",
+      "members": [
+        {
+          "rule_uid": "11111111-1111-4111-8111-111111111111",
+          "rule_revision_uid": "21111111-1111-4111-8111-111111111111",
+          "status_revision_uid": "31111111-1111-4111-8111-999999999999",
+          "status": "advisory",
+          "scope_type": "org",
+          "scope_ref": "",
+          "label": "no-backend",
+          "instruction": "Do not change example-backend",
+          "trigger": {
+            "paths": [
+              "**"
+            ]
+          },
+          "check": {
+            "kind": "path_scope",
+            "deny": [
+              "example-backend/**"
+            ],
+            "allow": []
+          },
+          "on_violation": "acknowledge",
+          "on_timeout": "acknowledge",
+          "reason_policy": "required",
+          "owner": "platform-team",
+          "reference": ""
+        },
+        {
+          "rule_uid": "0aaaaaaa-1111-4111-8111-111111111111",
+          "rule_revision_uid": "2aaaaaaa-1111-4111-8111-111111111111",
+          "status_revision_uid": "3aaaaaaa-1111-4111-8111-111111111111",
+          "status": "active",
+          "scope_type": "group",
+          "scope_ref": "5f2b1c3d-0000-4000-8000-000000000001",
+          "label": "design-system",
+          "instruction": "Follow the OpenBox design system",
+          "trigger": {
+            "paths": [
+              "example-fe/src/**/*.{ts,tsx,css}"
+            ]
+          },
+          "check": {
+            "kind": "design_tokens",
+            "allowlist_reference": "example-fe/src/globals.css",
+            "patterns": [
+              "hex",
+              "rgb",
+              "arbitrary_value",
+              "inline_style"
+            ]
+          },
+          "on_violation": "acknowledge",
+          "on_timeout": "acknowledge",
+          "reason_policy": "required",
+          "owner": "design-team",
+          "reference": "example-fe/src/globals.css"
+        }
+      ],
+      "settings": {
+        "judged_interruption_cap": 5
+      },
+      "canonical": "{\"members\":[{\"check\":{\"allowlist_reference\":\"example-fe/src/globals.css\",\"kind\":\"design_tokens\",\"patterns\":[\"hex\",\"rgb\",\"arbitrary_value\",\"inline_style\"]},\"instruction\":\"Follow the OpenBox design system\",\"label\":\"design-system\",\"on_timeout\":\"acknowledge\",\"on_violation\":\"acknowledge\",\"owner\":\"design-team\",\"reason_policy\":\"required\",\"reference\":\"example-fe/src/globals.css\",\"rule_revision_uid\":\"2aaaaaaa-1111-4111-8111-111111111111\",\"rule_uid\":\"0aaaaaaa-1111-4111-8111-111111111111\",\"scope_ref\":\"5f2b1c3d-0000-4000-8000-000000000001\",\"scope_type\":\"group\",\"status\":\"active\",\"status_revision_uid\":\"3aaaaaaa-1111-4111-8111-111111111111\",\"trigger\":{\"paths\":[\"example-fe/src/**/*.{ts,tsx,css}\"]}},{\"check\":{\"allow\":[],\"deny\":[\"example-backend/**\"],\"kind\":\"path_scope\"},\"instruction\":\"Do not change example-backend\",\"label\":\"no-backend\",\"on_timeout\":\"acknowledge\",\"on_violation\":\"acknowledge\",\"owner\":\"platform-team\",\"reason_policy\":\"required\",\"reference\":\"\",\"rule_revision_uid\":\"21111111-1111-4111-8111-111111111111\",\"rule_uid\":\"11111111-1111-4111-8111-111111111111\",\"scope_ref\":\"\",\"scope_type\":\"org\",\"status\":\"advisory\",\"status_revision_uid\":\"31111111-1111-4111-8111-999999999999\",\"trigger\":{\"paths\":[\"**\"]}}],\"settings\":{\"judged_interruption_cap\":5},\"version\":\"openbox-constraint-policy/v1\"}",
+      "policy_hash": "a4bd6bab01eaf59d2c5e70bcca114e70a76742a13f5cfdfaa8428cb63455743d"
+    },
+    {
+      "name": "unicode instruction",
+      "members": [
+        {
+          "rule_uid": "11111111-1111-4111-8111-111111111111",
+          "rule_revision_uid": "21111111-1111-4111-8111-111111111111",
+          "status_revision_uid": "31111111-1111-4111-8111-111111111111",
+          "status": "active",
+          "scope_type": "org",
+          "scope_ref": "",
+          "label": "no-backend",
+          "instruction": "Không sửa example-backend   — 禁止 🚫",
+          "trigger": {
+            "paths": [
+              "**"
+            ]
+          },
+          "check": {
+            "kind": "path_scope",
+            "deny": [
+              "example-backend/**"
+            ],
+            "allow": []
+          },
+          "on_violation": "acknowledge",
+          "on_timeout": "acknowledge",
+          "reason_policy": "required",
+          "owner": "platform-team",
+          "reference": ""
+        }
+      ],
+      "settings": {
+        "judged_interruption_cap": 5
+      },
+      "canonical": "{\"members\":[{\"check\":{\"allow\":[],\"deny\":[\"example-backend/**\"],\"kind\":\"path_scope\"},\"instruction\":\"Không sửa example-backend   — 禁止 🚫\",\"label\":\"no-backend\",\"on_timeout\":\"acknowledge\",\"on_violation\":\"acknowledge\",\"owner\":\"platform-team\",\"reason_policy\":\"required\",\"reference\":\"\",\"rule_revision_uid\":\"21111111-1111-4111-8111-111111111111\",\"rule_uid\":\"11111111-1111-4111-8111-111111111111\",\"scope_ref\":\"\",\"scope_type\":\"org\",\"status\":\"active\",\"status_revision_uid\":\"31111111-1111-4111-8111-111111111111\",\"trigger\":{\"paths\":[\"**\"]}}],\"settings\":{\"judged_interruption_cap\":5},\"version\":\"openbox-constraint-policy/v1\"}",
+      "policy_hash": "c88c03a35734e417fac0fcb7e965ed3e930b639fc2fce69b59a97f0f1a00a093"
+    },
+    {
+      "name": "different cap",
+      "members": [
+        {
+          "rule_uid": "11111111-1111-4111-8111-111111111111",
+          "rule_revision_uid": "21111111-1111-4111-8111-111111111111",
+          "status_revision_uid": "31111111-1111-4111-8111-111111111111",
+          "status": "active",
+          "scope_type": "org",
+          "scope_ref": "",
+          "label": "no-backend",
+          "instruction": "Do not change example-backend",
+          "trigger": {
+            "paths": [
+              "**"
+            ]
+          },
+          "check": {
+            "kind": "path_scope",
+            "deny": [
+              "example-backend/**"
+            ],
+            "allow": []
+          },
+          "on_violation": "acknowledge",
+          "on_timeout": "acknowledge",
+          "reason_policy": "required",
+          "owner": "platform-team",
+          "reference": ""
+        }
+      ],
+      "settings": {
+        "judged_interruption_cap": 3
+      },
+      "canonical": "{\"members\":[{\"check\":{\"allow\":[],\"deny\":[\"example-backend/**\"],\"kind\":\"path_scope\"},\"instruction\":\"Do not change example-backend\",\"label\":\"no-backend\",\"on_timeout\":\"acknowledge\",\"on_violation\":\"acknowledge\",\"owner\":\"platform-team\",\"reason_policy\":\"required\",\"reference\":\"\",\"rule_revision_uid\":\"21111111-1111-4111-8111-111111111111\",\"rule_uid\":\"11111111-1111-4111-8111-111111111111\",\"scope_ref\":\"\",\"scope_type\":\"org\",\"status\":\"active\",\"status_revision_uid\":\"31111111-1111-4111-8111-111111111111\",\"trigger\":{\"paths\":[\"**\"]}}],\"settings\":{\"judged_interruption_cap\":3},\"version\":\"openbox-constraint-policy/v1\"}",
+      "policy_hash": "d914b83ba393d2b60bec08429b1885cc9c5de30448406d2ff3356044980e91df"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["decision", "question_id", "scope"],
+  "properties": {
+    "decision": {"type": "string", "enum": ["once", "exception", "wrong", "decline", "task", "ambiguous", "unrelated"]},
+    "question_id": {"type": "string", "maxLength": 18},
+    "scope": {"type": "string", "maxLength": 500}
+  }
+}

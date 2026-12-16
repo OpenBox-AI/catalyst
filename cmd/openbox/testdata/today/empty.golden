@@ -1,0 +1,13 @@
+OpenBox today: Monday 9 November 2026 (since 00:00 UTC)
+
+Blocked: none
+
+Allowed: none
+
+Watched: none
+
+Acknowledged: none
+
+scanner: not running
+model service: claude-code claude-sonnet-5-5 (low) model_not_ready run claude auth login, codex gpt-6-luna (low) model_not_ready run codex login
+rules: no rules apply here

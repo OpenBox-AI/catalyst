@@ -1,0 +1,117 @@
+{
+ "model": "claude-sonnet-4-5",
+ "max_tokens": 1024,
+ "system": [
+  {
+   "type": "text",
+   "text": "You are Claude Code, a coding agent."
+  },
+  {
+   "type": "text",
+   "text": "Follow the repository's conventions.",
+   "cache_control": {
+    "type": "ephemeral"
+   }
+  }
+ ],
+ "tools": [
+  {
+   "name": "Bash",
+   "description": "Run a shell command.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "command": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "command"
+    ]
+   }
+  },
+  {
+   "name": "mcp__fixture__lookup",
+   "description": "Look up a record by id.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  {
+   "name": "mcp__fixture__store",
+   "description": "Store a record.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "value": {
+      "type": "string"
+     }
+    }
+   },
+   "cache_control": {
+    "type": "ephemeral"
+   }
+  }
+ ],
+ "messages": [
+  {
+   "role": "user",
+   "content": "This session is being continued from a previous conversation. Summary: parser work."
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Understood."
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": "Turn 48: The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a help"
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Answer to turn 48."
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": "Turn 49: The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a helpful message. The parser reads each token and builds a tree; when it meets an unknown keyword it reports the line and column so the caller can show a help"
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Running the lookup for turn 49."
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_049",
+     "name": "mcp__fixture__lookup",
+     "input": {
+      "id": "49"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": "Turn 51 after compaction: add a test for the lexer."
+  }
+ ]
+}

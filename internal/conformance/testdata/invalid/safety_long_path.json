@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.12",
+  "event_id": "evt-invalid-safety-long-path",
+  "event_type": "SafetyFinding",
+  "openbox_session_id": "sess-abc123",
+  "developer_did": "did:aip:7f3c9b2e-0000-5000-a000-000000000001",
+  "timestamp": "2026-07-07T12:00:25Z",
+  "tool": {
+    "name": "Bash",
+    "kind": "shell"
+  },
+  "span": {
+    "semantic_type": "internal",
+    "stage": "completed"
+  },
+  "metadata": {
+    "tool_use_id": "toolu_denied01",
+    "openbox_safety": {
+      "finding_id": "3f9a1c2b4d5e6f70",
+      "rule_id": "sensitive_files",
+      "corpus_version": "builtin-1",
+      "category": "context-exfiltration",
+      "severity": "high",
+      "checkpoint": "tool_call",
+      "mode": "enforce",
+      "outcome": "blocked",
+      "fingerprint": "9b7c3e1f2a4d6b8c0e1f3a5b7c9d2e4f6a8b0c1d3e5f7a9b2c4d6e8f0a1b3c5d",
+      "key_id": "a1b2c3d4e5f60718",
+      "tool": "Bash",
+      "path": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "truncated": false,
+      "source": "hook"
+    }
+  }
+}

@@ -1,0 +1,1519 @@
+{
+  "about": "Generated from desktop/src-tauri/src/argv.rs SPECS; the UI test harness refuses argv this does not allow. Regenerate: cd desktop/src-tauri && OPENBOX_UPDATE_GOLDENS=1 cargo test allow_list_contract",
+  "commands": [
+    {
+      "flags": [],
+      "path": [
+        "setup",
+        "runtime"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "setup",
+        "prerequisites"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--stopped"
+        }
+      ],
+      "path": [
+        "resources",
+        "status"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--all"
+        }
+      ],
+      "path": [
+        "resources",
+        "review"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "text",
+          "name": "--note"
+        }
+      ],
+      "path": [
+        "resources",
+        "review",
+        "mark"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "resources",
+        "stop"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "resources",
+        "restore"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "resources",
+        "pin"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "resources",
+        "unpin"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--all"
+        }
+      ],
+      "path": [
+        "resources",
+        "resume"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "resources",
+        "release"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "resources",
+        "approve"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "resources",
+        "deny"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "resources",
+        "collect"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "resources",
+        "leak"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "choices": [
+            "true",
+            "false"
+          ],
+          "kind": "one_of",
+          "name": "--dry-run"
+        }
+      ],
+      "path": [
+        "resources",
+        "config"
+      ],
+      "required": [
+        "--dry-run"
+      ]
+    },
+    {
+      "flags": [],
+      "path": [
+        "finops",
+        "status"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--query-stdin"
+        }
+      ],
+      "path": [
+        "finops",
+        "summary"
+      ],
+      "required": [
+        "--query-stdin"
+      ]
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--query-stdin"
+        }
+      ],
+      "path": [
+        "finops",
+        "items"
+      ],
+      "required": [
+        "--query-stdin"
+      ]
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--query-stdin"
+        }
+      ],
+      "path": [
+        "finops",
+        "receipt"
+      ],
+      "required": [
+        "--query-stdin"
+      ]
+    },
+    {
+      "flags": [
+        {
+          "kind": "work_item_id",
+          "name": "--work-item"
+        }
+      ],
+      "path": [
+        "finops",
+        "outcome"
+      ],
+      "required": [
+        "--work-item"
+      ]
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--request-stdin"
+        }
+      ],
+      "path": [
+        "finops",
+        "mutate"
+      ],
+      "required": [
+        "--request-stdin"
+      ]
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--request-stdin"
+        }
+      ],
+      "path": [
+        "finops",
+        "settings"
+      ],
+      "required": [
+        "--request-stdin"
+      ]
+    },
+    {
+      "flags": [],
+      "path": [
+        "storage",
+        "status"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "storage_key",
+          "name": "--session"
+        },
+        {
+          "kind": "switch",
+          "name": "--all"
+        }
+      ],
+      "path": [
+        "storage",
+        "restore"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "storage_key",
+          "name": "--session"
+        },
+        {
+          "kind": "switch",
+          "name": "--all"
+        }
+      ],
+      "path": [
+        "storage",
+        "empty"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "retention_days",
+          "name": "--retention-days"
+        },
+        {
+          "choices": [
+            "on",
+            "off"
+          ],
+          "kind": "one_of",
+          "name": "--cleanup"
+        }
+      ],
+      "path": [
+        "storage",
+        "config"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "session_ref",
+          "name": "--session-ref"
+        },
+        {
+          "kind": "switch",
+          "name": "--no-ingest"
+        },
+        {
+          "kind": "timeline_opaque",
+          "name": "--snapshot"
+        },
+        {
+          "kind": "timeline_opaque",
+          "name": "--cursor"
+        },
+        {
+          "kind": "timeline_id",
+          "name": "--activity-id"
+        },
+        {
+          "kind": "timeline_id",
+          "name": "--evidence-id"
+        },
+        {
+          "kind": "timeline_opaque",
+          "name": "--check-snapshot"
+        },
+        {
+          "kind": "switch",
+          "name": "--raw"
+        },
+        {
+          "kind": "switch",
+          "name": "--raw-fresh"
+        },
+        {
+          "kind": "switch",
+          "name": "--query-stdin"
+        },
+        {
+          "kind": "switch",
+          "name": "--turns-stdin"
+        },
+        {
+          "kind": "switch",
+          "name": "--bodies"
+        },
+        {
+          "kind": "switch",
+          "name": "--attention"
+        },
+        {
+          "kind": "switch",
+          "name": "--from-end"
+        },
+        {
+          "kind": "timeline_page",
+          "name": "--page"
+        },
+        {
+          "choices": [
+            "prompt",
+            "tool",
+            "model",
+            "goal",
+            "review",
+            "lifecycle",
+            "observation"
+          ],
+          "kind": "one_of",
+          "name": "--kind"
+        },
+        {
+          "choices": [
+            "allow",
+            "warn",
+            "block",
+            "hold",
+            "halt",
+            "unknown"
+          ],
+          "kind": "one_of",
+          "name": "--verdict"
+        },
+        {
+          "choices": [
+            "succeeded",
+            "failed",
+            "cancelled",
+            "unreported",
+            "not_observed",
+            "prevented"
+          ],
+          "kind": "one_of",
+          "name": "--result"
+        },
+        {
+          "choices": [
+            "complete",
+            "partial",
+            "unknown"
+          ],
+          "kind": "one_of",
+          "name": "--evidence-state"
+        },
+        {
+          "choices": [
+            "hook",
+            "model",
+            "inference",
+            "openbox"
+          ],
+          "kind": "one_of",
+          "name": "--source"
+        }
+      ],
+      "path": [
+        "timeline"
+      ],
+      "required": [
+        "--session-ref"
+      ]
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--login"
+        }
+      ],
+      "path": [
+        "auth"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "choices": [
+            "claude-code",
+            "codex",
+            "muse"
+          ],
+          "kind": "provider",
+          "name": "--provider"
+        },
+        {
+          "kind": "switch",
+          "name": "--standalone"
+        }
+      ],
+      "path": [
+        "init"
+      ],
+      "required": [
+        "--provider"
+      ]
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--purge-home"
+        }
+      ],
+      "path": [
+        "uninstall"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "relay",
+        "enable"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "relay",
+        "disable"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "analytics",
+        "enable"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "analytics",
+        "disable"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "config",
+        "schema"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "choices": [
+            "claude-code",
+            "codex",
+            "muse"
+          ],
+          "kind": "provider",
+          "name": "--provider"
+        },
+        {
+          "kind": "switch",
+          "name": "--checker-options"
+        }
+      ],
+      "path": [
+        "config",
+        "get"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "config",
+        "set"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "doctor"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--summary"
+        },
+        {
+          "kind": "switch",
+          "name": "--no-ingest"
+        }
+      ],
+      "path": [
+        "status"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "cursor",
+          "name": "--after"
+        },
+        {
+          "kind": "switch",
+          "name": "--no-ingest"
+        }
+      ],
+      "path": [
+        "attention",
+        "notifications"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "choices": [
+            "waiting",
+            "resolved"
+          ],
+          "kind": "one_of",
+          "name": "--state"
+        },
+        {
+          "kind": "switch",
+          "name": "--history"
+        },
+        {
+          "kind": "timeline_opaque",
+          "name": "--history-snapshot"
+        },
+        {
+          "choices": [
+            "claude-code",
+            "codex",
+            "muse"
+          ],
+          "kind": "provider",
+          "name": "--provider"
+        },
+        {
+          "kind": "page",
+          "name": "--page"
+        },
+        {
+          "kind": "as_of",
+          "name": "--as-of"
+        },
+        {
+          "kind": "switch",
+          "name": "--no-ingest"
+        }
+      ],
+      "path": [
+        "attention"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "choices": [
+            "today",
+            "7d"
+          ],
+          "kind": "activity_since",
+          "name": "--since"
+        },
+        {
+          "choices": [
+            "claude-code",
+            "codex",
+            "muse"
+          ],
+          "kind": "provider",
+          "name": "--provider"
+        },
+        {
+          "kind": "page",
+          "name": "--page"
+        },
+        {
+          "kind": "as_of",
+          "name": "--as-of"
+        },
+        {
+          "kind": "switch",
+          "name": "--no-ingest"
+        }
+      ],
+      "path": [
+        "activity"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--with-checker"
+        },
+        {
+          "kind": "switch",
+          "name": "--with-semgrep"
+        }
+      ],
+      "path": [
+        "scan"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "page",
+          "name": "--page"
+        },
+        {
+          "kind": "as_of",
+          "name": "--as-of"
+        },
+        {
+          "choices": [
+            "blocked",
+            "allowed"
+          ],
+          "kind": "section",
+          "name": "--section"
+        },
+        {
+          "kind": "switch",
+          "name": "--no-ingest"
+        }
+      ],
+      "path": [
+        "today"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "since",
+          "name": "--since"
+        },
+        {
+          "kind": "page",
+          "name": "--page"
+        },
+        {
+          "kind": "as_of",
+          "name": "--as-of"
+        },
+        {
+          "kind": "switch",
+          "name": "--no-ingest"
+        }
+      ],
+      "path": [
+        "review"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "safety",
+        "show"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "safety",
+        "preset"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "vault",
+        "status"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "vault",
+        "templates"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--approve"
+        },
+        {
+          "kind": "switch",
+          "name": "--deny"
+        }
+      ],
+      "path": [
+        "vault",
+        "answer"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "vault",
+        "account",
+        "save"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "vault",
+        "account",
+        "remove"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "vault",
+        "revoke"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "safety",
+        "set"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "safety",
+        "report"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "text",
+          "name": "--reason"
+        }
+      ],
+      "path": [
+        "checks",
+        "wrong"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--dry-run"
+        },
+        {
+          "kind": "switch",
+          "name": "--overwrite-changed"
+        },
+        {
+          "kind": "digest",
+          "name": "--conflicts-digest"
+        }
+      ],
+      "path": [
+        "restore"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "abs_path",
+          "name": "--repo"
+        },
+        {
+          "choices": [
+            "claude-code",
+            "codex",
+            "muse"
+          ],
+          "kind": "provider",
+          "name": "--provider"
+        }
+      ],
+      "path": [
+        "git-hooks",
+        "status"
+      ],
+      "required": [
+        "--repo"
+      ]
+    },
+    {
+      "flags": [
+        {
+          "kind": "abs_path",
+          "name": "--repo"
+        },
+        {
+          "choices": [
+            "claude-code",
+            "codex",
+            "muse"
+          ],
+          "kind": "provider",
+          "name": "--provider"
+        }
+      ],
+      "path": [
+        "git-hooks",
+        "install"
+      ],
+      "required": [
+        "--repo"
+      ]
+    },
+    {
+      "flags": [
+        {
+          "choices": [
+            "claude-code",
+            "codex",
+            "muse"
+          ],
+          "kind": "provider",
+          "name": "--provider"
+        },
+        {
+          "kind": "switch",
+          "name": "--local"
+        },
+        {
+          "kind": "abs_path",
+          "name": "--repo"
+        }
+      ],
+      "path": [
+        "rules",
+        "show"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "abs_path",
+          "name": "--repo"
+        },
+        {
+          "kind": "switch",
+          "name": "--all"
+        },
+        {
+          "kind": "switch",
+          "name": "--progress"
+        }
+      ],
+      "path": [
+        "rules",
+        "compile"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "abs_path",
+          "name": "--repo"
+        },
+        {
+          "kind": "switch",
+          "name": "--personal"
+        },
+        {
+          "kind": "switch",
+          "name": "--dry-run"
+        }
+      ],
+      "path": [
+        "rules",
+        "set"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "abs_path",
+          "name": "--repo"
+        },
+        {
+          "kind": "switch",
+          "name": "--personal"
+        },
+        {
+          "kind": "switch",
+          "name": "--suggested"
+        },
+        {
+          "choices": [
+            "every-prompt",
+            "first-change"
+          ],
+          "kind": "one_of",
+          "name": "--when"
+        },
+        {
+          "kind": "switch",
+          "name": "--changes-only"
+        },
+        {
+          "kind": "command_prefix",
+          "name": "--command"
+        },
+        {
+          "kind": "digest",
+          "name": "--expected-text-hash"
+        }
+      ],
+      "path": [
+        "rules",
+        "mode"
+      ],
+      "required": [
+        "--repo"
+      ]
+    },
+    {
+      "flags": [
+        {
+          "kind": "abs_path",
+          "name": "--repo"
+        },
+        {
+          "kind": "switch",
+          "name": "--personal"
+        }
+      ],
+      "path": [
+        "rules",
+        "arm"
+      ],
+      "required": [
+        "--repo"
+      ]
+    },
+    {
+      "flags": [
+        {
+          "kind": "abs_path",
+          "name": "--repo"
+        },
+        {
+          "kind": "switch",
+          "name": "--personal"
+        }
+      ],
+      "path": [
+        "rules",
+        "confirm-real"
+      ],
+      "required": [
+        "--repo"
+      ]
+    },
+    {
+      "flags": [],
+      "path": [
+        "lms",
+        "migrate"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "lms",
+        "status"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "choices": [
+            "claude-code",
+            "codex",
+            "muse"
+          ],
+          "kind": "provider",
+          "name": "--provider"
+        },
+        {
+          "kind": "switch",
+          "name": "--require-bundled"
+        }
+      ],
+      "path": [
+        "lms",
+        "login"
+      ],
+      "required": [
+        "--provider"
+      ]
+    },
+    {
+      "flags": [
+        {
+          "choices": [
+            "claude-code",
+            "codex",
+            "muse"
+          ],
+          "kind": "provider",
+          "name": "--provider"
+        },
+        {
+          "kind": "model_id",
+          "name": "--model"
+        },
+        {
+          "choices": [
+            "default",
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "kind": "one_of",
+          "name": "--effort"
+        },
+        {
+          "kind": "switch",
+          "name": "--require-bundled"
+        }
+      ],
+      "path": [
+        "lms",
+        "verify"
+      ],
+      "required": [
+        "--provider",
+        "--model",
+        "--effort"
+      ]
+    },
+    {
+      "flags": [],
+      "path": [
+        "index",
+        "refresh"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "version"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "switch",
+          "name": "--list"
+        },
+        {
+          "kind": "switch",
+          "name": "--lms"
+        },
+        {
+          "kind": "switch",
+          "name": "--bodies"
+        },
+        {
+          "kind": "page",
+          "name": "--page"
+        },
+        {
+          "kind": "as_of",
+          "name": "--as-of"
+        },
+        {
+          "choices": [
+            "hook",
+            "model",
+            "inference",
+            "other"
+          ],
+          "kind": "trace_source",
+          "name": "--source"
+        },
+        {
+          "kind": "switch",
+          "name": "--no-ingest"
+        }
+      ],
+      "path": [
+        "trace"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "evidence",
+        "list"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "evidence",
+        "show"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "evidence",
+        "preserve"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "evidence",
+        "delete"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "page",
+          "name": "--page"
+        },
+        {
+          "kind": "as_of",
+          "name": "--as-of"
+        },
+        {
+          "kind": "switch",
+          "name": "--all"
+        },
+        {
+          "choices": [
+            "all",
+            "needs-you",
+            "on-track",
+            "released"
+          ],
+          "kind": "session_state",
+          "name": "--state"
+        },
+        {
+          "kind": "switch",
+          "name": "--query-stdin"
+        },
+        {
+          "kind": "switch",
+          "name": "--no-ingest"
+        }
+      ],
+      "path": [
+        "session",
+        "list"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "session",
+        "peers"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "session_id",
+          "name": "--session"
+        },
+        {
+          "kind": "session_ref",
+          "name": "--session-ref"
+        },
+        {
+          "kind": "switch",
+          "name": "--no-ingest"
+        }
+      ],
+      "path": [
+        "session",
+        "show"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "session",
+        "protection",
+        "set"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "session",
+        "protection",
+        "remove"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "session_id",
+          "name": "--session"
+        }
+      ],
+      "path": [
+        "session",
+        "goal",
+        "set"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "session_id",
+          "name": "--session"
+        }
+      ],
+      "path": [
+        "session",
+        "goal",
+        "confirm"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "session_id",
+          "name": "--session"
+        }
+      ],
+      "path": [
+        "session",
+        "goal",
+        "release"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "session_id",
+          "name": "--session"
+        }
+      ],
+      "path": [
+        "session",
+        "constraint",
+        "add"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "session_id",
+          "name": "--session"
+        }
+      ],
+      "path": [
+        "session",
+        "constraint",
+        "remove"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "session_id",
+          "name": "--session"
+        }
+      ],
+      "path": [
+        "session",
+        "ack"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "session_id",
+          "name": "--session"
+        },
+        {
+          "kind": "session_ref",
+          "name": "--session-ref"
+        },
+        {
+          "kind": "text",
+          "name": "--reason"
+        }
+      ],
+      "path": [
+        "session",
+        "answer"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "session",
+        "review-handoff"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "session",
+        "return-handoff"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "session",
+        "authorize-handoff"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "session_ref",
+          "name": "--session-ref"
+        },
+        {
+          "kind": "goal_revision",
+          "name": "--goal-revision"
+        },
+        {
+          "kind": "text",
+          "name": "--reason"
+        }
+      ],
+      "path": [
+        "session",
+        "drift",
+        "allow-once"
+      ],
+      "required": [
+        "--session-ref",
+        "--goal-revision"
+      ]
+    },
+    {
+      "flags": [
+        {
+          "kind": "session_id",
+          "name": "--session"
+        }
+      ],
+      "path": [
+        "session",
+        "recover"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "abs_path",
+          "name": "--plan"
+        }
+      ],
+      "path": [
+        "admin-finalize"
+      ],
+      "required": [
+        "--plan"
+      ]
+    }
+  ]
+}

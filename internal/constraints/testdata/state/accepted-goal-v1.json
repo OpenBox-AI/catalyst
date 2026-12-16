@@ -1,0 +1,33 @@
+{
+  "created_at": "2026-11-10T09:00:00Z",
+  "prompt_revision": 4,
+  "accepted": {
+    "goal": {
+      "text": "rework the login page",
+      "source": "cli",
+      "status": "active",
+      "area_paths": ["src/login/**"],
+      "revision": 3
+    },
+    "constraints": [
+      {"uid": "u-dev", "id": "C-2", "text": "never touch payments", "source": "cli", "revision": 2}
+    ]
+  },
+  "extracted": {
+    "goal": {
+      "text": "write the release notes",
+      "source": "extracted",
+      "status": "active",
+      "revision": 5
+    },
+    "constraints": [
+      {"uid": "u-model", "id": "C-1", "text": "keep the tests green", "source": "extracted", "revision": 1}
+    ]
+  },
+  "injected_revision": 3,
+  "drift": {
+    "segment": 2,
+    "goal_op": "replace",
+    "previous_goal": "rework the login page"
+  }
+}

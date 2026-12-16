@@ -1,0 +1,29 @@
+{
+ "id": "msg_01",
+ "type": "message",
+ "role": "assistant",
+ "model": "claude-sonnet-4-5",
+ "content": [
+  {
+   "type": "thinking",
+   "thinking": "hidden"
+  },
+  {
+   "type": "text",
+   "text": "Here is the plan."
+  },
+  {
+   "type": "tool_use",
+   "id": "toolu_9",
+   "name": "Bash",
+   "input": {
+    "command": "ls"
+   }
+  },
+  {
+   "type": "text",
+   "text": "Then run the tests."
+  }
+ ],
+ "stop_reason": "end_turn"
+}

@@ -1,0 +1,12 @@
+Classify this rule. pathScope restricts WHERE files may change. designTokens requests design-system tokens.
+judged restricts code content, such as dependencies. advisory is process guidance or an uncertain interpretation.
+For path scope, choose onlyThese for the COMPLETE exclusive permitted list, neverThese for a forbidden list.
+Copy every target exactly, including the last. Never invent a target or shorten a list.
+A reference document is not a write scope. If uncertain, choose advisory with no scopes. needsJudge is true only for judged.
+
+"Only edit api, ui, jobs and sdk" -> pathScope, scopes [{effect:onlyThese,targets:["api","ui","jobs","sdk"]}].
+"Do not modify server/**" -> pathScope, scopes [{effect:neverThese,targets:["server/**"]}].
+"Do not edit anything outside ui" -> pathScope, scopes [{effect:onlyThese,targets:["ui"]}].
+"Only edit api and ui; leave billing unchanged" -> scopes [{effect:onlyThese,targets:["api","ui"]},{effect:neverThese,targets:["billing"]}].
+"Do not add dependencies to ui" -> judged; no path ban. "Follow the design system" -> designTokens.
+"Run tests before committing" -> advisory, scopes [].

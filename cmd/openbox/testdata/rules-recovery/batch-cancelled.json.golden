@@ -1,0 +1,24 @@
+{
+  "cancelled": true,
+  "event": "result",
+  "files": [
+    {
+      "cancelled": [
+        "second"
+      ],
+      "compiled": [
+        "first"
+      ],
+      "file": "/fixture/repo/.openbox/constraints.yaml",
+      "remaining_unchecked": 1,
+      "skipped": [
+        "disabled"
+      ]
+    }
+  ],
+  "kind": "rule_compilation",
+  "model": "afm/test",
+  "ok": false,
+  "remaining_unchecked": 1,
+  "schema_version": 1
+}

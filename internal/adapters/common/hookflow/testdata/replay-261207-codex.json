@@ -1,0 +1,3566 @@
+{
+  "provenance": "replacement-native-codex-workload",
+  "directories": [
+    "d0",
+    "d1",
+    "dx"
+  ],
+  "calls": [
+    {
+      "event": "SessionStart",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 0
+    },
+    {
+      "event": "SessionStart",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 572
+    },
+    {
+      "event": "SessionStart",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 993
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 1209,
+      "tool_kind": "shell",
+      "tool_use_id": "t1",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 1933,
+      "tool_kind": "shell",
+      "tool_use_id": "t2",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 2703,
+      "tool_kind": "shell",
+      "tool_use_id": "t1",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 3033,
+      "tool_kind": "shell",
+      "tool_use_id": "t2",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 3295,
+      "tool_kind": "shell",
+      "tool_use_id": "t3",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 3992,
+      "tool_kind": "shell",
+      "tool_use_id": "t4",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 4690,
+      "tool_kind": "shell",
+      "tool_use_id": "t3",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 4983,
+      "tool_kind": "shell",
+      "tool_use_id": "t4",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 5100,
+      "tool_kind": "shell",
+      "tool_use_id": "t5",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 5834,
+      "tool_kind": "shell",
+      "tool_use_id": "t6",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 6639,
+      "tool_kind": "shell",
+      "tool_use_id": "t5",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 6915,
+      "tool_kind": "shell",
+      "tool_use_id": "t6",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 7160,
+      "tool_kind": "shell",
+      "tool_use_id": "t7",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 7754,
+      "tool_kind": "shell",
+      "tool_use_id": "t7",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 7877,
+      "tool_kind": "shell",
+      "tool_use_id": "t8",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 8412,
+      "tool_kind": "shell",
+      "tool_use_id": "t8",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 8527,
+      "tool_kind": "shell",
+      "tool_use_id": "t9",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 9237,
+      "tool_kind": "shell",
+      "tool_use_id": "t9",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 9519,
+      "tool_kind": "shell",
+      "tool_use_id": "t10",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 10003,
+      "tool_kind": "shell",
+      "tool_use_id": "t10",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 10105,
+      "tool_kind": "shell",
+      "tool_use_id": "t11",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 10797,
+      "tool_kind": "shell",
+      "tool_use_id": "t12",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 11569,
+      "tool_kind": "shell",
+      "tool_use_id": "t11",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 11880,
+      "tool_kind": "shell",
+      "tool_use_id": "t12",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 12132,
+      "tool_kind": "shell",
+      "tool_use_id": "t13",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 12764,
+      "tool_kind": "shell",
+      "tool_use_id": "t14",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 13428,
+      "tool_kind": "shell",
+      "tool_use_id": "t13",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 13687,
+      "tool_kind": "shell",
+      "tool_use_id": "t14",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 13807,
+      "tool_kind": "shell",
+      "tool_use_id": "t15",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 14492,
+      "tool_kind": "shell",
+      "tool_use_id": "t16",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 15302,
+      "tool_kind": "shell",
+      "tool_use_id": "t15",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 15561,
+      "tool_kind": "shell",
+      "tool_use_id": "t16",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 15815,
+      "tool_kind": "shell",
+      "tool_use_id": "t17",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 16431,
+      "tool_kind": "shell",
+      "tool_use_id": "t17",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 16547,
+      "tool_kind": "shell",
+      "tool_use_id": "t18",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 17049,
+      "tool_kind": "shell",
+      "tool_use_id": "t18",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 17143,
+      "tool_kind": "shell",
+      "tool_use_id": "t19",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 17854,
+      "tool_kind": "shell",
+      "tool_use_id": "t19",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 18107,
+      "tool_kind": "shell",
+      "tool_use_id": "t20",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 18584,
+      "tool_kind": "shell",
+      "tool_use_id": "t20",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 18676,
+      "tool_kind": "shell",
+      "tool_use_id": "t21",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 19325,
+      "tool_kind": "shell",
+      "tool_use_id": "t22",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 20220,
+      "tool_kind": "shell",
+      "tool_use_id": "t21",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 20511,
+      "tool_kind": "shell",
+      "tool_use_id": "t22",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 20744,
+      "tool_kind": "shell",
+      "tool_use_id": "t23",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 21403,
+      "tool_kind": "shell",
+      "tool_use_id": "t24",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 22062,
+      "tool_kind": "shell",
+      "tool_use_id": "t23",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 22350,
+      "tool_kind": "shell",
+      "tool_use_id": "t24",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 22460,
+      "tool_kind": "shell",
+      "tool_use_id": "t25",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 23119,
+      "tool_kind": "shell",
+      "tool_use_id": "t26",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 23985,
+      "tool_kind": "shell",
+      "tool_use_id": "t25",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 24273,
+      "tool_kind": "shell",
+      "tool_use_id": "t26",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 24556,
+      "tool_kind": "shell",
+      "tool_use_id": "t27",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 25184,
+      "tool_kind": "shell",
+      "tool_use_id": "t27",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 25298,
+      "tool_kind": "shell",
+      "tool_use_id": "t28",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 25820,
+      "tool_kind": "shell",
+      "tool_use_id": "t28",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 25949,
+      "tool_kind": "shell",
+      "tool_use_id": "t29",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 26652,
+      "tool_kind": "shell",
+      "tool_use_id": "t29",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 26913,
+      "tool_kind": "shell",
+      "tool_use_id": "t30",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 27429,
+      "tool_kind": "shell",
+      "tool_use_id": "t30",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 27534,
+      "tool_kind": "shell",
+      "tool_use_id": "t31",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 28242,
+      "tool_kind": "shell",
+      "tool_use_id": "t32",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 29097,
+      "tool_kind": "shell",
+      "tool_use_id": "t31",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 29412,
+      "tool_kind": "shell",
+      "tool_use_id": "t32",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 29686,
+      "tool_kind": "shell",
+      "tool_use_id": "t33",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 30457,
+      "tool_kind": "shell",
+      "tool_use_id": "t34",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 31130,
+      "tool_kind": "shell",
+      "tool_use_id": "t33",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 31439,
+      "tool_kind": "shell",
+      "tool_use_id": "t34",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 31541,
+      "tool_kind": "shell",
+      "tool_use_id": "t35",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 32250,
+      "tool_kind": "shell",
+      "tool_use_id": "t36",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 33082,
+      "tool_kind": "shell",
+      "tool_use_id": "t35",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 33370,
+      "tool_kind": "shell",
+      "tool_use_id": "t36",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 33659,
+      "tool_kind": "shell",
+      "tool_use_id": "t37",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 34316,
+      "tool_kind": "shell",
+      "tool_use_id": "t37",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 34461,
+      "tool_kind": "shell",
+      "tool_use_id": "t38",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 34939,
+      "tool_kind": "shell",
+      "tool_use_id": "t38",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 35042,
+      "tool_kind": "shell",
+      "tool_use_id": "t39",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 35725,
+      "tool_kind": "shell",
+      "tool_use_id": "t39",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 36026,
+      "tool_kind": "shell",
+      "tool_use_id": "t40",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 36521,
+      "tool_kind": "shell",
+      "tool_use_id": "t40",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 36661,
+      "tool_kind": "shell",
+      "tool_use_id": "t41",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 37324,
+      "tool_kind": "shell",
+      "tool_use_id": "t42",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 38087,
+      "tool_kind": "shell",
+      "tool_use_id": "t41",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 38423,
+      "tool_kind": "shell",
+      "tool_use_id": "t42",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 38704,
+      "tool_kind": "shell",
+      "tool_use_id": "t43",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 39403,
+      "tool_kind": "shell",
+      "tool_use_id": "t44",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 40051,
+      "tool_kind": "shell",
+      "tool_use_id": "t43",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 40304,
+      "tool_kind": "shell",
+      "tool_use_id": "t44",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 40408,
+      "tool_kind": "shell",
+      "tool_use_id": "t45",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 41123,
+      "tool_kind": "shell",
+      "tool_use_id": "t46",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 41943,
+      "tool_kind": "shell",
+      "tool_use_id": "t45",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 42201,
+      "tool_kind": "shell",
+      "tool_use_id": "t46",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 42453,
+      "tool_kind": "shell",
+      "tool_use_id": "t47",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 43054,
+      "tool_kind": "shell",
+      "tool_use_id": "t47",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 43186,
+      "tool_kind": "shell",
+      "tool_use_id": "t48",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 43667,
+      "tool_kind": "shell",
+      "tool_use_id": "t48",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 43762,
+      "tool_kind": "shell",
+      "tool_use_id": "t49",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 44372,
+      "tool_kind": "shell",
+      "tool_use_id": "t49",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 44639,
+      "tool_kind": "shell",
+      "tool_use_id": "t50",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 45132,
+      "tool_kind": "shell",
+      "tool_use_id": "t50",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 45245,
+      "tool_kind": "shell",
+      "tool_use_id": "t51",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 45934,
+      "tool_kind": "shell",
+      "tool_use_id": "t52",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 46730,
+      "tool_kind": "shell",
+      "tool_use_id": "t51",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 46963,
+      "tool_kind": "shell",
+      "tool_use_id": "t52",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 47209,
+      "tool_kind": "shell",
+      "tool_use_id": "t53",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 47818,
+      "tool_kind": "shell",
+      "tool_use_id": "t54",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 48469,
+      "tool_kind": "shell",
+      "tool_use_id": "t53",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 48760,
+      "tool_kind": "shell",
+      "tool_use_id": "t54",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 48852,
+      "tool_kind": "shell",
+      "tool_use_id": "t55",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 49516,
+      "tool_kind": "shell",
+      "tool_use_id": "t56",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 50297,
+      "tool_kind": "shell",
+      "tool_use_id": "t55",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 50574,
+      "tool_kind": "shell",
+      "tool_use_id": "t56",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 50822,
+      "tool_kind": "shell",
+      "tool_use_id": "t57",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 51466,
+      "tool_kind": "shell",
+      "tool_use_id": "t57",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 51594,
+      "tool_kind": "shell",
+      "tool_use_id": "t58",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 52130,
+      "tool_kind": "shell",
+      "tool_use_id": "t58",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 52240,
+      "tool_kind": "shell",
+      "tool_use_id": "t59",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 52907,
+      "tool_kind": "shell",
+      "tool_use_id": "t59",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 53147,
+      "tool_kind": "shell",
+      "tool_use_id": "t60",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 53615,
+      "tool_kind": "shell",
+      "tool_use_id": "t60",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 53709,
+      "tool_kind": "shell",
+      "tool_use_id": "t61",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 54420,
+      "tool_kind": "shell",
+      "tool_use_id": "t62",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 55221,
+      "tool_kind": "shell",
+      "tool_use_id": "t61",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 55493,
+      "tool_kind": "shell",
+      "tool_use_id": "t62",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 55761,
+      "tool_kind": "shell",
+      "tool_use_id": "t63",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 56470,
+      "tool_kind": "shell",
+      "tool_use_id": "t64",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 57120,
+      "tool_kind": "shell",
+      "tool_use_id": "t63",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 57396,
+      "tool_kind": "shell",
+      "tool_use_id": "t64",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 57493,
+      "tool_kind": "shell",
+      "tool_use_id": "t65",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 58125,
+      "tool_kind": "shell",
+      "tool_use_id": "t66",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 58951,
+      "tool_kind": "shell",
+      "tool_use_id": "t65",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 59189,
+      "tool_kind": "shell",
+      "tool_use_id": "t66",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 59406,
+      "tool_kind": "shell",
+      "tool_use_id": "t67",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 59977,
+      "tool_kind": "shell",
+      "tool_use_id": "t67",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 60083,
+      "tool_kind": "shell",
+      "tool_use_id": "t68",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 60581,
+      "tool_kind": "shell",
+      "tool_use_id": "t68",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 60698,
+      "tool_kind": "shell",
+      "tool_use_id": "t69",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 61346,
+      "tool_kind": "shell",
+      "tool_use_id": "t69",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 61586,
+      "tool_kind": "shell",
+      "tool_use_id": "t70",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 62069,
+      "tool_kind": "shell",
+      "tool_use_id": "t70",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 62158,
+      "tool_kind": "shell",
+      "tool_use_id": "t71",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 62852,
+      "tool_kind": "shell",
+      "tool_use_id": "t72",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 63650,
+      "tool_kind": "shell",
+      "tool_use_id": "t71",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 63917,
+      "tool_kind": "shell",
+      "tool_use_id": "t72",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 64138,
+      "tool_kind": "shell",
+      "tool_use_id": "t73",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 64815,
+      "tool_kind": "shell",
+      "tool_use_id": "t74",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 65447,
+      "tool_kind": "shell",
+      "tool_use_id": "t73",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 65740,
+      "tool_kind": "shell",
+      "tool_use_id": "t74",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 65827,
+      "tool_kind": "shell",
+      "tool_use_id": "t75",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 66442,
+      "tool_kind": "shell",
+      "tool_use_id": "t76",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 67205,
+      "tool_kind": "shell",
+      "tool_use_id": "t75",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 67424,
+      "tool_kind": "shell",
+      "tool_use_id": "t76",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 67638,
+      "tool_kind": "shell",
+      "tool_use_id": "t77",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 68215,
+      "tool_kind": "shell",
+      "tool_use_id": "t77",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 68319,
+      "tool_kind": "shell",
+      "tool_use_id": "t78",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 68813,
+      "tool_kind": "shell",
+      "tool_use_id": "t78",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 68900,
+      "tool_kind": "shell",
+      "tool_use_id": "t79",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 69600,
+      "tool_kind": "shell",
+      "tool_use_id": "t79",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 69948,
+      "tool_kind": "shell",
+      "tool_use_id": "t80",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 70452,
+      "tool_kind": "shell",
+      "tool_use_id": "t80",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 70567,
+      "tool_kind": "shell",
+      "tool_use_id": "t81",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 71281,
+      "tool_kind": "shell",
+      "tool_use_id": "t82",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 72008,
+      "tool_kind": "shell",
+      "tool_use_id": "t81",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 72306,
+      "tool_kind": "shell",
+      "tool_use_id": "t82",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 72572,
+      "tool_kind": "shell",
+      "tool_use_id": "t83",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 73229,
+      "tool_kind": "shell",
+      "tool_use_id": "t84",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 73867,
+      "tool_kind": "shell",
+      "tool_use_id": "t83",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 74126,
+      "tool_kind": "shell",
+      "tool_use_id": "t84",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 74233,
+      "tool_kind": "shell",
+      "tool_use_id": "t85",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 74914,
+      "tool_kind": "shell",
+      "tool_use_id": "t86",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 75767,
+      "tool_kind": "shell",
+      "tool_use_id": "t85",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 75997,
+      "tool_kind": "shell",
+      "tool_use_id": "t86",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 76224,
+      "tool_kind": "shell",
+      "tool_use_id": "t87",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 76802,
+      "tool_kind": "shell",
+      "tool_use_id": "t87",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 76947,
+      "tool_kind": "shell",
+      "tool_use_id": "t88",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 77472,
+      "tool_kind": "shell",
+      "tool_use_id": "t88",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 77587,
+      "tool_kind": "shell",
+      "tool_use_id": "t89",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 78274,
+      "tool_kind": "shell",
+      "tool_use_id": "t89",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 78529,
+      "tool_kind": "shell",
+      "tool_use_id": "t90",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 79007,
+      "tool_kind": "shell",
+      "tool_use_id": "t90",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 79108,
+      "tool_kind": "shell",
+      "tool_use_id": "t91",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 79853,
+      "tool_kind": "shell",
+      "tool_use_id": "t92",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 80730,
+      "tool_kind": "shell",
+      "tool_use_id": "t91",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 81024,
+      "tool_kind": "shell",
+      "tool_use_id": "t92",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 81326,
+      "tool_kind": "shell",
+      "tool_use_id": "t93",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 81968,
+      "tool_kind": "shell",
+      "tool_use_id": "t94",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 82587,
+      "tool_kind": "shell",
+      "tool_use_id": "t93",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 82860,
+      "tool_kind": "shell",
+      "tool_use_id": "t94",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 82961,
+      "tool_kind": "shell",
+      "tool_use_id": "t95",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 83649,
+      "tool_kind": "shell",
+      "tool_use_id": "t96",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 84568,
+      "tool_kind": "shell",
+      "tool_use_id": "t95",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 84838,
+      "tool_kind": "shell",
+      "tool_use_id": "t96",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 85088,
+      "tool_kind": "shell",
+      "tool_use_id": "t97",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 85683,
+      "tool_kind": "shell",
+      "tool_use_id": "t97",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 85783,
+      "tool_kind": "shell",
+      "tool_use_id": "t98",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 86320,
+      "tool_kind": "shell",
+      "tool_use_id": "t98",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 86414,
+      "tool_kind": "shell",
+      "tool_use_id": "t99",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 87064,
+      "tool_kind": "shell",
+      "tool_use_id": "t99",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 87324,
+      "tool_kind": "shell",
+      "tool_use_id": "t100",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 87786,
+      "tool_kind": "shell",
+      "tool_use_id": "t100",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 87895,
+      "tool_kind": "shell",
+      "tool_use_id": "t101",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 88528,
+      "tool_kind": "shell",
+      "tool_use_id": "t102",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 89300,
+      "tool_kind": "shell",
+      "tool_use_id": "t101",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 89601,
+      "tool_kind": "shell",
+      "tool_use_id": "t102",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 89823,
+      "tool_kind": "shell",
+      "tool_use_id": "t103",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 90439,
+      "tool_kind": "shell",
+      "tool_use_id": "t104",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 91049,
+      "tool_kind": "shell",
+      "tool_use_id": "t103",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 91359,
+      "tool_kind": "shell",
+      "tool_use_id": "t104",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 91442,
+      "tool_kind": "shell",
+      "tool_use_id": "t105",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 92068,
+      "tool_kind": "shell",
+      "tool_use_id": "t106",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 92894,
+      "tool_kind": "shell",
+      "tool_use_id": "t105",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 93135,
+      "tool_kind": "shell",
+      "tool_use_id": "t106",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 93352,
+      "tool_kind": "shell",
+      "tool_use_id": "t107",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 93933,
+      "tool_kind": "shell",
+      "tool_use_id": "t107",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 94039,
+      "tool_kind": "shell",
+      "tool_use_id": "t108",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 94524,
+      "tool_kind": "shell",
+      "tool_use_id": "t108",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 94606,
+      "tool_kind": "shell",
+      "tool_use_id": "t109",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 95254,
+      "tool_kind": "shell",
+      "tool_use_id": "t109",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 95514,
+      "tool_kind": "shell",
+      "tool_use_id": "t110",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 95982,
+      "tool_kind": "shell",
+      "tool_use_id": "t110",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 96075,
+      "tool_kind": "shell",
+      "tool_use_id": "t111",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 96697,
+      "tool_kind": "shell",
+      "tool_use_id": "t112",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 97448,
+      "tool_kind": "shell",
+      "tool_use_id": "t111",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 97724,
+      "tool_kind": "shell",
+      "tool_use_id": "t112",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 97950,
+      "tool_kind": "shell",
+      "tool_use_id": "t113",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 98557,
+      "tool_kind": "shell",
+      "tool_use_id": "t114",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 99167,
+      "tool_kind": "shell",
+      "tool_use_id": "t113",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 99415,
+      "tool_kind": "shell",
+      "tool_use_id": "t114",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 99513,
+      "tool_kind": "shell",
+      "tool_use_id": "t115",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 100155,
+      "tool_kind": "shell",
+      "tool_use_id": "t116",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 100944,
+      "tool_kind": "shell",
+      "tool_use_id": "t115",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 101166,
+      "tool_kind": "shell",
+      "tool_use_id": "t116",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 101392,
+      "tool_kind": "shell",
+      "tool_use_id": "t117",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 101961,
+      "tool_kind": "shell",
+      "tool_use_id": "t117",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 102064,
+      "tool_kind": "shell",
+      "tool_use_id": "t118",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 102555,
+      "tool_kind": "shell",
+      "tool_use_id": "t118",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 102640,
+      "tool_kind": "shell",
+      "tool_use_id": "t119",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 103402,
+      "tool_kind": "shell",
+      "tool_use_id": "t119",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 103707,
+      "tool_kind": "shell",
+      "tool_use_id": "t120",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 104252,
+      "tool_kind": "shell",
+      "tool_use_id": "t120",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 104346,
+      "tool_kind": "shell",
+      "tool_use_id": "t121",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 104971,
+      "tool_kind": "shell",
+      "tool_use_id": "t122",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 105735,
+      "tool_kind": "shell",
+      "tool_use_id": "t121",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 106015,
+      "tool_kind": "shell",
+      "tool_use_id": "t122",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 106280,
+      "tool_kind": "shell",
+      "tool_use_id": "t123",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 106896,
+      "tool_kind": "shell",
+      "tool_use_id": "t124",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 107510,
+      "tool_kind": "shell",
+      "tool_use_id": "t123",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 107800,
+      "tool_kind": "shell",
+      "tool_use_id": "t124",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 107884,
+      "tool_kind": "shell",
+      "tool_use_id": "t125",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 108518,
+      "tool_kind": "shell",
+      "tool_use_id": "t126",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 109293,
+      "tool_kind": "shell",
+      "tool_use_id": "t125",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 109561,
+      "tool_kind": "shell",
+      "tool_use_id": "t126",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 109793,
+      "tool_kind": "shell",
+      "tool_use_id": "t127",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 110381,
+      "tool_kind": "shell",
+      "tool_use_id": "t127",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 110478,
+      "tool_kind": "shell",
+      "tool_use_id": "t128",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 110992,
+      "tool_kind": "shell",
+      "tool_use_id": "t128",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 111131,
+      "tool_kind": "shell",
+      "tool_use_id": "t129",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 111740,
+      "tool_kind": "shell",
+      "tool_use_id": "t129",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 111960,
+      "tool_kind": "shell",
+      "tool_use_id": "t130",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 112419,
+      "tool_kind": "shell",
+      "tool_use_id": "t130",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 112528,
+      "tool_kind": "shell",
+      "tool_use_id": "t131",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 113161,
+      "tool_kind": "shell",
+      "tool_use_id": "t132",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 113974,
+      "tool_kind": "shell",
+      "tool_use_id": "t131",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 114207,
+      "tool_kind": "shell",
+      "tool_use_id": "t132",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 114409,
+      "tool_kind": "shell",
+      "tool_use_id": "t133",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 115024,
+      "tool_kind": "shell",
+      "tool_use_id": "t134",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 115697,
+      "tool_kind": "shell",
+      "tool_use_id": "t133",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 115968,
+      "tool_kind": "shell",
+      "tool_use_id": "t134",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 116067,
+      "tool_kind": "shell",
+      "tool_use_id": "t135",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 116668,
+      "tool_kind": "shell",
+      "tool_use_id": "t136",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 117424,
+      "tool_kind": "shell",
+      "tool_use_id": "t135",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 117659,
+      "tool_kind": "shell",
+      "tool_use_id": "t136",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 117864,
+      "tool_kind": "shell",
+      "tool_use_id": "t137",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 118408,
+      "tool_kind": "shell",
+      "tool_use_id": "t137",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 118500,
+      "tool_kind": "shell",
+      "tool_use_id": "t138",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 118944,
+      "tool_kind": "shell",
+      "tool_use_id": "t138",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 119010,
+      "tool_kind": "shell",
+      "tool_use_id": "t139",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 119617,
+      "tool_kind": "shell",
+      "tool_use_id": "t139",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 119865,
+      "tool_kind": "shell",
+      "tool_use_id": "t140",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 120314,
+      "tool_kind": "shell",
+      "tool_use_id": "t140",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 120385,
+      "tool_kind": "shell",
+      "tool_use_id": "t141",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 120953,
+      "tool_kind": "shell",
+      "tool_use_id": "t142",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 121660,
+      "tool_kind": "shell",
+      "tool_use_id": "t141",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 121853,
+      "tool_kind": "shell",
+      "tool_use_id": "t142",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 122021,
+      "tool_kind": "shell",
+      "tool_use_id": "t143",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 122584,
+      "tool_kind": "shell",
+      "tool_use_id": "t144",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 123165,
+      "tool_kind": "shell",
+      "tool_use_id": "t143",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 123354,
+      "tool_kind": "shell",
+      "tool_use_id": "t144",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 123416,
+      "tool_kind": "shell",
+      "tool_use_id": "t145",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 123978,
+      "tool_kind": "shell",
+      "tool_use_id": "t146",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 124789,
+      "tool_kind": "shell",
+      "tool_use_id": "t145",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 125041,
+      "tool_kind": "shell",
+      "tool_use_id": "t146",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 125235,
+      "tool_kind": "shell",
+      "tool_use_id": "t147",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 125956,
+      "tool_kind": "shell",
+      "tool_use_id": "t147",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 126071,
+      "tool_kind": "shell",
+      "tool_use_id": "t148",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 126546,
+      "tool_kind": "shell",
+      "tool_use_id": "t148",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 126607,
+      "tool_kind": "shell",
+      "tool_use_id": "t149",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 127152,
+      "tool_kind": "shell",
+      "tool_use_id": "t149",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 127338,
+      "tool_kind": "shell",
+      "tool_use_id": "t150",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 127772,
+      "tool_kind": "shell",
+      "tool_use_id": "t150",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 127835,
+      "tool_kind": "shell",
+      "tool_use_id": "t151",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 128405,
+      "tool_kind": "shell",
+      "tool_use_id": "t152",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 129096,
+      "tool_kind": "shell",
+      "tool_use_id": "t151",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 129302,
+      "tool_kind": "shell",
+      "tool_use_id": "t152",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 129488,
+      "tool_kind": "shell",
+      "tool_use_id": "t153",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 130038,
+      "tool_kind": "shell",
+      "tool_use_id": "t154",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 130628,
+      "tool_kind": "shell",
+      "tool_use_id": "t153",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 130868,
+      "tool_kind": "shell",
+      "tool_use_id": "t154",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 130932,
+      "tool_kind": "shell",
+      "tool_use_id": "t155",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 131490,
+      "tool_kind": "shell",
+      "tool_use_id": "t156",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 132205,
+      "tool_kind": "shell",
+      "tool_use_id": "t155",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 132387,
+      "tool_kind": "shell",
+      "tool_use_id": "t156",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 132573,
+      "tool_kind": "shell",
+      "tool_use_id": "t157",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 133127,
+      "tool_kind": "shell",
+      "tool_use_id": "t157",
+      "run_dirs": [
+        "d0"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 133208,
+      "tool_kind": "shell",
+      "tool_use_id": "t158",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 133662,
+      "tool_kind": "shell",
+      "tool_use_id": "t158",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 133733,
+      "tool_kind": "shell",
+      "tool_use_id": "t159",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 134305,
+      "tool_kind": "shell",
+      "tool_use_id": "t159",
+      "run_dirs": [
+        "d1"
+      ]
+    },
+    {
+      "event": "PreToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 134533,
+      "tool_kind": "shell",
+      "tool_use_id": "t160",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "PostToolUse",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 135012,
+      "tool_kind": "shell",
+      "tool_use_id": "t160",
+      "run_dirs": [
+        "dx"
+      ]
+    },
+    {
+      "event": "SessionEnd",
+      "session_id": "s1",
+      "dir": "d0",
+      "offset_ms": 135085
+    },
+    {
+      "event": "SessionEnd",
+      "session_id": "s2",
+      "dir": "d1",
+      "offset_ms": 135186
+    },
+    {
+      "event": "SessionEnd",
+      "session_id": "s3",
+      "dir": "dx",
+      "offset_ms": 135283
+    }
+  ]
+}

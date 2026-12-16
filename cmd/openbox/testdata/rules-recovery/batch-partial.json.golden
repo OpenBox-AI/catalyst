@@ -1,0 +1,24 @@
+{
+  "cancelled": false,
+  "event": "result",
+  "files": [
+    {
+      "compiled": [
+        "first"
+      ],
+      "failed": [
+        "second: the configured model could not compile the rule: invalid provider response"
+      ],
+      "file": "/fixture/repo/.openbox/constraints.yaml",
+      "remaining_unchecked": 1,
+      "skipped": [
+        "disabled"
+      ]
+    }
+  ],
+  "kind": "rule_compilation",
+  "model": "afm/test",
+  "ok": false,
+  "remaining_unchecked": 1,
+  "schema_version": 1
+}

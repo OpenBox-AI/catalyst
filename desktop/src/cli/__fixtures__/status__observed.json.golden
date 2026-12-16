@@ -1,0 +1,259 @@
+{
+  "admin_pending": false,
+  "analytics": {
+    "consent": "not_asked"
+  },
+  "cli_path": "\u003ccli\u003e",
+  "cli_version": "0.1.0-dev",
+  "counts": {
+    "blocked_today": 0,
+    "findings_today": 0
+  },
+  "health": "ok",
+  "health_reasons": [],
+  "hook_cli_current": true,
+  "hook_cli_path": "\u003chook-cli\u003e",
+  "lanes": [
+    {
+      "addr": "127.0.0.1:8789",
+      "lane": "telemetry",
+      "up": true
+    }
+  ],
+  "mode": "standalone",
+  "problems": [],
+  "questions": [],
+  "recent_findings": [],
+  "relay": {
+    "active": false,
+    "available": true,
+    "consent": "not_asked",
+    "providers": [],
+    "seen": []
+  },
+  "retention": {
+    "availability": "present",
+    "body_cap_bytes": 524288,
+    "estimated_cutoff": "2026-11-03T00:00:00Z",
+    "preservation_available": true,
+    "retain_days": 7,
+    "size_pressure": "within_budget",
+    "soft_limit_bytes": 1073741824,
+    "store_bytes": 1048576,
+    "window_basis": "utc_calendar_days"
+  },
+  "schema_version": 1,
+  "tools": [
+    {
+      "capture": {
+        "state": "enabled"
+      },
+      "coverage": {
+        "capabilities": [
+          {
+            "key": "identity.register",
+            "supported": true
+          },
+          {
+            "key": "telemetry.hook",
+            "supported": true
+          },
+          {
+            "key": "tool.events",
+            "supported": true
+          },
+          {
+            "key": "tool.status",
+            "supported": true
+          },
+          {
+            "key": "commit.binding",
+            "supported": true
+          },
+          {
+            "key": "telemetry.tokens",
+            "supported": true
+          },
+          {
+            "key": "telemetry.model",
+            "supported": true
+          },
+          {
+            "key": "verdict.apply",
+            "supported": true
+          },
+          {
+            "key": "enforce.rewrite",
+            "supported": true
+          }
+        ],
+        "goal": {
+          "state": "unknown"
+        },
+        "hooks": {
+          "observed_at": "2026-11-09T17:30:00Z",
+          "source": "local_trace",
+          "state": "observed"
+        },
+        "outcomes": {
+          "source": "provider_capability_profile",
+          "state": "structural"
+        },
+        "provider_version": null,
+        "sandbox": {
+          "source": "not_recorded",
+          "state": "unknown"
+        },
+        "schema_version": 1
+      },
+      "governed": true,
+      "hooks_detail": "in the administrator-owned <claude-code-managed-file>; the agent cannot switch them off",
+      "hooks_state": "managed",
+      "installed": true,
+      "mode": "standalone",
+      "needs_registration": true,
+      "provider": "claude-code",
+      "selected": true
+    },
+    {
+      "capture": {
+        "state": "unknown"
+      },
+      "coverage": {
+        "capabilities": [
+          {
+            "key": "identity.register",
+            "supported": true
+          },
+          {
+            "key": "telemetry.hook",
+            "supported": true
+          },
+          {
+            "key": "tool.events",
+            "supported": true
+          },
+          {
+            "key": "commit.binding",
+            "supported": true
+          },
+          {
+            "key": "tool.status",
+            "supported": false
+          },
+          {
+            "key": "telemetry.tokens",
+            "supported": true
+          },
+          {
+            "key": "telemetry.model",
+            "supported": true
+          },
+          {
+            "key": "verdict.apply",
+            "supported": true
+          },
+          {
+            "key": "enforce.rewrite",
+            "supported": true
+          }
+        ],
+        "goal": {
+          "state": "unknown"
+        },
+        "hooks": {
+          "source": "local_trace",
+          "state": "unknown"
+        },
+        "outcomes": {
+          "source": "provider_capability_profile",
+          "state": "unreported"
+        },
+        "provider_version": null,
+        "sandbox": {
+          "source": "not_recorded",
+          "state": "unknown"
+        },
+        "schema_version": 1
+      },
+      "governed": false,
+      "hooks_detail": "not installed; `openbox init --provider codex` installs them in <codex-managed-file>",
+      "hooks_state": "missing",
+      "installed": false,
+      "provider": "codex",
+      "selected": false
+    },
+    {
+      "capture": {
+        "state": "unknown"
+      },
+      "coverage": {
+        "capabilities": [
+          {
+            "key": "identity.register",
+            "supported": true
+          },
+          {
+            "key": "telemetry.hook",
+            "supported": true
+          },
+          {
+            "key": "tool.events",
+            "supported": true
+          },
+          {
+            "key": "tool.status",
+            "supported": true
+          },
+          {
+            "key": "verdict.apply",
+            "supported": true
+          },
+          {
+            "key": "model_call_gate",
+            "supported": true
+          },
+          {
+            "key": "model_call.record",
+            "supported": false
+          },
+          {
+            "key": "telemetry.tokens",
+            "supported": false
+          },
+          {
+            "key": "enforce.rewrite",
+            "supported": true
+          },
+          {
+            "key": "commit.binding",
+            "supported": false
+          }
+        ],
+        "goal": {
+          "state": "unknown"
+        },
+        "hooks": {
+          "source": "local_trace",
+          "state": "unknown"
+        },
+        "outcomes": {
+          "source": "provider_capability_profile",
+          "state": "structural"
+        },
+        "provider_version": null,
+        "sandbox": {
+          "source": "not_recorded",
+          "state": "unknown"
+        },
+        "schema_version": 1
+      },
+      "governed": false,
+      "hooks_detail": "not installed; `openbox init --provider muse` installs them",
+      "hooks_state": "missing",
+      "installed": false,
+      "provider": "muse",
+      "selected": false
+    }
+  ]
+}

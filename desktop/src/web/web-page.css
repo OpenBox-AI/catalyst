@@ -1,0 +1,22 @@
+/*
+ * The web page only: a strip under the window for the corner note (web-note.tsx), so the note never sits
+ * over the page. The window's own viewport-tall parts (Shell's frame and window, the sidebar) stop above
+ * the strip. These rules are outside Tailwind's layers, so they win over its h-svh utilities; the desktop
+ * app never loads this file.
+ */
+:root {
+  --web-note-height: calc(var(--spacing) * 11);
+}
+
+.h-svh {
+  height: calc(100svh - var(--web-note-height));
+}
+
+.min-h-svh {
+  min-height: calc(100svh - var(--web-note-height));
+}
+
+[data-slot="sidebar-container"] {
+  bottom: var(--web-note-height);
+  height: auto;
+}

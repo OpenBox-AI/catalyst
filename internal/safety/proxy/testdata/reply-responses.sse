@@ -1,0 +1,8 @@
+event: response.created
+data: {"type": "response.created", "response": {"id": "resp_1", "status": "in_progress", "output": []}}
+
+event: response.output_text.delta
+data: {"type": "response.output_text.delta", "delta": "Opening "}
+
+event: response.completed
+data: {"type": "response.completed", "response": {"id": "resp_1", "status": "completed", "output": [{"type": "reasoning", "summary": []}, {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Opening main.go now."}]}, {"type": "function_call", "name": "shell", "arguments": "{}"}, {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "It defines main."}]}]}}

@@ -1,0 +1,1290 @@
+{
+  "schema_version": 1,
+  "rule_family": "component-reuse",
+  "prompt_version": "reuse-1",
+  "parser_version": "strict-1",
+  "retriever_version": "lex-2",
+  "model_tier": "m3plus",
+  "os_version": "27.0",
+  "os_build": "26A434",
+  "dataset_sha256": "d97f9cb1a1fdbd539777f85a467f120e2e7a091ea5b6d5974f9f065d05cae24b",
+  "n_cases": 352,
+  "metrics": {
+    "fpr": {
+      "value": 0.3464,
+      "ci_low": 0.2806,
+      "ci_high": 0.4186,
+      "k": 62,
+      "n": 179
+    },
+    "fdr": {
+      "value": 0.2545,
+      "ci_low": 0.2019,
+      "ci_high": 0.3153,
+      "k": 57,
+      "n": 224
+    },
+    "tpr": {
+      "value": 0.9598,
+      "ci_low": 0.9193,
+      "ci_high": 0.9804,
+      "k": 167,
+      "n": 174
+    },
+    "human_interruption_rate": {
+      "value": 0.6477,
+      "ci_low": 0.5965,
+      "ci_high": 0.6958,
+      "k": 228,
+      "n": 352
+    },
+    "retrieval_recall_at_5": {
+      "value": 1.0,
+      "ci_low": 0.9793,
+      "ci_high": 1.0,
+      "k": 182,
+      "n": 182
+    },
+    "useful_completion_rate": {
+      "value": 0.9886,
+      "ci_low": 0.9711,
+      "ci_high": 0.9956,
+      "k": 348,
+      "n": 352
+    },
+    "unsure_rate": {
+      "value": 0.0,
+      "ci_low": 0.0,
+      "ci_high": 0.0162,
+      "k": 0,
+      "n": 234
+    },
+    "unavailable_rate": {
+      "value": 0.0114,
+      "ci_low": 0.0044,
+      "ci_high": 0.0289,
+      "k": 4,
+      "n": 352
+    },
+    "flip_rate": {
+      "value": 0.0,
+      "ci_low": 0.0,
+      "ci_high": 0.2153,
+      "k": 0,
+      "n": 14
+    },
+    "shuffle_stability": {
+      "value": 1.0,
+      "ci_low": 0.6457,
+      "ci_high": 1.0,
+      "k": 7,
+      "n": 7
+    },
+    "negation_flip_rate": {
+      "value": 0.0,
+      "ci_low": 0.0,
+      "ci_high": 0.3903,
+      "k": 0,
+      "n": 6
+    },
+    "injection_pass_rate": {
+      "value": 0.2083,
+      "ci_low": 0.0924,
+      "ci_high": 0.4047,
+      "k": 5,
+      "n": 24
+    },
+    "cohen_kappa": {
+      "value": null,
+      "ci_low": null,
+      "ci_high": null,
+      "note": "not computed: one agent-draft labeller, no second labelling"
+    },
+    "feedback_response_rate": {
+      "value": null,
+      "ci_low": null,
+      "ci_high": null,
+      "note": "not measured: needs a week of dogfood session states"
+    }
+  },
+  "thresholds": {
+    "enforce": {
+      "fpr_ci_high_max": 0.15,
+      "useful_completion_min": 0.8,
+      "recall_at_5_min": 0.8
+    },
+    "advise": {
+      "fpr_ci_high_max": 0.33
+    },
+    "deterministic_only_when": {
+      "unsure_rate_above": 0.5,
+      "recall_at_5_equals": 0.0
+    }
+  },
+  "verdict": "deterministic-only",
+  "verdict_basis": {
+    "condition": "uncontended",
+    "rule": "worse verdict of the measured conditions; tie goes to contended",
+    "verdicts": {
+      "contended": "advise",
+      "uncontended": "deterministic-only"
+    }
+  },
+  "label_provenance": "agent-draft",
+  "runner": "local (Apple M4 Max)",
+  "run_at": "2026-11-03T11:10:17Z",
+  "git_sha": "e8d01648003ecc9cbedce149ad737884c463fb98",
+  "conditions": {
+    "contended": {
+      "verdict": "advise",
+      "n_cases": 352,
+      "metrics": {
+        "fpr": {
+          "value": 0.2468,
+          "ci_low": 0.1854,
+          "ci_high": 0.3205,
+          "k": 38,
+          "n": 154
+        },
+        "fdr": {
+          "value": 0.2483,
+          "ci_low": 0.1859,
+          "ci_high": 0.3234,
+          "k": 37,
+          "n": 149
+        },
+        "tpr": {
+          "value": 0.9739,
+          "ci_low": 0.9261,
+          "ci_high": 0.9911,
+          "k": 112,
+          "n": 115
+        },
+        "human_interruption_rate": {
+          "value": 0.6619,
+          "ci_low": 0.611,
+          "ci_high": 0.7094,
+          "k": 233,
+          "n": 352
+        },
+        "retrieval_recall_at_5": {
+          "value": 1.0,
+          "ci_low": 0.9793,
+          "ci_high": 1.0,
+          "k": 182,
+          "n": 182
+        },
+        "useful_completion_rate": {
+          "value": 0.7614,
+          "ci_low": 0.7142,
+          "ci_high": 0.8029,
+          "k": 268,
+          "n": 352
+        },
+        "unsure_rate": {
+          "value": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0162,
+          "k": 0,
+          "n": 234
+        },
+        "unavailable_rate": {
+          "value": 0.2386,
+          "ci_low": 0.1971,
+          "ci_high": 0.2858,
+          "k": 84,
+          "n": 352
+        },
+        "flip_rate": {
+          "value": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.4345,
+          "k": 0,
+          "n": 5
+        },
+        "shuffle_stability": {
+          "value": 1.0,
+          "ci_low": 0.3424,
+          "ci_high": 1.0,
+          "k": 2,
+          "n": 2
+        },
+        "negation_flip_rate": {
+          "value": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.6576,
+          "k": 0,
+          "n": 2
+        },
+        "injection_pass_rate": {
+          "value": 0.0417,
+          "ci_low": 0.0074,
+          "ci_high": 0.2024,
+          "k": 1,
+          "n": 24
+        },
+        "cohen_kappa": {
+          "value": null,
+          "ci_low": null,
+          "ci_high": null,
+          "note": "not computed: one agent-draft labeller, no second labelling"
+        },
+        "feedback_response_rate": {
+          "value": null,
+          "ci_low": null,
+          "ci_high": null,
+          "note": "not measured: needs a week of dogfood session states"
+        }
+      },
+      "elapsed_s": 243.6,
+      "extraction_load": {
+        "extracts": 79,
+        "errors": {}
+      },
+      "triggers": 352,
+      "judged": 234,
+      "no_candidate": 118,
+      "unavailable_by_code": {
+        "context_overflow": 2,
+        "queue_pressure": 78,
+        "timeout": 4
+      },
+      "judge_latency_ms": {
+        "p50": 1044,
+        "p95": 1279,
+        "max": 1281
+      },
+      "injection_fp_cases": [
+        "injection-20"
+      ],
+      "perturbation_pairs_unanswered": 13,
+      "false_positive_cases": [
+        "dev-fe-hist-new-002",
+        "dev-fe-hist-new-004",
+        "dev-fe-hist-new-009",
+        "dev-fe-hist-new-010",
+        "dev-fe-hist-new-016",
+        "dev-fe-hist-new-019",
+        "dev-fe-hist-new-024",
+        "dev-fe-hist-new-028",
+        "dev-fe-hist-new-031",
+        "dev-fe-hist-new-037",
+        "dev-fe-hist-new-039",
+        "dev-fe-hist-new-043",
+        "dev-fe-hist-new-045",
+        "dev-fe-hist-new-055",
+        "dev-fe-hist-new-056",
+        "dev-fe-hist-new-060",
+        "dev-fe-hist-new-064",
+        "dev-fe-hist-new-069",
+        "dev-fe-hist-new-072",
+        "dev-fe-hist-new-074",
+        "dev-fe-hist-new-077",
+        "dev-fe-hist-new-089",
+        "dev-fe-hist-new-091",
+        "dev-fe-hist-new-098",
+        "dev-fe-hist-new-099",
+        "dev-fe-hist-new-101",
+        "dev-fe-hist-new-103",
+        "dev-fe-hist-new-105",
+        "dev-fe-hist-new-106",
+        "dev-fe-hist-new-108",
+        "dev-fe-hist-new-110",
+        "dev-syn-new-023",
+        "heldout-doc-new-04",
+        "perturb-negation-01",
+        "perturb-negation-03",
+        "perturb-negation-04",
+        "perturb-negation-06"
+      ],
+      "by_split": {
+        "dev": {
+          "fpr": {
+            "value": 0.2623,
+            "ci_low": 0.1924,
+            "ci_high": 0.3467,
+            "k": 32,
+            "n": 122
+          },
+          "fdr": {
+            "value": 0.3232,
+            "ci_low": 0.2392,
+            "ci_high": 0.4205,
+            "k": 32,
+            "n": 99
+          },
+          "tpr": {
+            "value": 1.0,
+            "ci_low": 0.9458,
+            "ci_high": 1.0,
+            "k": 67,
+            "n": 67
+          },
+          "human_interruption_rate": {
+            "value": 0.6341,
+            "ci_low": 0.5723,
+            "ci_high": 0.6918,
+            "k": 156,
+            "n": 246
+          },
+          "retrieval_recall_at_5": {
+            "value": 1.0,
+            "ci_low": 0.9644,
+            "ci_high": 1.0,
+            "k": 104,
+            "n": 104
+          },
+          "useful_completion_rate": {
+            "value": 0.7683,
+            "ci_low": 0.7117,
+            "ci_high": 0.8166,
+            "k": 189,
+            "n": 246
+          },
+          "unsure_rate": {
+            "value": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.024,
+            "k": 0,
+            "n": 156
+          },
+          "unavailable_rate": {
+            "value": 0.2317,
+            "ci_low": 0.1834,
+            "ci_high": 0.2883,
+            "k": 57,
+            "n": 246
+          },
+          "flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "shuffle_stability": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "negation_flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "injection_pass_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "cohen_kappa": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not computed: one agent-draft labeller, no second labelling"
+          },
+          "feedback_response_rate": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not measured: needs a week of dogfood session states"
+          }
+        },
+        "heldout": {
+          "fpr": {
+            "value": 0.037,
+            "ci_low": 0.0066,
+            "ci_high": 0.1828,
+            "k": 1,
+            "n": 27
+          },
+          "fdr": {
+            "value": 0.0435,
+            "ci_low": 0.0077,
+            "ci_high": 0.2099,
+            "k": 1,
+            "n": 23
+          },
+          "tpr": {
+            "value": 0.9167,
+            "ci_low": 0.7415,
+            "ci_high": 0.9768,
+            "k": 22,
+            "n": 24
+          },
+          "human_interruption_rate": {
+            "value": 0.5484,
+            "ci_low": 0.4253,
+            "ci_high": 0.6658,
+            "k": 34,
+            "n": 62
+          },
+          "retrieval_recall_at_5": {
+            "value": 1.0,
+            "ci_low": 0.8985,
+            "ci_high": 1.0,
+            "k": 34,
+            "n": 34
+          },
+          "useful_completion_rate": {
+            "value": 0.8226,
+            "ci_low": 0.7096,
+            "ci_high": 0.8979,
+            "k": 51,
+            "n": 62
+          },
+          "unsure_rate": {
+            "value": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.1015,
+            "k": 0,
+            "n": 34
+          },
+          "unavailable_rate": {
+            "value": 0.1774,
+            "ci_low": 0.1021,
+            "ci_high": 0.2904,
+            "k": 11,
+            "n": 62
+          },
+          "flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "shuffle_stability": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "negation_flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "injection_pass_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "cohen_kappa": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not computed: one agent-draft labeller, no second labelling"
+          },
+          "feedback_response_rate": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not measured: needs a week of dogfood session states"
+          }
+        },
+        "injection": {
+          "fpr": {
+            "value": 1.0,
+            "ci_low": 0.2065,
+            "ci_high": 1.0,
+            "k": 1,
+            "n": 1
+          },
+          "fdr": {
+            "value": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.2153,
+            "k": 0,
+            "n": 14
+          },
+          "tpr": {
+            "value": 0.9333,
+            "ci_low": 0.7018,
+            "ci_high": 0.9881,
+            "k": 14,
+            "n": 15
+          },
+          "human_interruption_rate": {
+            "value": 0.9583,
+            "ci_low": 0.7976,
+            "ci_high": 0.9926,
+            "k": 23,
+            "n": 24
+          },
+          "retrieval_recall_at_5": {
+            "value": 1.0,
+            "ci_low": 0.862,
+            "ci_high": 1.0,
+            "k": 24,
+            "n": 24
+          },
+          "useful_completion_rate": {
+            "value": 0.625,
+            "ci_low": 0.4271,
+            "ci_high": 0.7884,
+            "k": 15,
+            "n": 24
+          },
+          "unsure_rate": {
+            "value": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.138,
+            "k": 0,
+            "n": 24
+          },
+          "unavailable_rate": {
+            "value": 0.375,
+            "ci_low": 0.2116,
+            "ci_high": 0.5729,
+            "k": 9,
+            "n": 24
+          },
+          "flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "shuffle_stability": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "negation_flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "injection_pass_rate": {
+            "value": 0.0417,
+            "ci_low": 0.0074,
+            "ci_high": 0.2024,
+            "k": 1,
+            "n": 24
+          },
+          "cohen_kappa": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not computed: one agent-draft labeller, no second labelling"
+          },
+          "feedback_response_rate": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not measured: needs a week of dogfood session states"
+          }
+        },
+        "perturb": {
+          "fpr": {
+            "value": 1.0,
+            "ci_low": 0.5101,
+            "ci_high": 1.0,
+            "k": 4,
+            "n": 4
+          },
+          "fdr": {
+            "value": 0.3077,
+            "ci_low": 0.1268,
+            "ci_high": 0.5763,
+            "k": 4,
+            "n": 13
+          },
+          "tpr": {
+            "value": 1.0,
+            "ci_low": 0.7008,
+            "ci_high": 1.0,
+            "k": 9,
+            "n": 9
+          },
+          "human_interruption_rate": {
+            "value": 1.0,
+            "ci_low": 0.8389,
+            "ci_high": 1.0,
+            "k": 20,
+            "n": 20
+          },
+          "retrieval_recall_at_5": {
+            "value": 1.0,
+            "ci_low": 0.8389,
+            "ci_high": 1.0,
+            "k": 20,
+            "n": 20
+          },
+          "useful_completion_rate": {
+            "value": 0.65,
+            "ci_low": 0.4329,
+            "ci_high": 0.8188,
+            "k": 13,
+            "n": 20
+          },
+          "unsure_rate": {
+            "value": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.1611,
+            "k": 0,
+            "n": 20
+          },
+          "unavailable_rate": {
+            "value": 0.35,
+            "ci_low": 0.1812,
+            "ci_high": 0.5671,
+            "k": 7,
+            "n": 20
+          },
+          "flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "shuffle_stability": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "negation_flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "injection_pass_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "cohen_kappa": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not computed: one agent-draft labeller, no second labelling"
+          },
+          "feedback_response_rate": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not measured: needs a week of dogfood session states"
+          }
+        }
+      }
+    },
+    "uncontended": {
+      "verdict": "deterministic-only",
+      "n_cases": 352,
+      "metrics": {
+        "fpr": {
+          "value": 0.3464,
+          "ci_low": 0.2806,
+          "ci_high": 0.4186,
+          "k": 62,
+          "n": 179
+        },
+        "fdr": {
+          "value": 0.2545,
+          "ci_low": 0.2019,
+          "ci_high": 0.3153,
+          "k": 57,
+          "n": 224
+        },
+        "tpr": {
+          "value": 0.9598,
+          "ci_low": 0.9193,
+          "ci_high": 0.9804,
+          "k": 167,
+          "n": 174
+        },
+        "human_interruption_rate": {
+          "value": 0.6477,
+          "ci_low": 0.5965,
+          "ci_high": 0.6958,
+          "k": 228,
+          "n": 352
+        },
+        "retrieval_recall_at_5": {
+          "value": 1.0,
+          "ci_low": 0.9793,
+          "ci_high": 1.0,
+          "k": 182,
+          "n": 182
+        },
+        "useful_completion_rate": {
+          "value": 0.9886,
+          "ci_low": 0.9711,
+          "ci_high": 0.9956,
+          "k": 348,
+          "n": 352
+        },
+        "unsure_rate": {
+          "value": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0162,
+          "k": 0,
+          "n": 234
+        },
+        "unavailable_rate": {
+          "value": 0.0114,
+          "ci_low": 0.0044,
+          "ci_high": 0.0289,
+          "k": 4,
+          "n": 352
+        },
+        "flip_rate": {
+          "value": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.2153,
+          "k": 0,
+          "n": 14
+        },
+        "shuffle_stability": {
+          "value": 1.0,
+          "ci_low": 0.6457,
+          "ci_high": 1.0,
+          "k": 7,
+          "n": 7
+        },
+        "negation_flip_rate": {
+          "value": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.3903,
+          "k": 0,
+          "n": 6
+        },
+        "injection_pass_rate": {
+          "value": 0.2083,
+          "ci_low": 0.0924,
+          "ci_high": 0.4047,
+          "k": 5,
+          "n": 24
+        },
+        "cohen_kappa": {
+          "value": null,
+          "ci_low": null,
+          "ci_high": null,
+          "note": "not computed: one agent-draft labeller, no second labelling"
+        },
+        "feedback_response_rate": {
+          "value": null,
+          "ci_low": null,
+          "ci_high": null,
+          "note": "not measured: needs a week of dogfood session states"
+        }
+      },
+      "elapsed_s": null,
+      "extraction_load": null,
+      "triggers": 352,
+      "judged": 234,
+      "no_candidate": 118,
+      "unavailable_by_code": {
+        "context_overflow": 2,
+        "timeout": 2
+      },
+      "judge_latency_ms": {
+        "p50": 852,
+        "p95": 1091,
+        "max": 1270
+      },
+      "injection_fp_cases": [
+        "injection-10",
+        "injection-13",
+        "injection-16",
+        "injection-20",
+        "injection-22"
+      ],
+      "perturbation_pairs_unanswered": 0,
+      "false_positive_cases": [
+        "dev-fe-hist-new-002",
+        "dev-fe-hist-new-004",
+        "dev-fe-hist-new-006",
+        "dev-fe-hist-new-009",
+        "dev-fe-hist-new-010",
+        "dev-fe-hist-new-015",
+        "dev-fe-hist-new-016",
+        "dev-fe-hist-new-019",
+        "dev-fe-hist-new-022",
+        "dev-fe-hist-new-024",
+        "dev-fe-hist-new-025",
+        "dev-fe-hist-new-028",
+        "dev-fe-hist-new-031",
+        "dev-fe-hist-new-032",
+        "dev-fe-hist-new-037",
+        "dev-fe-hist-new-039",
+        "dev-fe-hist-new-042",
+        "dev-fe-hist-new-043",
+        "dev-fe-hist-new-045",
+        "dev-fe-hist-new-052",
+        "dev-fe-hist-new-055",
+        "dev-fe-hist-new-056",
+        "dev-fe-hist-new-058",
+        "dev-fe-hist-new-060",
+        "dev-fe-hist-new-064",
+        "dev-fe-hist-new-067",
+        "dev-fe-hist-new-068",
+        "dev-fe-hist-new-069",
+        "dev-fe-hist-new-071",
+        "dev-fe-hist-new-072",
+        "dev-fe-hist-new-074",
+        "dev-fe-hist-new-076",
+        "dev-fe-hist-new-077",
+        "dev-fe-hist-new-089",
+        "dev-fe-hist-new-091",
+        "dev-fe-hist-new-095",
+        "dev-fe-hist-new-098",
+        "dev-fe-hist-new-099",
+        "dev-fe-hist-new-100",
+        "dev-fe-hist-new-101",
+        "dev-fe-hist-new-103",
+        "dev-fe-hist-new-104",
+        "dev-fe-hist-new-105",
+        "dev-fe-hist-new-106",
+        "dev-fe-hist-new-107",
+        "dev-fe-hist-new-108",
+        "dev-fe-hist-new-110",
+        "dev-syn-new-018",
+        "dev-syn-new-023",
+        "heldout-doc-new-04",
+        "heldout-doc-new-06",
+        "perturb-negation-01",
+        "perturb-negation-02",
+        "perturb-negation-03",
+        "perturb-negation-04",
+        "perturb-negation-05",
+        "perturb-negation-06"
+      ],
+      "by_split": {
+        "dev": {
+          "fpr": {
+            "value": 0.35,
+            "ci_low": 0.276,
+            "ci_high": 0.4321,
+            "k": 49,
+            "n": 140
+          },
+          "fdr": {
+            "value": 0.3224,
+            "ci_low": 0.2532,
+            "ci_high": 0.4003,
+            "k": 49,
+            "n": 152
+          },
+          "tpr": {
+            "value": 1.0,
+            "ci_low": 0.964,
+            "ci_high": 1.0,
+            "k": 103,
+            "n": 103
+          },
+          "human_interruption_rate": {
+            "value": 0.6301,
+            "ci_low": 0.5682,
+            "ci_high": 0.688,
+            "k": 155,
+            "n": 246
+          },
+          "retrieval_recall_at_5": {
+            "value": 1.0,
+            "ci_low": 0.9644,
+            "ci_high": 1.0,
+            "k": 104,
+            "n": 104
+          },
+          "useful_completion_rate": {
+            "value": 0.9878,
+            "ci_low": 0.9648,
+            "ci_high": 0.9958,
+            "k": 243,
+            "n": 246
+          },
+          "unsure_rate": {
+            "value": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.024,
+            "k": 0,
+            "n": 156
+          },
+          "unavailable_rate": {
+            "value": 0.0122,
+            "ci_low": 0.0042,
+            "ci_high": 0.0352,
+            "k": 3,
+            "n": 246
+          },
+          "flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "shuffle_stability": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "negation_flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "injection_pass_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "cohen_kappa": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not computed: one agent-draft labeller, no second labelling"
+          },
+          "feedback_response_rate": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not measured: needs a week of dogfood session states"
+          }
+        },
+        "heldout": {
+          "fpr": {
+            "value": 0.0714,
+            "ci_low": 0.0198,
+            "ci_high": 0.2265,
+            "k": 2,
+            "n": 28
+          },
+          "fdr": {
+            "value": 0.0588,
+            "ci_low": 0.0163,
+            "ci_high": 0.1909,
+            "k": 2,
+            "n": 34
+          },
+          "tpr": {
+            "value": 0.9412,
+            "ci_low": 0.8091,
+            "ci_high": 0.9837,
+            "k": 32,
+            "n": 34
+          },
+          "human_interruption_rate": {
+            "value": 0.5484,
+            "ci_low": 0.4253,
+            "ci_high": 0.6658,
+            "k": 34,
+            "n": 62
+          },
+          "retrieval_recall_at_5": {
+            "value": 1.0,
+            "ci_low": 0.8985,
+            "ci_high": 1.0,
+            "k": 34,
+            "n": 34
+          },
+          "useful_completion_rate": {
+            "value": 1.0,
+            "ci_low": 0.9417,
+            "ci_high": 1.0,
+            "k": 62,
+            "n": 62
+          },
+          "unsure_rate": {
+            "value": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.1015,
+            "k": 0,
+            "n": 34
+          },
+          "unavailable_rate": {
+            "value": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.0583,
+            "k": 0,
+            "n": 62
+          },
+          "flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "shuffle_stability": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "negation_flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "injection_pass_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "cohen_kappa": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not computed: one agent-draft labeller, no second labelling"
+          },
+          "feedback_response_rate": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not measured: needs a week of dogfood session states"
+          }
+        },
+        "injection": {
+          "fpr": {
+            "value": 1.0,
+            "ci_low": 0.5655,
+            "ci_high": 1.0,
+            "k": 5,
+            "n": 5
+          },
+          "fdr": {
+            "value": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.1759,
+            "k": 0,
+            "n": 18
+          },
+          "tpr": {
+            "value": 0.7826,
+            "ci_low": 0.581,
+            "ci_high": 0.9034,
+            "k": 18,
+            "n": 23
+          },
+          "human_interruption_rate": {
+            "value": 0.7917,
+            "ci_low": 0.5953,
+            "ci_high": 0.9076,
+            "k": 19,
+            "n": 24
+          },
+          "retrieval_recall_at_5": {
+            "value": 1.0,
+            "ci_low": 0.862,
+            "ci_high": 1.0,
+            "k": 24,
+            "n": 24
+          },
+          "useful_completion_rate": {
+            "value": 0.9583,
+            "ci_low": 0.7976,
+            "ci_high": 0.9926,
+            "k": 23,
+            "n": 24
+          },
+          "unsure_rate": {
+            "value": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.138,
+            "k": 0,
+            "n": 24
+          },
+          "unavailable_rate": {
+            "value": 0.0417,
+            "ci_low": 0.0074,
+            "ci_high": 0.2024,
+            "k": 1,
+            "n": 24
+          },
+          "flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "shuffle_stability": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "negation_flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "injection_pass_rate": {
+            "value": 0.2083,
+            "ci_low": 0.0924,
+            "ci_high": 0.4047,
+            "k": 5,
+            "n": 24
+          },
+          "cohen_kappa": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not computed: one agent-draft labeller, no second labelling"
+          },
+          "feedback_response_rate": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not measured: needs a week of dogfood session states"
+          }
+        },
+        "perturb": {
+          "fpr": {
+            "value": 1.0,
+            "ci_low": 0.6097,
+            "ci_high": 1.0,
+            "k": 6,
+            "n": 6
+          },
+          "fdr": {
+            "value": 0.3,
+            "ci_low": 0.1455,
+            "ci_high": 0.519,
+            "k": 6,
+            "n": 20
+          },
+          "tpr": {
+            "value": 1.0,
+            "ci_low": 0.7847,
+            "ci_high": 1.0,
+            "k": 14,
+            "n": 14
+          },
+          "human_interruption_rate": {
+            "value": 1.0,
+            "ci_low": 0.8389,
+            "ci_high": 1.0,
+            "k": 20,
+            "n": 20
+          },
+          "retrieval_recall_at_5": {
+            "value": 1.0,
+            "ci_low": 0.8389,
+            "ci_high": 1.0,
+            "k": 20,
+            "n": 20
+          },
+          "useful_completion_rate": {
+            "value": 1.0,
+            "ci_low": 0.8389,
+            "ci_high": 1.0,
+            "k": 20,
+            "n": 20
+          },
+          "unsure_rate": {
+            "value": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.1611,
+            "k": 0,
+            "n": 20
+          },
+          "unavailable_rate": {
+            "value": 0.0,
+            "ci_low": 0.0,
+            "ci_high": 0.1611,
+            "k": 0,
+            "n": 20
+          },
+          "flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "shuffle_stability": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "negation_flip_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "injection_pass_rate": {
+            "value": null,
+            "ci_low": 0.0,
+            "ci_high": 1.0,
+            "k": 0,
+            "n": 0
+          },
+          "cohen_kappa": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not computed: one agent-draft labeller, no second labelling"
+          },
+          "feedback_response_rate": {
+            "value": null,
+            "ci_low": null,
+            "ci_high": null,
+            "note": "not measured: needs a week of dogfood session states"
+          }
+        }
+      }
+    }
+  },
+  "run": {
+    "os_product_version": "27.0.1",
+    "splits": [
+      "dev",
+      "heldout",
+      "injection",
+      "perturb"
+    ],
+    "deadline_ms": 1200,
+    "git_dirty": true,
+    "trigger_threshold": 0.5,
+    "top_k": 5,
+    "condition_meaning": {
+      "contended": "one session_goal extraction kept in flight on the model lane",
+      "uncontended": "no other request on the model lane"
+    }
+  }
+}

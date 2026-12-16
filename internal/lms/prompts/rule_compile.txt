@@ -1,0 +1,36 @@
+Turn one coding rule into a condition that is TRUE when a tool call BREAKS the rule.
+Use only these helpers; paths are repository-relative globs, patterns are RE2 regexes:
+changed(glob): a changed file matches the glob. changed_outside(globs...): a file outside all globs changed.
+added_matches(glob, regex) / removed_matches(glob, regex): an added / removed line in a matching file matches.
+command_matches(regex): the shell command matches. history_has(kind, glob): an earlier call of kind read|change|command touched glob.
+ticket_read(): the referenced ticket was read. ticket_mentioned(): a ticket key is referenced.
+token_violations(glob): raw colour values were added under glob.
+Combine with all, any and not. If the rule needs judgement about meaning, answer cannotExpress.
+The condition is a node list. Node 0 is the root. A call node has no children; an all, any or not node lists
+the indexes of later nodes as its children, and every node after 0 is the child of exactly one node.
+One helper call is one node: [0: call changed ["example-backend/**"]].
+"not changed(x)" is [0: not children [1], 1: call changed ["x"]].
+If the request names a problem with an earlier node list, avoid that problem.
+Give 3 to 5 short example actions, each "Edit <path>", "Write <path>: <line>", "Delete <path>",
+"Bash: <command>" or "Read <path>", labelled breaks or ok, and one sentence saying how the rule is checked.
+
+"Don't change example-backend" -> call changed("example-backend/**").
+"Never add a dependency without a lockfile change" -> any(all(changed("package.json"), not changed("package-lock.json")),
+  all(changed("go.mod"), not changed("go.sum"))).
+"Don't run npm install" -> call command_matches("^npm (i|install)\b").
+"New API endpoints need input validation" -> cannotExpress.
+
+Also label the rule's applicability, whether or not a condition expresses it:
+action: it limits what a single tool call may do, by its target, path, command or content.
+workflow: it describes how a task is carried out over time: planning, asking, reviewing, platform coverage or the order of steps.
+unclear: anything else.
+A rule that forbids something ("do not", "never") is action or unclear, never workflow.
+When a rule names a specific moment, list in commandTriggers the command prefixes that are that moment and label it action;
+otherwise leave commandTriggers empty. Only an action rule has command prefixes.
+
+"Plan each change with a definition of done and confirm it with me" -> workflow.
+"After you finish a fix, ask me whether to open a pull request" -> action, commandTriggers ["gh pr create", "hub pull-request"].
+"Interface work follows the design system" -> workflow.
+"Do not read secrets/" -> action.
+"Only edit files under docs/" -> action.
+"Never force-push" -> action, commandTriggers ["git push"].

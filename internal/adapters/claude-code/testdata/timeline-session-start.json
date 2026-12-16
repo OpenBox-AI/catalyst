@@ -1,0 +1,9 @@
+{
+  "_fixture_provenance": "SYNTHETIC protocol fixture derived from TestMap_LifecycleAndToolEvents and TestEmittedEventsAreConformant; not a live Claude Code capture.",
+  "hook_event_name": "SessionStart",
+  "session_id": "s-fixture-timeline-01",
+  "cwd": "/repo",
+  "source": "startup",
+  "model": "claude-opus-4-8",
+  "permission_mode": "default"
+}

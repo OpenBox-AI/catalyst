@@ -1,0 +1,21 @@
+{
+  "source": "developer-runtime",
+  "event_type": "ActivityStarted",
+  "activity_type": "search_issues",
+  "activity_id": "cc-act-15a86e08eb686830d76de8c2b61dfdd9",
+  "workflow_id": "example-co/example-workspace",
+  "run_id": "sess-golden-0001",
+  "workflow_type": "developer-session",
+  "activity_input": {
+    "kind": "mcp",
+    "mcp_server": "github",
+    "mcp_tool": "search_issues",
+    "tool_name": "search_issues"
+  },
+  "timestamp": "2026-07-31T09:00:00Z",
+  "metadata": {
+    "event_id": "ev-7",
+    "provider": "claude-code",
+    "tool_name": "search_issues"
+  }
+}

@@ -1,0 +1,18 @@
+OpenBox review: last 7 days (since 2026-11-02 15:04 UTC)
+
+RULE                                KIND    BLOCKED  ALLOWED ONCE  ALLOWED ALWAYS  WRONG  FALSE ALARM  REAL ATTACK  SUPPRESSED
+secret_in_tool_call/github_token    safety  2        1             3               0      0            0            0           noisy
+keep-env                            rule    1        0             0               0      0            0            0
+secret_in_tool_call/aws-access-key  safety  1        0             0               0      1            0            0
+ATR-2026-00403                      safety  1        0             3               0      0            1            0           noisy
+no-backend                          rule    1        0             0               3      0            0            1           noisy
+
+Noisy rules (3 or more allow-always replies, wrong flags or false-alarm reports)
+  secret_in_tool_call/github_token: 3 allow-always replies in 7 days
+    turn it to Monitor: openbox safety set secret_in_tool_call monitor   (writes ~/.openbox/safety/settings.json)
+  ATR-2026-00403: 3 allow-always replies in 7 days
+    see current safety settings: openbox safety show
+  no-backend: 3 wrong flags in 7 days
+    use openbox rules show --local to find rule no-backend and set on_violation: acknowledge or status: advisory
+
+Page 1 of 1 (5 rules)

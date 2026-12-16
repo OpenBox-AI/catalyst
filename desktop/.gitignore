@@ -1,0 +1,10 @@
+node_modules/
+dist/
+# `npm run web:build`'s offline page.
+dist-web/
+src-tauri/target/
+src-tauri/gen/schemas/
+src-tauri/binaries/
+src-tauri/resources/
+release-builds/
+real-data-snapshot/

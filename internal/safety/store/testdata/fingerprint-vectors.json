@@ -1,0 +1,59 @@
+{
+  "spec": {
+    "key": "32 random bytes per device, hex in <safety dir>/device.key (0600); never leaves the device",
+    "key_id": "hex(sha256(key bytes))[:16]",
+    "fingerprint": "hex(HMAC-SHA256(key, kind + \"|\" + lower(trim(normalised match)))); the vectors' match values are already normalised, so the HMAC input is kind|match",
+    "finding_id": "hex(sha256(session_ref|source|rule_id|fingerprint|locator))[:16]; store.FindingID is its only implementation",
+    "check": "printf '%s' \"<kind>|<match>\" | openssl dgst -sha256 -mac HMAC -macopt hexkey:<key> | awk '{print $NF}'"
+  },
+  "vectors": [
+    {
+      "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "key_id": "630dcd2966c43366",
+      "kind": "secret",
+      "match": "sk-test-00000000000000000000",
+      "fingerprint": "83027f173b1fbb2db0bf14b3ed276354e31887d28ebd47d68647748bc1af6f11",
+      "session_ref": "5f0c1e2a-7b3d-4c8e-9a1f-2d6b8e0c4a71",
+      "source": "hook",
+      "rule_id": "secret_in_prompt",
+      "locator": "prompt",
+      "finding_id": "2801fbe767a95231"
+    },
+    {
+      "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "key_id": "630dcd2966c43366",
+      "kind": "path",
+      "match": "~/.aws/credentials",
+      "fingerprint": "51fcc4d2100a98d38578f0da2c880e6bc76f1912f25451a42822c2ee9c5d13cb",
+      "session_ref": "5f0c1e2a-7b3d-4c8e-9a1f-2d6b8e0c4a71",
+      "source": "hook",
+      "rule_id": "sensitive_files",
+      "locator": "toolu_01abc",
+      "finding_id": "de3277d22f77d165"
+    },
+    {
+      "key": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "key_id": "00e988677eecf94c",
+      "kind": "package",
+      "match": "npm:event-stream@3.3.6",
+      "fingerprint": "980a641d7590b9e1e432cc9b90ac2e50694adaf34a1be41076380dc385aca245",
+      "session_ref": "019a4f2e-codex-req-7",
+      "source": "hook",
+      "rule_id": "packages_malicious",
+      "locator": "toolu_02def",
+      "finding_id": "6021197eecf948c1"
+    },
+    {
+      "key": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "key_id": "00e988677eecf94c",
+      "kind": "tool",
+      "match": "mcp:github/create_issue",
+      "fingerprint": "4343fb982a9845b4718428e200c7e65644493c38d08315366ee4f016d27ee946",
+      "session_ref": "conv-1a2b3c4d5e6f7081",
+      "source": "proxy",
+      "rule_id": "ATR-2026-00013",
+      "locator": "tools[3]",
+      "finding_id": "b994ac70a938dd1e"
+    }
+  ]
+}

@@ -1,0 +1,1677 @@
+{
+  "fixture_version": 1,
+  "generated_by": "actual openbox hook and timeline CLI integration",
+  "provider": "codex",
+  "list": {
+    "groups": [
+      {
+        "activity_ids": [
+          "a1_0000000000000000000000000000000000000000000000000000000000000001"
+        ],
+        "continued_after": false,
+        "continued_before": false,
+        "entries": [],
+        "kind": "turn",
+        "prompt": {
+          "activity_id": "a1_0000000000000000000000000000000000000000000000000000000000000002",
+          "state": "captured",
+          "text": "add a health endpoint to the api service"
+        },
+        "summary": {
+          "actions": 1,
+          "blocked": 0,
+          "denied": 0,
+          "failed": 0,
+          "stops": 0
+        },
+        "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+        "turn_id": "turn-1"
+      }
+    ],
+    "items": [
+      {
+        "activity_id": "a1_0000000000000000000000000000000000000000000000000000000000000001",
+        "check_reason": "Security check could not decide",
+        "content_availability": {
+          "input": {
+            "bytes": 13,
+            "redacted": false,
+            "state": "captured",
+            "truncated": false
+          },
+          "output": {
+            "bytes": 27,
+            "redacted": false,
+            "state": "captured",
+            "truncated": false
+          },
+          "reason": {
+            "bytes": 27,
+            "redacted": false,
+            "state": "captured",
+            "truncated": false
+          }
+        },
+        "delivery": [],
+        "evidence_count": 21,
+        "execution": "result_received",
+        "governance": [
+          {
+            "applied": "",
+            "emitted": false,
+            "refused": false,
+            "source": "catalyst",
+            "verdict": "allow",
+            "write_state": "not_rendered"
+          },
+          {
+            "applied": "",
+            "bytes_expected": 114,
+            "bytes_written": 114,
+            "emitted": true,
+            "refused": false,
+            "source": "evaluate",
+            "verdict": "ALLOW",
+            "write_state": "complete"
+          }
+        ],
+        "kind": "tool",
+        "occurred_at": "2026-11-09T15:04:04Z",
+        "preview": "go test ./...",
+        "provenance": {
+          "content:input": [
+            "e1_000000000000000000000000000000000000000000000000000000000000000b",
+            "e1_0000000000000000000000000000000000000000000000000000000000000014"
+          ],
+          "content:output": [
+            "e1_000000000000000000000000000000000000000000000000000000000000000b",
+            "e1_0000000000000000000000000000000000000000000000000000000000000014"
+          ],
+          "content:reason": [
+            "e1_0000000000000000000000000000000000000000000000000000000000000009",
+            "e1_000000000000000000000000000000000000000000000000000000000000000a",
+            "e1_000000000000000000000000000000000000000000000000000000000000000b",
+            "e1_0000000000000000000000000000000000000000000000000000000000000014"
+          ],
+          "execution:not_observed": [
+            "e1_000000000000000000000000000000000000000000000000000000000000000b"
+          ],
+          "execution:result_received": [
+            "e1_0000000000000000000000000000000000000000000000000000000000000014"
+          ],
+          "governance": [
+            "e1_0000000000000000000000000000000000000000000000000000000000000009",
+            "e1_000000000000000000000000000000000000000000000000000000000000000a"
+          ],
+          "source:hook": [
+            "e1_0000000000000000000000000000000000000000000000000000000000000001",
+            "e1_0000000000000000000000000000000000000000000000000000000000000002",
+            "e1_0000000000000000000000000000000000000000000000000000000000000003",
+            "e1_0000000000000000000000000000000000000000000000000000000000000004",
+            "e1_0000000000000000000000000000000000000000000000000000000000000005",
+            "e1_0000000000000000000000000000000000000000000000000000000000000007",
+            "e1_0000000000000000000000000000000000000000000000000000000000000008",
+            "e1_0000000000000000000000000000000000000000000000000000000000000009",
+            "e1_000000000000000000000000000000000000000000000000000000000000000a",
+            "e1_000000000000000000000000000000000000000000000000000000000000000b",
+            "e1_000000000000000000000000000000000000000000000000000000000000000c",
+            "e1_000000000000000000000000000000000000000000000000000000000000000d",
+            "e1_000000000000000000000000000000000000000000000000000000000000000e",
+            "e1_000000000000000000000000000000000000000000000000000000000000000f",
+            "e1_0000000000000000000000000000000000000000000000000000000000000010",
+            "e1_0000000000000000000000000000000000000000000000000000000000000011",
+            "e1_0000000000000000000000000000000000000000000000000000000000000013",
+            "e1_0000000000000000000000000000000000000000000000000000000000000014",
+            "e1_0000000000000000000000000000000000000000000000000000000000000015"
+          ],
+          "supporting": [
+            "e1_0000000000000000000000000000000000000000000000000000000000000006",
+            "e1_0000000000000000000000000000000000000000000000000000000000000012"
+          ],
+          "timing": [
+            "e1_000000000000000000000000000000000000000000000000000000000000000c",
+            "e1_0000000000000000000000000000000000000000000000000000000000000015"
+          ],
+          "tool:Bash": [
+            "e1_0000000000000000000000000000000000000000000000000000000000000002",
+            "e1_0000000000000000000000000000000000000000000000000000000000000003",
+            "e1_0000000000000000000000000000000000000000000000000000000000000004",
+            "e1_0000000000000000000000000000000000000000000000000000000000000005",
+            "e1_0000000000000000000000000000000000000000000000000000000000000007",
+            "e1_0000000000000000000000000000000000000000000000000000000000000008",
+            "e1_0000000000000000000000000000000000000000000000000000000000000009",
+            "e1_000000000000000000000000000000000000000000000000000000000000000a",
+            "e1_000000000000000000000000000000000000000000000000000000000000000b",
+            "e1_000000000000000000000000000000000000000000000000000000000000000c",
+            "e1_000000000000000000000000000000000000000000000000000000000000000e",
+            "e1_000000000000000000000000000000000000000000000000000000000000000f",
+            "e1_0000000000000000000000000000000000000000000000000000000000000010",
+            "e1_0000000000000000000000000000000000000000000000000000000000000011",
+            "e1_0000000000000000000000000000000000000000000000000000000000000013",
+            "e1_0000000000000000000000000000000000000000000000000000000000000014",
+            "e1_0000000000000000000000000000000000000000000000000000000000000015"
+          ]
+        },
+        "recorded_at": "2026-11-09T15:04:00Z",
+        "source": "hook",
+        "status": "not_checked",
+        "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+        "title": "Tool: Bash",
+        "tool": "Bash",
+        "turn_id": "turn-1"
+      }
+    ],
+    "mode": "list",
+    "page": {
+      "next_cursor": "",
+      "size": 25,
+      "total": 1
+    },
+    "projection_version": 2,
+    "recorded_as_of": "2026-11-09T15:04:23Z",
+    "schema_version": 1,
+    "session": {
+      "instruction_files": []
+    },
+    "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "snapshot": "fixture_snapshot"
+  },
+  "activities": [
+    {
+      "activity": {
+        "activity_id": "a1_0000000000000000000000000000000000000000000000000000000000000001",
+        "check_reason": "Security check could not decide",
+        "content_availability": {
+          "input": {
+            "bytes": 13,
+            "redacted": false,
+            "state": "captured",
+            "truncated": false
+          },
+          "output": {
+            "bytes": 27,
+            "redacted": false,
+            "state": "captured",
+            "truncated": false
+          },
+          "reason": {
+            "bytes": 27,
+            "redacted": false,
+            "state": "captured",
+            "truncated": false
+          }
+        },
+        "delivery": [],
+        "evidence_count": 21,
+        "execution": "result_received",
+        "governance": [
+          {
+            "applied": "",
+            "emitted": false,
+            "refused": false,
+            "source": "catalyst",
+            "verdict": "allow",
+            "write_state": "not_rendered"
+          },
+          {
+            "applied": "",
+            "bytes_expected": 114,
+            "bytes_written": 114,
+            "emitted": true,
+            "refused": false,
+            "source": "evaluate",
+            "verdict": "ALLOW",
+            "write_state": "complete"
+          }
+        ],
+        "kind": "tool",
+        "occurred_at": "2026-11-09T15:04:04Z",
+        "preview": "go test ./...",
+        "provenance": {
+          "content:input": [
+            "e1_000000000000000000000000000000000000000000000000000000000000000b",
+            "e1_0000000000000000000000000000000000000000000000000000000000000014"
+          ],
+          "content:output": [
+            "e1_000000000000000000000000000000000000000000000000000000000000000b",
+            "e1_0000000000000000000000000000000000000000000000000000000000000014"
+          ],
+          "content:reason": [
+            "e1_0000000000000000000000000000000000000000000000000000000000000009",
+            "e1_000000000000000000000000000000000000000000000000000000000000000a",
+            "e1_000000000000000000000000000000000000000000000000000000000000000b",
+            "e1_0000000000000000000000000000000000000000000000000000000000000014"
+          ],
+          "execution:not_observed": [
+            "e1_000000000000000000000000000000000000000000000000000000000000000b"
+          ],
+          "execution:result_received": [
+            "e1_0000000000000000000000000000000000000000000000000000000000000014"
+          ],
+          "governance": [
+            "e1_0000000000000000000000000000000000000000000000000000000000000009",
+            "e1_000000000000000000000000000000000000000000000000000000000000000a"
+          ],
+          "source:hook": [
+            "e1_0000000000000000000000000000000000000000000000000000000000000001",
+            "e1_0000000000000000000000000000000000000000000000000000000000000002",
+            "e1_0000000000000000000000000000000000000000000000000000000000000003",
+            "e1_0000000000000000000000000000000000000000000000000000000000000004",
+            "e1_0000000000000000000000000000000000000000000000000000000000000005",
+            "e1_0000000000000000000000000000000000000000000000000000000000000007",
+            "e1_0000000000000000000000000000000000000000000000000000000000000008",
+            "e1_0000000000000000000000000000000000000000000000000000000000000009",
+            "e1_000000000000000000000000000000000000000000000000000000000000000a",
+            "e1_000000000000000000000000000000000000000000000000000000000000000b",
+            "e1_000000000000000000000000000000000000000000000000000000000000000c",
+            "e1_000000000000000000000000000000000000000000000000000000000000000d",
+            "e1_000000000000000000000000000000000000000000000000000000000000000e",
+            "e1_000000000000000000000000000000000000000000000000000000000000000f",
+            "e1_0000000000000000000000000000000000000000000000000000000000000010",
+            "e1_0000000000000000000000000000000000000000000000000000000000000011",
+            "e1_0000000000000000000000000000000000000000000000000000000000000013",
+            "e1_0000000000000000000000000000000000000000000000000000000000000014",
+            "e1_0000000000000000000000000000000000000000000000000000000000000015"
+          ],
+          "supporting": [
+            "e1_0000000000000000000000000000000000000000000000000000000000000006",
+            "e1_0000000000000000000000000000000000000000000000000000000000000012"
+          ],
+          "timing": [
+            "e1_000000000000000000000000000000000000000000000000000000000000000c",
+            "e1_0000000000000000000000000000000000000000000000000000000000000015"
+          ],
+          "tool:Bash": [
+            "e1_0000000000000000000000000000000000000000000000000000000000000002",
+            "e1_0000000000000000000000000000000000000000000000000000000000000003",
+            "e1_0000000000000000000000000000000000000000000000000000000000000004",
+            "e1_0000000000000000000000000000000000000000000000000000000000000005",
+            "e1_0000000000000000000000000000000000000000000000000000000000000007",
+            "e1_0000000000000000000000000000000000000000000000000000000000000008",
+            "e1_0000000000000000000000000000000000000000000000000000000000000009",
+            "e1_000000000000000000000000000000000000000000000000000000000000000a",
+            "e1_000000000000000000000000000000000000000000000000000000000000000b",
+            "e1_000000000000000000000000000000000000000000000000000000000000000c",
+            "e1_000000000000000000000000000000000000000000000000000000000000000e",
+            "e1_000000000000000000000000000000000000000000000000000000000000000f",
+            "e1_0000000000000000000000000000000000000000000000000000000000000010",
+            "e1_0000000000000000000000000000000000000000000000000000000000000011",
+            "e1_0000000000000000000000000000000000000000000000000000000000000013",
+            "e1_0000000000000000000000000000000000000000000000000000000000000014",
+            "e1_0000000000000000000000000000000000000000000000000000000000000015"
+          ]
+        },
+        "recorded_at": "2026-11-09T15:04:00Z",
+        "source": "hook",
+        "status": "not_checked",
+        "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+        "title": "Tool: Bash",
+        "tool": "Bash",
+        "turn_id": "turn-1"
+      },
+      "checks": [
+        {
+          "applied": "",
+          "emitted": false,
+          "refused": false,
+          "source": "catalyst",
+          "verdict": "allow",
+          "write_state": "not_rendered"
+        },
+        {
+          "applied": "",
+          "bytes_expected": 114,
+          "bytes_written": 114,
+          "emitted": true,
+          "refused": false,
+          "source": "evaluate",
+          "verdict": "ALLOW",
+          "write_state": "complete"
+        }
+      ],
+      "content": {
+        "input": {
+          "bytes": 13,
+          "redacted": false,
+          "state": "captured",
+          "truncated": false,
+          "value": "go test ./..."
+        },
+        "output": {
+          "bytes": 27,
+          "redacted": false,
+          "state": "captured",
+          "truncated": false,
+          "value": "ok  \texample.com/api\t0.412s"
+        },
+        "reason": {
+          "bytes": 27,
+          "redacted": false,
+          "state": "captured",
+          "truncated": false,
+          "value": "No check denied the action."
+        }
+      },
+      "evidence": [
+        "e1_0000000000000000000000000000000000000000000000000000000000000001",
+        "e1_0000000000000000000000000000000000000000000000000000000000000002",
+        "e1_0000000000000000000000000000000000000000000000000000000000000003",
+        "e1_0000000000000000000000000000000000000000000000000000000000000004",
+        "e1_0000000000000000000000000000000000000000000000000000000000000005",
+        "e1_0000000000000000000000000000000000000000000000000000000000000006",
+        "e1_0000000000000000000000000000000000000000000000000000000000000007",
+        "e1_0000000000000000000000000000000000000000000000000000000000000008",
+        "e1_0000000000000000000000000000000000000000000000000000000000000009",
+        "e1_000000000000000000000000000000000000000000000000000000000000000a",
+        "e1_000000000000000000000000000000000000000000000000000000000000000b",
+        "e1_000000000000000000000000000000000000000000000000000000000000000c",
+        "e1_000000000000000000000000000000000000000000000000000000000000000d",
+        "e1_000000000000000000000000000000000000000000000000000000000000000e",
+        "e1_000000000000000000000000000000000000000000000000000000000000000f",
+        "e1_0000000000000000000000000000000000000000000000000000000000000010",
+        "e1_0000000000000000000000000000000000000000000000000000000000000011",
+        "e1_0000000000000000000000000000000000000000000000000000000000000012",
+        "e1_0000000000000000000000000000000000000000000000000000000000000013",
+        "e1_0000000000000000000000000000000000000000000000000000000000000014",
+        "e1_0000000000000000000000000000000000000000000000000000000000000015"
+      ],
+      "facts": [
+        {
+          "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000001"
+        },
+        {
+          "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000002",
+          "tool": "Bash"
+        },
+        {
+          "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000003",
+          "tool": "Bash"
+        },
+        {
+          "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000004",
+          "tool": "Bash"
+        },
+        {
+          "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000005",
+          "tool": "Bash"
+        },
+        {
+          "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000007",
+          "tool": "Bash"
+        },
+        {
+          "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000008",
+          "tool": "Bash"
+        },
+        {
+          "content": {
+            "reason": {
+              "bytes": 27,
+              "redacted": false,
+              "state": "captured",
+              "truncated": false,
+              "value": "No check denied the action."
+            }
+          },
+          "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000009",
+          "governance": {
+            "applied": "",
+            "emitted": false,
+            "refused": false,
+            "source": "catalyst",
+            "verdict": "allow",
+            "write_state": "not_rendered"
+          },
+          "representation_truncated": {
+            "reason": false
+          },
+          "tool": "Bash"
+        },
+        {
+          "content": {
+            "reason": {
+              "state": "not_recorded"
+            }
+          },
+          "evidence_id": "e1_000000000000000000000000000000000000000000000000000000000000000a",
+          "governance": {
+            "applied": "",
+            "bytes_expected": 114,
+            "bytes_written": 114,
+            "emitted": true,
+            "refused": false,
+            "source": "evaluate",
+            "verdict": "ALLOW",
+            "write_state": "complete"
+          },
+          "tool": "Bash"
+        },
+        {
+          "content": {
+            "input": {
+              "bytes": 13,
+              "redacted": false,
+              "state": "captured",
+              "truncated": false,
+              "value": "go test ./..."
+            },
+            "output": {
+              "state": "provider_unreported"
+            },
+            "reason": {
+              "state": "provider_unreported"
+            }
+          },
+          "evidence_id": "e1_000000000000000000000000000000000000000000000000000000000000000b",
+          "execution": "not_observed",
+          "representation_truncated": {
+            "input": false
+          },
+          "tool": "Bash"
+        },
+        {
+          "evidence_id": "e1_000000000000000000000000000000000000000000000000000000000000000c",
+          "timing": {
+            "scope": "hook",
+            "unit": "ms",
+            "value": 1
+          },
+          "tool": "Bash"
+        },
+        {
+          "evidence_id": "e1_000000000000000000000000000000000000000000000000000000000000000d"
+        },
+        {
+          "evidence_id": "e1_000000000000000000000000000000000000000000000000000000000000000e",
+          "tool": "Bash"
+        },
+        {
+          "evidence_id": "e1_000000000000000000000000000000000000000000000000000000000000000f",
+          "tool": "Bash"
+        },
+        {
+          "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000010",
+          "tool": "Bash"
+        },
+        {
+          "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000011",
+          "tool": "Bash"
+        },
+        {
+          "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000013",
+          "tool": "Bash"
+        },
+        {
+          "content": {
+            "input": {
+              "state": "provider_unreported"
+            },
+            "output": {
+              "bytes": 27,
+              "redacted": false,
+              "state": "captured",
+              "truncated": false,
+              "value": "ok  \texample.com/api\t0.412s"
+            },
+            "reason": {
+              "state": "provider_unreported"
+            }
+          },
+          "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000014",
+          "execution": "result_received",
+          "representation_truncated": {
+            "output": false
+          },
+          "tool": "Bash"
+        },
+        {
+          "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000015",
+          "timing": {
+            "scope": "hook",
+            "unit": "ms",
+            "value": 1
+          },
+          "tool": "Bash"
+        }
+      ],
+      "mode": "activity",
+      "occurrences": [],
+      "projection_version": 2,
+      "representation_truncated": {
+        "input": false,
+        "output": false,
+        "reason": false
+      },
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot",
+      "timing": [
+        {
+          "scope": "hook",
+          "unit": "ms",
+          "value": 1
+        },
+        {
+          "scope": "hook",
+          "unit": "ms",
+          "value": 1
+        }
+      ],
+      "usage": []
+    }
+  ],
+  "evidence": [
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000001",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PreToolUse"
+            },
+            "source": "hook",
+            "version": 1
+          },
+          "correlation": {},
+          "detail": {
+            "stdin": "{\"cwd\":\"\u003cproject\u003e\",\"hook_event_name\":\"PreToolUse\",\"model\":\"gpt-5.3-codex\",\"permission_mode\":\"default\",\"session_id\":\"0195c7e4-1111-7000-8000-000000000001\",\"tool_input\":{\"command\":\"go test ./...\"},\"tool_name\":\"Bash\",\"tool_use_id\":\"call_5f1e2d3c\",\"transcript_path\":null,\"turn_id\":\"turn-1\"}"
+          },
+          "event_type": "PreToolUse",
+          "hook_invocation_id": "invocation_fixture_001",
+          "outcome": "ok",
+          "pid": 1001,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "stage": "hook.in",
+          "ts": "2026-11-09T15:04:00Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000002",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PreToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "event_type": "PreToolUse",
+          "hook_invocation_id": "invocation_fixture_001",
+          "outcome": "linked",
+          "pid": 1001,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "activity.scope",
+          "ts": "2026-11-09T15:04:01Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000003",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PreToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "event_type": "PreToolUse",
+          "hook_invocation_id": "invocation_fixture_001",
+          "outcome": "received",
+          "pid": 1001,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "activity.observed",
+          "ts": "2026-11-09T15:04:02Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000004",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PreToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "session_context_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "event_type": "PreToolUse",
+          "hook_invocation_id": "invocation_fixture_001",
+          "outcome": "linked",
+          "pid": 1001,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "activity.session",
+          "ts": "2026-11-09T15:04:03Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000005",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PreToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "session_context_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "detail": {
+            "baseline": "ALLOW",
+            "checkpoint": "tool_call",
+            "corpus_version": "atr-v4.2.1",
+            "coverage": "complete",
+            "final": "ALLOW",
+            "lane": "native_hook",
+            "rule_ids": [],
+            "source": "jev_no_decision"
+          },
+          "dur_ms": 1,
+          "event_type": "PreToolUse",
+          "hook_invocation_id": "invocation_fixture_001",
+          "outcome": "ALLOW",
+          "pid": 1001,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "safety.atr.verdict",
+          "ts": "2026-11-09T15:04:05Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000006",
+        "record": {
+          "detail": {
+            "hook": "PreToolUse",
+            "reason_code": "judge_unavailable",
+            "ref": "safety-unavailable",
+            "source": "security",
+            "tool_kind": "shell"
+          },
+          "event_type": "PreToolUse",
+          "hook_invocation_id": "invocation_fixture_001",
+          "pid": 1001,
+          "proc": "hook",
+          "provider": "codex",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "notice.gap",
+          "ts": "2026-11-09T15:04:06Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000007",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PreToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "session_context_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "detail": {
+            "action_digest": "00000000000000000000000000000001",
+            "checks": [
+              {
+                "group": "security",
+                "method": "atr",
+                "reason": "ATR found no blocking threat.",
+                "verdict": "ALLOW"
+              },
+              {
+                "fallback": true,
+                "group": "security",
+                "method": "jev",
+                "reason": "The configured security checker was unavailable. This check defaults to ALLOW.",
+                "verdict": "ALLOW"
+              },
+              {
+                "group": "security",
+                "method": "privacy",
+                "reason": "Local secret and PII checks found no private evidence.",
+                "verdict": "ALLOW"
+              },
+              {
+                "group": "goal",
+                "method": "scope",
+                "reason": "No active session goal is available.",
+                "verdict": "ALLOW"
+              },
+              {
+                "group": "session",
+                "method": "scope",
+                "reason": "No active session rules apply.",
+                "verdict": "ALLOW"
+              },
+              {
+                "group": "repo",
+                "method": "scope",
+                "reason": "No active repo rules apply.",
+                "verdict": "ALLOW"
+              },
+              {
+                "group": "personal",
+                "method": "scope",
+                "reason": "No active personal rules apply.",
+                "verdict": "ALLOW"
+              }
+            ],
+            "considered": [
+              {
+                "kind": "pass",
+                "label": "",
+                "method": "atr",
+                "reason": "ATR found no blocking threat.",
+                "result": "ok",
+                "rule_uid": "",
+                "source": "security"
+              },
+              {
+                "answer": "",
+                "band": "",
+                "cut": false,
+                "kind": "gap",
+                "label": "",
+                "method": "jev",
+                "reason": "The configured security checker was unavailable. This check defaults to ALLOW.",
+                "result": "unsure",
+                "rule_uid": "",
+                "source": "security"
+              },
+              {
+                "kind": "pass",
+                "label": "",
+                "method": "privacy",
+                "reason": "Local secret and PII checks found no private evidence.",
+                "result": "ok",
+                "rule_uid": "",
+                "source": "security"
+              },
+              {
+                "kind": "pass",
+                "label": "",
+                "method": "scope",
+                "reason": "No active session goal is available.",
+                "result": "ok",
+                "rule_uid": "",
+                "source": "goal"
+              },
+              {
+                "kind": "pass",
+                "label": "",
+                "method": "scope",
+                "reason": "No active session rules apply.",
+                "result": "ok",
+                "rule_uid": "",
+                "source": "session"
+              },
+              {
+                "kind": "pass",
+                "label": "",
+                "method": "scope",
+                "reason": "No active repo rules apply.",
+                "result": "ok",
+                "rule_uid": "",
+                "source": "repo"
+              },
+              {
+                "kind": "pass",
+                "label": "",
+                "method": "scope",
+                "reason": "No active personal rules apply.",
+                "result": "ok",
+                "rule_uid": "",
+                "source": "personal"
+              }
+            ],
+            "judge": {
+              "duration_ms": 0,
+              "exchanges": 0,
+              "items": 0,
+              "scored": 0
+            },
+            "tool": "Bash",
+            "verdict": "ALLOW"
+          },
+          "event_type": "PreToolUse",
+          "hook_invocation_id": "invocation_fixture_001",
+          "outcome": "catalyst",
+          "pid": 1001,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "constraints.per_call",
+          "ts": "2026-11-09T15:04:07Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000008",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PreToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "session_context_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "detail": {
+            "categories": [],
+            "changed": false
+          },
+          "event_type": "PreToolUse",
+          "hook_invocation_id": "invocation_fixture_001",
+          "outcome": "redaction",
+          "pid": 1001,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "decision.local",
+          "ts": "2026-11-09T15:04:08Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000009",
+        "record": {
+          "activity": {
+            "content_availability": {
+              "reason": {
+                "bytes": 27,
+                "redacted": false,
+                "state": "captured",
+                "truncated": false
+              }
+            },
+            "governance": {
+              "applied": "",
+              "emitted": false,
+              "refused": false,
+              "source": "catalyst",
+              "verdict": "allow",
+              "write_state": "not_rendered"
+            },
+            "kind": "tool",
+            "labels": {
+              "hook": "PreToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "session_context_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "detail": {
+            "content": {
+              "reason": {
+                "bytes": 27,
+                "redacted": false,
+                "state": "captured",
+                "truncated": false,
+                "value": "No check denied the action."
+              }
+            }
+          },
+          "event_type": "PreToolUse",
+          "hook_invocation_id": "invocation_fixture_001",
+          "pid": 1001,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "activity.governance",
+          "ts": "2026-11-09T15:04:09Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_000000000000000000000000000000000000000000000000000000000000000a",
+        "record": {
+          "activity": {
+            "content_availability": {
+              "reason": {
+                "state": "not_recorded"
+              }
+            },
+            "governance": {
+              "applied": "",
+              "bytes_expected": 114,
+              "bytes_written": 114,
+              "emitted": true,
+              "refused": false,
+              "source": "evaluate",
+              "verdict": "ALLOW",
+              "write_state": "complete"
+            },
+            "kind": "tool",
+            "labels": {
+              "hook": "PreToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "session_context_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "detail": {
+            "content": {
+              "reason": {
+                "state": "not_recorded"
+              }
+            }
+          },
+          "event_type": "PreToolUse",
+          "hook_invocation_id": "invocation_fixture_001",
+          "pid": 1001,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "activity.governance",
+          "ts": "2026-11-09T15:04:10Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_000000000000000000000000000000000000000000000000000000000000000b",
+        "record": {
+          "activity": {
+            "content_availability": {
+              "input": {
+                "bytes": 13,
+                "redacted": false,
+                "state": "captured",
+                "truncated": false
+              },
+              "output": {
+                "state": "provider_unreported"
+              },
+              "reason": {
+                "state": "provider_unreported"
+              }
+            },
+            "execution": "not_observed",
+            "kind": "tool",
+            "labels": {
+              "hook": "PreToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "session_context_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "detail": {
+            "content": {
+              "input": {
+                "bytes": 13,
+                "redacted": false,
+                "state": "captured",
+                "truncated": false,
+                "value": "go test ./..."
+              },
+              "output": {
+                "state": "provider_unreported"
+              },
+              "reason": {
+                "state": "provider_unreported"
+              }
+            }
+          },
+          "event_type": "ToolCall",
+          "hook_invocation_id": "invocation_fixture_001",
+          "lane": "hook",
+          "occurred_at": "2026-11-09T15:04:04Z",
+          "pid": 1001,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "activity.local",
+          "ts": "2026-11-09T15:04:11Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_000000000000000000000000000000000000000000000000000000000000000c",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PreToolUse"
+            },
+            "source": "hook",
+            "timing": {
+              "scope": "hook",
+              "unit": "ms",
+              "value": 1
+            },
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "detail": {
+            "stdout": "{\"hookSpecificOutput\":{\"additionalContext\":\"ALLOW — No check denied the action.\",\"hookEventName\":\"PreToolUse\"}}\n",
+            "stdout_bytes": 114
+          },
+          "dur_ms": 1,
+          "event_type": "PreToolUse",
+          "hook_invocation_id": "invocation_fixture_001",
+          "pid": 1001,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "hook.out",
+          "ts": "2026-11-09T15:04:12Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_000000000000000000000000000000000000000000000000000000000000000d",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PostToolUse"
+            },
+            "source": "hook",
+            "version": 1
+          },
+          "correlation": {},
+          "detail": {
+            "stdin": "{\"cwd\":\"\u003cproject\u003e\",\"hook_event_name\":\"PostToolUse\",\"model\":\"gpt-5.3-codex\",\"permission_mode\":\"default\",\"session_id\":\"0195c7e4-1111-7000-8000-000000000001\",\"tool_input\":{\"command\":\"go test ./...\"},\"tool_name\":\"Bash\",\"tool_response\":{\"output\":\"ok  \\texample.com/api\\t0.412s\"},\"tool_use_id\":\"call_5f1e2d3c\",\"transcript_path\":null,\"turn_id\":\"turn-1\"}"
+          },
+          "event_type": "PostToolUse",
+          "hook_invocation_id": "invocation_fixture_002",
+          "outcome": "ok",
+          "pid": 1002,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "stage": "hook.in",
+          "ts": "2026-11-09T15:04:13Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_000000000000000000000000000000000000000000000000000000000000000e",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PostToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "event_type": "PostToolUse",
+          "hook_invocation_id": "invocation_fixture_002",
+          "outcome": "linked",
+          "pid": 1002,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "activity.scope",
+          "ts": "2026-11-09T15:04:14Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_000000000000000000000000000000000000000000000000000000000000000f",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PostToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "event_type": "PostToolUse",
+          "hook_invocation_id": "invocation_fixture_002",
+          "outcome": "received",
+          "pid": 1002,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "activity.observed",
+          "ts": "2026-11-09T15:04:15Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000010",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PostToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "session_context_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "event_type": "PostToolUse",
+          "hook_invocation_id": "invocation_fixture_002",
+          "outcome": "linked",
+          "pid": 1002,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "activity.session",
+          "ts": "2026-11-09T15:04:16Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000011",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PostToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "session_context_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "detail": {
+            "changed_files": 0,
+            "considered": null,
+            "drift": [],
+            "evaluated": false,
+            "goal_area": "unavailable",
+            "paths": [],
+            "reason": "no_checkout",
+            "scope": "native_hook_window",
+            "tool_use_id": "call_5f1e2d3c"
+          },
+          "event_type": "PostToolUse",
+          "hook_invocation_id": "invocation_fixture_002",
+          "outcome": "unavailable",
+          "pid": 1002,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "goal.worktree_effect",
+          "ts": "2026-11-09T15:04:18Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000012",
+        "record": {
+          "detail": {
+            "hook": "PostToolUse",
+            "reason_code": "observation_unmeasured",
+            "ref": "worktree-observation",
+            "source": "observation",
+            "tool_kind": "shell"
+          },
+          "event_type": "PostToolUse",
+          "hook_invocation_id": "invocation_fixture_002",
+          "pid": 1002,
+          "proc": "hook",
+          "provider": "codex",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "notice.gap",
+          "ts": "2026-11-09T15:04:19Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000013",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PostToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "session_context_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "detail": {
+            "admission": "unavailable",
+            "coverage_ref": "",
+            "state": "unavailable"
+          },
+          "event_type": "PostToolUse",
+          "hook_invocation_id": "invocation_fixture_002",
+          "pid": 1002,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "safety.scanner.coverage",
+          "ts": "2026-11-09T15:04:20Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000014",
+        "record": {
+          "activity": {
+            "content_availability": {
+              "input": {
+                "state": "provider_unreported"
+              },
+              "output": {
+                "bytes": 27,
+                "redacted": false,
+                "state": "captured",
+                "truncated": false
+              },
+              "reason": {
+                "state": "provider_unreported"
+              }
+            },
+            "execution": "result_received",
+            "kind": "tool",
+            "labels": {
+              "hook": "PostToolUse"
+            },
+            "source": "hook",
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "session_context_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "detail": {
+            "content": {
+              "input": {
+                "state": "provider_unreported"
+              },
+              "output": {
+                "bytes": 27,
+                "redacted": false,
+                "state": "captured",
+                "truncated": false,
+                "value": "ok  \texample.com/api\t0.412s"
+              },
+              "reason": {
+                "state": "provider_unreported"
+              }
+            }
+          },
+          "event_type": "ToolResult",
+          "hook_invocation_id": "invocation_fixture_002",
+          "lane": "hook",
+          "occurred_at": "2026-11-09T15:04:17Z",
+          "pid": 1002,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "activity.local",
+          "ts": "2026-11-09T15:04:21Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    },
+    {
+      "evidence": {
+        "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000015",
+        "record": {
+          "activity": {
+            "kind": "tool",
+            "labels": {
+              "hook": "PostToolUse"
+            },
+            "source": "hook",
+            "timing": {
+              "scope": "hook",
+              "unit": "ms",
+              "value": 1
+            },
+            "tool": "Bash",
+            "version": 1
+          },
+          "correlation": {
+            "thread_id": "0195c7e4-1111-7000-8000-000000000001",
+            "tool_call_id": "call_5f1e2d3c",
+            "turn_id": "turn-1"
+          },
+          "detail": {
+            "stdout": "",
+            "stdout_bytes": 0
+          },
+          "dur_ms": 1,
+          "event_type": "PostToolUse",
+          "hook_invocation_id": "invocation_fixture_002",
+          "pid": 1002,
+          "proc": "hook",
+          "provider": "codex",
+          "session_id": "0195c7e4-1111-7000-8000-000000000001",
+          "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "stage": "hook.out",
+          "ts": "2026-11-09T15:04:22Z"
+        },
+        "representation": {
+          "body_limit": 8192,
+          "truncated": false
+        }
+      },
+      "mode": "evidence",
+      "projection_version": 1,
+      "schema_version": 1,
+      "session_ref": "sref1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "snapshot": "fixture_snapshot"
+    }
+  ]
+}

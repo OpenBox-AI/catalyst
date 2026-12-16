@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "properties": {
+    "verdict": { "type": "string", "enum": ["ALLOW", "DENY"] }
+  },
+  "required": ["verdict"],
+  "additionalProperties": false
+}

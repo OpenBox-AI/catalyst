@@ -1,0 +1,25 @@
+[package]
+name = "openbox-native-approvals"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[[bin]]
+name = "openbox-confirm"
+path = "src/confirm.rs"
+
+[[bin]]
+name = "openbox-approval"
+path = "src/approval.rs"
+
+[[bin]]
+name = "openbox-vault"
+path = "src/vault.rs"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.6.5"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSString", "NSError", "NSGeometry"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSAlert", "NSButton", "NSControl", "NSView", "NSResponder", "NSEvent", "NSWindow", "NSRunningApplication", "objc2-core-graphics"] }
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGEvent", "CGEventTypes"] }
+block2 = "=0.6.2"

@@ -1,0 +1,8 @@
+{
+  "tool": "Bash",
+  "files": {"example-backend/src/login.dto.ts": "export class LoginDto { org: string }\n"},
+  "input": {"command": "rm -f example-backend/src/login.dto.ts 2>/dev/null"},
+  "want": [
+    {"path": "{{root}}/example-backend/src/login.dto.ts", "canonical_path": "{{canon}}/example-backend/src/login.dto.ts", "op": "delete", "removed": ["export class LoginDto { org: string }"], "coverage": "full"}
+  ]
+}

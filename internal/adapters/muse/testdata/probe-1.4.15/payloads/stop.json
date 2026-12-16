@@ -1,0 +1,11 @@
+{
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "echo: hello there",
+  "session_id": "sess-0001",
+  "turn_id": "turn-0001",
+  "cwd": "/tmp/proj",
+  "transcript_path": null,
+  "model": "unknown",
+  "permission_mode": "default"
+}

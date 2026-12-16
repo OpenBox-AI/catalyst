@@ -1,0 +1,89 @@
+import { useEffect, useState } from "react";
+import { useApp } from "../app-context";
+import type { ProtectionLifecycleBridge, ProtectionLifecycleState } from "../platform/types";
+import { Button } from "../ui/controls";
+import { SettingRow } from "../ui/layout";
+import { Card, ErrorNote } from "../ui/parts";
+
+export function useProtectionLifecycleStatus(bridge?: ProtectionLifecycleBridge) {
+  const [state, setState] = useState<ProtectionLifecycleState>();
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    setState(undefined);
+    setStatusError(null);
+    if (!bridge) return;
+    let mounted = true;
+    let observed = false;
+    let unsubscribe: (() => void) | undefined;
+    void bridge.subscribe((state) => {
+      observed = true;
+      if (mounted) {
+        setState(state);
+        setStatusError(null);
+      }
+    }).then((stop) => {
+      if (!mounted) { stop(); return; }
+      unsubscribe = stop;
+      return bridge.status().then((state) => {
+        if (mounted && !observed) setState(state);
+      });
+    }).catch((error: unknown) => {
+      if (mounted && !observed) setStatusError(String(error));
+    });
+    return () => { mounted = false; unsubscribe?.(); };
+  }, [bridge, revision]);
+
+  const recheck = () => {
+    setState(undefined);
+    setStatusError(null);
+    setRevision((current) => current + 1);
+  };
+  return { state, setState, statusError, recheck };
+}
+
+export function ProtectionLifecycle({ bridge }: { bridge: ProtectionLifecycleBridge }) {
+  const { platform } = useApp();
+  const { state, setState, statusError } = useProtectionLifecycleStatus(bridge);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function change(action: "pause" | "resume") {
+    setBusy(true);
+    setError(null);
+    try {
+      setState(await bridge.change(action));
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const paused = state?.phase === "paused";
+  const resuming = state?.phase === "resuming" || state?.phase === "recovery_required";
+  const pausing = state?.phase === "pausing" || state?.phase === "preparing";
+  const active = state?.phase === "active";
+  const label = paused ? "Resume OpenBox" : resuming ? "Retry Resume" : pausing ? "Retry Pause" : "Pause OpenBox";
+  const detail = paused
+    ? "OpenBox protection is paused. Coding agents run directly. Select Resume OpenBox to restore protection."
+    : "Pause monitoring and protection so coding agents can run directly. Your settings, rules, and history are kept.";
+
+  return <Card>
+    <SettingRow title="Protection" description={detail} control={<>
+      <Button variant="secondary" size="sm" disabled={busy || state?.busy || (!paused && !pausing && !resuming && !(active && state?.eligible))}
+        onClick={() => void change(paused || resuming ? "resume" : "pause")}>
+        {label}
+      </Button>
+      {pausing && <Button variant="secondary" size="sm" disabled={busy || state?.busy} onClick={() => void change("resume")}>Resume OpenBox</Button>}
+    </>}>
+      <div className="mt-2 flex flex-col gap-1 text-xs text-muted-foreground empty:hidden">
+        {state?.reason && !state.eligible && <p>{state.reason}</p>}
+        {state?.pending_admin && !state.busy && <p>{platform.strings.proxyApproval}</p>}
+        {state?.busy && <p role="status">{state.message}</p>}
+        <ErrorNote message={error ?? statusError ?? (!state?.busy && state?.message ? state.message : null)} />
+      </div>
+    </SettingRow>
+  </Card>;
+}

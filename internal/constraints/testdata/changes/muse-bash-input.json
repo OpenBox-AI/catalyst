@@ -1,0 +1,5 @@
+{
+  "tool": "bash_input",
+  "input": {"input": "y\n"},
+  "want": []
+}

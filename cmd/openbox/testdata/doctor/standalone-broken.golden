@@ -1,0 +1,17 @@
+
+Standalone (local policy and session storage)
+  mode         standalone (claude-code)
+  identity     UNUSABLE: local identity: $HOME/standalone/identity.json is missing; run `openbox init --provider <tool> --standalone`: open $HOME/standalone/identity.json: no such file or directory
+               hooks have no identity to act under; run `openbox init --provider <tool> --standalone`
+  model        claude-code claude-sonnet-5-5 (low) model_not_ready run claude auth login, codex gpt-6-luna (low) model_not_ready run codex login
+  scanner      NOT RUNNING; the threat rules that only watch are not checked (`openbox scanner`)
+  safety       on, preset recommended (from file)
+               $HOME/safety/settings.json
+  signature    FAILED: checks.json: signature does not verify
+               a build-integrity check: the release block list is skipped and the built-in
+               checks still run. Reinstall openbox from an official release.
+  block list   skipped
+  rules (repo) $CHECKOUT/.openbox/constraints.yaml absent
+  rules (user) BROKEN: $HOME/rules.yaml: version must be 1 or 2
+               every governed call is blocked until it is fixed
+  egress       Goal and constraint inference uses the configured CLI endpoint.

@@ -1,0 +1,4 @@
+Clearing per-check overrides:
+  personal_data: off
+  secret_in_tool_result: enforce
+Preset set to lockdown in ~/.openbox/safety/settings.json.

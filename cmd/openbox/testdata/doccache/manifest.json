@@ -1,0 +1,114 @@
+{
+  "read_contract": "1",
+  "store": "openbox.db",
+  "documents": [
+    {
+      "kind": "finops_summary",
+      "key": "finops\u0000summary\u0000--query-stdin\u0000{\"end\":\"2026-12-16T00:00:00.000Z\",\"group_by\":\"work_type\",\"model\":\"\",\"project\":\"\",\"provider\":\"\",\"sort\":\"cost\",\"start\":\"2026-12-15T00:00:00.000Z\",\"timezone\":\"UTC\",\"work_type\":\"\"}",
+      "version": 1,
+      "file": "finops_summary-1.json",
+      "args": [
+        "finops",
+        "summary",
+        "--json",
+        "--query-stdin"
+      ],
+      "stdin": "{\"end\":\"2026-12-16T00:00:00.000Z\",\"group_by\":\"work_type\",\"model\":\"\",\"project\":\"\",\"provider\":\"\",\"sort\":\"cost\",\"start\":\"2026-12-15T00:00:00.000Z\",\"timezone\":\"UTC\",\"work_type\":\"\"}"
+    },
+    {
+      "kind": "session_list",
+      "key": "session\u0000list",
+      "version": 1,
+      "file": "session_list-1.json",
+      "args": [
+        "session",
+        "list",
+        "--json",
+        "--no-ingest"
+      ]
+    },
+    {
+      "kind": "session_list",
+      "key": "session\u0000list\u0000--all",
+      "version": 1,
+      "file": "session_list-2.json",
+      "args": [
+        "session",
+        "list",
+        "--json",
+        "--no-ingest",
+        "--all"
+      ]
+    },
+    {
+      "kind": "session_list",
+      "key": "session\u0000list\u0000--state\u0000needs-you",
+      "version": 1,
+      "file": "session_list-3.json",
+      "args": [
+        "session",
+        "list",
+        "--json",
+        "--no-ingest",
+        "--state",
+        "needs-you"
+      ]
+    },
+    {
+      "kind": "session_list",
+      "key": "session\u0000list\u0000--state\u0000on-track",
+      "version": 1,
+      "file": "session_list-4.json",
+      "args": [
+        "session",
+        "list",
+        "--json",
+        "--no-ingest",
+        "--state",
+        "on-track"
+      ]
+    },
+    {
+      "kind": "session_list",
+      "key": "session\u0000list\u0000--state\u0000released",
+      "version": 1,
+      "file": "session_list-5.json",
+      "args": [
+        "session",
+        "list",
+        "--json",
+        "--no-ingest",
+        "--state",
+        "released"
+      ]
+    },
+    {
+      "kind": "timeline_list",
+      "key": "timeline\u0000--session-ref\u0000sref1_0c301a7310f8eebece3cd0e743892ce26a1512899ffbfb93056855db29721e14\u0000--from-end",
+      "version": 2,
+      "file": "timeline_list-1.json",
+      "args": [
+        "timeline",
+        "--json",
+        "--no-ingest",
+        "--session-ref",
+        "sref1_0c301a7310f8eebece3cd0e743892ce26a1512899ffbfb93056855db29721e14",
+        "--from-end"
+      ]
+    },
+    {
+      "kind": "timeline_list",
+      "key": "timeline\u0000--session-ref\u0000sref1_4ba977bc8cb988db75c8d9e8e1837b5db92be15fd6d7d1fd58f7231b93cd02bb\u0000--from-end",
+      "version": 2,
+      "file": "timeline_list-2.json",
+      "args": [
+        "timeline",
+        "--json",
+        "--no-ingest",
+        "--session-ref",
+        "sref1_4ba977bc8cb988db75c8d9e8e1837b5db92be15fd6d7d1fd58f7231b93cd02bb",
+        "--from-end"
+      ]
+    }
+  ]
+}

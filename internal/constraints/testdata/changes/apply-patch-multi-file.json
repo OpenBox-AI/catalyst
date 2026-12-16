@@ -1,0 +1,13 @@
+{
+  "tool": "apply_patch",
+  "files": {
+    "example-fe/src/login.tsx": "<div className=\"p-4\">\n  hello\n</div>\n",
+    "example-fe/src/old.css": ".a { color: red; }\n"
+  },
+  "input": {"command": "*** Begin Patch\n*** Add File: example-fe/src/new.tsx\n+export const X = () => <b className=\"text-[#ff5a1f]\" />;\n+\n*** Update File: example-fe/src/login.tsx\n@@ <div\n-<div className=\"p-4\">\n+<div className=\"p-6\">\n   hello\n*** Delete File: example-fe/src/old.css\n*** End Patch\n"},
+  "want": [
+    {"path": "{{root}}/example-fe/src/new.tsx", "canonical_path": "{{canon}}/example-fe/src/new.tsx", "op": "write", "added": ["export const X = () => <b className=\"text-[#ff5a1f]\" />;", ""], "coverage": "full"},
+    {"path": "{{root}}/example-fe/src/login.tsx", "canonical_path": "{{canon}}/example-fe/src/login.tsx", "op": "edit", "removed": ["<div className=\"p-4\">"], "added": ["<div className=\"p-6\">"], "coverage": "full"},
+    {"path": "{{root}}/example-fe/src/old.css", "canonical_path": "{{canon}}/example-fe/src/old.css", "op": "delete", "removed": [".a { color: red; }"], "coverage": "full"}
+  ]
+}

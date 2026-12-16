@@ -1,0 +1,12 @@
+{
+  "hook_event_name": "UserPromptSubmit",
+  "session_id": "0195c7e4-1111-7000-8000-000000000001",
+  "turn_id": "turn-2",
+  "cwd": "/work/repo",
+  "model": "gpt-5.3-codex",
+  "permission_mode": "default",
+  "prompt": "search the billing service for every retry helper and report back; do not touch the tests",
+  "transcript_path": null,
+  "agent_id": "0195c7e4-2222-7000-8000-000000000002",
+  "agent_type": "explorer"
+}

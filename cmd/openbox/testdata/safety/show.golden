@@ -1,0 +1,20 @@
+OpenBox safety: on (default)
+Preset: recommended (default)
+Settings file: ~/.openbox/safety/settings.json (missing)
+
+CHECK                   MODE     SOURCE
+secret_in_prompt        monitor  preset
+secret_in_tool_call     monitor  preset
+secret_in_tool_result   monitor  preset
+personal_data           monitor  preset
+personal_data_transfer  monitor  preset
+org_block_list          monitor  preset
+threat_in_tool_call     monitor  preset
+threat_in_prompt        monitor  preset
+threat_in_tool_result   monitor  preset
+self_protection         monitor  preset
+proxy_secret_hold       monitor  preset
+
+Change with: openbox safety preset relaxed|recommended|lockdown, openbox safety set <check> off|monitor|enforce,
+openbox safety set enabled|earned on|off. A value that lowers protection counts only when set this way,
+with your confirmation; one written into the settings file by hand is ignored.
