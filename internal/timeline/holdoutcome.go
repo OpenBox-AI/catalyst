@@ -147,9 +147,12 @@ func HoldRefusal(r trace.Record) bool {
 
 type holdEvidence struct {
 	consumed map[string]bool
-	replies  map[holdKey][]*compactEvidence
-	retries  map[holdKey][]*compactEvidence
-	results  map[holdKey][]*compactEvidence
+	// holds are the held findings by reference: a Catalyst hold repeated
+	// before a decision keeps its finding reference.
+	holds   map[holdKey][]*compactEvidence
+	replies map[holdKey][]*compactEvidence
+	retries map[holdKey][]*compactEvidence
+	results map[holdKey][]*compactEvidence
 }
 
 func indexHoldEvidence(ctx context.Context, groups map[string][]*compactEvidence, support []compactEvidence) (holdEvidence, error) {
@@ -207,6 +210,8 @@ func (h *holdEvidence) addReference(row *compactEvidence) {
 	}
 	thread := holdThreadOf(r)
 	switch {
+	case r.Stage == trace.StageDecisionFinding:
+		addHoldEvidence(&h.holds, thread.key(row.holdRef), row)
 	case r.Stage == trace.StageDecisionResponse:
 		addHoldEvidence(&h.replies, thread.key(row.holdRef), row)
 	case r.Stage == trace.StageDecisionRetry:
@@ -216,6 +221,19 @@ func (h *holdEvidence) addReference(row *compactEvidence) {
 		}
 		h.results[thread.key(r.Correlation.ToolCallID)] = nil
 	}
+}
+
+// heldAgain reports another tool call held under ref after the hold at
+// from and no later than the reply at to: the reply answers that last hold,
+// so each earlier hold stays a held attempt with no decision.
+func (h holdEvidence) heldAgain(ref holdKey, action string, from, to time.Time) bool {
+	for _, row := range h.holds[ref] {
+		r := row.record
+		if r.Correlation.ToolCallID != action && r.TS.After(from) && !r.TS.After(to) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *holdEvidence) addResult(row *compactEvidence) {
@@ -293,7 +311,7 @@ func (h holdEvidence) applyOutcome(activity *Activity, rows []*compactEvidence, 
 		for _, candidate := range h.replies[ref] {
 			r := candidate.record
 			if r.TS.Before(hold.TS) || r.Correlation.ToolCallID == action || r.HookInvocationID == "" ||
-				r.HookInvocationID == hold.HookInvocationID {
+				r.HookInvocationID == hold.HookInvocationID || h.heldAgain(ref, action, hold.TS, r.TS) {
 				continue
 			}
 			if reply != nil && (r.Outcome != reply.record.Outcome || r.HookInvocationID != reply.record.HookInvocationID) {

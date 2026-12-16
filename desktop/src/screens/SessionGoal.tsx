@@ -15,9 +15,11 @@ import { Icon } from "../ui/icons";
 import { CardBody, KeyValue, Note, OPENS, SettingRow, opens, type KeyValueItem } from "../ui/layout";
 import { Badge, Card, EmptyState, ErrorNote, Modal, Spinner, clock, humanize, toolName, when } from "../ui/parts";
 import { ALLOW_ONCE, DRIFT_ALLOWED, KEEP_BLOCKED, decisionOutcome, driftQuestions, providerReply } from "../ui/sections";
+import { HandoffReview } from "./handoff-review";
 import { Decision } from "./Attention";
 import { readTimeline } from "./SessionActivityDetail";
 import SessionProtection from "./SessionProtection";
+import { TransferReviewNotice } from "./transfer-review";
 
 /** A dialog the Goal & Rules tab shows: Edit Goal, Add or Edit Session Rule, Protect Files. The session's
  *  toolbar menu and the app's Session menu open them too, so the session page may hold this state. */
@@ -398,17 +400,16 @@ export default function SessionGoal({ sessionId, sessionRef, onChange, dialog: s
   return (
     <>
       <ErrorNote title="Couldn't refresh this session" message={session.error} />
+      {s.transfer_review && <TransferReviewNotice review={s.transfer_review} />}
       {(s.pending_handoff || !!s.tracked_rules?.length) && (
         <Card title="Handoff review" label="Handoff review">
-          <CardBody><Note>These are the last recorded observations. Catalyst checks the current work again before handoff.</Note></CardBody>
-          {s.pending_handoff && <CardBody><Note>{s.pending_handoff === "unverified"
-            ? "Handoff is pending. Catalyst could not verify the current rules or checkout. In Decisions, retry verification or return the work for correction."
-            : "A developer decision is pending. Review the outstanding rules in Decisions."}</Note></CardBody>}
-          {s.tracked_rules?.map((rule) => (
-            <SettingRow key={rule.ref} title={<span data-user-content="">{rule.rule_uid}</span>}
-              description={`${humanize(rule.mode)} · ${rule.acknowledged ? "Acknowledged" : rule.delivered ? "Notice sent" : "No delivery receipt"}`}
-              control={<Badge>{humanize(rule.outcome)}</Badge>} />
-          ))}
+          <CardBody className="flex flex-col gap-2">
+            {s.pending_handoff && <Note className="text-sm text-foreground">{s.pending_handoff === "unverified"
+              ? "Handoff is pending. Catalyst could not verify the current rules or checkout. In Decisions, retry verification or return the work for correction."
+              : "Review the outstanding rules in Decisions, then return the work for correction or authorize this handoff once."}</Note>}
+            <HandoffReview reviews={s.rule_reviews} tracked={s.tracked_rules} binding={s.pending_handoff} />
+            <Note>These are the last recorded observations. Catalyst checks the current work again before handoff.</Note>
+          </CardBody>
         </Card>
       )}
       {(s.recovery || s.history_gap) && (

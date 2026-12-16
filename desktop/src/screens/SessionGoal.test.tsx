@@ -46,6 +46,35 @@ function openTechnicalDetails() {
 }
 
 describe("SessionGoal", () => {
+  it.each([
+    ["pending", "Waiting for confirmation"],
+    ["approved", "Approved once"],
+    ["refused", "Refused"],
+    ["expired", "Expired"],
+    ["consumed", "Approval used"],
+    ["completed", "Receiver confirmed"],
+    ["uncertain", "Delivery uncertain"],
+    ["unverified", "Review unverified"],
+    ["unknown-private-value", "Review unverified"],
+  ])("shows %s transfer recovery without approval controls or private details", async (status, title) => {
+    const transfer_review = { status, expires_at: "2099-01-01T12:30:00Z", recipient: "private-recipient" };
+    const cli = fakeCli({ "session show --session s1": show({ transfer_review }) });
+    renderWith(<SessionGoal sessionId="s1" />, cli);
+    const review = await card("Transfer review");
+    expect(review.textContent).toContain(title);
+    expect(review.textContent).not.toContain("private");
+    expect(review.querySelector("time")?.dateTime).toBe(transfer_review.expires_at);
+    expect(within(review).queryByRole("button")).toBeNull();
+    if (["consumed", "uncertain", "unverified"].includes(status)) expect(review.textContent).toContain("Do not retry");
+    expect(cli.argsOf()).toEqual(["session show --session s1"]);
+  });
+
+  it("does not present a past approval as usable", async () => {
+    const transfer_review = { status: "approved", expires_at: "2000-01-01T00:00:00Z" };
+    renderWith(<SessionGoal sessionId="s1" />, fakeCli({ "session show --session s1": show({ transfer_review }) }));
+    expect((await card("Transfer review")).textContent).toContain("Expired");
+  });
+
   it("loads by composite reference and keeps all seven session-owned decisions reachable", async () => {
     const questions = Array.from({ length: 7 }, (_, index) => ({
       id: `${SESSION_REF}:Q-${index + 1}`,
@@ -682,8 +711,35 @@ it("shows acknowledgment separately from unresolved handoff evidence", async () 
   ] }) });
   renderWith(<SessionGoal sessionId="s1" />, cli);
   const review = within(await card("Handoff review"));
+  expect(review.queryByText("guide-check")).toBeNull();
+  fireEvent.click(review.getByRole("button", { name: "Handoff technical details" }));
   expect(review.getByText("guide-check")).toBeTruthy();
   expect(review.getByText(/Acknowledged/)).toBeTruthy();
-  expect(review.getByText(/^unverified$/i)).toBeTruthy();
+  expect(review.getByText(/· unverified$/i)).toBeTruthy();
   expect(review.getByText(/Handoff is pending/)).toBeTruthy();
+});
+
+it("groups repeated checks and separates outstanding work from completed checks", async () => {
+  const uid = "7cc674af-2312-4370-b4a8-f28c380394e7";
+  const cli = fakeCli({ "session show --session s1": show({
+    pending_handoff: "a".repeat(64),
+    tracked_rules: ["R-one", "R-two", "R-three"].map((ref, i) => ({
+      ref, rule_uid: uid, mode: "reminder", outcome: i === 2 ? "satisfied" : "unverified", acknowledged: true,
+    })),
+    rule_reviews: [
+      { title: "Check the test results", reason: "Current evidence is missing.", next_step: "Share the test results.", count: 2, refs: ["R-one", "R-two"], outstanding: true },
+      { title: "Inspect the code", reason: "Evidence recorded.", next_step: "", count: 1, refs: ["R-three"], outstanding: false },
+    ],
+  }) });
+  renderWith(<SessionGoal sessionId="s1" />, cli);
+  const review = within(await card("Handoff review"));
+  expect(review.getByText("Check the test results")).toBeTruthy();
+  expect(review.getByText("2 checks")).toBeTruthy();
+  expect(review.getByText("Current evidence is missing.")).toBeTruthy();
+  expect(review.getByText("Share the test results.")).toBeTruthy();
+  expect(review.getByText(/Acknowledged/)).toBeTruthy();
+  expect(review.queryByText(uid)).toBeNull();
+  expect(review.queryByText("Inspect the code")).toBeNull();
+  fireEvent.click(review.getByRole("button", { name: /No action needed/ }));
+  expect(review.getByText("Inspect the code")).toBeTruthy();
 });

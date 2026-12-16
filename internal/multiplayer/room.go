@@ -217,7 +217,9 @@ func (s *Store) workInside(self Record, p string, intent IntentFunc) []Answer {
 	now := s.now()
 	msgs := s.messages(self.Repo)
 	var out []Answer
+	files := fileCache{}
 	for _, peer := range s.Peers(self) {
+		shared := func(rel string) bool { return files.shared(self.Scope.Checkout, peer.Scope.Checkout, rel) }
 		in := Intent{}
 		if intent != nil {
 			in = intent(peer.Scope)
@@ -225,7 +227,7 @@ func (s *Store) workInside(self Record, p string, intent IntentFunc) []Answer {
 		var why []string
 		var latest *Edit
 		for i, e := range peer.Edits {
-			if e.Path == p || !Covers(p, e.Path) || now.Sub(e.At) >= IdleAfter || released(msgs, peer.Key(), self.Key(), e.Path) {
+			if e.Path == p || !Covers(p, e.Path) || now.Sub(e.At) >= IdleAfter || released(msgs, peer.Key(), self.Key(), e.Path) || !shared(e.Path) {
 				continue
 			}
 			if latest == nil || e.At.After(latest.At) {
@@ -235,13 +237,13 @@ func (s *Store) workInside(self Record, p string, intent IntentFunc) []Answer {
 		if latest != nil {
 			why = append(why, "edited "+latest.Path+" "+Ago(now, latest.At))
 		}
-		for _, c := range s.Claims(peer.Key()) {
-			if c.Path != p && Covers(p, c.Path) {
+		for _, c := range peer.Claims {
+			if c.Path != p && Covers(p, c.Path) && shared(c.Path) {
 				why = append(why, "claimed "+c.Path+" "+Ago(now, c.At)+": "+c.Reason)
 			}
 		}
 		for _, ar := range in.Areas {
-			if ar != p && Covers(p, ar) {
+			if ar != p && Covers(p, ar) && shared(ar) {
 				why = append(why, "its goal covers "+ar)
 			}
 		}
@@ -419,6 +421,9 @@ type Answer struct {
 	Peer   Peer
 	Path   string
 	Result Result
+	// PhysicalEdit is a recent edit of this physical file that still
+	// takes priority after releases. Only this evidence can stop an edit.
+	PhysicalEdit bool
 	// Area is the area the answer is about (the path's, or the claim's).
 	Area string
 	// Tenure is how long the session has worked in Area, and LastActive its
@@ -434,6 +439,10 @@ type Answer struct {
 
 type standing struct {
 	claim *Claim
+	// Relative matches still inform merge advice when targets differ.
+	pathClaim *Claim
+	pathEdit  time.Time
+	editPath  string
 	// editedFile and editedFirst are the session's latest and first edit of
 	// the file itself.
 	editedFile, editedFirst time.Time
@@ -465,27 +474,6 @@ func workIn(edits []Edit, claims []Claim, area string) (first, last time.Time) {
 		}
 	}
 	return first, last
-}
-
-func (s *Store) standingOf(key string, edits []Edit, p string) standing {
-	return standingIn(s.Claims(key), edits, p)
-}
-
-// standingIn is a session's standing on file p from its claims and edits.
-func standingIn(claims []Claim, edits []Edit, p string) standing {
-	var st standing
-	for _, c := range claims {
-		if Covers(c.Path, p) && (st.claim == nil || c.At.Before(st.claim.At)) {
-			c := c
-			st.claim = &c
-		}
-	}
-	for _, e := range edits {
-		if e.Path == p {
-			st.editedFile, st.editedFirst = e.At, e.First
-		}
-	}
-	return st
 }
 
 var (
@@ -541,9 +529,9 @@ func todoMatches(todo []string, p string) (file, area []string) {
 }
 
 // Who answers, for each of paths (relative to self's checkout), whether
-// each other live session in self's repository is on it. A session self
-// outranks on the path (see outranks) answers nearby: the path is self's to
-// change, and the other session is stopped when it tries. A path the other
+// each other live session in self's repository is on it. Separate copies and
+// lower-priority peers answer nearby. Claims and intent can reserve paths,
+// but only PhysicalEdit is sufficient to stop a change. A path the other
 // session released to self in a reply answers none.
 func (s *Store) Who(self Record, paths []string, intent IntentFunc) []Answer {
 	now := s.now()
@@ -553,44 +541,55 @@ func (s *Store) Who(self Record, paths []string, intent IntentFunc) []Answer {
 	}
 	msgs := s.messages(self.Repo)
 	selfEdits := s.Edits(self.Key())
-	// Each peer's intent and claims are read once for all the paths.
-	type card struct {
-		in     Intent
-		claims []Claim
-	}
-	cards := make([]card, len(peers))
-	for i, peer := range peers {
-		if intent != nil {
-			cards[i].in = intent(peer.Scope)
+	selfClaims := s.Claims(self.Key())
+	files := fileCache{}
+	root := self.Scope.Checkout
+	intents := make([]Intent, len(peers))
+	if intent != nil {
+		for i, peer := range peers {
+			intents[i] = intent(peer.Scope)
 		}
-		cards[i].claims = s.Claims(peer.Key())
 	}
 	var out []Answer
 	for _, p := range paths {
 		area := AreaOf(p)
-		mine := s.standingOf(self.Key(), selfEdits, p)
+		mine := files.standingIn(root, p, root, selfClaims, selfEdits, now)
 		for i, peer := range peers {
-			in, claims := cards[i].in, cards[i].claims
+			in, claims := intents[i], peer.Claims
+			other := peer.Scope.Checkout
 			first, last := workIn(peer.Edits, claims, area)
 			a := Answer{Peer: peer, Path: p, Result: ResultNone, Area: area, Goal: in.Goal, LastActive: last}
 			if !first.IsZero() {
 				a.Tenure = last.Sub(first)
 			}
-			if released(msgs, peer.Key(), self.Key(), p) {
+			theirs := files.standingIn(root, p, other, claims, peer.Edits, now)
+			if released(msgs, peer.Key(), self.Key(), p) ||
+				theirs.editPath != "" && released(msgs, peer.Key(), self.Key(), theirs.editPath) {
 				out = append(out, a)
 				continue
 			}
-			theirs := standingIn(claims, peer.Edits, p)
+			shared := files.shared(root, other, p)
 			fileTodo, areaTodo := todoMatches(in.Todo, p)
 			var why []string
 			overlap := false
-			if theirs.claim != nil {
-				overlap = true
-				why = append(why, "claimed "+theirs.claim.Path+" "+Ago(now, theirs.claim.At)+": "+theirs.claim.Reason)
+			claim := theirs.claim
+			if claim == nil {
+				claim = theirs.pathClaim
 			}
-			if !theirs.editedFile.IsZero() && now.Sub(theirs.editedFile) < IdleAfter {
+			if claim != nil {
 				overlap = true
-				why = append(why, "edited it "+Ago(now, theirs.editedFile))
+				why = append(why, "claimed "+claim.Path+" "+Ago(now, claim.At)+": "+claim.Reason)
+			}
+			if theirs.editPath != "" {
+				overlap = true
+				name := "it"
+				if theirs.editPath != p {
+					name = theirs.editPath + " (same file)"
+				}
+				why = append(why, "edited "+name+" "+Ago(now, theirs.editedFile))
+			} else if !theirs.pathEdit.IsZero() {
+				overlap = true
+				why = append(why, "edited this path "+Ago(now, theirs.pathEdit))
 			}
 			if slices.ContainsFunc(in.Areas, func(ar string) bool { return Covers(ar, p) }) {
 				overlap = true
@@ -603,9 +602,14 @@ func (s *Store) Who(self Record, paths []string, intent IntentFunc) []Answer {
 			}
 			if overlap {
 				a.Result = ResultOverlap
-				if outranks(mine, theirs, self.Key(), peer.Key(), now) {
+				if !shared && theirs.editPath == "" && theirs.claim == nil {
+					a.Result = ResultNearby
+					why = append([]string{"same path in another worktree (possible merge conflict)"}, why...)
+				} else if outranks(mine, theirs, self.Key(), peer.Key()) {
 					a.Result = ResultNearby
 					why = append(why, "but this session holds it")
+				} else {
+					a.PhysicalEdit = theirs.editPath != ""
 				}
 			} else if !last.IsZero() && now.Sub(last) < LiveFor || len(areaTodo) > 0 ||
 				slices.ContainsFunc(claims, func(c Claim) bool { return AreaOf(c.Path) == area || Covers(c.Path, area) }) {
@@ -625,24 +629,16 @@ func (s *Store) Who(self Record, paths []string, intent IntentFunc) []Answer {
 	return out
 }
 
-// outranks reports whether self keeps a file both sessions are on. Exactly
-// one of two sessions keeps it, so they never stop each other:
-//   - a claim covering the file wins, the earlier claim over a later one;
-//   - otherwise a session that has edited the file keeps it against one
-//     whose only link is its goal or to-do, or whose edit is idle;
-//   - between two recent editors, the latest edit of the file keeps it, so a
-//     developer's "change it anyway" or a release in a reply holds for the
-//     edits after it; on the same instant, the earlier first edit wins, then
-//     the lower session key.
-func outranks(mine, theirs standing, selfKey, peerKey string, now time.Time) bool {
-	if mine.claim != nil || theirs.claim != nil {
-		return mine.claim != nil && (theirs.claim == nil || mine.claim.At.Before(theirs.claim.At))
-	}
-	if mine.editedFile.IsZero() {
-		return false
-	}
-	if theirs.editedFile.IsZero() || now.Sub(theirs.editedFile) >= IdleAfter {
-		return true
+// outranks resolves edit priority independently of claim arbitration.
+// A reservation cannot override a recent physical edit. The latest editor
+// keeps the file after a release or override. Ties go to the earlier first
+// edit and then the lower session key.
+func outranks(mine, theirs standing, selfKey, peerKey string) bool {
+	if theirs.editedFile.IsZero() {
+		if mine.claim != nil || theirs.claim != nil {
+			return mine.claim != nil && (theirs.claim == nil || mine.claim.At.Before(theirs.claim.At))
+		}
+		return !mine.editedFile.IsZero()
 	}
 	if !mine.editedFile.Equal(theirs.editedFile) {
 		return mine.editedFile.After(theirs.editedFile)

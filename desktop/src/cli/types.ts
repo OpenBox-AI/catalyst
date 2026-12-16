@@ -682,9 +682,17 @@ export interface IntentCapture {
   prompt_revision: number;
 }
 
+/** Read-only observation. No request material or confirmation capability. */
+export interface TransferReview {
+  status: string;
+  expires_at: string;
+}
+
 export interface SessionDoc extends Versioned {
+  transfer_review?: TransferReview;
   tracked_rules?: {ref: string; rule_uid: string; mode: string; outcome: string; acknowledged?: boolean; delivered?: boolean}[];
   pending_handoff?: string;
+  rule_reviews?: RuleReview[];
   advisory_only?: boolean;
   archived?: boolean;
   backup_id?: string;
@@ -763,6 +771,15 @@ export interface SessionListDoc extends Versioned {
   page: PageInfo;
 }
 
+export interface RuleReview {
+  title: string;
+  reason: string;
+  next_step: string;
+  count: number;
+  refs: string[];
+  outstanding: boolean;
+}
+
 /** What the desktop can do with a decision: answer a rule ask, allow a drift review's exact action once (behind
  *  the signed macOS confirmation, at its goal revision), or open the session that owns it. */
 export type AttentionAction =
@@ -775,6 +792,7 @@ export type AttentionAction =
 export type AttentionState = "waiting" | "resolved";
 
 export interface AttentionItem {
+  rule_reviews?: RuleReview[];
   id: string;
   question_id: string;
   session_ref: string;
@@ -807,6 +825,7 @@ export interface AttentionItem {
 }
 
 export interface AttentionGroup {
+  transfer_review?: TransferReview;
   session_ref: string;
   session_id: string;
   provider: string;
@@ -1115,11 +1134,19 @@ function isAttentionAction(value: unknown): value is AttentionAction {
   return value.type === "open_session" || (value.type === "answer" && str(value, "question_id"));
 }
 
+function validRuleReviews(doc: Obj): boolean {
+  return doc.rule_reviews === undefined || every(doc, "rule_reviews", (review) =>
+    str(review, "title") && str(review, "reason") && str(review, "next_step") &&
+    nonNegativeInt(review.count) && review.count > 0 && typeof review.outstanding === "boolean" &&
+    Array.isArray(review.refs) && review.refs.length === review.count && review.refs.every((ref) => typeof ref === "string"));
+}
+
 function isAttentionItem(item: Obj): boolean {
   // A resolved decision is only opened. An old question retired in Personal mode has no answer time.
   const resolved = item.outcome !== undefined || item.resolved_at !== undefined;
   return str(item, "id") && str(item, "question_id") && sessionRef(item.session_ref) && str(item, "provider") &&
     str(item, "kind") && str(item, "summary") && str(item, "asked_at") && isAttentionAction(item.action) &&
+    validRuleReviews(item) &&
     (item.decision_source === undefined || item.decision_source === "catalyst") &&
     (item.final_decision === undefined || item.final_decision === "allow") &&
     (item.actor === undefined || item.actor === "agent" || item.actor === "harness" || item.actor === "human" || item.actor === "model") &&
@@ -1135,10 +1162,16 @@ function isAttentionItem(item: Obj): boolean {
     (!resolved || (str(item, "outcome") && (str(item, "resolved_at") || (item.outcome === "advisory_only" && item.resolved_at === undefined)) && isObj(item.action) && item.action.type === "open_session"));
 }
 
+function optionalTransferReview(v: unknown): boolean {
+  return v === undefined || (isObj(v) && str(v, "status") && str(v, "expires_at"));
+}
+
 export function isSession(v: unknown): v is SessionDoc {
   return versioned(v) && str(v, "session_id") && sessionRef(v.session_ref) && isObj(v.goal) &&
+    optionalTransferReview(v.transfer_review) &&
     every(v, "constraints", (c) => str(c, "id") && str(c, "text")) &&
     (v.tracked_rules === undefined || every(v, "tracked_rules", (r) => str(r,"ref") && str(r,"rule_uid") && str(r,"mode") && str(r,"outcome"))) &&
+    validRuleReviews(v) &&
     (v.pending_handoff === undefined || str(v, "pending_handoff")) &&
     (v.questions === undefined || every(v, "questions", isAttentionItem));
 }
@@ -1148,6 +1181,7 @@ export function isAttention(v: unknown): v is AttentionDoc {
     (v.history_snapshot === undefined || (typeof v.history_snapshot === "string" && /^[A-Za-z0-9_-]{1,4096}$/.test(v.history_snapshot))) &&
     isObj(v.provider_counts) && Object.values(v.provider_counts).every(nonNegativeInt) &&
     every(v, "groups", (g) => sessionRef(g.session_ref) && str(g, "session_id") && str(g, "provider") &&
+      optionalTransferReview(g.transfer_review) &&
       str(g, "project") && str(g, "project_root") && str(g, "goal") && str(g, "kind") && str(g, "last_activity") &&
       nonNegativeInt(g.item_count) && nonNegativeInt(g.remaining_items) && isAttentionAction(g.route) &&
       every(g, "items", isAttentionItem)) &&

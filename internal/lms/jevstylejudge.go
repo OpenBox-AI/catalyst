@@ -59,10 +59,10 @@ var jevStyleHTTPClient = &http.Client{
 }
 
 type jevStyleActionJudge struct {
-	large, shared bool
-	endpoint      string
-	executable    string
-	client        *http.Client
+	large, shared, gpu bool
+	endpoint           string
+	executable         string
+	client             *http.Client
 }
 
 func validJevStyleEndpoint(endpoint string) bool {
@@ -237,7 +237,14 @@ func (j jevStyleActionJudge) nativeCommand(ctx context.Context, args ...string) 
 	if devconfig.CheckAdminOwned(j.executable) != nil || devconfig.CheckAdminOwned(model) != nil {
 		return nil, &Error{Code: CodeUnavailable, Message: "Jev runtime or model cannot be verified"}
 	}
-	if JevScorerSHA256 != "" && verifyJevFile(j.executable, JevScorerSHA256) != nil {
+	pin := JevScorerSHA256
+	if j.gpu {
+		if !j.large || filepath.Base(j.executable) != JevGPUExecutableName() || len(JevGPUScorerSHA256) != 64 {
+			return nil, jevNativeUnavailable()
+		}
+		pin = JevGPUScorerSHA256
+	}
+	if pin != "" && verifyJevFile(j.executable, pin) != nil {
 		return nil, &Error{Code: CodeUnavailable, Message: "Jev scorer differs from the protected engine pin"}
 	}
 	cmd := exec.CommandContext(ctx, j.executable, append([]string{model}, args...)...)
@@ -320,10 +327,15 @@ func (s *jevNativeSession) score(ctx context.Context, j jevStyleActionJudge, pay
 		return j.scoreNative(ctx, payload)
 	}
 	if s.worker == nil {
-		// The worker keeps its scorer slot until it stops.
-		release, err := acquireJevSlot(ctx)
-		if err != nil {
-			return nil, s.fail(ctx, err)
+		// The worker lock limits GPU candidates to one. Never take
+		// the last CPU slot away from requests while compiling shaders.
+		release := func() {}
+		if !j.gpu {
+			var err error
+			release, err = acquireJevSlot(ctx)
+			if err != nil {
+				return nil, s.fail(ctx, err)
+			}
 		}
 		w, err := startJevNativeWorker(s.ctx, j)
 		if err != nil {

@@ -330,9 +330,10 @@ func (s *Store) LiveSessions() []Peer {
 // Overlap is another live session that recently edited a file this
 // session just edited.
 type Overlap struct {
-	Peer Peer
-	Path string
-	At   time.Time
+	SharedFile bool
+	Peer       Peer
+	Path       string
+	At         time.Time
 }
 
 // Overlaps compares edits just made by self against the recent edits of
@@ -342,14 +343,18 @@ func (s *Store) Overlaps(self Record, edits []Edit) []Overlap {
 		return nil
 	}
 	now := s.now()
+	files := fileCache{}
 	var out []Overlap
 	for _, p := range s.Peers(self) {
 		for _, pe := range p.Edits {
 			if now.Sub(pe.At) > OverlapWindow {
 				continue
 			}
-			if slices.ContainsFunc(edits, func(e Edit) bool { return e.Path == pe.Path }) {
-				out = append(out, Overlap{Peer: p, Path: pe.Path, At: pe.At})
+			for _, e := range edits {
+				shared := files.same(self.Scope.Checkout, e.Path, p.Scope.Checkout, pe.Path)
+				if shared || e.Path == pe.Path {
+					out = append(out, Overlap{Peer: p, Path: e.Path, At: pe.At, SharedFile: shared})
+				}
 			}
 		}
 	}

@@ -18,7 +18,7 @@ import { Toolbar, Window, useShell } from "../ui/window";
 import AnalyticsSettings from "./Analytics";
 import { BackupButton } from "./BackupData";
 import { choiceOf, effortLabel, modelItems, splitChoice } from "./DefaultModel";
-import EvidencePrivacy from "./EvidencePrivacy";
+import EvidencePrivacy, { isPersonalOnly } from "./EvidencePrivacy";
 import LocalData, { ShortenRetention } from "./LocalData";
 import BrowserChats, { useBrowserChats } from "./Relay";
 import { useAgentSignIn, useRecheckOnFocus } from "./AgentSignIn";
@@ -225,8 +225,7 @@ export default function Settings(props: { initialTab?: string; /** A tab to show
   const mode = byKey.get("mode")?.value;
   const org = mode === "cloud";
   const personal = mode === "standalone";
-  // Safety settings affect all selected tools. Keep their Organization controls available on mixed installs.
-  const personalSafety = status.doc?.mode === "standalone" && !status.doc.tools.some((t) => t.selected && t.mode === "cloud");
+  const personalOnly = isPersonalOnly(status.doc);
   const governed = new Set(status.doc?.tools.filter((t) => t.selected && t.governed).map((t) => t.provider) ?? []);
   const changes = Object.keys(draft).length;
   const pendingApply = applied.some((c) => c.applies === "reinit");
@@ -286,7 +285,7 @@ export default function Settings(props: { initialTab?: string; /** A tab to show
   const picked = "safety.preset" in draft ? String(draft["safety.preset"]) : null;
   const fromPreset = (key: string) => (picked && !(key in draft) ? checkOf(key)?.presets?.[picked] : undefined);
   // Personal mode offers Off and Warn only: a saved Block warns there. A lock is the administrator's and shows as set.
-  const effectiveCheckMode = (value: string) => personalSafety && value === "enforce" ? "monitor" : value;
+  const effectiveCheckMode = (value: string) => personalOnly && value === "enforce" ? "monitor" : value;
   const checkMode = (key: string) => {
     const lockedMode = checkLocked(key) ? checkOf(key)?.mode : undefined;
     return lockedMode ?? effectiveCheckMode(key in draft ? String(draft[key]) : fromPreset(key)?.mode ?? String(byKey.get(key)?.value ?? ""));
@@ -649,7 +648,7 @@ export default function Settings(props: { initialTab?: string; /** A tab to show
         <AdminCard flow={switchAdmin} />
         <Card>
           <AppearanceRow value={shownText(APPEARANCE_KEY)} disabled={save.busy} onChange={(v) => change(APPEARANCE_KEY, v)} />
-          <NotifyRow personal={personalSafety} checked={shownValue(NOTIFY_KEY) === true} loadError={notify.error} disabled={save.busy || notify.on === null} onChange={(on) => change(NOTIFY_KEY, on)} />
+          <NotifyRow personal={personalOnly} checked={shownValue(NOTIFY_KEY) === true} loadError={notify.error} disabled={save.busy || notify.on === null} onChange={(on) => change(NOTIFY_KEY, on)} />
           {/* Multiplayer: setup offers it and says it can be changed here. On unless turned off. */}
           {specOf("multiplayer") && (
             <SettingRow
@@ -715,7 +714,7 @@ export default function Settings(props: { initialTab?: string; /** A tab to show
             <SettingRow
               className="items-center"
               title="Strictness"
-              description={personalSafety
+              description={personalOnly
                 ? "Recommended warns on every check and blocks nothing. Personal mode offers Off and Warn; Block needs Cloud mode."
                 : "Recommended warns on every check and blocks nothing. Lockdown blocks every check."}
               control={
@@ -735,7 +734,7 @@ export default function Settings(props: { initialTab?: string; /** A tab to show
         {groups.map(([title, rows]) => (
           <Card key={title} title={title} label={title}>
             {rows.map(([key, name]) => {
-              const measured = personalSafety ? undefined : checkOf(key)?.measured?.trim();
+              const measured = personalOnly ? undefined : checkOf(key)?.measured?.trim();
               const locked = checkLocked(key);
               return (
                 <SettingRow
@@ -743,7 +742,7 @@ export default function Settings(props: { initialTab?: string; /** A tab to show
                   className="items-center"
                   title={name}
                   description={checkOf(key)?.description}
-                  control={<PopUp label={name} value={checkMode(key) || NONE} items={(specOf(key)?.values ?? []).map((v) => ({ value: v, label: MODE_LABEL[v] ?? humanize(v), disabled: personalSafety && v === "enforce" && !locked }))} disabled={save.busy || locked} onChange={(v) => change(key, v)} />}
+                  control={<PopUp label={name} value={checkMode(key) || NONE} items={(specOf(key)?.values ?? []).map((v) => ({ value: v, label: MODE_LABEL[v] ?? humanize(v), disabled: personalOnly && v === "enforce" && !locked }))} disabled={save.busy || locked} onChange={(v) => change(key, v)} />}
                 >
                   <Locked value={byKey.get(key)} />
                   {/* A server lock reaches the engine, not the config: say who set it. */}
@@ -780,6 +779,7 @@ export default function Settings(props: { initialTab?: string; /** A tab to show
     );
   } else if (shown !== "uninstall" && current && ready) {
     const name = toolName(current);
+    const activityTitle = personalOnly ? "Activity settings" : "Sent to OpenBox";
     const goalOn = shownValue("local_constraints.enabled") !== false;
     const autonomousJudgingOn = shownValue(AUTONOMOUS_JUDGING_KEY) === true;
     const extra = keys.filter((k) => k.scope !== "machine" && k.type === "bool" && !KNOWN_TOOL_KEYS.has(k.key));
@@ -798,8 +798,12 @@ export default function Settings(props: { initialTab?: string; /** A tab to show
             }
           />
         )}
-        <Card title="Sent to OpenBox" label="Sent to OpenBox">
-          {SENT.map(([key, title, description]) => toggle(key, title, description))}
+        <Card title={activityTitle} label={activityTitle}>
+          {SENT.map(([key, title, description]) =>
+            personalOnly && key === "content_capture"
+              ? toggle(key, "Capture prompts and command text", "When off, only metadata is saved in your local activity history.")
+              : toggle(key, title, description)
+          )}
         </Card>
         <Card title="Goal & Session Rules" label="Goal & Session Rules">
           {toggle("local_constraints.enabled", "Remember goals and session rules")}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/readindex"
 )
@@ -35,6 +36,8 @@ type attentionAction struct {
 // (a drift receipt's form, an ask's answer in those words, or a closing
 // form) and when it was resolved.
 type attentionItem struct {
+	RuleReviews []hookflow.RuleReview `json:"rule_reviews,omitempty"`
+
 	ID                  string          `json:"id"`
 	QuestionID          string          `json:"question_id"`
 	SessionRef          string          `json:"session_ref"`
@@ -72,18 +75,19 @@ const (
 )
 
 type attentionGroup struct {
-	SessionRef     string          `json:"session_ref"`
-	SessionID      string          `json:"session_id"`
-	Provider       string          `json:"provider"`
-	Project        string          `json:"project"`
-	ProjectRoot    string          `json:"project_root"`
-	Goal           string          `json:"goal"`
-	Kind           string          `json:"kind"`
-	LastActivity   time.Time       `json:"last_activity"`
-	ItemCount      int             `json:"item_count"`
-	RemainingItems int             `json:"remaining_items"`
-	Items          []attentionItem `json:"items"`
-	Route          attentionAction `json:"route"`
+	TransferReview *transferReviewView `json:"transfer_review,omitempty"`
+	SessionRef     string              `json:"session_ref"`
+	SessionID      string              `json:"session_id"`
+	Provider       string              `json:"provider"`
+	Project        string              `json:"project"`
+	ProjectRoot    string              `json:"project_root"`
+	Goal           string              `json:"goal"`
+	Kind           string              `json:"kind"`
+	LastActivity   time.Time           `json:"last_activity"`
+	ItemCount      int                 `json:"item_count"`
+	RemainingItems int                 `json:"remaining_items"`
+	Items          []attentionItem     `json:"items"`
+	Route          attentionAction     `json:"route"`
 }
 
 type attentionView struct {
@@ -184,7 +188,8 @@ func collectAttention(db *readindex.DB, providerName, state string, asOf time.Ti
 		if providerName != "" && r.tool != providerName {
 			continue
 		}
-		g := attentionGroup{SessionRef: r.token(), SessionID: r.state.SessionID, Provider: r.tool,
+		g := attentionGroup{TransferReview: visibleTransferReview(r.state.TransferReview),
+			SessionRef: r.token(), SessionID: r.state.SessionID, Provider: r.tool,
 			Project: filepath.Base(r.state.ProjectRoot), ProjectRoot: r.state.ProjectRoot, Goal: r.state.EffectiveGoal().Text,
 			Kind: attentionKind(items), LastActivity: at(items[0]), ItemCount: len(items),
 			Route: attentionAction{Type: "open_session", SessionRef: r.token()}}
@@ -250,7 +255,9 @@ func (a *app) runAttentionNotifications(args []string) int {
 	for _, r := range listSessions(db) {
 		waiting, _ := sessionDecisions(r)
 		for _, item := range waiting {
-			if item.AskedAt.After(now) {
+			// The protected system prompt already alerts the user. Keep the
+			// transfer out of ordinary question notifications and their cursor.
+			if item.Kind == "transfer" || item.AskedAt.After(now) {
 				continue
 			}
 			if cursor.QuestionID == "" || attentionAfter(item, cursor) {

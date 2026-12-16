@@ -23,6 +23,18 @@ const (
 // native scorer. The installed, signed engine authenticates the resource.
 var JevScorerSHA256 string
 
+// JevGPUScorerSHA256 pins the optional GPU sibling in the signed engine.
+// An empty pin requires a CPU-only package.
+var JevGPUScorerSHA256 string
+
+// JevGPUExecutableName is the fixed GPU companion name in the Jev bundle.
+func JevGPUExecutableName() string {
+	if runtime.GOOS == "windows" {
+		return "openbox-jev-gpu.exe"
+	}
+	return "openbox-jev-gpu"
+}
+
 func jevExecutableName() string {
 	if runtime.GOOS == "windows" {
 		return "openbox-jev.exe"
@@ -86,10 +98,10 @@ func InstalledJevWeight(dir string) (JevWeight, error) {
 	return selected, nil
 }
 
-// VerifyJevPackage accepts a scorer-only desktop resource.
+// VerifyJevPackage accepts only the scorers pinned by this desktop engine.
 func VerifyJevPackage(dir string) error { return verifyJevContents(dir, false) }
 
-// VerifyStagedJevBundle verifies a complete installed scorer and exactly one model.
+// VerifyStagedJevBundle verifies all installed scorers and exactly one model.
 func VerifyStagedJevBundle(dir string) error { return verifyJevContents(dir, true) }
 
 func verifyJevContents(dir string, installed bool) error {
@@ -101,6 +113,9 @@ func verifyJevContents(dir string, installed bool) error {
 		return err
 	}
 	pins := map[string]string{jevExecutableName(): JevScorerSHA256}
+	if JevGPUScorerSHA256 != "" {
+		pins[JevGPUExecutableName()] = JevGPUScorerSHA256
+	}
 	if installed {
 		w, err := InstalledJevWeight(dir)
 		if err != nil {

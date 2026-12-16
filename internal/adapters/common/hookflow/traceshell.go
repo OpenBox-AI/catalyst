@@ -42,7 +42,7 @@ func localShellInput(in SafetyInput) (field trace.ContentField) {
 	if !ok || strings.TrimSpace(command) == "" {
 		return trace.ContentField{State: "not_recorded", WithheldReason: "command_unavailable"}
 	}
-	if personalWarnPrefix.MatchString(command) || catalystResponsePrefix.MatchString(command) {
+	if privateResponse(command) {
 		return trace.ContentField{State: "not_recorded", WithheldReason: "private_response"}
 	}
 	if len(command) > MaxRedactBody {

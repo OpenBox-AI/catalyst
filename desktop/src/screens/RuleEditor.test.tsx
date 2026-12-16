@@ -271,7 +271,7 @@ describe("RuleEditor", () => {
     const onSaved = vi.fn();
     renderWith(<RuleEditor repo="/r" onSaved={onSaved} />, cli);
     const dialog = screen.getByRole("dialog", { name: "Add Rule" });
-    expect(within(dialog).getByText("An AI model checks changes against this rule.")).toBeTruthy();
+    expect(within(dialog).getByText("The selected model compiles your rule. History preview uses recorded facts only.")).toBeTruthy();
     expect(within(dialog).getByText("Paths or patterns, separated by commas.")).toBeTruthy();
     expect(within(dialog).queryByText(/Commit both rule files together/)).toBeNull();
     const scope = within(dialog).getByRole("combobox", { name: "Applies to" });
@@ -294,19 +294,93 @@ describe("RuleEditor", () => {
     const action = within(screen.getByRole("radiogroup", { name: "When broken" }));
     const warning = action.getByRole("radio", { name: "Warn" });
     expect(action.queryByRole("radio", { name: "Ask Me" })).toBeNull();
-    expect(action.getAllByRole("radio").map((choice) => choice.textContent)).toEqual(["Warn", "Block", "Approval Required"]);
+    expect(action.getAllByRole("radio").map((choice) => choice.textContent)).toEqual(["Warn", "Ask", "Block", "Approval Required"]);
     for (const name of ["Block", "Approval Required"]) {
       const choice = action.getByRole<HTMLButtonElement>("radio", { name });
       expect(choice.disabled).toBe(true);
       fireEvent.click(choice);
     }
     fireEvent.keyDown(warning, { key: "ArrowRight" });
+    expect(action.getByRole("radio", { name: "Ask" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(action.getByRole("radio", { name: "Ask" }), { key: "ArrowLeft" });
     expect(warning.getAttribute("aria-checked")).toBe("true");
     write("Don't change example-backend");
     fireEvent.click(screen.getByRole("button", { name: "Add Rule" }));
     fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(cli.calls.slice(1).map((call) => JSON.parse(call.stdin ?? "{}").on_violation)).toEqual(["warn", "warn"]);
+  });
+
+  it("previews explicit MCP scope and saves Ask only after confirmation", async () => {
+    const history = {
+      status: "replayed", message: "Recorded actions", window: { from: "2026-12-01", days: 7 }, until: "2026-12-07",
+      replayable: 24, not_replayable: { total: 1 }, matched: 0, days: [], in_scope: 3, undecided: 3,
+      diff: { compared: false, scope_compared: 24, previous_in_scope: 9 },
+    };
+    const cli = fakeCli({
+      "rules compile --repo /r": { lines: [doc({ method: "judged", check: { engine: "judge" }, history })] },
+      "rules set --repo /r --dry-run": saved, "rules set --repo /r": saved,
+    });
+    renderWith(<RuleEditor repo="/r" id="review" initialText="Review deployment" onSaved={vi.fn()} />, cli);
+    fireEvent.click(screen.getByRole("radio", { name: "Ask" }));
+    expect(screen.getByText(/agent may review/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "Limit to one MCP operation" }));
+    const edit = screen.getByRole<HTMLButtonElement>("button", { name: "Edit Rule" });
+    expect(edit.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("MCP server"), { target: { value: "ops" } });
+    fireEvent.change(screen.getByLabelText("Operation"), { target: { value: "deploy" } });
+    fireEvent.click(edit);
+    expect(await screen.findByText(/9 before, 3 proposed/)).toBeTruthy();
+    expect(screen.getByText(/3 unknown/)).toBeTruthy();
+    expect(screen.queryByText(/matched none/)).toBeNull();
+    const confirm = await screen.findByRole("button", { name: "Confirm" });
+    expect(cli.argsOf()).toEqual(["rules compile --repo /r", "rules set --repo /r --dry-run"]);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(cli.calls).toHaveLength(3));
+    for (const call of cli.calls) {
+      const input = JSON.parse(call.stdin ?? "{}");
+      expect(input.scope).toEqual({ paths: [], selector: { version: 1, server: "ops", operation: "deploy" } });
+      if (call.args[1] === "set") expect(input.on_violation).toBe("acknowledge");
+    }
+  });
+
+  it("requires an explicit Ask before checking a typed transfer", async () => {
+    const textCheck = { lines: [doc({ method: "judged", model: "unused-model", explanation: "Judge an unrelated action",
+      check: { engine: "judge" }, examples: [{ action: "Edit irrelevant.txt", expect: "block" }] })] };
+    const cli = fakeCli({ "rules compile --repo /r": textCheck, "rules set --repo /r --dry-run": saved });
+    renderWith(<RuleEditor repo="/r" initialText="Review transfers" onSaved={vi.fn()} />, cli);
+    fireEvent.click(screen.getByRole("switch", { name: "Limit to one MCP operation" }));
+    fireEvent.change(screen.getByLabelText("MCP server"), { target: { value: "bank" } });
+    fireEvent.change(screen.getByLabelText("Operation"), { target: { value: "transfer_funds" } });
+    fireEvent.click(screen.getByRole("switch", { name: "Check amount and prior payee" }));
+    fireEvent.change(screen.getByLabelText("Review above (GBP pence)"), { target: { value: "100000" } });
+    const add = screen.getByRole<HTMLButtonElement>("button", { name: "Add Rule" });
+    expect(add.disabled).toBe(true);
+    expect(screen.getByRole("radio", { name: "Warn" }).getAttribute("aria-checked")).toBe("true");
+    expect(cli.calls).toHaveLength(0);
+    fireEvent.click(screen.getByRole("radio", { name: "Ask" }));
+    expect(screen.getByText(/only in the test fixture/)).toBeTruthy();
+    expect(screen.queryByText(/agent may review/i)).toBeNull();
+    const files = screen.getByLabelText("Only for these files (optional)");
+    for (const paths of ["src/**", "**, src/**"]) {
+      fireEvent.change(files, { target: { value: paths } });
+      expect(add.disabled).toBe(true);
+      expect(screen.getByText(/Transfers have no file path/)).toBeTruthy();
+    }
+    expect(cli.calls).toHaveLength(0);
+    fireEvent.change(files, { target: { value: " ** " } });
+    expect(add.disabled).toBe(false);
+    fireEvent.change(files, { target: { value: "" } });
+    fireEvent.click(add);
+    await screen.findByRole("button", { name: "Confirm" });
+    expect(screen.getByText("Exact")).toBeTruthy();
+    expect(screen.getByText(/above 100000 pence.*new payee/)).toBeTruthy();
+    expect(screen.queryByText(/unused-model|Judge an unrelated action|Edit irrelevant.txt/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Wrong?" })).toBeNull();
+    expect(JSON.parse(cli.calls.at(-1)?.stdin ?? "{}")).toMatchObject({
+      on_violation: "acknowledge",
+      scope: { selector: { version: 2, server: "bank", operation: "transfer_funds", review_above_pence: 100000 } },
+    });
   });
 
   it("leaves an existing rule's stored action out of the save", async () => {
@@ -366,7 +440,7 @@ describe("RuleEditor", () => {
     // New words are classified again, so the reminder's explanation no longer applies.
     write("Plan before coding, and list the steps");
     expect(within(dialog).queryByText(WORKFLOW_REMINDER)).toBeNull();
-    expect(within(dialog).getByText("An AI model checks changes against this rule.")).toBeTruthy();
+    expect(within(dialog).getByText("The selected model compiles your rule. History preview uses recorded facts only.")).toBeTruthy();
   });
 });
 
@@ -402,7 +476,7 @@ describe("RuleEditor recompile", () => {
     expect(paths.value).toBe("src/**, lib/**");
     expect(paths.readOnly).toBe(true);
     const action = within(screen.getByRole("radiogroup", { name: "When broken" }));
-    expect(action.getByRole("radio", { name: "Warn" }).getAttribute("aria-checked")).toBe("true");
+    expect(action.getByRole("radio", { name: "Block" }).getAttribute("aria-checked")).toBe("true");
     expect(action.getByRole<HTMLButtonElement>("radio", { name: "Block" }).disabled).toBe(true);
     fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());

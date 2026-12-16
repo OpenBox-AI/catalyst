@@ -481,5 +481,8 @@ func (g EnforceGate) validateProceed(ctx context.Context, dec decision.Decision,
 	if g.ValidateProceed(ctx, updated) {
 		return dec
 	}
+	if g.catalyst != nil && g.catalyst.bindsInput && len(updated) != 0 {
+		return EvaluationDecision(client.Evaluation{Verdict: client.VerdictBlock, Reason: "DENY — Redaction changed the reviewed input. Remove the sensitive content and submit the action again for review."})
+	}
 	return EvaluationDecision(client.Evaluation{Verdict: client.VerdictBlock, Reason: localGateFailedText})
 }

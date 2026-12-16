@@ -217,6 +217,11 @@ func (e *WorktreeEffect) record(logger *log.Logger, scope constraints.Scope, act
 			}
 			for _, item := range e.windowChecks(scope, *s, t, rules) {
 				r := item.rule
+				if item.operationGap {
+					e.Gaps = append(e.Gaps, AgentNotice{Kind: NoticeGap, Source: "rule", Ref: structuralLabel(r.Label), ReasonCode: "operation_unverified"})
+					considered = append(considered, Considered{RuleSet: item.set, RuleUID: r.UID, Label: r.Label, Method: r.Method, Result: "not_checked", Reason: "operation_unverified"})
+					continue
+				}
 				if item.triggerGap {
 					if !slices.Contains(e.Window.Gaps, "group_window") {
 						e.Window.Gaps = append(e.Window.Gaps, "group_window")
@@ -375,13 +380,17 @@ func observedRuleFrame(scope constraints.Scope, s constraints.State, t WorktreeT
 		call.Input.Action.Target = call.Input.Action.Changes[0].Path
 	}
 	shape := callShape(call)
+	shape.MCP = t.MCP
+	if shape.MCP == nil && t.Tool != "worktree window" {
+		shape.MCP = NativeMCPInvocation(scope.Provider, t.Tool, t.Cwd, scope.Checkout)
+	}
 	for _, c := range call.Input.Action.Changes {
 		if c.OldPath != "" && checkinput.IsInRepo(c.OldPath) {
 			shape.Paths = append(shape.Paths, c.OldPath)
 		}
 	}
 	apply, uncompiled := constraints.Applicable(activeRules(rules, s), shape)
-	return perCallFrame{call: call, kind: checkinput.KindChange, apply: apply, uncompiled: uncompiled}
+	return perCallFrame{call: call, shape: shape, kind: checkinput.KindChange, apply: apply, uncompiled: uncompiled}
 }
 
 // groupWindowJudgement carries measured evidence and structural member actions.
@@ -404,7 +413,7 @@ func groupWindowJudgement(s *constraints.State, scope constraints.Scope, e Workt
 	}
 	for _, item := range e.windowChecks(scope, *s, WorktreeTool{}, rules) {
 		r := item.rule
-		if item.triggerGap || r.Method != constraints.MethodJudged {
+		if item.operationGap || item.triggerGap || r.Method != constraints.MethodJudged {
 			continue
 		}
 		j.Rules = append(j.Rules, item.judgedItem())
@@ -446,7 +455,7 @@ func finishObservedJudgement(s *constraints.State, j *constraints.PostJudgement,
 			}
 			for _, item := range e.windowChecks(scope, *s, t, rules) {
 				r := item.rule
-				if item.triggerGap || r.Method != constraints.MethodJudged {
+				if item.operationGap || item.triggerGap || r.Method != constraints.MethodJudged {
 					continue
 				}
 				bindJudgementEvidence(s, item, e, j.ID)

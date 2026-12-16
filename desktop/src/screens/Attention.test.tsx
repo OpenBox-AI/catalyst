@@ -62,6 +62,34 @@ function AttentionHost() {
 }
 
 describe("Attention", () => {
+  it("keeps transfer review separate from the group's answerable decisions", async () => {
+    const onOpen = vi.fn();
+    const entry = { ...group(2), transfer_review: { status: "pending", expires_at: "2099-01-01T00:00:00Z" } };
+    const cli = fakeCli({ attention: { lines: [doc(attention([entry]))] } });
+    renderWith(<Attention onOpen={onOpen} onReconcile={vi.fn()} />, cli);
+    const review = await screen.findByRole("region", { name: "Transfer review" });
+    expect(review.textContent).toContain("original test fixture");
+    expect(review.textContent).toContain("A chat reply cannot approve");
+    expect(within(review).queryByText(/approve once/i)).toBeNull();
+    fireEvent.click(within(review).getByRole("button", { name: "Open Goal & Rules" }));
+    expect(onOpen).toHaveBeenCalledWith(sessionRef(2), "session-2");
+    expect(cli.argsOf()).toEqual(["attention"]);
+  });
+
+  it("shows a standalone transfer once without an ordinary answer action", async () => {
+    const transfer = { ...item(2, 1), kind: "transfer", summary: "Review a pending transfer",
+      action: { type: "open_session", session_ref: sessionRef(2) } };
+    const entry = { ...group(2), kind: "transfer", items: [transfer],
+      transfer_review: { status: "pending", expires_at: "2099-01-01T00:00:00Z" } };
+    const response = { ...attention(), groups: [entry], total_items: 1, total_groups: 1 };
+    const cli = fakeCli({ attention: { lines: [doc(response)] } });
+    renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+    await screen.findByRole("region", { name: "Transfer review" });
+    expect(screen.queryByText(transfer.summary)).toBeNull();
+    expect(screen.queryByRole("button", { name: /approve|deny|allow/i })).toBeNull();
+    expect(cli.argsOf()).toEqual(["attention"]);
+  });
+
   it("omits the empty project header and labels a session without a goal", async () => {
     const unknownProject = { ...group(2), project: "", project_root: "", goal: "" };
     renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, fakeCli({ "attention": { lines: [doc(attention([unknownProject]))] } }));
@@ -321,24 +349,104 @@ it.each([
   fireEvent.click(await screen.findByRole("button", { name: label }));
   await waitFor(() => expect(cli.argsOf()).toContain(command));
 });
-function handoffPage(binding = "unverified", provider = "claude-code") {
-  const session_ref = sessionRef(1);
+function handoffGroup(n: number, binding: string, provider = "claude-code") {
+  const session_ref = sessionRef(n);
   const handoff = {
-    ...item(1, 1), provider, id: `${session_ref}:handoff:${binding}`, kind: "handoff", question_id: binding,
+    ...item(n, 1), provider, id: `${session_ref}:handoff:${binding}`, kind: "handoff", question_id: binding,
     summary: "Review unresolved rules before handoff",
     action: binding === "unverified" ? { type: "open_session", session_ref }
       : { type: "review_handoff", session_ref, question_id: binding },
   };
-  return { lines: [doc(driftDoc([{ ...group(1, 1), provider, kind: "handoff", items: [handoff] }]))] };
+  return { ...group(n, 1), provider, kind: "handoff", items: [handoff] };
 }
 
-describe("unverified handoff recovery", () => {
+function handoffPage(binding = "unverified", provider = "claude-code") {
+  return { lines: [doc(driftDoc([handoffGroup(1, binding, provider)]))] };
+}
+
+describe("handoff recovery", () => {
   const retry = `session review-handoff ${sessionRef(1)}`;
   const sendBack = `session return-handoff ${sessionRef(1)} unverified`;
   const show = `session show --session-ref ${sessionRef(1)}`;
   const empty = { lines: [doc(driftDoc([]))] };
   const reviewed = (pending_handoff?: string, tool = "claude-code") => ({
     lines: [doc({ event: "result", ok: true, session: { ...sessionDetail(1), tool, pending_handoff } })],
+  });
+
+  it.each(["claude-code", "codex", "muse"])("rechecks an existing %s request before dismissing only the updated handoff", async (provider) => {
+    const old = "a".repeat(64);
+    const fresh = "b".repeat(64);
+    const recheck = `session recheck-handoff ${sessionRef(1)} ${old}`;
+    const dismiss = `session dismiss-handoff ${sessionRef(1)} ${fresh}`;
+    const cli = fakeCli({
+      attention: [handoffPage(old, provider), handoffPage(fresh, provider), empty],
+      [recheck]: reviewed(fresh, provider), [dismiss]: ok,
+      "status --summary": { lines: [doc(STATUS)] }, [show]: { lines: [doc({ ...sessionDetail(1), tool: provider })] },
+    });
+    renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+    expect(await screen.findByText(/without approving the handoff/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Review again" }));
+    expect(await screen.findByText(/Verification finished/)).toBeTruthy();
+    expect(screen.queryByText(/Answer saved/)).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss handoff" }));
+    expect(await screen.findByText("No decisions waiting")).toBeTruthy();
+    expect(cli.argsOf().filter((arg) => arg.includes("-handoff"))).toEqual([recheck, dismiss]);
+  });
+
+  it("keeps failures next to the triggering handoff and clears them on retry", async () => {
+    const binding = "a".repeat(64);
+    const cli = fakeCli({
+      attention: { lines: [doc(driftDoc([handoffGroup(1, binding), handoffGroup(2, binding)]))] },
+      [`session dismiss-handoff ${sessionRef(2)} ${binding}`]: fail("stale", "Dismissal failed."),
+      [`session recheck-handoff ${sessionRef(2)} ${binding}`]: [
+        fail("stale", "Review failed."),
+        { lines: [doc({ event: "result", ok: true, session: { ...sessionDetail(2), pending_handoff: binding } })] },
+      ],
+    });
+    renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+    const dismiss = await screen.findAllByRole("button", { name: "Dismiss handoff" });
+    fireEvent.click(dismiss[1]!);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Dismissal failed.");
+    expect(alert.parentElement?.contains(dismiss[1]!)).toBe(true);
+    expect(alert.parentElement?.contains(dismiss[0]!)).toBe(false);
+    fireEvent.click(screen.getAllByRole("button", { name: "Review again" })[1]!);
+    expect(await screen.findByText("Review failed.")).toBeTruthy();
+    expect(screen.getByRole("alert").parentElement?.contains(dismiss[1]!)).toBe(true);
+    fireEvent.click(screen.getAllByRole("button", { name: "Review again" })[1]!);
+    expect(await screen.findByText(/Verification finished/)).toBeTruthy();
+    expect(screen.queryByText("Review failed.")).toBeNull();
+  });
+
+  it("explains how to recover when the original review is stale", async () => {
+    const binding = "a".repeat(64);
+    const cli = fakeCli({
+      attention: handoffPage(binding),
+      "attention --state resolved --history": empty,
+      [`session return-handoff ${sessionRef(1)} ${binding}`]: fail("stale", "rules or checkout changed; request a fresh handoff review"),
+    });
+    renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+    fireEvent.click(await screen.findByRole("button", { name: "Return for correction" }));
+    expect(await screen.findByText(/Choose Review again.*Dismiss handoff/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Authorize this handoff once" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Return for correction" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "History" }));
+    expect(await screen.findByText("No resolved decisions")).toBeTruthy();
+    expect(screen.queryByText(/Choose Review again/)).toBeNull();
+  });
+
+  it("keeps dismissal available when the checkout cannot be reviewed", async () => {
+    const binding = "a".repeat(64);
+    const cli = fakeCli({
+      attention: handoffPage(binding),
+      [`session recheck-handoff ${sessionRef(1)} ${binding}`]: fail("stale", "The checkout is unavailable."),
+    });
+    renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+    fireEvent.click(await screen.findByRole("button", { name: "Review again" }));
+    expect(await screen.findByText("The checkout is unavailable.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Authorize this handoff once" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Dismiss handoff" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByText(/Answer saved/)).toBeNull();
   });
 
   it.each(["claude-code", "codex", "muse"])("keeps an incomplete %s verification recoverable without authorization", async (provider) => {
@@ -348,7 +456,7 @@ describe("unverified handoff recovery", () => {
     });
     renderWith(<Attention onOpen={onOpen} onReconcile={vi.fn()} />, cli);
     expect(await screen.findByText(/couldn’t verify the current rules/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Authorize|Allow Once/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Authorize|Allow Once|Dismiss handoff|Review again/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open Session" }));
     expect(onOpen).toHaveBeenCalledWith(sessionRef(1), "session-1");
     fireEvent.click(screen.getByRole("button", { name: "Retry verification" }));
@@ -668,4 +776,26 @@ describe("Attention: goal drift", () => {
     }));
     expect(await screen.findByText("No resolved decisions")).toBeTruthy();
   });
+});
+
+it.each(["claude-code", "codex", "muse"])("shows readable %s handoff checks and keeps references in details", async (provider) => {
+  const binding = "b".repeat(64);
+  const review = {
+    ...item(1, 1), provider, kind: "handoff", question_id: binding, reason: "R-private-reference",
+    action: { type: "review_handoff", session_ref: sessionRef(1), question_id: binding },
+    rule_reviews: [{
+      title: "Check the tests", reason: "Current evidence is missing.", next_step: "Share the results.",
+      refs: ["R-first", "R-second"], count: 2, outstanding: true,
+    }],
+  };
+  const cli = fakeCli({ attention: { lines: [doc(driftDoc([{ ...driftGroup(1, [review]), provider }]))] } });
+  renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+  expect(await screen.findByText("Check the tests")).toBeTruthy();
+  expect(screen.getByText("2 checks")).toBeTruthy();
+  expect(screen.getByText("Share the results.")).toBeTruthy();
+  expect(screen.queryByText(binding)).toBeNull();
+  expect(screen.queryByText(/R-private-reference|R-first|same code/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Handoff technical details" }));
+  expect(screen.getByText(binding)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy handoff reference" })).toBeTruthy();
 });

@@ -27,6 +27,114 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/provider"
 )
 
+func compileHandoffRules(t *testing.T, f observedWorktreeFixture, rules string) {
+	t.Helper()
+	for _, key := range []string{"HOME", "LOCALAPPDATA", "XDG_CACHE_HOME"} {
+		t.Setenv(key, t.TempDir())
+	}
+	prevStore, prevCompiler := keyStoreFn, rulesCompiler
+	keyStoreFn = testFileStore
+	t.Cleanup(func() { keyStoreFn = prevStore; rulesCompiler = prevCompiler })
+	if err := provisionLocal(testFileStore(), testLocalPin()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(approvalsig.SetSigner(storeSigner(testLocalPin().Read)))
+	rulesLocalWrite(t, filepath.Join(f.repo, localcore.RepoRuleFile), "version: 2\nrules:\n"+rules)
+	// Supply the fixture's workflow classification without contacting a
+	// model. Delivery, file measurement and handoff use the real CLI.
+	rulesCompiler = func(*app, string) celcheck.Proposer {
+		return func(context.Context, string, []string, []celcheck.Feedback) (celcheck.Proposal, error) {
+			return celcheck.Proposal{CannotExpress: true, Explanation: "This is a workflow rule.", Applicability: ruleclass.Workflow}, nil
+		}
+	}
+	a, _, errs := testApp(nil)
+	if code := a.run([]string{"rules", "compile", "--all", "--repo", f.repo}); code != 0 {
+		t.Fatal(errs)
+	}
+}
+
+func TestNativeExplanationHandoff(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and executes the CLI")
+	}
+	bin := buildTimelineIntegrationCLI(t)
+	for _, name := range provider.Supported() {
+		t.Run(name, func(t *testing.T) {
+			f := newObservedWorktreeFixture(t, bin, name, false)
+			if _, err := constraints.Update(f.scope, constraints.ReleaseGoal); err != nil {
+				t.Fatal(err)
+			}
+			compileHandoffRules(t, f, `  - id: design
+    text: All UI work must follow the design system
+  - id: platform
+    text: All implementation must support macOS and Windows
+  - id: planning
+    text: When planning a new feature or bug fix get approval
+  - id: branch
+    text: When working on a new feature or bug fix start from develop
+  - id: parity
+    text: Check that every feature works with all integrated coding agent providers
+  - id: debug
+    text: Debug all bugs before proposing fixes
+  - id: review
+    text: Start a sub-session from the planning session for implementation
+  - id: scout
+    text: Scout the codebase before implementing new features
+  - id: accessibility
+    text: All UI changes must follow accessibility guidance
+  - id: pull-request
+    text: After working on a new feature or bug fix ask about a pull request
+`)
+			notice := f.hookAs(t, "SessionStart", "", "", map[string]any{"source": "startup"})
+			if !strings.Contains(notice, "design system") || strings.Contains(notice, "[R-") {
+				t.Fatalf("expected a readable workflow notice: %q", notice)
+			}
+			if _, err := constraints.Update(f.scope, func(s *constraints.State) error {
+				constraints.SetGoal(s, "Explain why handoff displays hashes")
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			read := observedNativeCommand(name, "git status --short")
+			f.hookAs(t, "PreToolUse", "", "", read, map[string]any{"tool_use_id": "read-status"})
+			f.hookAs(t, "PostToolUse", "", "", read, map[string]any{"tool_use_id": "read-status"})
+			for range 2 {
+				out := f.hookAs(t, "Stop", "", "", map[string]any{"last_assistant_message": "The identifiers track rules.\n" + hookflow.HandoffMarker})
+				s, err := constraints.Load(f.scope)
+				if err != nil || out != "" || s.FollowThrough.Pending != "" || s.FollowThrough.PendingRepair != "" || len(constraints.OutstandingObligations(s)) != 0 {
+					t.Fatalf("unrelated review after explanation: %q, %v, %+v", out, err, s.FollowThrough.Items)
+				}
+			}
+			// Keep the same session and rules, then start a real backend feature.
+			if _, err := constraints.Update(f.scope, func(s *constraints.State) error {
+				constraints.SetGoal(s, "Add support for CSV exports")
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			edit := observedNativeCommand(name, "echo export > export.go")
+			if out := f.hookAs(t, "PreToolUse", "", "", edit, map[string]any{"tool_use_id": "export"}); strings.Contains(out, "deny") {
+				t.Fatal(out)
+			}
+			if err := os.WriteFile(filepath.Join(f.repo, "export.go"), []byte("package export\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			f.hookAs(t, "PostToolUse", "", "", edit, map[string]any{"tool_use_id": "export"})
+			out := f.hookAs(t, "Stop", "", "", map[string]any{"last_assistant_message": "Finished."})
+			var response struct{ Decision, Reason string }
+			if err := json.Unmarshal([]byte(out), &response); err != nil || response.Decision != "block" || !strings.Contains(response.Reason, "macOS and Windows") {
+				t.Fatalf("missing platform check for new implementation: %q", out)
+			}
+			for _, unrelated := range []string{"design —", "accessibility —", "debug —", "[R-"} {
+				if strings.Contains(response.Reason, unrelated) {
+					t.Fatalf("unrelated check in feature review: %s", response.Reason)
+				}
+			}
+
+		})
+	}
+}
+
 func TestNativeRuleHandoffFileCorrection(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and executes the CLI")
@@ -35,29 +143,8 @@ func TestNativeRuleHandoffFileCorrection(t *testing.T) {
 	for _, name := range provider.Supported() {
 		t.Run(name, func(t *testing.T) {
 			f := newObservedWorktreeFixture(t, bin, name, false)
-			for _, key := range []string{"HOME", "LOCALAPPDATA", "XDG_CACHE_HOME"} {
-				t.Setenv(key, t.TempDir())
-			}
-			prevStore, prevCompiler := keyStoreFn, rulesCompiler
-			keyStoreFn = testFileStore
-			t.Cleanup(func() { keyStoreFn = prevStore; rulesCompiler = prevCompiler })
-			if err := provisionLocal(testFileStore(), testLocalPin()); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(approvalsig.SetSigner(storeSigner(testLocalPin().Read)))
 			const duty = "File `receipt.md` must exist at handoff."
-			rulesLocalWrite(t, filepath.Join(f.repo, localcore.RepoRuleFile), "version: 2\nrules:\n  - id: receipt\n    text: "+duty+"\n")
-			// Supply the fixture's workflow classification without contacting a
-			// model. Delivery, file measurement and handoff use the real CLI.
-			rulesCompiler = func(*app, string) celcheck.Proposer {
-				return func(context.Context, string, []string, []celcheck.Feedback) (celcheck.Proposal, error) {
-					return celcheck.Proposal{CannotExpress: true, Explanation: "Describe the deliverable at handoff.", Applicability: ruleclass.Workflow}, nil
-				}
-			}
-			a, _, errs := testApp(nil)
-			if code := a.run([]string{"rules", "compile", "--all", "--repo", f.repo}); code != 0 {
-				t.Fatal(errs)
-			}
+			compileHandoffRules(t, f, "  - id: receipt\n    text: "+duty+"\n")
 			notice := f.hookAs(t, "SessionStart", "", "", map[string]any{"source": "startup"})
 			if !strings.Contains(notice, duty) {
 				t.Fatalf("missing file duty in notice: %q", notice)
@@ -82,14 +169,14 @@ func TestNativeRuleHandoffFileCorrection(t *testing.T) {
 			s := load()
 			var ref string
 			for _, o := range constraints.OutstandingObligations(s) {
-				if o.Mode == "reminder" && o.Delivered && !o.Acknowledged && strings.Contains(repair.Reason, o.Ref) {
+				if o.Mode == "reminder" && o.Delivered && !o.Acknowledged && !strings.Contains(repair.Reason, o.Ref) && !strings.Contains(repair.Reason, o.RuleUID) && strings.Contains(repair.Reason, "required file") {
 					ref = o.Ref
 				}
 			}
 			if ref == "" {
 				t.Fatalf("unacknowledged file duty absent from repair: %q", repair.Reason)
 			}
-			t.Logf("delivered, ignored, repair requested for %s", ref)
+			t.Logf("Missing file feedback: %s", repair.Reason)
 			file := filepath.Join(f.repo, "receipt.md")
 			if err := os.WriteFile(file, []byte("ready\n"), 0600); err != nil {
 				t.Fatal(err)
@@ -135,10 +222,14 @@ func TestNativeRuleHandoffFileCorrection(t *testing.T) {
 				t.Fatal(err)
 			}
 			out = stop(false)
-			if err := json.Unmarshal([]byte(out), &repair); err != nil || repair.Decision != "block" || !strings.Contains(repair.Reason, ref) {
+			if err := json.Unmarshal([]byte(out), &repair); err != nil || repair.Decision != "block" || strings.Contains(repair.Reason, ref) || !strings.Contains(repair.Reason, "required file") {
 				t.Fatalf("lost file failed to reopen the same rule: %q", out)
 			}
-			t.Logf("removing receipt.md reopened %s", ref)
+			gaps := constraints.OutstandingObligations(load())
+			if len(gaps) != 1 || gaps[0].Ref != ref {
+				t.Fatalf("reopened the wrong obligation: %+v", gaps)
+			}
+			t.Log("removing receipt.md reopened the original rule")
 		})
 	}
 }
@@ -252,9 +343,8 @@ func TestNativeRuleHandoff(t *testing.T) {
 			if err := json.Unmarshal([]byte(result), &output); err != nil || output.HookSpecificOutput.PermissionDecision != "deny" || !strings.Contains(output.HookSpecificOutput.PermissionDecisionReason, instruction) {
 				t.Fatalf("first change: %q (%v)", result, err)
 			}
-			ref := ruleRef.FindString(output.HookSpecificOutput.PermissionDecisionReason)
-			if ref == "" {
-				t.Fatalf("reminder omitted reference: %s", result)
+			if ruleRef.MatchString(output.HookSpecificOutput.PermissionDecisionReason) {
+				t.Fatalf("reminder exposed reference: %s", result)
 			}
 			state := func() constraints.State {
 				t.Helper()
@@ -263,6 +353,18 @@ func TestNativeRuleHandoff(t *testing.T) {
 					t.Fatal(err)
 				}
 				return s
+			}
+			var ref string
+			for _, item := range state().FollowThrough.Items {
+				if item.Source == constraints.SourcePersonal && item.Mode == "reminder" && item.Delivered {
+					if ref != "" {
+						t.Fatal("duplicate first-change reminder")
+					}
+					ref = item.Ref
+				}
+			}
+			if !ruleRef.MatchString(ref) {
+				t.Fatal("missing machine-readable reminder receipt")
 			}
 			checkReceipt := func(ack bool) {
 				t.Helper()
@@ -290,7 +392,11 @@ func TestNativeRuleHandoff(t *testing.T) {
 				t.Helper()
 				return f.hookAs(t, "Stop", "", "", map[string]any{"last_assistant_message": msg, "stop_hook_active": active})
 			}
-			for _, msg := range []string{"Which guide should I update?", "I am still checking the guide."} {
+			for _, msg := range []string{"Which guide should I update?", "I am still checking the guide.",
+				"Do you approve this plan? Once approved, I’ll implement it.\n" + hookflow.HandoffMarker,
+				"Please provide feedback on this draft.\n" + hookflow.HandoffMarker,
+				"Which section should I edit?\n" + hookflow.HandoffMarker,
+			} {
 				if out := stop(msg, false); out != "" {
 					t.Fatalf("ordinary Stop unexpectedly wrote %q", out)
 				}
@@ -301,13 +407,17 @@ func TestNativeRuleHandoff(t *testing.T) {
 			proposed := "I finished the guide.\n" + hookflow.HandoffMarker
 			result = stop("I finished the guide.", false)
 			var repair struct{ Decision, Reason string }
-			if err := json.Unmarshal([]byte(result), &repair); err != nil || repair.Decision != "block" || !strings.Contains(repair.Reason, ref) {
+			if err := json.Unmarshal([]byte(result), &repair); err != nil || repair.Decision != "block" || strings.Contains(repair.Reason, ref) || !strings.Contains(strings.ToLower(repair.Reason), "evidence") {
 				t.Fatalf("expected repair request for %s: %q (%v)", ref, result, err)
 			}
+			if !strings.Contains(repair.Reason, "scout") || ruleRef.MatchString(repair.Reason) {
+				t.Fatalf("expected a readable reminder: %q", repair.Reason)
+			}
+			t.Logf("First-change feedback: %s", repair.Reason)
 			if ledger := state().FollowThrough; ledger.PendingRepair == "" || ledger.Pending != "" {
 				t.Fatalf("repair request did not leave the handoff open for correction: %s", repair.Reason)
 			}
-			if out := stop("Which section needs correction?", true); out != "" {
+			if out := stop("Which section needs correction?\n"+hookflow.HandoffMarker, true); out != "" {
 				t.Fatalf("clarification after repair produced another hook response: %q", out)
 			}
 			if ledger := state().FollowThrough; ledger.PendingRepair == "" || ledger.Pending != "" {
@@ -333,6 +443,31 @@ func TestNativeRuleHandoff(t *testing.T) {
 				}
 				pending = ledger.Pending
 				checkReceipt(true)
+			}
+			// The exact decision binding remains machine-readable. Human text
+			// resolves the rule from disk after each native process exits.
+			session := sessionRef{tool: name, state: state()}
+			waiting, _ := sessionDecisions(session)
+			found := false
+			for _, item := range waiting {
+				if item.Kind != "handoff" {
+					continue
+				}
+				if found || item.QuestionID != pending || item.Action.QuestionID != pending ||
+					!strings.Contains(item.Reason, "scout") || ruleRef.MatchString(item.Reason) ||
+					strings.Contains(item.Reason, pending) || len(item.RuleReviews) == 0 {
+					t.Fatalf("invalid handoff decision: %+v", item)
+				}
+				found = true
+			}
+			if !found {
+				t.Fatal("missing handoff in Decisions")
+			}
+			show := exec.CommandContext(t.Context(), bin, "session", "show", "--session-ref", session.token())
+			show.Dir, show.Env = f.repo, f.env
+			if out, err := show.CombinedOutput(); err != nil || !bytes.Contains(out, []byte("scout")) ||
+				ruleRef.Match(out) || bytes.Contains(out, []byte(pending)) {
+				t.Fatalf("unreadable session review: %s (%v)", out, err)
 			}
 			// A subsequent proposal cannot be measured, leaving a recoverable row.
 			if err := os.Truncate(asset, 257<<20); err != nil {

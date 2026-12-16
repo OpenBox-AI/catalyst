@@ -34,7 +34,7 @@ func SessionCommandRoute(args []string) ProtectedCommandRoute {
 		return ProtectedCommandRoute{"ack-rule", CommandWrite, ok}
 	case "review-handoff":
 		return ProtectedCommandRoute{Operation: args[0], Effect: CommandWrite, HookRead: len(args) == 2 && opaqueSessionArg(args[1], "sref1_", 64)}
-	case "return-handoff", "authorize-handoff":
+	case "recheck-handoff", "dismiss-handoff", "return-handoff", "authorize-handoff":
 		return ProtectedCommandRoute{Operation: args[0], Effect: CommandWrite}
 	case "show":
 		return ProtectedCommandRoute{"show", CommandRead, commandShowArgs(args[1:], true)}

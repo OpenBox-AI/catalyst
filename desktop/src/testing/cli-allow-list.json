@@ -1464,6 +1464,22 @@
       "required": []
     },
     {
+      "flags": [],
+      "path": [
+        "session",
+        "dismiss-handoff"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "session",
+        "recheck-handoff"
+      ],
+      "required": []
+    },
+    {
       "flags": [
         {
           "kind": "session_ref",

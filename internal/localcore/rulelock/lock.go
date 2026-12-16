@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,8 +35,11 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/rulefile"
 )
 
-// Version is the lockfile format version.
+// Version is the original lockfile format, retained for unscoped checks.
 const Version = 1
+
+// A lock with selectors requires a reader that understands operation scope.
+const selectorVersion = 2
 
 // Methods an entry records: an exact check blocks per the rule; a judged one
 // only ever asks the developer.
@@ -59,15 +63,16 @@ var checkRevisionNamespace = uuid.MustParse("a3f1d6c2-7b9e-4c0d-8e5f-2a6b4c8d0e1
 
 // Entry is one rule's compiled check.
 type Entry struct {
-	ID               string         `yaml:"id" json:"id"`
-	Key              string         `yaml:"key" json:"key"`
-	Model            string         `yaml:"model" json:"model"`
-	PromptVersion    string         `yaml:"prompt_version" json:"prompt_version"`
-	Method           string         `yaml:"method" json:"method"`
-	Check            map[string]any `yaml:"check" json:"check"`
-	Explanation      string         `yaml:"explanation" json:"explanation"`
-	CheckRevisionUID string         `yaml:"check_revision_uid" json:"check_revision_uid"`
-	CorrectedBy      *string        `yaml:"corrected_by" json:"corrected_by"`
+	Selector         *rulefile.MCPSelector `yaml:"selector,omitempty" json:"selector,omitempty"`
+	ID               string                `yaml:"id" json:"id"`
+	Key              string                `yaml:"key" json:"key"`
+	Model            string                `yaml:"model" json:"model"`
+	PromptVersion    string                `yaml:"prompt_version" json:"prompt_version"`
+	Method           string                `yaml:"method" json:"method"`
+	Check            map[string]any        `yaml:"check" json:"check"`
+	Explanation      string                `yaml:"explanation" json:"explanation"`
+	CheckRevisionUID string                `yaml:"check_revision_uid" json:"check_revision_uid"`
+	CorrectedBy      *string               `yaml:"corrected_by" json:"corrected_by"`
 }
 
 // File is a whole lockfile.
@@ -84,12 +89,12 @@ func PathFor(ruleFile string) string {
 // Key is the hash an entry is compiled under: the rule's normalised text and
 // scope, the model that compiled it and the compile prompt's version.
 func Key(text string, scopePaths []string, model, promptVersion string) string {
-	paths := make([]any, 0, len(scopePaths))
-	for _, p := range scopePaths {
-		paths = append(paths, p)
-	}
+	return key(text, rulefile.Trigger{Paths: scopePaths}, model, promptVersion)
+}
+
+func key(text string, scope rulefile.Trigger, model, promptVersion string) string {
 	b, err := decide.Canonical(map[string]any{
-		"text": text, "scope": map[string]any{"paths": paths}, "model": model, "prompt_version": promptVersion,
+		"text": text, "scope": scope.Projection(), "model": model, "prompt_version": promptVersion,
 	})
 	if err != nil {
 		// Canonical fails only on a value it cannot encode; strings and a
@@ -111,12 +116,35 @@ func CheckRevisionUID(id string, check map[string]any) (string, error) {
 	return uuid.NewSHA1(checkRevisionNamespace, []byte("check-revision\x00"+id+"\x00"+hex.EncodeToString(sum[:]))).String(), nil
 }
 
+func entryRevision(id string, check map[string]any, selector *rulefile.MCPSelector) (string, error) {
+	if selector != nil {
+		check = map[string]any{"check": check, "selector": rulefile.Trigger{Selector: selector}.Projection()["selector"]}
+	}
+	return CheckRevisionUID(id, check)
+}
+
+func (f File) wireVersion() int {
+	for _, e := range f.Entries {
+		if e.Selector != nil {
+			return selectorVersion
+		}
+	}
+	return Version
+}
+
 // Lookup returns the rule's entry when it is fresh: present, and compiled
 // from the rule's current text and scope.
 func (f File) Lookup(r rulefile.FileRule) (Entry, bool) {
 	for _, e := range f.Entries {
 		if e.ID == r.Label {
-			return e, e.Key == Key(r.Instruction, r.Trigger.Paths, e.Model, e.PromptVersion)
+			if e.Selector != nil {
+				if f.Version != selectorVersion || r.Trigger.Selector == nil || *e.Selector != *r.Trigger.Selector {
+					return e, false
+				}
+			} else if r.Trigger.Selector != nil {
+				return e, false
+			}
+			return e, e.Key == key(r.Instruction, r.Trigger, e.Model, e.PromptVersion)
 		}
 	}
 	return Entry{}, false
@@ -133,14 +161,22 @@ func (f *File) Put(r rulefile.FileRule, e Entry, model, promptVersion string) er
 	if err != nil {
 		return fmt.Errorf("rule %s: %w", r.Label, err)
 	}
-	rev, err := CheckRevisionUID(r.Label, norm)
+	e.Selector = nil
+	if r.Trigger.Selector != nil {
+		sel := *r.Trigger.Selector
+		if err := sel.Validate(); err != nil {
+			return err
+		}
+		e.Selector = &sel
+	}
+	rev, err := entryRevision(r.Label, norm, e.Selector)
 	if err != nil {
 		return err
 	}
 	e.ID, e.Check, e.CheckRevisionUID = r.Label, norm, rev
 	e.Model, e.PromptVersion = model, promptVersion
-	e.Key = Key(r.Instruction, r.Trigger.Paths, model, promptVersion)
-	f.Version = Version
+	e.Key = key(r.Instruction, r.Trigger, model, promptVersion)
+	defer func() { f.Version = f.wireVersion() }()
 	for i := range f.Entries {
 		if f.Entries[i].ID == r.Label {
 			f.Entries[i] = e
@@ -209,8 +245,13 @@ func Parse(raw []byte) (File, error) {
 	if err := dec.Decode(&f); err != nil {
 		return File{}, fmt.Errorf("lockfile is not valid: %w", err)
 	}
-	if f.Version != Version {
-		return File{}, fmt.Errorf("lockfile version must be %d", Version)
+	if f.Version != f.wireVersion() {
+		return File{}, fmt.Errorf("lockfile version must be %d", f.wireVersion())
+	}
+	if f.Version == selectorVersion {
+		if err := checkSelectorScalars(raw, f); err != nil {
+			return File{}, err
+		}
 	}
 	seen := map[string]bool{}
 	for i, e := range f.Entries {
@@ -224,14 +265,57 @@ func Parse(raw []byte) (File, error) {
 		case e.Key == "":
 			return File{}, fmt.Errorf("lockfile entries[%d] (%s): key is required", i, e.ID)
 		}
+		if e.Selector != nil {
+			if err := e.Selector.Validate(); err != nil {
+				return File{}, fmt.Errorf("lock entry %s: %w", e.ID, err)
+			}
+			rev, err := entryRevision(e.ID, e.Check, e.Selector)
+			if err != nil || rev != e.CheckRevisionUID {
+				return File{}, fmt.Errorf("lock entry %s: selector check revision mismatch", e.ID)
+			}
+		}
 		seen[e.ID] = true
 	}
 	return f, nil
 }
 
+// The YAML decoder silently truncates floats when filling integer fields.
+// Verify the original numeric tokens before accepting a scoped lock, even
+// if the coerced revision would match the saved check.
+func checkSelectorScalars(raw []byte, f File) error {
+	var wire struct {
+		Entries []struct {
+			Selector yaml.Node `yaml:"selector"`
+		} `yaml:"entries"`
+	}
+	if err := yaml.Unmarshal(raw, &wire); err != nil || len(wire.Entries) != len(f.Entries) {
+		return errors.New("invalid lock selector entries")
+	}
+	for i, e := range f.Entries {
+		if e.Selector == nil {
+			continue
+		}
+		fields := wire.Entries[i].Selector.Content
+		versionOK, thresholdOK := false, e.Selector.Version == 1
+		for j := 0; j+1 < len(fields); j += 2 {
+			key, value := fields[j].Value, fields[j+1]
+			switch key {
+			case "version":
+				versionOK = value.ShortTag() == "!!int" && value.Value == strconv.Itoa(e.Selector.Version)
+			case "review_above_pence":
+				thresholdOK = e.Selector.Version == 2 && value.ShortTag() == "!!int" && value.Value == strconv.FormatInt(e.Selector.ReviewAbovePence, 10)
+			}
+		}
+		if !versionOK || !thresholdOK {
+			return fmt.Errorf("lockfile entries[%d]: invalid selector version or threshold", i)
+		}
+	}
+	return nil
+}
+
 // Marshal encodes a lockfile.
 func Marshal(f File) ([]byte, error) {
-	f.Version = Version
+	f.Version = f.wireVersion()
 	if f.Entries == nil {
 		f.Entries = []Entry{}
 	}

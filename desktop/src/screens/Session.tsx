@@ -151,7 +151,7 @@ export default function Session({ sessionRef, entry, initialTab = "goal", initia
       {/* The timeline scrolls inside itself, edge to edge, under the toolbar. */}
       {tab === "timeline" && (
         <div className="flex h-full min-h-0 flex-col">
-          <SessionTimeline sessionRef={sessionRef} initialActivity={activity} onInitialActivityOpened={() => setActivity(undefined)} provider={tool} projectRoot={root} onOpenGoal={() => setTab("goal")} view={show} onViewChange={setShow} query={conversation ? search : ""}
+          <SessionTimeline sessionRef={sessionRef} transferReview={archived ? undefined : doc?.transfer_review} initialActivity={activity} onInitialActivityOpened={() => setActivity(undefined)} provider={tool} projectRoot={root} onOpenGoal={() => setTab("goal")} view={show} onViewChange={setShow} query={conversation ? search : ""}
             filters={conversation ? filters : NO_FILTERS} onClearFilters={() => setFilters(NO_FILTERS)} />
         </div>
       )}

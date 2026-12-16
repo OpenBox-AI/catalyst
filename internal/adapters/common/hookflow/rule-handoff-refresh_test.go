@@ -41,6 +41,7 @@ func TestRefreshHandoffReconcilesRuleAddReplaceRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	constraints.SetGoal(&s, "Plan a new feature")
 	refresh := func() {
 		t.Helper()
 		if err := RefreshHandoff(t.Context(), &s); err != nil {
@@ -84,7 +85,7 @@ func TestExplicitHandoffRemeasuresEvidenceBeforeRebinding(t *testing.T) {
 	f := handoffRulesFixture(t)
 	var uid string
 	_, err := constraints.Update(f.scope, func(s *constraints.State) error {
-		constraints.SetGoal(s, "Prepare the project")
+		constraints.SetGoal(s, "Plan a new feature")
 		if err := RefreshHandoff(t.Context(), s); err != nil {
 			return err
 		}
@@ -246,5 +247,103 @@ func TestTransferredFileDutyRequiresFreshDestinationMeasurement(t *testing.T) {
 		return o.Ref == ref && o.Outcome == constraints.ObligationSatisfied
 	}) {
 		t.Fatal("repeat transfer retained stale file observation")
+	}
+}
+
+func TestTaskDutyMatchesCurrentWork(t *testing.T) {
+	for _, pair := range []struct{ rule, yes, no string }{
+		{"All UI work must follow the design system", "Update the UI", "Update the backend"},
+		{"All UI work must follow the design system", "Build the frontend", "Fix the login crash"},
+		{"All implementation must support macOS and Windows", "Explain and then implement", "Plan a new feature"},
+		{"When working on a new feature start from develop", "Add support for SSO", "Diagnose the issue"},
+		{"When planning a new feature or bug fix get approval", "Plan a new feature", "Update docs"},
+		{"All implementation must support macOS and Windows", "Implement the feature", "Explain the implementation"},
+		{"When working on a new feature or bug fix always checkout from develop", "Fix a bug", "Update docs"},
+		{"All bugs must be debugged before proposing fixes", "Debug the crash", "Plan a new feature"},
+	} {
+		if taskDuty(constraints.Goal{}, pair.rule) || !taskDuty(constraints.Goal{Text: pair.yes}, pair.rule) || taskDuty(constraints.Goal{Text: pair.no}, pair.rule) || taskDuty(constraints.Goal{Text: "Explain why handoff displays hashes"}, pair.rule) {
+			t.Errorf("task classification for %q", pair.rule)
+		}
+	}
+	for _, text := range []string{"End every task with a summary", "File `proof.md` must exist at handoff.", "Luôn báo cáo kết quả"} {
+		if !taskDuty(constraints.Goal{}, text) {
+			t.Errorf("lost general duty %q", text)
+		}
+	}
+}
+
+func TestHandoffActionOpportunity(t *testing.T) {
+	c := catalystClass{class: ruleclass.Workflow}
+	r := constraints.ActiveRule{Text: "All UI work must follow the design system", Method: constraints.MethodJudged}
+	shape := constraints.CallShape{Kind: constraints.CallChange, Paths: []string{"backend/service.go"}}
+	goal := constraints.Goal{Text: "Update the backend"}
+	if handoffActionApplies(r, c, shape, goal, true, false) {
+		t.Fatal("unrelated backend change")
+	}
+	shape.Paths = []string{"ui/view.tsx"}
+	if !handoffActionApplies(r, c, shape, goal, true, false) {
+		t.Fatal("missed UI change")
+	}
+	shape.UnknownPath = true
+	shape.Paths = nil
+	if !handoffActionApplies(r, c, shape, goal, true, false) {
+		t.Fatal("lost uncertain change")
+	}
+	shape = constraints.CallShape{Kind: constraints.CallRead}
+	if handoffActionApplies(r, c, shape, goal, false, true) {
+		t.Fatal("read started a UI duty")
+	}
+	r.Text = "Ask before reading sensitive files"
+	if !handoffActionApplies(r, c, shape, goal, false, true) {
+		t.Fatal("missed read duty")
+	}
+	r.Text = "Confirm access"
+	r.Scope = []string{"private/**"}
+	if !handoffActionApplies(r, c, shape, goal, false, true) {
+		t.Fatal("lost scoped rule")
+	}
+	r.Scope = nil
+	if !handoffActionApplies(r, catalystClass{class: ruleclass.Action, triggers: []string{"git status"}}, shape, goal, false, true) {
+		t.Fatal("lost command duty")
+	}
+}
+
+func TestHandoffKeepsAmbiguousAndChangedWork(t *testing.T) {
+	for _, tc := range []struct{ goal, rule string }{
+		{"Update authentication to support SSO", "When working on a new feature or bug fix start from develop"},
+		{"Address the login crash", "Debug bugs before proposing fixes"},
+		{"Can you implement this change?", "All implementation must support macOS and Windows"},
+		{"Add support for SSO", "Plan each code change"},
+		{"Sửa lỗi đăng nhập", "Debug bugs before proposing fixes"},
+	} {
+		r := constraints.ActiveRule{Text: tc.rule, Method: constraints.MethodJudged}
+		goal := constraints.Goal{Text: tc.goal}
+		if !taskDuty(goal, r.Text) {
+			t.Errorf("dismissed %q for %q", r.Text, goal.Text)
+		}
+		shape := constraints.CallShape{Kind: constraints.CallChange, Paths: []string{"src/login.go"}}
+		for _, prompt := range []string{tc.goal, "Explain the login code"} {
+			if !handoffActionApplies(r, catalystClass{class: ruleclass.Workflow}, shape, constraints.Goal{Text: prompt}, true, false) {
+				t.Errorf("ignored actual edit for %q after %q", r.Text, prompt)
+			}
+		}
+	}
+}
+
+func TestSpecificWorkflowsStayScopedAfterAnEdit(t *testing.T) {
+	for _, tt := range []struct{ goal, rule string }{
+		{"Add support for CSV exports", "Debug all bugs before proposing fixes"},
+		{"Fix the login crash", "When implementing a new feature, include a walkthrough"},
+		{"Update the README", "When planning changes, get feedback on the plan"},
+	} {
+		goal := constraints.Goal{Text: tt.goal}
+		r := constraints.ActiveRule{Text: tt.rule, Method: constraints.MethodJudged}
+		shape := constraints.CallShape{Kind: constraints.CallChange, Paths: []string{"src/service.go"}}
+		if docsGoal.MatchString(tt.goal) {
+			shape.Paths = []string{"README.md"}
+		}
+		if taskDuty(goal, r.Text) || handoffActionApplies(r, catalystClass{class: ruleclass.Workflow}, shape, goal, true, false) {
+			t.Errorf("unrelated workflow %q after %q", tt.rule, tt.goal)
+		}
 	}
 }

@@ -66,6 +66,7 @@ func runDemoAgainstCore(t *testing.T, capture, local bool) egressCapture {
 			t.Fatal("extraction not applied")
 		}
 	}
+	runHookOut(t, "UserPromptSubmit", promptPayload(oldSID, "OpenBox continue after clear"))
 	runHookOut(t, "SessionEnd", sessionEndPayload(oldSID, "clear"))
 	out := runHookOut(t, "SessionStart", sessionStartPayload(newSID, "clear"))
 	cap.stdoutOK = strings.Contains(out, goalStrings[1])

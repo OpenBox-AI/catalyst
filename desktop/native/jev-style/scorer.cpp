@@ -41,8 +41,27 @@ Tokens encode(const llama_vocab *vocab, const std::string &text) {
 
 using Context = std::unique_ptr<llama_context, decltype(&llama_free)>;
 
+#ifdef OPENBOX_JEV_GPU
+// A device being visible does not mean that the model ran on it. Observe
+// placement of a matrix product while the scheduler evaluates the warm-up.
+bool gpu_matmul = false;
+bool observe_gpu(ggml_tensor *tensor, bool ask, void *) {
+    if (ask && !gpu_matmul && tensor->op == GGML_OP_MUL_MAT && tensor->buffer) {
+        auto device = ggml_backend_buft_get_device(ggml_backend_buffer_get_type(tensor->buffer));
+        if (device) {
+            auto type = ggml_backend_dev_type(device);
+            gpu_matmul = type == GGML_BACKEND_DEVICE_TYPE_GPU || type == GGML_BACKEND_DEVICE_TYPE_IGPU;
+        }
+    }
+    return false; // Observe only. Never request a synchronization or tensor readback.
+}
+#endif
+
 Context new_context(llama_model *model, bool large, bool gpu) {
     auto params = llama_context_default_params();
+#ifdef OPENBOX_JEV_GPU
+    params.cb_eval = observe_gpu;
+#endif
     params.n_ctx = context_tokens;
     params.n_batch = large ? head_tokens : context_tokens;
     params.n_ubatch = large ? head_tokens : 1024;
@@ -166,8 +185,30 @@ int main(int argc, char **argv) {
         llama_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
         llama_backend_init();
         auto params = llama_model_default_params();
-        // Preserve the lightweight CPU scoring path on memory-constrained hosts.
-        params.n_gpu_layers = large && llama_supports_gpu_offload() ? 999 : 0;
+#ifdef OPENBOX_JEV_GPU
+        if (!large || !llama_supports_gpu_offload()) return 1;
+#ifdef OPENBOX_JEV_DEVICES
+        // Never split a model across a qualified adapter and an untested one.
+        const std::string allowed = std::string(",") + OPENBOX_JEV_DEVICES + ",";
+        ggml_backend_dev_t selected[] = {nullptr, nullptr};
+        for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+            auto device = ggml_backend_dev_get(i);
+            auto type = ggml_backend_dev_type(device);
+            if (type != GGML_BACKEND_DEVICE_TYPE_GPU && type != GGML_BACKEND_DEVICE_TYPE_IGPU) continue;
+            const std::string name = ggml_backend_dev_description(device);
+            if (!name.empty() && name.find(',') == std::string::npos &&
+                allowed.find("," + name + ",") != std::string::npos) {
+                selected[0] = device;
+                break;
+            }
+        }
+        if (!selected[0]) return 1;
+        params.devices = selected;
+#endif
+        params.n_gpu_layers = 999;
+#else
+        params.n_gpu_layers = 0;
+#endif
         std::unique_ptr<llama_model, decltype(&llama_model_free)> model(nullptr, llama_model_free);
         Context ctx(nullptr, llama_free);
         do {
@@ -186,18 +227,16 @@ int main(int argc, char **argv) {
             }
             const auto request = json::parse(input);
             if (!ctx) {
-                // A device can fit the weights but fail to allocate the context.
-                // Release it before retrying the same checkpoint on CPU.
-                for (;;) {
-                    model.reset(llama_model_load_from_file(argv[1], params));
-                    if (model) ctx = new_context(model.get(), large, params.n_gpu_layers > 0);
-                    if (ctx) break;
-                    if (params.n_gpu_layers == 0) return 1;
-                    model.reset();
-                    params.n_gpu_layers = 0;
-                }
+                model.reset(llama_model_load_from_file(argv[1], params));
+                if (!model) return 1;
+                ctx = new_context(model.get(), large, params.n_gpu_layers > 0);
+                if (!ctx) return 1;
             }
-            std::cout << score(model.get(), ctx.get(), request, large).dump() << '\n' << std::flush;
+            auto result = score(model.get(), ctx.get(), request, large);
+#ifdef OPENBOX_JEV_GPU
+            if (!gpu_matmul) return 1;
+#endif
+            std::cout << result.dump() << '\n' << std::flush;
             if (!std::cout) {
                 return 1;
             }

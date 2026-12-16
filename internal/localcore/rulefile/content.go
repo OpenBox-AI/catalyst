@@ -45,6 +45,7 @@ const (
 type content struct {
 	instruction  string
 	trigger      []string
+	selector     *MCPSelector
 	check        map[string]any
 	kind         string
 	onViolation  string
@@ -381,7 +382,7 @@ func (c content) hashDoc(withCheck bool) (string, error) {
 	doc := map[string]any{
 		"version":       contentHashPrefix,
 		"instruction":   c.instruction,
-		"trigger":       map[string]any{"paths": c.trigger},
+		"trigger":       Trigger{Paths: c.trigger, Selector: c.selector}.Projection(),
 		"on_violation":  c.onViolation,
 		"on_timeout":    c.onTimeout,
 		"reason_policy": c.reasonPolicy,

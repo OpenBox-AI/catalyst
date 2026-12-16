@@ -29,7 +29,7 @@ const (
 // Bounds on what one input carries.
 const (
 	MaxHistory      = 200
-	MaxCommandBytes = 8 << 10
+	MaxCommandBytes = constraints.MaxCheckedCommandBytes
 	MaxTargetBytes  = 1 << 10
 	MaxLines        = 2000
 	MaxLineBytes    = 4 << 10

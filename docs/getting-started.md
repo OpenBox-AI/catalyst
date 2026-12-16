@@ -184,6 +184,12 @@ Use `claude-code` or `muse` in place of `codex` for those tools. Complete
 the administrator prompt. If your organization requires MFA, complete the
 additional browser login on the same machine.
 
+If the Terminal CLI needs Jev-Style files that are missing beside it,
+setup checks the standard Desktop installation in `/Applications/OpenBox.app`
+on macOS or `OpenBox Desktop` under Program Files on Windows. It uses that
+package only when the two CLI files match byte for byte. If setup reports a
+missing matching bundle, run setup from the installed app.
+
 An existing tool identity is reused. To move a registered agent from another
 machine, use the adoption prompt in your own terminal and provide its agent
 ID, API key, and workload private-key file. Keep those credentials out of chat.

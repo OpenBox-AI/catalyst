@@ -80,25 +80,28 @@ func GoalBreaksJudge(_ context.Context, _ *lms.Client, _ constraints.State, req 
 // may apply. CheckReads turns the evaluation on for reads, searches and
 // fetches. NoNativeAsk makes an ask a deny carrying the question.
 type PerCallInput struct {
-	Activity        TraceActivity
-	Contract        OutputContract
-	Scope           constraints.Scope
-	Cwd             string
-	Tool            string
-	Input           json.RawMessage
-	ToolUseID       string
-	PermissionMode  string
-	RedactReason    func(string) string
-	Rules           []orgconstraints.Rule
-	CurrentRules    func() []orgconstraints.Rule
-	AutonomousRules func() (string, []orgconstraints.Rule, error)
-	CheckReads      bool
-	NoNativeAsk     bool
-	AlignmentPolicy string
-	AlignmentNote   string
-	GoalWarned      bool
-	GoalApproval    *alignmentApproval
-	Reservation     LocalGateResult
+	transferRequest  *transferRequest
+	TransferEvidence *checkinput.TransferEvidence `json:"-"`
+	MCP              *constraints.MCPInvocation   `json:"-"`
+	Activity         TraceActivity
+	Contract         OutputContract
+	Scope            constraints.Scope
+	Cwd              string
+	Tool             string
+	Input            json.RawMessage
+	ToolUseID        string
+	PermissionMode   string
+	RedactReason     func(string) string
+	Rules            []orgconstraints.Rule
+	CurrentRules     func() []orgconstraints.Rule
+	AutonomousRules  func() (string, []orgconstraints.Rule, error)
+	CheckReads       bool
+	NoNativeAsk      bool
+	AlignmentPolicy  string
+	AlignmentNote    string
+	GoalWarned       bool
+	GoalApproval     *alignmentApproval
+	Reservation      LocalGateResult
 	// Reasoning reads what the agent wrote just before this call, from the
 	// provider's transcript. It runs only when the call is staged for the
 	// goal judge, and may be nil: the judge then sees the action alone.
@@ -277,7 +280,7 @@ func PerCallGate(ctx context.Context, stdout io.Writer, logger *log.Logger, in P
 		return autonomousPerCallGate(ctx, stdout, logger, in)
 	}
 	if devconfig.Standalone() {
-		return perCallAdvisory(ctx, logger, in, false)
+		return perCallAdvisory(ctx, stdout, logger, in, false)
 	}
 	if in.Activity.InvocationID == "" {
 		in.Activity = TraceActivityFrom(ctx)
@@ -299,6 +302,9 @@ func PerCallGate(ctx context.Context, stdout io.Writer, logger *log.Logger, in P
 	if !ok {
 		return PerCallResult{}
 	}
+	if reason := f.operationHold(); reason != "" {
+		return operationDenied(stdout, logger, in, f, reason)
+	}
 	s, call, kind, changing, apply, uncompiled := f.s, f.call, f.kind, f.changing, f.apply, f.uncompiled
 	shape := f.shape
 	attempt := constraints.NewAttempt(in.Tool, in.Input, in.Cwd, in.ToolUseID)
@@ -309,7 +315,7 @@ func PerCallGate(ctx context.Context, stdout io.Writer, logger *log.Logger, in P
 	asked := len(s.Asks.Records)
 	judgedCapped := constraints.JudgedCapped(s)
 	var ask *pendingAsk
-	var considered []Considered
+	considered := f.operationGaps()
 	var spent []constraints.ActiveRule
 	askGrants := make(map[string]string)
 	reservation := in.Reservation.reservation
@@ -1086,12 +1092,17 @@ const outcomeBreaks = celcheck.OutcomeBreaks
 // perCallFrame is one call as the per-call evaluation sees it: the session,
 // the call's CEL input, and the rules that may apply.
 type perCallFrame struct {
+	transferHold      string
+	transferChecks    []Considered
+	native            *perCallFrame
+	commandGap        bool
 	s                 constraints.State
 	call              celcheck.Call
 	kind              string
 	changing          bool
 	shape             constraints.CallShape
 	apply, uncompiled []constraints.ActiveRule
+	unresolved        []constraints.ActiveRule
 	// remote is a write to a remote MCP server: no file changes, so no
 	// file rule applies, but it is work the goal is checked against.
 	external     *constraints.ExternalAction
@@ -1151,7 +1162,24 @@ func newPerCallFrame(in PerCallInput) (perCallFrame, bool) {
 	frame := perCallFrameForState(in, s, pc)
 	if pc.Changing || in.CheckReads {
 		rules := effectiveActiveRules(in.Rules, s, in.Reservation.autonomous && pc.Kind == checkinput.KindCommand && len(pc.Changes) > 0)
-		frame.apply, frame.uncompiled = constraints.Applicable(rules, frame.shape)
+		for _, r := range rules {
+			selected := constraints.SelectRule(r, frame.shape)
+			if frame.native != nil || frame.commandGap {
+				selected = frame.selectAction(r, frame.shape, false, "")
+			}
+			switch {
+			case selected.State == constraints.SelectionMismatch:
+				continue
+			case selected.State == constraints.SelectionUnknown:
+				frame.unresolved = append(frame.unresolved, r)
+			case typedTransfer(r):
+				frame.checkTransfer(in, r)
+			case r.Method == constraints.MethodUncompiled:
+				frame.uncompiled = append(frame.uncompiled, r)
+			default:
+				frame.apply = append(frame.apply, r)
+			}
+		}
 	}
 	return frame, true
 }
@@ -1168,7 +1196,28 @@ func perCallFrameForState(in PerCallInput, s constraints.State, pc PerCallChange
 		Root: root, Changes: changes,
 	}
 	shape := callShape(call)
-	return perCallFrame{s: s, call: call, kind: kind, changing: changing, shape: shape, external: external, classifiedBy: pc.ClassifiedBy, autonomous: in.Reservation.autonomous}
+	shape.MCP = in.MCP
+	if shape.MCP == nil {
+		shape.MCP = NativeMCPInvocation(in.Scope.Provider, in.Tool, in.Cwd, in.Scope.Checkout)
+	}
+	frame := perCallFrame{s: s, call: call, kind: kind, changing: changing, shape: shape, external: external, classifiedBy: pc.ClassifiedBy, autonomous: in.Reservation.autonomous}
+	projected, err := constraints.ProjectMCPCommand(in.Tool, in.Input, shape.MCP)
+	if err != nil {
+		frame.commandGap = true
+	}
+	if projected == nil {
+		return frame
+	}
+	// Retain the native action for identity and native checks. Only a verified
+	// working directory can give the command local file effects.
+	native := frame
+	frame.native = &native
+	frame.kind = constraints.CallCommand
+	frame.call.Changes = slices.Concat(changes, constraints.Normalise("Bash", projected, shape.MCP.ExecutionCWD, nil))
+	frame.call.Input = checkinput.Build(checkinput.Params{Tool: "Bash", ToolInput: projected, RepoRoot: root, Changes: frame.call.Changes, Session: call.Input.Session})
+	frame.shape = callShape(frame.call)
+	frame.shape.MCP = shape.MCP
+	return frame
 }
 
 // A goal judges the effect of a shell command independently of which
@@ -1203,6 +1252,12 @@ func (f perCallFrame) evalExact(r constraints.ActiveRule) celcheck.Result {
 	chk, err := celcheck.Compile(r.Expr)
 	if err != nil {
 		return celcheck.Result{Err: err}
+	}
+	if f.native != nil && constraints.SelectRule(r, f.native.shape).State == constraints.SelectionMatch {
+		result := f.native.evalExact(r)
+		if result.Breaks || result.Err != nil || f.selectProjected(r, f.shape, false, "").State != constraints.SelectionMatch {
+			return result
+		}
 	}
 	sc := f.call
 	if f.kind == checkinput.KindChange || f.autonomous && f.kind == checkinput.KindCommand && len(sc.Changes) > 0 {
@@ -1360,16 +1415,20 @@ func evaluatedRules(rules []orgconstraints.Rule, s constraints.State, legacyComm
 		if r.Status != "active" && !(probation && r.Status == constraints.RuleProbation) {
 			continue
 		}
-		var trig struct {
-			Paths []string `json:"paths"`
-		}
-		_ = json.Unmarshal(r.Trigger, &trig)
+		trig := decodeRuleTrigger(r.Trigger)
 		var chk map[string]any
 		if json.Unmarshal(r.Check, &chk) != nil {
 			continue
 		}
 		a := constraints.ActiveRule{UID: r.RuleUID, RevisionUID: r.RuleRevisionUID, CheckRevisionUID: RuleCheckRevision(r), Status: r.Status,
-			Label: r.Label, Text: r.Instruction, Source: ruleSource(r.ScopeType), Scope: trig.Paths, Action: r.OnViolation}
+			Label: r.Label, Text: r.Instruction, Source: ruleSource(r.ScopeType), Scope: trig.Paths, Selector: trig.Selector, Action: r.OnViolation}
+		if typedTransfer(a) {
+			// The versioned predicate owns applicability, including for rules
+			// that previously carried a judged check with inferred file kinds.
+			a.Method = constraints.MethodJudged
+			out = append(out, a)
+			continue
+		}
 		switch engine, _ := chk["engine"].(string); {
 		case chk == nil:
 			a.Method = constraints.MethodUncompiled
@@ -1473,4 +1532,9 @@ func ruleSnapshot(rules []orgconstraints.Rule) string {
 		return ""
 	}
 	return constraints.TextHash(string(b))
+}
+
+func operationDenied(stdout io.Writer, logger *log.Logger, in PerCallInput, f perCallFrame, reason string) PerCallResult {
+	handled, written := localDenyWritten(stdout, logger, in.Contract, in.Scope.SessionID, reason, "operation_review", nil, in.Activity)
+	return PerCallResult{Decision: perCallBlock, Handled: handled, preflightPhase: denialPhase(written), Considered: f.operationGaps()}
 }

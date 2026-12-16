@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -248,7 +249,17 @@ func probeThroughProxy(t *testing.T, proxyAddr, target string) error {
 func readOneSpooledEvent(t *testing.T, spoolDir, sessionID string) client.DevEvent {
 	t.Helper()
 	spool := hookflow.Spool{Dir: spoolDir}
-	raw, err := os.ReadFile(spool.SessionPath(sessionID))
+	// The relay can finish responding before both event appends have completed.
+	path := spool.SessionPath(sessionID)
+	var raw []byte
+	var err error
+	waitUntil(t, "the Started/Completed spool pair for "+sessionID, func() bool {
+		raw, err = os.ReadFile(path)
+		if err != nil {
+			return !os.IsNotExist(err)
+		}
+		return bytes.Count(raw, []byte{'\n'}) >= 2
+	})
 	if err != nil {
 		entries, _ := os.ReadDir(spoolDir)
 		var names []string

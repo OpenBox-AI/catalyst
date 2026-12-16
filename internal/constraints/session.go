@@ -40,8 +40,9 @@ const (
 
 // State is everything the hook remembers about one coding session.
 type State struct {
-	FollowThrough FollowThroughState     `json:"follow_through,omitzero"`
-	PersonalWarn  []PersonalWarnDecision `json:"personal_warn,omitempty"`
+	TransferReview *TransferReview        `json:"transfer_review,omitempty"`
+	FollowThrough  FollowThroughState     `json:"follow_through,omitzero"`
+	PersonalWarn   []PersonalWarnDecision `json:"personal_warn,omitempty"`
 	// CatalystChat is the Catalyst holds asked in the coding-agent chat and
 	// the developer's answers (catalyst_chat.go). An older engine ignores
 	// it, and one that saves the state drops it, which only asks again.
@@ -109,10 +110,11 @@ type State struct {
 	// SealedAt and SealedReason are set at SessionEnd; AdoptedBy names the
 	// session that took this state over after a /clear, CarriedFrom the one
 	// this state was taken from.
-	SealedAt     time.Time `json:"sealed_at,omitzero"`
-	SealedReason string    `json:"sealed_reason,omitempty"`
-	AdoptedBy    string    `json:"adopted_by,omitempty"`
-	CarriedFrom  string    `json:"carried_from,omitempty"`
+	SealedAt            time.Time `json:"sealed_at,omitzero"`
+	SealedReason        string    `json:"sealed_reason,omitempty"`
+	AdoptedBy           string    `json:"adopted_by,omitempty"`
+	CarriedFrom         string    `json:"carried_from,omitempty"`
+	ContinueRequestedAt time.Time `json:"continue_requested_at,omitzero"`
 
 	// The developer's answers to local denials (ack.go): Latches pass a
 	// constraint's violations for the rest of the session, Suppressions
@@ -394,6 +396,7 @@ func StartRun(s *State, prompt string) (reviewContinues bool) {
 	if s.Run.ReviewReason != "" && TextHash(prompt) == s.Run.ReviewReason {
 		return true
 	}
+	s.ContinueRequestedAt = time.Time{}
 	s.Run = Run{StartedAt: nowFn().UTC().Round(0)}
 	dropHeld(s)
 	return false
@@ -565,6 +568,7 @@ func Load(scope Scope) (State, error) {
 		}
 		s = State{Recovery: &Recovery{Reason: "undecodable", At: nowFn().UTC()}}
 	}
+	s.expireTransferReview()
 	return fill(s, scope), nil
 }
 
@@ -620,6 +624,8 @@ func UpdateCtx(ctx context.Context, scope Scope, fn func(*State) error) (State, 
 		if err != nil {
 			return nil, err
 		}
+		// Capture expiry after the snapshot so the next successful update persists it.
+		s.expireTransferReview()
 		if err := fn(&s); err != nil {
 			return nil, err
 		}
@@ -631,6 +637,8 @@ func UpdateCtx(ctx context.Context, scope Scope, fn func(*State) error) (State, 
 		if err := protectionStateBudget(&s); err != nil {
 			return nil, err
 		}
+		// A confirmation can reach its deadline while the update runs.
+		s.expireTransferReview()
 		// fn may not move the state to another session.
 		result = fill(s, scope)
 		after, err := storedState(scope, &result)
@@ -659,6 +667,7 @@ func storedState(scope Scope, s *State) ([]byte, error) {
 		// Recording exclusions retain unresolved developer questions, never
 		// a history of routine actions or previously completed handoffs.
 		review := s.FollowThrough
+		review.Dismissals = nil
 		if review.Pending == "" && review.PendingRepair == "" {
 			review = FollowThroughState{}
 		}

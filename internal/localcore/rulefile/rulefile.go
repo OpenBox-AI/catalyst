@@ -80,9 +80,10 @@ type SpecError struct{ Msg string }
 
 func (e *SpecError) Error() string { return e.Msg }
 
-// Trigger is the set of repo-relative globs a rule applies to.
+// Trigger combines repo-relative globs with an optional exact MCP operation.
 type Trigger struct {
-	Paths []string `json:"paths"`
+	Paths    []string     `json:"paths"`
+	Selector *MCPSelector `json:"selector,omitempty"`
 }
 
 // FileRule is one validated rule of a file, normalised as the backend

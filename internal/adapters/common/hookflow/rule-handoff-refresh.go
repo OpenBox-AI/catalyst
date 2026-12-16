@@ -39,6 +39,11 @@ func refreshHandoff(ctx context.Context, s *constraints.State, private bool, cap
 	if root == "" || filepath.Clean(root) != root || constraints.Canonical(root) != root {
 		return errors.New("handoff checkout identity cannot be verified")
 	}
+	// A missing checkout can look like an empty rules directory. Never
+	// retire the recorded obligations on that basis.
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return errors.New("handoff checkout is unavailable")
+	}
 	// Stage every owner together. A failed scan must never retire another
 	// checkout's obligations or publish a partially refreshed binding.
 	ctx, cancel := context.WithTimeout(ctx, handoffTimeout)
@@ -160,6 +165,11 @@ func refreshCheckout(ctx context.Context, s *constraints.State, root string, pri
 			continue
 		}
 		k := key{r.Source, r.UID}
+		// A file list cannot establish an operation. Preserve prior opportunities
+		// and coverage gaps without inventing a transfer from unrelated edits.
+		if r.Selector != nil && !prior[k] && !shape.UnknownPath {
+			continue
+		}
 		mode := "enforced"
 		var class catalystClass
 		if r.Method == constraints.MethodJudged {
@@ -177,7 +187,7 @@ func refreshCheckout(ctx context.Context, s *constraints.State, root string, pri
 		}
 		// An excluded session has no recorded action history. A triggered
 		// duty cannot be declared irrelevant just because its receipt was not saved.
-		relevant := prior[k] || private && class.commandTriggered()
+		relevant := prior[k] || shape.UnknownPath && class.commandTriggered()
 		change := len(shape.Paths) > 0 || shape.UnknownPath
 		applies, unchecked := constraints.Applicable([]constraints.ActiveRule{r}, shape)
 		inScope := len(r.Scope) == 0 || slices.Contains(r.Scope, "**") || shape.UnknownPath || slices.ContainsFunc(shape.Paths, func(p string) bool {
@@ -185,10 +195,10 @@ func refreshCheckout(ctx context.Context, s *constraints.State, root string, pri
 		})
 		file := requiredHandoffFile(text)
 		content, _, _ := contentDuty(text)
-		if inScope && (file != "" || content != "" || mode == "reminder" && (class.moment != "first_change" || change)) {
+		if inScope && (file != "" || content != "" || mode == "reminder" && class.moment != "first_change" && taskDuty(s.EffectiveGoal(), text)) {
 			relevant = true
 		}
-		if change && !class.commandTriggered() && (len(applies) > 0 || len(unchecked) > 0) {
+		if change && !class.commandTriggered() && (len(applies) > 0 || len(unchecked) > 0) && handoffActionApplies(r, class, shape, s.EffectiveGoal(), true, false) {
 			relevant = true
 		}
 		if !relevant {
@@ -247,11 +257,13 @@ func refreshCheckout(ctx context.Context, s *constraints.State, root string, pri
 		defer discardSnapshotText(snapshot)
 	}
 	s.FollowThrough.Snapshot = measured
-	for _, o := range s.FollowThrough.Items {
+	for i, o := range s.FollowThrough.Items {
 		a, ok := byRef[o.Ref]
 		if !ok {
 			continue
 		}
+		s.FollowThrough.Items[i].Hint = workflowHint(a.text)
+		s.FollowThrough.Items[i].RequiredFile = a.file != ""
 		if refreshObservedRuleEvidence(s, o, a.rule, a.text, root, snapshot) {
 			continue
 		}

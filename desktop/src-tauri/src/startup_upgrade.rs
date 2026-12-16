@@ -85,6 +85,7 @@ pub struct StartupUpgrade {
     managed_engine: Mutex<ManagedEngineStatus>,
     serial: Arc<tokio::sync::Mutex<()>>,
     closing: AtomicBool,
+    jev_started: AtomicBool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -173,6 +174,9 @@ pub async fn reconcile_managed_engine(
         }
     }
     *state.managed_engine.lock().unwrap() = status.clone();
+    if status.state == "current" {
+        warm_jev_once(&app);
+    }
     Ok(status)
 }
 
@@ -244,6 +248,7 @@ pub(crate) async fn prepare_workspace(app: &AppHandle, retry: bool) -> Status {
         .await;
         let (status, engine) = outcome.unwrap_or_else(|| (Status::timed_out(false), None));
         let resume = engine.is_some();
+        let current = engine.as_ref().is_some_and(|e| e.state == "current");
         if let Some(engine) = engine {
             *app.state::<StartupUpgrade>().managed_engine.lock().unwrap() = engine;
         }
@@ -257,6 +262,9 @@ pub(crate) async fn prepare_workspace(app: &AppHandle, retry: bool) -> Status {
             drop(serial);
             let _ = app.emit(EVENT, &status);
         }
+        if current {
+            warm_jev_once(app);
+        }
         if resume {
             crate::protection::ready_to_inspect(app);
         }
@@ -267,6 +275,50 @@ pub(crate) async fn prepare_workspace(app: &AppHandle, retry: bool) -> Status {
     receive
         .await
         .unwrap_or_else(|_| startup_upgrade_status(app.clone()))
+}
+
+impl StartupUpgrade {
+    fn claim_jev_start(&self, setup_ready: bool) -> bool {
+        setup_ready
+            && self.status.lock().unwrap().phase == "ready"
+            && !self.closing.load(Ordering::SeqCst)
+            && !self.jev_started.swap(true, Ordering::SeqCst)
+    }
+}
+
+// Called after a verified startup, managed update, or committed setup.
+// Keep the private launcher outside the webview command allowlist.
+pub(crate) fn warm_jev_once(app: &AppHandle) {
+    if !app
+        .state::<StartupUpgrade>()
+        .claim_jev_start(setup::ready(app))
+    {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if !launch_jev(&app).await {
+            // A later verified setup or reconcile may have a usable engine.
+            app.state::<StartupUpgrade>()
+                .jev_started
+                .store(false, Ordering::SeqCst);
+        }
+    });
+}
+
+async fn launch_jev(app: &AppHandle) -> bool {
+    let Ok(paths) = install::app_paths(app) else {
+        return false;
+    };
+    let command = crate::argv::Command {
+        argv: vec!["jev-warmup".into()],
+        mutating: false,
+    };
+    let runner = app.state::<Arc<crate::cli::Runner>>();
+    runner
+        .run(&paths.bundled_cli, &command, None, |_| {})
+        .await
+        .is_ok_and(|exit| exit.code == Some(0))
 }
 
 async fn watch_attempt<T>(
@@ -931,6 +983,21 @@ async fn ensure_resources_on_startup(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn jev_launch_requires_ready_setup_and_runs_only_once() {
+        let startup = StartupUpgrade::default();
+        assert!(!startup.claim_jev_start(true));
+        *startup.status.lock().unwrap() = Status::new("ready", "");
+        assert!(!startup.claim_jev_start(false));
+        assert!(startup.claim_jev_start(true));
+        assert!(!startup.claim_jev_start(true));
+
+        let closing = StartupUpgrade::default();
+        *closing.status.lock().unwrap() = Status::new("ready", "");
+        closing.closing.store(true, Ordering::SeqCst);
+        assert!(!closing.claim_jev_start(true));
+    }
+
     use super::*;
 
     #[tokio::test]

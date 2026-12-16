@@ -122,6 +122,19 @@ async function dismiss(dialog: HTMLElement, how: string) {
 }
 
 describe("session timeline", () => {
+  it("opens the session review without retrying an uncertain transfer", async () => {
+    const onOpenGoal = vi.fn();
+    const cli = fakeCli({ [newest]: reply(list) });
+    renderWith(<SessionTimeline sessionRef={TIMELINE_REF} onOpenGoal={onOpenGoal}
+      transferReview={{ status: "uncertain", expires_at: "2000-01-01T00:00:00Z" }} />, cli);
+    const review = await screen.findByRole("region", { name: "Transfer review" });
+    expect(review.textContent).toContain("Do not retry");
+    expect(within(review).getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(within(review).getByRole("button", { name: "Open Goal & Rules" }));
+    expect(onOpenGoal).toHaveBeenCalledOnce();
+    expect(cli.argsOf()).toEqual([newest]);
+  });
+
   it("reads the conversation, loads a detail by identity, and sends search through stdin", async () => {
     const cli = fakeCli({ [newest]: reply(list), [detailKey(blocked)]: reply(detailOf(blocked)), [`${frozenNewest} --query-stdin`]: reply(list) });
     show(cli);

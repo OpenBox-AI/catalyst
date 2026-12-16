@@ -190,7 +190,16 @@ type CatalystQuestion struct {
 	Held   []CatalystHeldCheck `json:"held,omitempty"`
 	Refs   []string            `json:"refs,omitempty"`
 	Thread string              `json:"thread,omitempty"`
-	At     time.Time           `json:"at"`
+	// Origin is the tool call that first held the action under this
+	// question: each later hold of the same action reports the same finding
+	// references, derived from it, until the question is answered.
+	Origin string    `json:"origin,omitempty"`
+	At     time.Time `json:"at"`
+	// Autonomous marks a question asked while autonomous judging was ON,
+	// beside the acting agent's own review. The agent may never have shown
+	// it to the developer, so only the explicit "Action N: ..." form answers
+	// it, and its answer releases an attempt only in that mode.
+	Autonomous bool `json:"autonomous,omitempty"`
 }
 
 // Label is how the developer names the question in chat.
@@ -219,6 +228,9 @@ type CatalystReceipt struct {
 	At          time.Time           `json:"at"`
 	Expires     time.Time           `json:"expires,omitzero"`
 	Spent       time.Time           `json:"spent,omitzero"`
+	// Autonomous is the answered question's mode: an Allow once releases
+	// an attempt only under the review mode it was asked in.
+	Autonomous bool `json:"autonomous,omitempty"`
 	// Sig signs an Allow once for a hard block (catalystBypassFields), made
 	// only after the developer's out-of-band confirmation. Nonce, which it
 	// covers, tells this release from a copy of it once it is spent.
@@ -263,9 +275,38 @@ func OpenCatalystQuestions(s State) []CatalystQuestion {
 }
 
 // InRunCatalystQuestions are the open questions asked during the current
-// run: a reply that names no action may only answer one of these.
+// run that a reply naming no action may answer. A question asked beside the
+// acting agent's own review is never among them: only its explicit label
+// answers it.
 func InRunCatalystQuestions(s State) []CatalystQuestion {
-	return slices.DeleteFunc(OpenCatalystQuestions(s), func(q CatalystQuestion) bool { return q.At.Before(s.Run.StartedAt) })
+	return slices.DeleteFunc(OpenCatalystQuestions(s), func(q CatalystQuestion) bool { return q.Autonomous || q.At.Before(s.Run.StartedAt) })
+}
+
+// OpenCatalystQuestionFor is the open question already asked for exactly
+// this action, basis and findings in the given review mode, if any.
+func OpenCatalystQuestionFor(s State, action, basis, findings string, autonomous bool) (CatalystQuestion, bool) {
+	for _, q := range OpenCatalystQuestions(s) {
+		if q.Action == action && q.Basis == basis && q.Findings == findings && q.Autonomous == autonomous {
+			return q, true
+		}
+	}
+	return CatalystQuestion{}, false
+}
+
+// CloseCatalystQuestions drops the open questions for an action in the
+// given review mode, and spends any unspent Allow once given for it, inside
+// the caller's UpdateCtx: the acting agent decided it, so a later answer
+// must not release a second attempt.
+func CloseCatalystQuestions(s *State, action string, autonomous bool, now time.Time) {
+	c := &s.CatalystChat
+	c.Questions = slices.DeleteFunc(c.Questions, func(q CatalystQuestion) bool {
+		return q.Action == action && q.Autonomous == autonomous
+	})
+	for i, r := range c.Receipts {
+		if r.Action == action && r.Autonomous == autonomous && r.Form == CatalystOnce && r.Spent.IsZero() {
+			c.Receipts[i].Spent = now.UTC().Round(0)
+		}
+	}
 }
 
 // MarkCatalystPrompt records that a main-session prompt arrived while a
@@ -307,7 +348,7 @@ func AskCatalyst(s *State, q CatalystQuestion, now time.Time) (CatalystQuestion,
 		// when what the system prompt would show changed or its signature
 		// no longer checks.
 		same := open.GoalRevision == s.EffectiveGoal().Revision && open.Action == q.Action && open.Basis == q.Basis && open.Findings == q.Findings &&
-			open.BypassDigest == q.BypassDigest && open.Subject == q.Subject && open.Protection == q.Protection
+			open.BypassDigest == q.BypassDigest && open.Subject == q.Subject && open.Protection == q.Protection && open.Autonomous == q.Autonomous
 		if same && (q.Bypass == "" || open.subjectSigned(*s)) {
 			// Each hold of the action links to the one answer.
 			for _, ref := range q.Refs {
@@ -378,7 +419,7 @@ func AnswerCatalyst(s *State, a CatalystAnswer, now time.Time) CatalystResolutio
 	}
 	q := open[i]
 	out.Question = q
-	if a.Form == CatalystOnce && q.Bypass != "" && !a.Explicit {
+	if a.Form == CatalystOnce && (q.Bypass != "" || q.Autonomous) && !a.Explicit {
 		out.Status = CatalystNeedsExplicit
 		return out
 	}
@@ -393,7 +434,7 @@ func AnswerCatalyst(s *State, a CatalystAnswer, now time.Time) CatalystResolutio
 	now = now.UTC().Round(0)
 	r := CatalystReceipt{QuestionID: q.ID, Sequence: q.Sequence, Action: q.Action, Basis: q.Basis, Findings: q.Findings,
 		GoalRevision: q.GoalRevision, Form: a.Form, Bypass: q.Bypass, Tool: q.Tool, Held: q.Held, Refs: q.Refs, Thread: q.Thread,
-		EventDigest: event, At: now}
+		EventDigest: event, At: now, Autonomous: q.Autonomous}
 	if q.Bypass != "" {
 		r.BypassDigest, r.Subject, r.Protection = q.BypassDigest, q.Subject, q.Protection
 	}
@@ -429,13 +470,14 @@ func AnswerCatalyst(s *State, a CatalystAnswer, now time.Time) CatalystResolutio
 // on the cut text and on the digest of the whole. It reports false when
 // there is none. An Allow once for a hard block counts only with its
 // signature from the out-of-band confirmation, and only once
-// (catalystBypassUnspent).
-func TakeCatalystRelease(s *State, action, basis, findings, bypass string, now time.Time) (CatalystReceipt, bool) {
+// (catalystBypassUnspent). An answer releases an attempt only under the
+// review mode its question was asked in (autonomous).
+func TakeCatalystRelease(s *State, action, basis, findings, bypass string, autonomous bool, now time.Time) (CatalystReceipt, bool) {
 	revision := s.EffectiveGoal().Revision
 	shown, digest := cleanText(bypass, maxCatalystBypassText), CatalystBypassDigest(bypass)
 	for i, r := range s.CatalystChat.Receipts {
 		if r.Form != CatalystOnce || !r.Spent.IsZero() || !now.Before(r.Expires) || r.GoalRevision != revision ||
-			r.Action != action || r.Basis != basis || r.Findings != findings || r.Bypass != shown || r.BypassDigest != digest {
+			r.Action != action || r.Basis != basis || r.Findings != findings || r.Bypass != shown || r.BypassDigest != digest || r.Autonomous != autonomous {
 			continue
 		}
 		if r.Bypass != "" && (!r.bypassConfirmed(*s) || !catalystBypassUnspent(*s, r)) {
@@ -474,10 +516,10 @@ func pruneCatalystSpends(s *State, now time.Time) {
 
 // HasCatalystRelease reports an Allow once TakeCatalystRelease would spend,
 // without spending it.
-func HasCatalystRelease(s State, action, basis, findings, bypass string, now time.Time) bool {
+func HasCatalystRelease(s State, action, basis, findings, bypass string, autonomous bool, now time.Time) bool {
 	s.CatalystChat.Receipts = slices.Clone(s.CatalystChat.Receipts)
 	s.CatalystChat.Spent = slices.Clone(s.CatalystChat.Spent)
-	_, ok := TakeCatalystRelease(&s, action, basis, findings, bypass, now)
+	_, ok := TakeCatalystRelease(&s, action, basis, findings, bypass, autonomous, now)
 	return ok
 }
 
@@ -576,22 +618,27 @@ func cleanHeldChecks(held []CatalystHeldCheck) []CatalystHeldCheck {
 	return out
 }
 
-// ClearCatalystChat drops every open question and unspent Allow once, after
-// the review mode changed: an answer given in one mode is never honoured in
-// the other. Recorded declines stay.
-func ClearCatalystChat(s *State) bool {
+// ClearCatalystChat drops the open questions and unspent Allow once answers
+// of the other review mode than autonomous, after the mode changed: an
+// answer given in one mode is never honoured in the other
+// (TakeCatalystRelease checks it too). Recorded declines stay.
+func ClearCatalystChat(s *State, autonomous bool) bool {
 	c := &s.CatalystChat
 	before := len(c.Questions) + len(c.Receipts)
-	c.Questions = nil
-	c.Receipts = slices.DeleteFunc(c.Receipts, func(r CatalystReceipt) bool { return r.Form == CatalystOnce && r.Spent.IsZero() })
-	return len(c.Receipts) != before
+	c.Questions = slices.DeleteFunc(c.Questions, func(q CatalystQuestion) bool { return q.Autonomous != autonomous })
+	c.Receipts = slices.DeleteFunc(c.Receipts, func(r CatalystReceipt) bool {
+		return r.Form == CatalystOnce && r.Spent.IsZero() && r.Autonomous != autonomous
+	})
+	return len(c.Questions)+len(c.Receipts) != before
 }
 
-// HasCatalystChatGrants reports open questions or unspent Allow once answers.
-func HasCatalystChatGrants(s State) bool {
-	return len(s.CatalystChat.Questions) > 0 || slices.ContainsFunc(s.CatalystChat.Receipts, func(r CatalystReceipt) bool {
-		return r.Form == CatalystOnce && r.Spent.IsZero()
-	})
+// HasCatalystChatGrants reports open questions or unspent Allow once answers
+// of the other review mode than autonomous.
+func HasCatalystChatGrants(s State, autonomous bool) bool {
+	return slices.ContainsFunc(s.CatalystChat.Questions, func(q CatalystQuestion) bool { return q.Autonomous != autonomous }) ||
+		slices.ContainsFunc(s.CatalystChat.Receipts, func(r CatalystReceipt) bool {
+			return r.Form == CatalystOnce && r.Spent.IsZero() && r.Autonomous != autonomous
+		})
 }
 
 // pruneCatalystChat drops questions and answers about an earlier goal and

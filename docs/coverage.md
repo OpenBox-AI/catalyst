@@ -27,7 +27,7 @@ Claude's additional lifecycle hooks are [signals](../internal/adapters/claude-co
 
 For Claude Code, `/clear` starts an unrelated session. `--resume` continues the session with a new run ID linked to its predecessor, carrying the goal forward. A prior HALT applies only to the old run. A turn stop or compaction does not mean the session ended. Muse resume behavior varies by version and entry point. If the first observed event lacks a session start, its adapter can open the run.
 
-Wire lineage and local memory are separate. A clear can carry local goal and rules forward when one recent session is eligible. Codex reports a less specific end reason, so another recently closed session in the same repository can be mistaken for the cleared one. [Local session memory](local-data-and-privacy.md)
+Wire lineage and local memory are separate. A reported clear starts fresh on Claude Code, Codex and Muse Code. Repository, personal and organization policies still apply. To keep your goal and temporary constraints, type `OpenBox continue after clear` as a standalone prompt immediately before clearing. Clear within two minutes without another prompt. A changed ID requires one eligible session ending within ten seconds in the same checkout, provider and agent. Codex and Muse may omit a specific end reason. Check the carried memory with `openbox session show`. Session approvals and file protection presets expire even when the provider reuses the ID. [Local session memory](local-data-and-privacy.md)
 
 ## 1b. Model-call coverage matrix
 
@@ -108,7 +108,7 @@ scratch until `openbox storage collect` runs for it.
 
 ### Personal mode
 
-Catalyst checks active rules, goal alignment, protected paths and runtime security before dispatch. A first denial holds the action. Depending on the finding and the Autonomous judging setting, the acting agent or developer may authorize a matching retry. Reviewable security findings include an outbound personal-data transfer and a blocking bundled ATR match from a complete scan. The agent cannot release protected-path denials. Native permissions still apply. [Agent decisions for Catalyst denials](operations.md#agent-decisions-for-catalyst-denials)
+Catalyst checks active rules, goal alignment, protected paths and runtime security before dispatch. A first denial holds the action. Depending on the finding and the Autonomous judging setting, the acting agent or developer may authorize a matching retry. Reviewable security findings include an outbound personal-data transfer and a blocking bundled ATR match from a complete scan. The agent cannot release protected-path denials or explicit exact rule blocks. With Autonomous judging off, releasing an exact block requires separate system confirmation. Ordinary Ask rules remain eligible for agent review. Native permissions still apply. [Agent decisions for Catalyst denials](operations.md#agent-decisions-for-catalyst-denials)
 
 Claude Code and Codex receive the decision context where supported. Muse
 receives an ALLOW reason on its next context-capable hook when the tool event
@@ -139,6 +139,12 @@ Catalyst runs applicable exact rules locally. Jev evaluates eligible semantic ru
 | Goal conflict | Hold under a blocking alignment policy, otherwise warn | Recorded only | Warn |
 
 A probation rule records what it would have done without holding the action. Workflow reminders supply context. Independent Jev security concerns are advisory. A deterministic protection or organization policy can still deny the same call. [Rule outcomes](../internal/adapters/common/hookflow/catalyst-action.go) · [Review and retry](operations.md#agent-decisions-for-catalyst-denials)
+
+### Connected operations
+
+A tool name alone cannot verify a connected operation. The configured launch, the stored server identity and the stored tool definition must agree. For Muse, OpenBox can resolve an enabled local launch in the user settings. A competing project declaration, a remote launch or a missing tool record leaves the operation unverified. This check does not start a server or establish that the host sent a pre-action event.
+
+For a verified `run_command` operation, OpenBox checks a single `command` string using the configured absolute working directory. It keeps the native operation and checks the shell effects, including protected destinations. Extra arguments, missing working directories and unsupported tool contracts cannot establish a safe command. A text rule can still match quoted words even if the file analysis finds no write.
 
 ### Standalone: the repository rule file
 

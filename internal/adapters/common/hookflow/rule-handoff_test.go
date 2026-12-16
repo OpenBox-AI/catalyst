@@ -14,6 +14,40 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/ruleclass"
 )
 
+func TestHandoffWaitsForUserInput(t *testing.T) {
+	for _, msg := range []string{
+		"Do you approve this plan? Once approved, I’ll implement it.",
+		"Finished.\n**Which file should I use?**",
+		"Please provide feedback on the draft.",
+		"I’m waiting for your approval before I proceed.",
+		"Please clarify which scope you want.",
+		"Can I proceed？",
+		"Could you approve the plan.",
+		"The plan is ready for your approval.",
+		"Let me know whether this draft looks right.",
+		"I’d appreciate your feedback.",
+		"Please let me know what to change.",
+		"I need clarification on the scope.",
+		"Please share your thoughts.",
+	} {
+		for _, suffix := range []string{"", "\n" + HandoffMarker} {
+			if proposesHandoff(msg + suffix) {
+				t.Errorf("input request opened a review: %q", msg+suffix)
+			}
+		}
+	}
+	for _, msg := range []string{
+		"Finished.", "I finished the guide.",
+		"Updated the FAQ question ‘Why?’ and verified it.\n" + HandoffMarker,
+		"Fixed /search?q=help.\n" + HandoffMarker,
+		"Ready for review.\n" + HandoffMarker,
+	} {
+		if !proposesHandoff(msg) {
+			t.Errorf("missed completion: %q", msg)
+		}
+	}
+}
+
 func TestRuleHandoffRequiresProposalAndKeepsUnresolvedRules(t *testing.T) {
 	f := newReminderFixture(t)
 	if out, err := exec.Command("git", "-C", f.root, "init", "-q").CombinedOutput(); err != nil {
@@ -61,7 +95,7 @@ func TestRuleHandoffRequiresProposalAndKeepsUnresolvedRules(t *testing.T) {
 		t.Fatalf("failed delivery lost pending state: %v", err)
 	}
 	ev.MaxLineBytes = 0
-	if !stop() || !strings.Contains(out.String(), first) {
+	if !stop() || strings.Contains(out.String(), first) || !strings.Contains(strings.ToLower(out.String()), "evidence") {
 		t.Fatalf("repair output %q", out.String())
 	}
 	out.Reset()

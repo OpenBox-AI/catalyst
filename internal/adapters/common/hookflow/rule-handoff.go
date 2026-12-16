@@ -3,7 +3,6 @@ package hookflow
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
 	"regexp"
@@ -21,14 +20,26 @@ const HandoffMarker = "[Catalyst handoff]"
 // Other languages and ambiguous summaries can use the explicit marker.
 var completionStatement = regexp.MustCompile(`(?i)^(?:(?:done|finished|completed)[.!]|(?:the |this )?(?:task|implementation|work|update) is (?:complete|finished|done)[.!]|i(?: have|'ve)? (?:finished|completed) (?:the|this|your) [^?!\n]{1,160}[.!])$`)
 
+// A marker is a proposal only when the agent is handing work back. A
+// request for input must leave the current correction opportunity intact.
+var inputRequest = regexp.MustCompile(
+	`(?im)(?:^|[.!][ \t]+)[ \t*#>-]*(?:(?:(?:can|could|would|will) you )?(?:please |kindly )?` +
+		`(?:approve|confirm|clarify|advise|choose|let (?:me|us) know|(?:provide|give|share|send) (?:your |me )?(?:feedback|thoughts|input))\b|` +
+		`(?:i(?:’m|'m| am|’d|'d| would)? |we (?:are )?)?(?:need|awaiting|waiting for|appreciate) (?:your )?(?:approval|confirmation|clarification|feedback|input)\b)` +
+		`|\b(?:ready|submitted|pending|waiting) (?:for )?your (?:approval|confirmation|feedback|input)\b`)
+var questionEnd = regexp.MustCompile(`[?？][*_~]*([[:space:]]|$)`)
+
 func proposesHandoff(message string) bool {
+	message, marked := strings.CutSuffix(strings.TrimSpace(message), HandoffMarker)
 	message = strings.TrimSpace(message)
-	if strings.HasSuffix(message, HandoffMarker) {
+	if questionEnd.MatchString(message) || inputRequest.MatchString(message) {
+		return false
+	}
+	if marked {
 		return true
 	}
 	first, _, _ := strings.Cut(message, "\n")
 	last := message[strings.LastIndex(message, "\n")+1:]
-	// A follow-up question or explicit outstanding work makes the reply ambiguous.
 	lower := strings.ToLower(message)
 	if strings.Contains(message, "?") || strings.Contains(lower, "still need") || strings.Contains(lower, "not finished") || strings.Contains(lower, "not complete") {
 		return false
@@ -42,16 +53,6 @@ func TraceRuleReview(scope constraints.Scope, outcome, ref string) {
 		return
 	}
 	lmstrace.Timeline(trace.Record{Provider: scope.Provider, SessionID: scope.SessionID, SessionRef: "sref1_" + scope.Key(), Stage: "catalyst.rule.review", Outcome: outcome, Detail: map[string]any{"reference": ref}})
-}
-
-func HandoffGapSummary(s constraints.State) string {
-	var lines []string
-	gaps := constraints.OutstandingObligations(s)
-	for _, o := range gaps {
-		lines = append(lines, fmt.Sprintf("%s (%s): %s [%s]", o.RuleUID, o.Mode, o.Outcome, o.Ref))
-	}
-
-	return strings.Join(lines, "\n")
 }
 
 func RuleHandoffStop(ctx context.Context, logger *log.Logger, out io.Writer, ev StopEvent) bool {
@@ -90,11 +91,14 @@ func RuleHandoffStop(ctx context.Context, logger *log.Logger, out io.Writer, ev 
 		f.PendingRepair = binding
 		f.Pending = ""
 		event, reference = "correction_requested", binding
-		reason = "Catalyst has unresolved rules. Supply evidence or correct the work before proposing handoff again."
+		reason = "Catalyst needs you to review the following checks before finishing."
 		if fresh != nil {
 			reason += "\nCatalyst could not verify the current rules and checkout. " + fresh.Error()
 		}
-		reason += "\n" + HandoffGapSummary(*s)
+		showLabels := !ev.Scope.RuleDecisionsOnly && !TraceActivityFrom(ctx).ContentPrivate
+		if summary := ReviewSummary(groupReviews(constraints.OutstandingObligations(*s), showLabels)); summary != "" {
+			reason += "\n" + summary
+		}
 		if ev.Scope.RuleDecisionsOnly {
 			reason += "\nRecording is off for this session. It is hidden from Decisions. Correct the outstanding rules in this session before handing off."
 		}

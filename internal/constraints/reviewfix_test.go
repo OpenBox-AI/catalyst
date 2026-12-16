@@ -17,6 +17,7 @@ import (
 func sealWith(t *testing.T, sid, root, reason string, at time.Time) {
 	t.Helper()
 	if _, err := Update(scopeIn(root, sid), func(s *State) error {
+		s.ContinueRequestedAt = at
 		SetGoal(s, "goal of "+sid)
 		AddConstraint(s, "rule of "+sid, SourceExtracted)
 		return nil

@@ -47,7 +47,15 @@ describe("live argv: the Rust bridge's canonical command", () => {
     expect(accepted(["session", "return-handoff", REF, "unverified"])).toEqual({
       argv: ["session", "return-handoff", "--json", REF, "unverified"], mutating: true,
     });
-    expect(refusalOf(["session", "authorize-handoff", REF, "unverified"])).toBeTruthy();
+    const binding = "a".repeat(64);
+    for (const verb of ["authorize-handoff", "dismiss-handoff", "recheck-handoff"]) {
+      expect(accepted(["session", verb, REF, binding])).toEqual({
+        argv: ["session", verb, "--json", REF, binding], mutating: true,
+      });
+      expect(refusalOf(["session", verb, REF, "unverified"])).toBeTruthy();
+      expect(refusalOf(["session", verb, "bad", binding])).toBeTruthy();
+      expect(refusalOf(["session", verb, REF, binding, "extra"])).toBeTruthy();
+    }
     expect(refusalOf(["session", "return-handoff", "bad", "unverified"])).toBeTruthy();
     expect(refusalOf(["session", "review-handoff", "bad"])).toBeTruthy();
     expect(refusalOf(["session", "review-handoff", REF, "extra"])).toBeTruthy();

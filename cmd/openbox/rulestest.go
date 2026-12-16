@@ -107,8 +107,13 @@ type replayJudged struct {
 
 // replayDiff compares the rule with the one it replaces, call by call.
 type replayDiff struct {
+	// Only action scope can be compared without invoking a judged check.
+	PreviousInScope   int           `json:"previous_in_scope,omitempty"`
+	ScopeCompared     int           `json:"scope_compared,omitempty"`
 	Replaces          string        `json:"replaces"`
 	Compared          bool          `json:"compared"`
+	DecisionsCompared int           `json:"decisions_compared,omitempty"`
+	DecisionsSkipped  int           `json:"decisions_skipped,omitempty"`
 	Note              string        `json:"note,omitempty"`
 	NewlyHeldCount    int           `json:"newly_held_count"`
 	NewlyPassedCount  int           `json:"newly_passed_count"`
@@ -143,6 +148,7 @@ type replayView struct {
 	// repository: their input was not kept, so which repository they ran in
 	// cannot be told.
 	Unplaced    int           `json:"unplaced"`
+	Undecided   int           `json:"undecided,omitempty"`
 	InScope     int           `json:"in_scope"`
 	Matched     int           `json:"matched"`
 	NotHeldThen int           `json:"not_held_then"`
@@ -278,11 +284,10 @@ func splitGlobs(s string) []string {
 
 // draftRule is a compiled sentence as a rule the replay can evaluate.
 func draftRule(text string, scope *ruleScope, check map[string]any) orgconstraints.Rule {
-	var paths []string
-	if scope != nil {
-		paths = scope.Paths
+	if scope == nil {
+		scope = &ruleScope{}
 	}
-	trigger, _ := json.Marshal(map[string]any{"paths": paths})
+	trigger, _ := json.Marshal(scope)
 	raw, _ := json.Marshal(check)
 	return orgconstraints.Rule{RuleUID: "draft", Label: "draft", ScopeType: "repo", Status: "active", Instruction: text,
 		Trigger: trigger, Check: raw}
@@ -423,6 +428,10 @@ func replayHistory(ctx context.Context, req replayRequest) (*replayView, error) 
 			continue
 		}
 		v.InScope++
+		if c.result.Undecided {
+			v.Undecided++
+			continue
+		}
 		if !c.result.Matched {
 			continue
 		}
@@ -508,7 +517,7 @@ func replayJudgedCalls(ctx context.Context, req replayRequest, v *replayView, ca
 	var judges = map[string]lms.ActionJudge{}
 	for i := len(calls) - 1; i >= 0 && j.Sampled < replayJudgedSample; i-- {
 		c := &calls[i]
-		if !c.result.Applies || ctx.Err() != nil {
+		if !c.result.Applies || c.result.Undecided || ctx.Err() != nil {
 			continue
 		}
 		judge, ok := judges[c.rc.Provider]
@@ -536,6 +545,17 @@ func replayJudgedCalls(ctx context.Context, req replayRequest, v *replayView, ca
 // rule.
 func replayDecisionDiff(ctx context.Context, req replayRequest, calls []replayedCall) *replayDiff {
 	d := &replayDiff{Replaces: req.replaces.Label}
+	var scope ruleScope
+	if json.Unmarshal(req.rule.Trigger, &scope) == nil && scope.Selector != nil {
+		for _, c := range calls {
+			if c.old != nil {
+				d.ScopeCompared++
+				if c.old.Applies {
+					d.PreviousInScope++
+				}
+			}
+		}
+	}
 	newMethod, _ := hookflow.ReplayMethod(req.rule)
 	oldMethod, oldErr := hookflow.ReplayMethod(*req.replaces)
 	switch {
@@ -544,11 +564,12 @@ func replayDecisionDiff(ctx context.Context, req replayRequest, calls []replayed
 	case oldMethod != constraints.MethodExact || newMethod != constraints.MethodExact:
 		d.Note = "A judged check is decided only on a sample, so the two rules are not compared action by action."
 	default:
-		d.Compared = true
 		for _, c := range calls {
-			if c.old == nil {
+			if c.old == nil || c.old.Undecided || c.result.Undecided {
+				d.DecisionsSkipped++
 				continue
 			}
+			d.DecisionsCompared++
 			was, now := c.old.Applies && c.old.Matched, c.result.Applies && c.result.Matched
 			switch {
 			case now && !was:
@@ -565,6 +586,13 @@ func replayDecisionDiff(ctx context.Context, req replayRequest, calls []replayed
 				}
 			}
 		}
+		d.Compared = d.DecisionsCompared > 0
+		switch {
+		case !d.Compared:
+			d.Note = "Decision comparison unavailable. No action has known outcomes for both rules."
+		case d.DecisionsSkipped > 0:
+			d.Note = fmt.Sprintf("Partial comparison: %d compared, %d skipped because one or both decisions were unknown.", d.DecisionsCompared, d.DecisionsSkipped)
+		}
 	}
 	// An action the developer marked real was held by the rule it replaces:
 	// the replacement must still hold it.
@@ -576,6 +604,9 @@ func replayDecisionDiff(ctx context.Context, req replayRequest, calls []replayed
 		}
 		d.MarkedReal++
 		res := c.result
+		if res.Undecided {
+			continue
+		}
 		if judged && res.Applies {
 			if !req.judgeMarked || d.MarkedRealChecked >= replayJudgedSample {
 				continue
@@ -641,9 +672,12 @@ func printReplay(w io.Writer, v *replayView) {
 	}
 	if v.Replayable > 0 {
 		fmt.Fprintf(w, "In the rule's scope: %d of %d\n", v.InScope, v.Replayable)
-		if v.Matched == 0 {
+		if v.Undecided > 0 {
+			fmt.Fprintf(w, "%d actions could not be decided from available evidence.\n", v.Undecided)
+		}
+		if v.Matched == 0 && v.Undecided == 0 {
 			fmt.Fprintf(w, "The rule's check matched none of the %s. That says nothing about actions that were not recorded or not replayable.\n", plural(v.Replayable, "replayable action"))
-		} else {
+		} else if v.Matched > 0 {
 			fmt.Fprintf(w, "The rule %s %d of the %s, on %s (%s)\n", replayEffect(v.Rule.Action), v.Matched,
 				plural(v.Replayable, "replayable action"), plural(len(v.Days), "day"), strings.Join(v.Days, ", "))
 			fmt.Fprintf(w, "  %d of them nothing held at the time\n", v.NotHeldThen)
@@ -662,7 +696,10 @@ func printReplay(w io.Writer, v *replayView) {
 		}
 	}
 	if d := v.Diff; d != nil {
-		fmt.Fprintf(w, "\nCompared with the current rule %s:\n", d.Replaces)
+		fmt.Fprintf(w, "\nComparison with the current rule %s:\n", d.Replaces)
+		if d.Note != "" {
+			fmt.Fprintf(w, "  %s\n", d.Note)
+		}
 		if d.Compared {
 			fmt.Fprintf(w, "  Newly held: %d\n", d.NewlyHeldCount)
 			for _, m := range d.NewlyHeld {
@@ -672,8 +709,6 @@ func printReplay(w io.Writer, v *replayView) {
 			for _, m := range d.NewlyPassed {
 				printReplayMatch(w, m)
 			}
-		} else {
-			fmt.Fprintf(w, "  %s\n", d.Note)
 		}
 		if d.MarkedRealNotReplayable > 0 {
 			fmt.Fprintf(w, "  Actions you marked real that cannot be replayed (input not stored): %d\n", d.MarkedRealNotReplayable)

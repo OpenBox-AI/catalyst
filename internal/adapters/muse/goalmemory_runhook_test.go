@@ -394,3 +394,18 @@ func TestMuseHeldRetryCoreDeniesIsNotFlagged(t *testing.T) {
 		t.Fatalf("Core denial altered review evidence: %+v, %v", s.Run.Flagged, err)
 	}
 }
+
+func TestClearOnlyContinuesOnRequest(t *testing.T) {
+	for _, prompt := range []string{"continue", "OpenBox continue after clear"} {
+		t.Run(prompt, func(t *testing.T) {
+			goalEnv(t)
+			root := goalRepo(t, "old")
+			runHook(t, "UserPromptSubmit", payload("UserPromptSubmit", "old", root, map[string]any{"prompt": prompt}))
+			runHook(t, "SessionEnd", payload("SessionEnd", "old", root, map[string]any{"reason": "other"}))
+			out, _ := runHook(t, "SessionStart", payload("SessionStart", "new", root, map[string]any{"source": "clear"}))
+			if strings.Contains(out, "do not change the API client") != (prompt != "continue") {
+				t.Fatalf("unexpected continuation: %q", out)
+			}
+		})
+	}
+}

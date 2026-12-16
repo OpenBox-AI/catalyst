@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "cn";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { pathsOf, ruleActionHint, type OperationSelector } from "../rules/form";
 import { TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { useApp, useCli } from "../app-context";
@@ -65,8 +67,14 @@ const SHOWN_ACTIONS = 5;
 
 /** The check replayed over this repository's recorded actions, beside the model's examples. */
 function RecordedHistory({ history }: { history: ReplayHistory }) {
-  const marked = history.diff?.marked_real_passed ?? [];
-  const actions = [...marked, ...(history.matches ?? [])].slice(0, SHOWN_ACTIONS);
+  const samples = [
+    ...(history.diff?.newly_passed ?? []).map(a => ({ ...a, change: "Held → Pass" })),
+    ...(history.diff?.newly_held ?? []).map(a => ({ ...a, change: "Pass → Hold" })),
+    ...(history.diff?.marked_real_passed ?? []).map(a => ({ ...a, change: "Held → Pass" })),
+    ...(history.matches ?? []).map(a => ({ ...a, change: "" })),
+  ];
+  const actions = history.counts_only ? [] : samples.filter((a, i) =>
+    samples.findIndex(b => b.at === a.at && b.action === a.action) === i).slice(0, SHOWN_ACTIONS);
   return (
     <Stack gap="sm" className="border-t pt-3">
       <p className="text-sm font-medium text-foreground">On Recorded History</p>
@@ -75,7 +83,7 @@ function RecordedHistory({ history }: { history: ReplayHistory }) {
         <ul className="space-y-1">
           {actions.map((a, i) => (
             <li key={`${a.at}-${i}`} className="font-mono text-xs wrap-anywhere text-foreground" data-user-content>
-              {a.at.slice(0, 16).replace("T", " ")} {a.action}{a.marked_real ? " (you marked it real)" : a.held_then ? " (held at the time)" : ""}
+              {a.change && `${a.change} · `}{a.at.slice(0, 16).replace("T", " ")} {a.action}{a.marked_real ? " (you marked it real)" : a.held_then ? " (held at the time)" : ""}
             </li>
           ))}
         </ul>
@@ -91,19 +99,52 @@ export function ActionBadge({ onViolation, method }: { onViolation: unknown; met
   return action ? <Badge tone={ACTION_TONE[action]}>{ruleActionLabel(action)}</Badge> : null;
 }
 
-export default function RuleEditor(props: { repo: string; id?: string; initialText?: string; initialPaths?: string[]; personal?: boolean; recompile?: boolean; reminder?: boolean; setting?: RuleModeSetting; onSaved: () => void; onCancel?: () => void; onDelete?: () => void }) {
+interface Policy {
+  written?: string;
+  effective?: string;
+  method?: unknown;
+  status?: string;
+  failure?: string;
+  note?: unknown;
+}
+
+function PolicySummary({ policy, title }: { policy: Policy; title: string }) {
+  const action = ruleActionOf(policy.effective, policy.method);
+  return <Stack gap="sm">
+    <Row className="flex-wrap">
+      <span className="text-sm font-medium">{title}</span>
+      <Badge>{policy.status || "Activation unknown"}</Badge>
+      {action && <ActionBadge onViolation={action} />}
+    </Row>
+    <Note>When unavailable: {policy.failure || "Behavior unknown"}</Note>
+    {typeof policy.note === "string" && policy.note && <Note>{policy.note}</Note>}
+  </Stack>;
+}
+
+function selectorError(selector?: OperationSelector): string | undefined {
+  if (!selector) return;
+  if (![selector.server, selector.operation].every(s => /^[a-zA-Z0-9_.-]{1,128}$/.test(s) && !s.includes("__"))) {
+    return "Enter exact names up to 128 characters. Use letters, numbers, dots, hyphens or single underscores.";
+  }
+  if (selector.version === 1 && selector.review_above_pence === undefined) return;
+  if (selector.version !== 2 || selector.operation !== "transfer_funds") return "Unsupported operation scope.";
+  if (!Number.isSafeInteger(selector.review_above_pence) || (selector.review_above_pence ?? 0) <= 0) return "Enter a positive whole number of pence within the supported range.";
+}
+
+export default function RuleEditor(props: { repo: string; id?: string; initialText?: string; initialPaths?: string[]; initialSelector?: OperationSelector; policy?: Policy; personal?: boolean; recompile?: boolean; reminder?: boolean; setting?: RuleModeSetting; onSaved: () => void; onCancel?: () => void; onDelete?: () => void }) {
   const id = useId();
   const { platform, compilation } = useApp();
   const compile = useCli();
   const { cancel: cancelDraftCheck } = compile;
   const save = useCli();
   const modeSave = useCli();
-  const [draft, setDraft] = useState<Draft>({ text: props.initialText ?? "", paths: props.initialPaths?.join(", ") ?? "" });
+  const [draft, setDraft] = useState<Draft>({ text: props.initialText ?? "", paths: props.initialPaths?.join(", ") ?? "", selector: props.initialSelector });
+  const [choice, setChoice] = useState<RuleAction>();
   const [personal, setPersonal] = useState(Boolean(props.personal));
   const [current, setCurrent] = useState<{ check: Compiled | null } | null>(null);
   const [corrections, setCorrections] = useState<Example[]>([]);
   const [showExpr, setShowExpr] = useState(false);
-  const [review, setReview] = useState<{ file: string; text: string } | null>(null);
+  const [review, setReview] = useState<{ file: string; text: string; policy: Policy } | null>(null);
   const [checking, setChecking] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const reviewStart = useRef<HTMLDivElement>(null);
@@ -126,10 +167,22 @@ export default function RuleEditor(props: { repo: string; id?: string; initialTe
   const title = props.recompile ? "Recheck Rule" : props.id ? "Edit Rule" : "Add Rule";
   // The class belongs to the saved words: rewording the rule classifies it again once it is saved.
   const reminder = Boolean(props.reminder) && (current?.check?.candidate?.rule.text ?? draft.text) === (props.initialText ?? "");
-  const actionOptions = (["warn", "block", "approve"] as const).map((value) => ({
+  const source = current?.check?.candidate?.rule;
+  const selector = source?.selector ?? draft.selector;
+  const transfer = selector?.version === 2;
+  const method = current?.check?.method ?? props.policy?.method;
+  const written = source?.on_violation ?? props.policy?.written;
+  const action = choice ?? (props.id && written !== undefined ? ruleActionOf(written, method) : NEW_RULE_ACTION);
+  const requiresAsk = transfer && (choice ?? written) !== "acknowledge";
+  const paths = source ? source.paths ?? [] : pathsOf(draft);
+  const transferHasFilter = transfer && paths.length > 0 && !(paths.length === 1 && paths[0] === "**");
+  const invalidScope = selectorError(selector) ?? (transferHasFilter
+    ? "Transfers have no file path. Clear the file filter or enter ** so the rule can check transfers."
+    : requiresAsk ? "Choose Ask to review transfers. Other responses cannot enforce this condition." : undefined);
+  const actionOptions = (["warn", "acknowledge", "block", "approve"] as const).map((value) => ({
     value,
     label: ruleActionLabel(value),
-    disabled: value !== NEW_RULE_ACTION,
+    disabled: Boolean(props.recompile || busy || (transfer ? value !== "acknowledge" : (value === "block" || value === "approve") && written !== value)),
   }));
   useEffect(() => {
     if (localRecheck.current || !ownOperation || compilation.running || !compilation.outcome) return;
@@ -146,9 +199,15 @@ export default function RuleEditor(props: { repo: string; id?: string; initialTe
     setShowErrors(false);
   }
 
+  function updateSelector(next?: OperationSelector) {
+    invalidate();
+    setCorrections([]);
+    setDraft({ ...draft, selector: next });
+  }
+
   function saveInput(check: Compiled, feedback: Example[]) {
     if (props.recompile && check.candidate) return { id: props.id, recompile: check.candidate };
-    return { ...setInput(draft, props.id, feedback, props.id ? undefined : NEW_RULE_ACTION), compiled: check.payload };
+    return { ...setInput(draft, props.id, feedback, choice ?? (props.id ? undefined : NEW_RULE_ACTION)), compiled: check.payload };
   }
 
   async function compileRule(feedback: Example[]): Promise<Compiled | null> {
@@ -199,10 +258,18 @@ export default function RuleEditor(props: { repo: string; id?: string; initialTe
       if (!body) return;
       const file = typeof body.file === "string" ? body.file : personal ? "~/.openbox/rules.yaml" : ".openbox/constraints.yaml";
       const candidate = result.candidate;
+      const policy = {
+        status: typeof body.status === "string" ? body.status : candidate?.rule.status,
+        effective: typeof body.on_violation === "string" ? body.on_violation : action ?? "unknown",
+        failure: typeof body.failure_behavior === "string" ? body.failure_behavior : undefined,
+        note: body.note, method: result.method,
+      };
       setReview(candidate
-        ? { file: typeof body.lock_file === "string" ? body.lock_file : file,
-            text: [candidate.rule.text, `Files: ${candidate.rule.paths?.join(", ") || "all files"}`, `Current: ${methodLabel(candidate.current?.method)}`, `Proposed: ${methodLabel(result.method)}`, result.explanation].join("\n\n") }
-        : { file, text: typeof body.rule_file === "string" ? body.rule_file : JSON.stringify(body, null, 2) });
+        ? { policy, file: typeof body.lock_file === "string" ? body.lock_file : file,
+            text: candidate.rule.selector?.version === 2 || transfer
+              ? candidate.rule.text
+              : [candidate.rule.text, `Files: ${candidate.rule.paths?.join(", ") || "all files"}`, `Current: ${methodLabel(candidate.current?.method)}`, `Proposed: ${methodLabel(result.method)}`, result.explanation].join("\n\n") }
+        : { policy, file, text: typeof body.rule_file === "string" ? body.rule_file : JSON.stringify(body, null, 2) });
     } finally {
       inFlight.current = false;
       setChecking(false);
@@ -236,7 +303,7 @@ export default function RuleEditor(props: { repo: string; id?: string; initialTe
       <Button variant="secondary" onClick={() => { revision.current += 1; close(); }} disabled={modeSave.busy || (save.busy && !checking)} data-tour="rule-editor-cancel">
         Cancel
       </Button>
-      <Button variant="primary" data-tour="rule-editor-check" disabled={busy || (!props.recompile && !draft.text.trim())}
+      <Button variant="primary" data-tour="rule-editor-check" disabled={busy || Boolean(invalidScope) || (!props.recompile && !draft.text.trim())}
         onClick={() => void (review ? commit() : check(corrections, true))}>
         {checking && <Spinner />}
         {checking ? "Checking…" : review ? "Confirm" : title}
@@ -261,7 +328,7 @@ export default function RuleEditor(props: { repo: string; id?: string; initialTe
       <Stack>
         {/* What the rule says and where it applies: the product tour points at this group. */}
         <Stack data-tour="rule-editor-text">
-          <Field label="Rule" htmlFor={`${id}-text`} hint={reminder ? WORKFLOW_REMINDER : "An AI model checks changes against this rule."}>
+          <Field label="Rule" htmlFor={`${id}-text`} hint={reminder ? WORKFLOW_REMINDER : "The selected model compiles your rule. History preview uses recorded facts only."}>
             <Textarea
               id={`${id}-text`}
               rows={4}
@@ -282,23 +349,54 @@ export default function RuleEditor(props: { repo: string; id?: string; initialTe
               placeholder="desktop/**/*.tsx"
             />
           </Field>
+          <label className="flex items-center gap-2 text-sm">
+            <Switch size="sm" checked={Boolean(selector)} disabled={busy || props.recompile || Boolean(props.initialSelector)}
+              onCheckedChange={enabled => updateSelector(enabled ? { version: 1, server: "", operation: "" } : undefined)} />
+            Limit to one MCP operation
+          </label>
+          {selector && <>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="MCP server" htmlFor={`${id}-server`}>
+                <Input id={`${id}-server`} value={selector.server} readOnly={busy || props.recompile}
+                  onChange={e => updateSelector({ ...selector, server: e.target.value })} />
+              </Field>
+              <Field label="Operation" htmlFor={`${id}-operation`}>
+                <Input id={`${id}-operation`} value={selector.operation} readOnly={busy || props.recompile || selector.version === 2}
+                  onChange={e => updateSelector({ ...selector, operation: e.target.value })} />
+              </Field>
+            </div>
+            {selector.operation === "transfer_funds" && <label className="flex items-center gap-2 text-sm">
+              <Switch size="sm" checked={selector.version === 2} disabled={busy || props.recompile || props.initialSelector?.version === 2}
+                onCheckedChange={enabled => updateSelector({ version: enabled ? 2 : 1, server: selector.server, operation: selector.operation })} />
+              Check amount and prior payee
+            </label>}
+            {selector.version === 2 && <Field label="Review above (GBP pence)" htmlFor={`${id}-limit`}
+              hint="Active rules hold transfers above this amount, new payees and transfers with missing or stale evidence.">
+              <Input id={`${id}-limit`} inputMode="numeric" value={selector.review_above_pence ?? ""} readOnly={busy || props.recompile}
+                onChange={e => { if (/^\d*$/.test(e.target.value)) updateSelector({ ...selector, review_above_pence: e.target.value ? Number(e.target.value) : undefined }); }} />
+            </Field>}
+            {invalidScope && <Note>{invalidScope}</Note>}
+          </>}
           <Field label="Applies to">
             {/* A rule stays in the file it lives in; only a new one chooses. */}
             <PopUp label="Applies to" value={personal ? "personal" : "repo"} onChange={(v) => { invalidate(); setPersonal(v === "personal"); }} items={SCOPES} disabled={Boolean(props.id) || (save.busy && !checking)} className="w-48" />
           </Field>
-          <Field label="When broken" hint={props.setting?.mode ? "In Personal mode, enforcement checks warn the agent when they find a violation." : "In Personal mode, Catalyst sends a warning to the coding harness. The agent decides how to respond."}>
+          {props.policy && <PolicySummary title="Current policy" policy={props.policy} />}
+          <Field label="When broken" hint={transfer
+            ? "Only a person can approve a held transfer, and only in the test fixture. An agent cannot release it."
+            : action ? ruleActionHint(action) : "Unknown response. The saved choice will be preserved."}>
             {/* The Row keeps the switch as wide as its choices instead of the whole field. */}
             <Row>
               <SegmentedControl
                 label="When broken"
                 options={actionOptions}
-                value={NEW_RULE_ACTION}
-                onChange={() => {}}
+                value={requiresAsk && !written && !choice && props.id ? null : action}
+                onChange={v => { if (v !== action || requiresAsk) { invalidate(); setChoice(v === written ? undefined : v); } }}
               />
             </Row>
           </Field>
-          {props.id && props.setting?.mode && props.setting.text_hash && !props.recompile && !review &&
-            draft.text === props.initialText && draft.paths === (props.initialPaths ?? []).join(", ") && <>
+          {!transfer && props.id && props.setting?.mode && props.setting.text_hash && !props.recompile && !review &&
+            !choice && draft.selector === props.initialSelector && draft.text === props.initialText && draft.paths === (props.initialPaths ?? []).join(", ") && <>
               <RuleModeControls setting={props.setting} disabled={busy} save={async args => {
                 const out = await modeSave.run(["rules", "mode", props.id!, ...args, ...setFlags, "--expected-text-hash", props.setting!.text_hash!]);
                 if (out?.kind === "document" || (out?.kind === "result" && out.ok)) props.onSaved();
@@ -313,27 +411,34 @@ export default function RuleEditor(props: { repo: string; id?: string; initialTe
         {current && (
           <div ref={reviewStart}>
             <Card title="How OpenBox Checks It" right={<Row className="flex-wrap justify-end">
-              <MethodBadge method={current.check?.method} rechecking={checking} />
-              {reminder && !checking && current.check?.method === "judged" && <WorkflowBadge />}
-              <Button variant="secondary" size="sm" onClick={() => void check()} disabled={busy}>Check Again</Button>
+              <MethodBadge method={transfer && current.check ? "exact" : current.check?.method} rechecking={checking} />
+              {!transfer && reminder && !checking && current.check?.method === "judged" && <WorkflowBadge />}
+              <Button variant="secondary" size="sm" onClick={() => void check()} disabled={busy || Boolean(invalidScope)}>Check Again</Button>
             </Row>}>
               <CardBody>
                 {current.check ? (
                   <Stack gap="sm">
-                    {current.check.model && <Note>Model: {current.check.model}</Note>}
-                    {current.check.candidate && (
+                    {review && <PolicySummary title="Proposed policy" policy={review.policy} />}
+                    {selector && <Note>Exact operation (v{selector.version}): {selector.server} / {selector.operation}. Historical server identity may be unknown.</Note>}
+                    {transfer && <p className="text-sm text-foreground">
+                      Active rules hold GBP transfers above {selector.review_above_pence} pence or to a new payee. Missing or stale evidence also puts the transfer on hold. Only a person in the test fixture can approve it.
+                    </p>}
+                    {!transfer && current.check.model && <Note>Model: {current.check.model}</Note>}
+                    {!transfer && current.check.candidate && (
                       <p className="text-sm text-foreground">
                         Current: {current.check.candidate.current ? methodLabel(current.check.candidate.current.method) : "Not Ready"}. Proposed: {methodLabel(current.check.method)}.
                       </p>
                     )}
-                    <p className="text-sm text-foreground">{current.check.explanation}</p>
-                    {current.check.examples.length > 0 && (
+                    {!transfer && <p className="text-sm text-foreground">{current.check.explanation}</p>}
+                    {!transfer && current.check.examples.length > 0 && (
                       <DataTable className="border-t [&_td]:px-0 [&_td+td]:pl-3">
                         <TableBody>
                           {current.check.examples.map((e) => (
                             <TableRow key={e.action}>
                               <TableCell className={FIT_CELL}>
-                                {e.expect === "block" ? <Badge tone="warn" dot>Would warn</Badge> : <Badge tone="ok" dot>No warning</Badge>}
+                                {e.expect === "block"
+                                  ? <Badge tone="warn" dot>{action === "warn" ? "Would warn" : "Matches check"}</Badge>
+                                  : <Badge tone="ok" dot>{action === "warn" ? "No warning" : "No match"}</Badge>}
                               </TableCell>
                               <TableCell className="min-w-32 font-mono text-xs wrap-anywhere">{e.action}</TableCell>
                               <TableCell className={cn(FIT_CELL, "text-right")}>
@@ -346,9 +451,9 @@ export default function RuleEditor(props: { repo: string; id?: string; initialTe
                         </TableBody>
                       </DataTable>
                     )}
-                    {corrections.length > 0 && <Note>(corrected)</Note>}
-                    {current.check.history && <RecordedHistory history={current.check.history} />}
-                    {current.check.expression && (
+                    {!transfer && corrections.length > 0 && <Note>(corrected)</Note>}
+                    {current.check.history ? <RecordedHistory history={current.check.history} /> : <Note>Recorded history unavailable.</Note>}
+                    {!transfer && current.check.expression && (
                       <>
                         <Row>
                           <Button variant="link" className="h-auto px-0" onClick={() => setShowExpr((v) => !v)}>

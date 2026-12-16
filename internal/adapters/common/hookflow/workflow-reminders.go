@@ -48,7 +48,8 @@ func loadWorkflowReminders(scope constraints.Scope, visit func(constraints.Activ
 	classes := newCatalystClasses(PerCallInput{Rules: rules, ruleCheckout: root}, constraints.State{})
 	var out []constraints.RuleReminder
 	for _, active := range effectiveActiveRules(rules, constraints.State{}, false) {
-		if active.Method != constraints.MethodJudged || (active.Source != constraints.SourceRepo && active.Source != constraints.SourcePersonal) {
+		// A prompt has no verified operation. Scoped rules are evaluated on the action.
+		if active.Selector != nil || active.Method != constraints.MethodJudged || (active.Source != constraints.SourceRepo && active.Source != constraints.SourcePersonal) {
 			continue
 		}
 		class := classes.of(active)

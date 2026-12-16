@@ -61,7 +61,41 @@ func selectEngineSourceWithCompanions(source, executable string) (string, error)
 	if hasJevBundle(engineItems(executable)) {
 		return executable, nil
 	}
-	return "", errors.New("the OpenBox application is missing its Jev-Style bundle")
+	// A direct Terminal invocation runs the staged CLI, outside the app.
+	// Only use the app's resources when its engine is the same build.
+	var packaged string
+	switch runtime.GOOS {
+	case "darwin":
+		packaged = "/Applications/OpenBox.app/Contents/MacOS/openbox"
+	case "windows":
+		programFiles := filepath.Dir(filepath.Dir(devconfig.AdminEnginePath()))
+		packaged = filepath.Join(programFiles, "OpenBox Desktop", "openbox.exe")
+	}
+	if packaged != "" && source == executable && matchesDesktopPackage(executable, packaged) {
+		return packaged, nil
+	}
+	return "", errors.New("cannot find the matching OpenBox Desktop Jev-Style bundle; run setup from the installed OpenBox app")
+}
+
+func matchesDesktopPackage(executable, packaged string) bool {
+	if !hasJevBundle(engineItems(packaged)) {
+		return false
+	}
+	digest := func(path string) (string, error) {
+		f, _, err := openEngineFile(path)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		sum, err := fileSum(f)
+		return hex.EncodeToString(sum), err
+	}
+	want, err := digest(executable)
+	if err != nil {
+		return false
+	}
+	got, err := digest(packaged)
+	return err == nil && got == want
 }
 
 // maxEngineBytes bounds what the elevated step copies: the engine and its
@@ -165,6 +199,9 @@ func adminEngineCurrent(source string) bool {
 		if same, err := sameEngineTree(it.src, it.dst); err != nil || !same {
 			return false
 		}
+		if filepath.Base(it.dst) == lms.JevBundleDir && lms.VerifyJevPackage(it.src) != nil {
+			return false
+		}
 	}
 	return true
 }
@@ -247,6 +284,11 @@ func installAdminEngineChecked(source string, ap activation.AdminPlan, verifyCan
 			// earlier, unchecked install put there is not kept on its bytes.
 			if it.dst == dest {
 				if err := verifyCandidate(dest); err != nil {
+					return "", "", err
+				}
+			} else if filepath.Base(it.dst) == lms.JevBundleDir {
+				// Matching trees can both lack a newly pinned scorer.
+				if err := lms.VerifyStagedJevBundle(it.dst); err != nil {
 					return "", "", err
 				}
 			}

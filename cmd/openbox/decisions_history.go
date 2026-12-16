@@ -141,7 +141,7 @@ func collectDecisionHistory(db *readindex.DB, providerName string, req pageReq, 
 func isHumanDecision(outcome string) bool {
 	switch outcome {
 	case constraints.DriftAckOnce, constraints.DriftAckException, constraints.DriftAckTask, constraints.DriftAckWrong,
-		constraints.DriftAckDecline, constraints.AskKeepAsking:
+		constraints.DriftAckDecline, constraints.AskKeepAsking, decisionDismissed:
 		return true
 	}
 	return false

@@ -381,7 +381,7 @@ func privateShellPayload(raw []byte) bool {
 		return bytes.Contains(raw, []byte("warn-decision"))
 	}
 	command, ok := shellcmd.FromToolInput(event.ToolInput)
-	return ok && (personalWarnPrefix.MatchString(command) || catalystResponsePrefix.MatchString(command) ||
+	return ok && (privateResponse(command) ||
 		observedShell(event.Tool) && (len(command) > MaxRedactBody || subjectRedact(command) != command))
 }
 

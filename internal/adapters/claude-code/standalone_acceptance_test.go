@@ -44,6 +44,7 @@ func TestStandaloneAcceptanceStandIn(t *testing.T) {
 			t.Fatal("the demo prompt was not queued for extraction")
 		}
 		applyDemoModelAnswers(t, oldSID, s.PromptRevision)
+		runHookOut(t, "UserPromptSubmit", promptAt(oldSID, w.root, "OpenBox continue after clear"))
 
 		// /clear: the new session adopts the sealed goal and constraints.
 		runHookOut(t, "SessionEnd", `{"hook_event_name":"SessionEnd","session_id":"`+oldSID+`","cwd":"`+w.root+`","reason":"clear"}`)
@@ -105,6 +106,7 @@ func TestStandaloneDefaultActionReturnsRuleDenialToCurrentAgent(t *testing.T) {
 		t.Fatal("the demo prompt was not queued for extraction")
 	}
 	applyDemoModelAnswers(t, oldSID, s.PromptRevision)
+	runHookOut(t, "UserPromptSubmit", promptAt(oldSID, w.root, "OpenBox continue after clear"))
 	runHookOut(t, "SessionEnd", `{"hook_event_name":"SessionEnd","session_id":"`+oldSID+`","cwd":"`+w.root+`","reason":"clear"}`)
 	runHookOut(t, "SessionStart", `{"hook_event_name":"SessionStart","session_id":"`+newSID+`","cwd":"`+w.root+`","source":"clear"}`)
 

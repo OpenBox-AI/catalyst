@@ -22,6 +22,7 @@ import (
 )
 
 type CatalystReview struct {
+	bindsInput bool
 	receipt    *atrReceipt
 	reason     string
 	validate   func(context.Context, json.RawMessage) bool
@@ -59,7 +60,11 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 	// A recognized response is always consumed by a native refusal. It can
 	// record a choice only while agent review is enabled and security allows it.
 	if observedShell(in.Tool) {
-		if command, ok := shellcmd.FromToolInput(in.Input); ok && catalystResponsePrefix.MatchString(command) {
+		command, ok := shellcmd.FromToolInput(in.Input)
+		if ok && catalystEmbeddedResponse(command) {
+			return deny(catalystResponseAlone)
+		}
+		if ok && catalystResponsePrefix.MatchString(command) {
 			enabled, err := reviewPreference()
 			if security.Final != "ALLOW" || security.NonOverridable || err != nil || !enabled {
 				clearPersonalWarn(ctx, p, in.Activity)
@@ -83,12 +88,31 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 	approvalSetting := false
 	var inspection string
 	var chatReceipt *constraints.CatalystReceipt
-	switch ev.Verdict {
-	case "ALLOW":
+	var consumeTransfer func(context.Context) bool
+	if ev.transfer != nil || in.transferRequest != nil {
+		if identity.agent != "" || ev.transfer == nil || ev.NonOverridable || ev.Verdict != catalystDeny || security.Final != catalystAllow || !ev.current(ctx) {
+			return deny("The transfer cannot be verified or another check denied it. Stop and review the request.")
+		}
+		for _, c := range ev.Checks {
+			if c.Verdict == catalystDeny && c.Method != "transfer" {
+				return deny(reason)
+			}
+		}
+		var notice string
+		consumeTransfer, approvalSetting, notice = reviewTransfer(ctx, in, ev, *security)
+		if consumeTransfer == nil {
+			return deny(reason + " " + notice)
+		}
+		approved = true
+		reason = "The developer confirmed this transfer once."
+	}
+	switch {
+	case consumeTransfer != nil:
+	case ev.Verdict == "ALLOW":
 		if err := p.invalidateInterveningAction(ctx, in.Activity); err != nil {
 			return deny(personalWarnClearError)
 		}
-	case "DENY":
+	case ev.Verdict == "DENY":
 		enabled, err := reviewPreference()
 		// With autonomous judging OFF, the developer can release a hard
 		// block once, except organization policy, an unreadable session
@@ -114,11 +138,15 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 		approvalSetting = enabled
 		if enabled {
 			// An answer given in the chat while autonomous judging was OFF is
-			// never honoured after the switch.
-			clearCatalystChatGrants(ctx, in.Scope)
-			// With autonomous judging ON, no path asks the developer: the
-			// acting agent reviews every finding it can be bound to, and
-			// revises the action for any other.
+			// never honoured after the switch (the release checks the mode
+			// too).
+			clearCatalystChatGrants(ctx, in.Scope, true)
+			// With autonomous judging ON, the acting agent reviews every
+			// finding it can be bound to, and revises the action for any
+			// other. The main agent's hold is also asked in the chat: an
+			// agent that may not approve its own guard asks the developer,
+			// which ends its turn, and the developer's explicit "Action N:
+			// Allow once" on a later prompt releases the exact retry once.
 			if security.Final == catalystDeny && ev.describe && reviewableATR(*security, security.DecidingRule) {
 				inspection = atrInspectionBasis(ctx, in)
 			}
@@ -141,6 +169,29 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 					return deny(note + " This security finding requires a revised action. Revise the proposed action or stop.")
 				}
 				return deny(note + " Revise the proposed action to address this finding. Catalyst will check the revised attempt.")
+			}
+			if identity.agent == "" && bypass == "" && releasable {
+				action, findings := catalystChatAction(in.Tool, in.Cwd, in.Input), catalystFindingsKey(ev, *security, inspection)
+				if receipt, ok := p.takeDeveloperRelease(ctx, in.Activity, in.Tool, in.Input, action, ev.Basis, findings); ok {
+					chatReceipt = &receipt
+					reason = "The developer allowed this attempt once in the coding-agent chat."
+					approved = true
+					break
+				}
+				p.ask = func(s *constraints.State, hold constraints.PersonalWarnDecision) string {
+					q := constraints.CatalystQuestion{Action: action, Basis: ev.Basis, Findings: findings, Tool: structuralLabel(in.Tool),
+						Summary: catalystChatSummary(in, ev), Held: catalystHeldChecks(ev), Refs: hold.Findings, Thread: thread, Origin: hold.Origin, Autonomous: true}
+					asked, ok := constraints.AskCatalyst(s, q, time.Now())
+					if !ok {
+						return ""
+					}
+					return asked.Label()
+				}
+				p.closeAsked = func(s *constraints.State) { constraints.CloseCatalystQuestions(s, action, true, time.Now()) }
+				p.origin = func(s constraints.State) string {
+					open, _ := constraints.OpenCatalystQuestionFor(s, action, ev.Basis, findings, true)
+					return open.Origin
+				}
 			}
 			p.notes = reason
 			reviewActivity := in.Activity
@@ -168,6 +219,7 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 		// chat. An Allow once already recorded for exactly this attempt
 		// releases it; otherwise the hold becomes a numbered question.
 		clearPersonalWarn(ctx, p, in.Activity)
+		clearCatalystChatGrants(ctx, in.Scope, false)
 		if !unambiguousToolInput(in.Input) {
 			return deny(reason + " The action's input repeats a key, so what the developer approves could differ from what runs. Revise the proposed action or stop.")
 		}
@@ -180,12 +232,12 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 		// is held, and never uses up the Allow once the main agent retries
 		// with.
 		if identity.agent != "" {
-			if state, err := constraints.Load(in.Scope); err == nil && constraints.HasCatalystRelease(state, action, ev.Basis, findings, bypass, time.Now()) {
+			if state, err := constraints.Load(in.Scope); err == nil && constraints.HasCatalystRelease(state, action, ev.Basis, findings, bypass, false, time.Now()) {
 				return deny(reason + " The developer allowed this exact action once for the main agent; a sub-agent's call cannot use that answer. Report back so the main agent runs it, or stop.")
 			}
 		}
 		if identity.agent == "" && ev.current(ctx) {
-			if receipt, ok := takeCatalystChatRelease(ctx, in.Scope, action, ev.Basis, findings, bypass); ok {
+			if receipt, ok := takeCatalystChatRelease(ctx, in.Scope, action, ev.Basis, findings, bypass, false, nil); ok {
 				chatReceipt = &receipt
 				reason = "The developer allowed this attempt once in the coding-agent chat."
 				if receipt.Bypass != "" {
@@ -230,13 +282,16 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 		receipt := *chatReceipt
 		result.authorized = func() { catalystChatAuthorized(in.Activity, receipt) }
 	}
+	// A reviewed action or workflow rule binds the original input, even
+	// when its scope check skipped the action. Probation never binds.
+	result.bindsInput = approved || slices.ContainsFunc(ev.Checks, func(c CatalystActionCheck) bool { return c.Group != "security" && c.RuleUID != "" && !c.probation })
 	result.validate = func(ctx context.Context, updated json.RawMessage) bool {
 		if ctx.Err() != nil || !ev.current(ctx) || inspection != "" && atrInspectionBasis(ctx, in) != inspection {
 			return false
 		}
 		if p.admitted != nil {
 			state, err := constraints.Load(in.Scope)
-			if err != nil || personalWarnBasis(state) != p.admitted.Basis || !time.Now().Before(p.admitted.Expires) {
+			if err != nil || p.basis(state) != p.admitted.Basis || !time.Now().Before(p.admitted.Expires) {
 				return false
 			}
 		}
@@ -250,17 +305,15 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 				return false
 			}
 		}
-		// Core may redact the body of an otherwise ungoverned write. A
-		// reviewed action or evaluated workflow rule is bound to the original input.
+		// Core may redact the body of an otherwise ungoverned write.
 		input := in.Input
 		if len(updated) != 0 {
-			// A rule in probation binds nothing: it stops nothing.
-			if approved || slices.ContainsFunc(ev.Checks, func(c CatalystActionCheck) bool { return c.Group != "security" && c.RuleUID != "" && !c.probation }) {
+			if result.bindsInput {
 				return false
 			}
 			input = updated
 		}
-		return recordDriftDialog(ctx, in.Scope, in.Tool, input, in.ToolUseID) == nil
+		return recordDriftDialog(ctx, in.Scope, in.Tool, input, in.ToolUseID) == nil && (consumeTransfer == nil || consumeTransfer(ctx))
 	}
 	return result
 }

@@ -47,6 +47,7 @@ const (
 // WorktreeTool identifies a native invocation. Capture permits retained,
 // redacted text; pairing and path evidence need no captured tool bodies.
 type WorktreeTool struct {
+	MCP                                *constraints.MCPInvocation `json:"-"`
 	Class                              ToolClass
 	Scope                              constraints.Scope
 	Thread, Agent, Turn, Cwd, Tool, ID string

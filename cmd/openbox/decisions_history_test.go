@@ -14,6 +14,29 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
 
+func TestDismissedHandoffAppearsOnlyInHistory(t *testing.T) {
+	isolateHome(t)
+	scope := goalScope(t, "dismissed-handoff", t.TempDir())
+	at := time.Now().UTC().Add(-time.Minute)
+	binding := fmt.Sprintf("%064x", 123)
+	_, err := constraints.Update(scope, func(s *constraints.State) error {
+		s.FollowThrough.Dismissals = []constraints.HandoffDismissal{{Binding: binding, At: at}}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waiting := attentionDoc(t); waiting.TotalItems != 0 {
+		t.Fatalf("dismissal returned to Waiting: %+v", waiting)
+	}
+	history := attentionDoc(t, "--state", "resolved", "--history")
+	item := attentionItems(history)[binding+"@"+scope.SessionID]
+	if history.TotalItems != 1 || item.Kind != "handoff" || item.Outcome != "dismissed" ||
+		item.Actor != "human" || item.Action.Type != "open_session" || item.Reason == "" || !item.ResolvedAt.Equal(at) {
+		t.Fatalf("unexpected dismissal history: %+v", history)
+	}
+}
+
 func TestAttentionHistoryPagesEachFindingAndPreservesHumanDecisions(t *testing.T) {
 	isolateHome(t)
 	approvalsigtest.Confirmed(t, false)

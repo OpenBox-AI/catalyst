@@ -1305,7 +1305,7 @@ describe("Shell menu", () => {
     });
     send("settings");
     fireEvent.click(await screen.findByRole("tab", { name: "Codex" }));
-    fireEvent.click(await screen.findByRole("switch", { name: "Send prompts and command text" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
     const saveBar = () => screen.queryByRole("region", { name: "Unsaved changes" });
     expect(within(saveBar()!).getByText("1 unsaved change")).toBeTruthy();
     const reads = () => cli.argsOf().filter((args) => args === "config get --provider codex").length;
@@ -1313,7 +1313,7 @@ describe("Shell menu", () => {
     send("refresh");
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
     expect(within(saveBar()!).getByText("1 unsaved change")).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "Send prompts and command text" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("switch", { name: "Capture prompts and command text" }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("keeps an open Add Rule and its text on Refresh while it reads the rules again", async () => {

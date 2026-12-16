@@ -96,9 +96,13 @@ if [ "$goos" = darwin ] || [ "$goos" = windows ]; then
   pins="$pins -X $pkg/adapters/common/devconfig.ProviderRuntimeManifestSHA256=$runtime_hash"
 fi
 
-scorer_hash="$(bash "$here/stage-jev-resources.sh" "$goos" "$goarch" "$here/../src-tauri/resources/jev-bundle")"
-if [ -n "$scorer_hash" ]; then
+scorer_hashes="$(bash "$here/stage-jev-resources.sh" "$goos" "$goarch" "$here/../src-tauri/resources/jev-bundle")"
+if [ -n "$scorer_hashes" ]; then
+  scorer_hash="${scorer_hashes%%$'\n'*}"
   pins="$pins -X $pkg/lms.JevScorerSHA256=$scorer_hash"
+  if [ "$scorer_hashes" != "$scorer_hash" ]; then
+    pins="$pins -X $pkg/lms.JevGPUScorerSHA256=${scorer_hashes#*$'\n'}"
+  fi
 fi
 
 cd "$repo"

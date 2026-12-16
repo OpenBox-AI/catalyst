@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 )
 
 // Version-2 rule files hold only what people write: an id OpenBox writes on
@@ -32,12 +34,57 @@ type Options struct {
 	Owner string
 }
 
+// MCPSelector uses the same validation as the shared action evaluator.
+type MCPSelector = constraints.MCPSelector
+
+// Projection supplies the canonical, versioned scope for rule and lock hashing.
+func (t Trigger) Projection() map[string]any {
+	scope := map[string]any{"paths": t.Paths}
+	if s := t.Selector; s != nil {
+		selector := map[string]any{"version": s.Version, "server": s.Server, "operation": s.Operation}
+		if s.Version == 2 {
+			selector["review_above_pence"] = s.ReviewAbovePence
+		}
+		scope["selector"] = selector
+	}
+	return scope
+}
+
+func parseSelector(raw any) (*MCPSelector, error) {
+	obj, ok := raw.(*object)
+	if !ok {
+		return nil, specErrorf("scope.selector must be an object")
+	}
+	if err := onlyKeys(obj, []string{"version", "server", "operation", "review_above_pence"}, "scope.selector"); err != nil {
+		return nil, err
+	}
+	v, _ := obj.get("version")
+	if v != float64(1) && v != float64(2) {
+		return nil, specErrorf("scope.selector.version must be 1 or 2")
+	}
+	server, _ := obj.vals["server"].(string)
+	operation, _ := obj.vals["operation"].(string)
+	selector := &MCPSelector{Version: int(v.(float64)), Server: server, Operation: operation}
+	if n := obj.threshold; n != nil {
+		amount, err := strconv.ParseInt(n.Value, 10, 64)
+		if n.ShortTag() != "!!int" || err != nil || amount <= 0 || strconv.FormatInt(amount, 10) != n.Value {
+			return nil, specErrorf("scope.selector.review_above_pence must be a positive decimal integer")
+		}
+		selector.ReviewAbovePence = amount
+	}
+	if err := selector.Validate(); err != nil {
+		return nil, specErrorf("scope.selector: %s", err)
+	}
+	return selector, nil
+}
+
 // V2Rule is one rule as a version-2 file spells it. Empty fields are
 // omitted when written; they take their defaults when read.
 type V2Rule struct {
 	ID          string
 	Text        string
 	ScopePaths  []string
+	Selector    *MCPSelector
 	Status      string
 	Owner       string
 	OnViolation string
@@ -51,6 +98,9 @@ type V2Rule struct {
 // from its content hash and the action, so an acknowledgement given while it
 // asked never carries over to the rule that blocks.
 func (fr *FileRule) ExactBlocks() {
+	if fr.Trigger.Selector != nil && fr.Trigger.Selector.Version == 2 {
+		return
+	}
 	if fr.Format != 2 || !fr.OnViolationDefault || fr.Uncompiled() || fr.CheckKind == CheckKindJudged {
 		return
 	}
@@ -235,7 +285,7 @@ func parseV2Rule(raw any, where string, seen, taken map[string]bool, owner strin
 	_, wroteAction := r.get("on_violation")
 	return FileRule{
 		Format: 2, IDDerived: derived, Label: label, Status: status, Instruction: c.instruction, OnViolationDefault: !wroteAction,
-		Trigger: Trigger{Paths: c.trigger}, OnViolation: c.onViolation, OnTimeout: c.onTimeout,
+		Trigger: Trigger{Paths: c.trigger, Selector: c.selector}, OnViolation: c.onViolation, OnTimeout: c.onTimeout,
 		ReasonPolicy: c.reasonPolicy, Owner: c.owner, Reference: c.reference, Hash: hash,
 	}, nil
 }
@@ -266,21 +316,37 @@ func buildV2Content(r *object, text, defaultOwner string) (content, error) {
 		onTimeout = "block"
 	}
 	trigger := []string{"**"}
+	var selector *MCPSelector
 	if sc, present := r.get("scope"); present && sc != nil {
 		s, ok := sc.(*object)
 		if !ok {
 			return content{}, specErrorf("scope must be an object")
 		}
-		if err := onlyKeys(s, []string{"paths"}, "scope"); err != nil {
+		if err := onlyKeys(s, []string{"paths", "selector"}, "scope"); err != nil {
 			return content{}, err
 		}
 		var err error
+		if raw, ok := s.get("selector"); ok {
+			selector, err = parseSelector(raw)
+			if err != nil {
+				return content{}, err
+			}
+		}
 		if trigger, err = globList(orDefault(s, "paths", []any{"**"}), "scope.paths", false); err != nil {
 			return content{}, err
 		}
 	}
+	if selector != nil && selector.Version == 2 {
+		if !slices.Equal(trigger, []string{"**"}) {
+			return content{}, specErrorf("transfer review cannot use file path filters")
+		}
+		if onViolation != "acknowledge" {
+			return content{}, specErrorf("transfer review requires Ask (on_violation: acknowledge)")
+		}
+		onTimeout = "block"
+	}
 	return content{
-		instruction: jsTrim(text), trigger: trigger, onViolation: onViolation, onTimeout: onTimeout,
+		instruction: jsTrim(text), trigger: trigger, selector: selector, onViolation: onViolation, onTimeout: onTimeout,
 		reasonPolicy: "required", owner: jsTrim(owner), reference: reference,
 	}, nil
 }
@@ -328,7 +394,14 @@ func MarshalV2(rules []V2Rule) []byte {
 	for _, r := range rules {
 		fmt.Fprintf(&b, "  - id: %s\n", quote(r.ID))
 		fmt.Fprintf(&b, "    text: %s\n", quote(r.Text))
-		if len(r.ScopePaths) > 0 {
+		if r.Selector != nil {
+			trigger := Trigger{Paths: r.ScopePaths, Selector: r.Selector}
+			if len(trigger.Paths) == 0 {
+				trigger.Paths = []string{"**"}
+			}
+			data, _ := json.Marshal(trigger)
+			fmt.Fprintf(&b, "    scope: %s\n", data)
+		} else if len(r.ScopePaths) > 0 {
 			qs := make([]string, 0, len(r.ScopePaths))
 			for _, p := range r.ScopePaths {
 				qs = append(qs, quote(p))
@@ -356,7 +429,7 @@ func AsV2(fr FileRule, defaultOwner string) V2Rule {
 	if defaultOwner == "" {
 		defaultOwner = DefaultRepoOwner
 	}
-	v := V2Rule{ID: fr.Label, Text: fr.Instruction, Reference: fr.Reference}
+	v := V2Rule{ID: fr.Label, Text: fr.Instruction, Reference: fr.Reference, Selector: fr.Trigger.Selector}
 	if !(len(fr.Trigger.Paths) == 1 && fr.Trigger.Paths[0] == "**") {
 		v.ScopePaths = slices.Clone(fr.Trigger.Paths)
 	}

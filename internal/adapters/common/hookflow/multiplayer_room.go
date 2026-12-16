@@ -52,7 +52,7 @@ type RoomStop struct {
 }
 
 // MultiplayerGate answers "who is on the files this call changes?" for a
-// PreToolUse. It returns a stop when another live session is on one of
+// PreToolUse. It stops only for a recent edit of the same physical file among
 // them, and tells the sessions this call works next to (a notice they get
 // at their next step). permissionMode is the agent's own.
 func MultiplayerGate(logger *log.Logger, ev MultiplayerEvent, permissionMode string) (stop RoomStop) {
@@ -69,7 +69,7 @@ func MultiplayerGate(logger *log.Logger, ev MultiplayerEvent, permissionMode str
 	if s == nil {
 		return RoomStop{}
 	}
-	rels := relPaths(ev.Scope.Checkout, editedPaths(ev.Tool, ev.Input, ev.Cwd))
+	rels := relPaths(ev.Scope.Checkout, editedPaths(ev.Tool, ev.Input, ev.Cwd, ev.Scope.Checkout))
 	if len(rels) == 0 {
 		return RoomStop{}
 	}
@@ -81,7 +81,7 @@ func MultiplayerGate(logger *log.Logger, ev MultiplayerEvent, permissionMode str
 	answers := s.Who(self, rels, sessionIntent)
 	var overlaps []multiplayer.Answer
 	for _, a := range answers {
-		if a.Result == multiplayer.ResultOverlap {
+		if a.PhysicalEdit {
 			overlaps = append(overlaps, a)
 		}
 	}

@@ -466,8 +466,8 @@ const baseFor = (mac: Mac): CliTransport => ({
       vault.lines.forEach(onLine);
       return { code: 0, stderr: "" };
     }
-    if (args[0] === "session" && ["review-handoff", "authorize-handoff", "return-handoff"].includes(args[1]!)) {
-      const message = args[1] === "review-handoff"
+    if (args[0] === "session" && ["review-handoff", "authorize-handoff", "return-handoff", "dismiss-handoff", "recheck-handoff"].includes(args[1]!)) {
+      const message = args[1] === "review-handoff" || args[1] === "recheck-handoff"
         ? "Checkout verification is unavailable in this simulation."
         : "Native developer confirmation is unavailable in this simulation.";
       onLine(event("result", { ok: false, message }));

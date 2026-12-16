@@ -42,7 +42,7 @@ const sessionUsage = "usage: openbox session show [--session <id>|--session-ref 
 	"constraint check <C-n>... [--deny <globs>] [--allow <globs>] [--kind <kind>] [--confirm] [--session <id>] | " +
 	"protection set|remove|compatibility --json | ack <C-n|O-n>... exception|wrong <reason> [--session <id>] | answer <Q-n> continue|stop|keep-asking [--session <id>] | " +
 	"drift allow-once <D-id> --session-ref <ref> --goal-revision <n> | recover [--session <id>] | " +
-	"ack-rule <session-ref> <rule-ref> | review-handoff <session-ref> | return-handoff|authorize-handoff <session-ref> <binding> | peers [--json] | handoff --from <id> --to <id>|next [--json]"
+	"ack-rule <session-ref> <rule-ref> | review-handoff <session-ref> | recheck-handoff|dismiss-handoff|return-handoff|authorize-handoff <session-ref> <binding> | peers [--json] | handoff --from <id> --to <id>|next [--json]"
 
 func (a *app) runSession(args []string) int {
 	route := constraints.SessionCommandRoute(args)
@@ -58,7 +58,7 @@ func (a *app) runSession(args []string) int {
 		return a.runSessionShow(args[1:])
 	case "list":
 		return a.runSessionList(args[1:])
-	case "ack-rule", "review-handoff", "return-handoff", "authorize-handoff":
+	case "ack-rule", "review-handoff", "recheck-handoff", "dismiss-handoff", "return-handoff", "authorize-handoff":
 		return a.runRuleFollowThrough(args)
 	case "peers":
 		return a.runSessionPeers(args[1:])
@@ -300,9 +300,34 @@ func within(dir, root string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// transferReviewView is informational. Never pass a signature, binding or
+// recipient to a session reader. A stale signature cannot advertise approval.
+type transferReviewView struct {
+	Status    string    `json:"status"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func visibleTransferReview(r *constraints.TransferReview) *transferReviewView {
+	if r == nil {
+		return nil
+	}
+	v := &transferReviewView{Status: r.Status, ExpiresAt: time.Unix(0, r.Binding.Expires).UTC()}
+	switch r.Status {
+	case "approved":
+		if !r.Approved(r.Binding) {
+			v.Status = "unverified"
+		}
+	case "pending", "consumed", "refused", "expired", "completed", "uncertain":
+	default:
+		v.Status = "unverified"
+	}
+	return v
+}
+
 // sessionView is `session show --json`: the state as the developer sees it,
 // pending prompts by count only.
 type sessionView struct {
+	TransferReview          *transferReviewView                     `json:"transfer_review,omitempty"`
 	Rules                   []constraints.Obligation                `json:"tracked_rules,omitempty"`
 	PendingHandoff          string                                  `json:"pending_handoff,omitempty"`
 	Archived                bool                                    `json:"archived,omitempty"`
@@ -313,6 +338,7 @@ type sessionView struct {
 	DriftApproval           bool                                    `json:"drift_approval,omitempty"`
 	ExtractionUncertainties []string                                `json:"extraction_uncertainties,omitempty"`
 	AlignmentPolicy         *constraints.AlignmentPolicyObservation `json:"alignment_policy,omitempty"`
+	RuleReviews             []hookflow.RuleReview                   `json:"rule_reviews,omitempty"`
 	IntentCapture           *intentCaptureView                      `json:"intent_capture,omitempty"`
 	SessionID               string                                  `json:"session_id"`
 	SessionRef              string                                  `json:"session_ref"`
@@ -516,7 +542,8 @@ func viewOf(r sessionRef) sessionView {
 			NonGoals: g.NonGoals, Requirements: g.Requirements, AreaPaths: goalDisplayPaths(g, s.ProjectRoot)}
 	}
 	v := sessionView{
-		Rules: visibleTrackedRules(s), PendingHandoff: s.FollowThrough.Pending,
+		TransferReview: visibleTransferReview(s.TransferReview),
+		Rules:          visibleTrackedRules(s), PendingHandoff: s.FollowThrough.Pending,
 		Archived:        r.backupID != "",
 		BackupID:        r.backupID,
 		Protection:      constraints.ProtectionViewOf(s),
@@ -529,6 +556,7 @@ func viewOf(r sessionRef) sessionView {
 		Constraints:             []constraintView{},
 		Questions:               []attentionItem{},
 		ExtractionUncertainties: s.ExtractionUncertainties,
+		RuleReviews:             hookflow.SessionRuleReviews(s),
 		CarriedFrom:             s.CarriedFrom,
 		AlignmentPolicy:         s.AlignmentPolicy,
 	}
@@ -707,11 +735,13 @@ func (a *app) runSessionShow(args []string) int {
 	if v.HistoryGap != "" {
 		fmt.Fprintf(w, "history gap: %s (some prompts were never extracted; review the goal and constraints)\n", v.HistoryGap)
 	}
-	for _, o := range v.Rules {
-		fmt.Fprintf(w, "rule %s (%s): %s; delivered=%t acknowledged=%t [%s]\n", o.RuleUID, o.Mode, o.Outcome, o.Delivered, o.Acknowledged, o.Ref)
+	if len(v.RuleReviews) > 0 {
+		fmt.Fprintln(w, hookflow.ReviewSummary(v.RuleReviews))
 	}
-	if v.PendingHandoff != "" {
-		fmt.Fprintf(w, "handoff pending developer review: %s\n", v.PendingHandoff)
+	if v.PendingHandoff == "unverified" {
+		fmt.Fprintln(w, "Catalyst could not verify this handoff. Open the session to retry verification.")
+	} else if v.PendingHandoff != "" {
+		fmt.Fprintln(w, "Handoff needs developer review. Open Decisions to return the work or allow this handoff once.")
 	}
 	g := r.state.EffectiveGoal()
 	switch origin := constraints.GoalOrigin(g); {

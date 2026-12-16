@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig/approvalsigtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints/celcheck"
@@ -413,6 +414,30 @@ func TestRulesTestWritesNothing(t *testing.T) {
 	replayJSON(t, nil, replayRuleID, "--draft", "Never add a dependency without a lockfile change")
 	replayJSON(t, map[string]string{"CLAUDECODE": "1"}, replayRuleID)
 
+	savedJudge := replayJudgeFor
+	t.Cleanup(func() { replayJudgeFor = savedJudge })
+	replayJudgeFor = func(string) lms.ActionJudge { t.Fatal("history preview requested a judge"); return nil }
+	a := &app{getenv: func(string) string { return "" }}
+	ref := compileReference{ID: replayRuleID}
+	const criterion = "Review the backend change."
+	check := map[string]any{"engine": "judge", "family": "text-criterion", "criterion": criterion}
+	before := fileSnapshot(t, f.root)
+	draft, err := a.compileHistory(t.Context(), f.root, f.home, compileRequest{Text: criterion, Replaces: &ref}, check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rechecked, err := a.recompileHistory(t.Context(), f.root, f.home, ref, ruleCandidate{}, check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []*replayView{draft, rechecked} {
+		if v == nil || v.Judged == nil || v.Judged.Sampled != 0 || v.Judged.JudgeCalls != 0 {
+			t.Fatal("history preview must leave judgment unresolved")
+		}
+	}
+	if changed := changedFiles(before, fileSnapshot(t, f.root)); len(changed) > 0 {
+		t.Fatalf("preview mutated repository: %v", changed)
+	}
 	earnedAfter, earnedAfterErr := os.ReadFile(earnedPath)
 	if !bytes.Equal(earnedBefore, earnedAfter) || errors.Is(earnedErr, fs.ErrNotExist) != errors.Is(earnedAfterErr, fs.ErrNotExist) {
 		t.Fatal("a replay changed earned.json")
@@ -585,8 +610,36 @@ func TestRecompileRefusesAnUncheckedJudgedReplacement(t *testing.T) {
 	f.markedReal("s1", inv, "F-1")
 	f.ingest()
 	rulesCompiler = judgedCompiler
+	replayJudgeFor = func(string) lms.ActionJudge { t.Fatal("recompile preview requested a live judge"); return nil }
 	_, code, errs := runRulesJSON(t, `{"rule": {"id": "`+replayRuleID+`"}}`, "compile", "--json")
 	if code == exitOK || !strings.Contains(errs, "could not be checked against 1 action you marked real for rule "+replayRuleID) {
 		t.Fatalf("recompile = %d %s", code, errs)
+	}
+}
+
+func TestReplayDecisionDiffSkipsUnknownOutcomes(t *testing.T) {
+	rule := draftRule("protect file", nil, map[string]any{"engine": "cel", "input_version": 1, "expr": "true"})
+	req := replayRequest{rule: rule, replaces: &rule}
+	held := hookflow.ReplayResult{Applies: true, Matched: true}
+	unknown := hookflow.ReplayResult{Applies: true, Undecided: true}
+	calls := []replayedCall{{old: &unknown, result: held}, {old: &held, result: unknown}, {result: held}}
+	d := replayDecisionDiff(t.Context(), req, calls)
+	var out bytes.Buffer
+	printReplay(&out, &replayView{Diff: d, Replayable: len(calls)})
+	if d.Compared || d.DecisionsCompared != 0 || d.DecisionsSkipped != 3 || !strings.Contains(out.String(), "comparison unavailable") || strings.Contains(out.String(), "Newly held") || strings.Contains(out.String(), "Newly passed") {
+		t.Fatalf("unknown decisions: %+v, %s", d, out.String())
+	}
+	if summary := scopePreviewSummary(&replayView{Diff: d, Replayable: len(calls)}); !strings.Contains(summary, "comparison unavailable") || strings.Contains(summary, "newly held") {
+		t.Fatal(summary)
+	}
+	calls = append(calls, replayedCall{old: &held}, replayedCall{old: &held, result: held})
+	d = replayDecisionDiff(t.Context(), req, calls)
+	out.Reset()
+	printReplay(&out, &replayView{Diff: d, Replayable: len(calls)})
+	if !d.Compared || d.DecisionsCompared != 2 || d.DecisionsSkipped != 3 || d.NewlyHeldCount != 0 || d.NewlyPassedCount != 1 || !strings.Contains(out.String(), "2 compared, 3 skipped") || !strings.Contains(out.String(), "Newly passed: 1") {
+		t.Fatalf("partial decisions: %+v, %s", d, out.String())
+	}
+	if summary := scopePreviewSummary(&replayView{Diff: d, Replayable: len(calls)}); !strings.Contains(summary, "2 compared, 3 skipped") || !strings.Contains(summary, "1 newly passed") {
+		t.Fatal(summary)
 	}
 }

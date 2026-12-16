@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,6 +32,15 @@ func roomPair(t *testing.T) (sam, ana MultiplayerEvent, repo string, logger *log
 	goalEnv(t, true)
 	withMultiplayerStore(t)
 	repo = mpRepo(t)
+	for _, name := range []string{"api/auth/login.go", "api/payments/charge.go", "api/payments/other.go"} {
+		path := filepath.Join(repo, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("a"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	logger = log.New(io.Discard, "", 0)
 	sam = MultiplayerEvent{Scope: testScope(t, "sam-session-1", repo), Main: true, Cwd: repo}
 	ana = MultiplayerEvent{Scope: testScope(t, "ana-session-2", repo), Main: true, Cwd: repo}
@@ -111,8 +121,14 @@ func TestRoomCommandsClaimAskReplyAndRelease(t *testing.T) {
 		t.Fatalf("claim: %s", r)
 	}
 	stop := MultiplayerGate(logger, editEv(ana, repo, "api/payments/charge.go", t), "auto")
-	if !strings.Contains(stop.Text, "claimed api/payments") || !strings.Contains(stop.Text, "building the checkout endpoints") {
-		t.Fatalf("claimed area not stopped: %+v", stop)
+	if stop.Text != "" || stop.Ask {
+		t.Fatalf("claim alone stopped an edit: %+v", stop)
+	}
+	for _, file := range []string{"api/payments/charge.go", "api/payments/other.go"} {
+		MultiplayerNote(logger, "PostToolUse", editEv(sam, repo, file, t))
+		if stop := MultiplayerGate(logger, editEv(ana, repo, file, t), "auto"); !strings.Contains(stop.Text, "building the checkout endpoints") {
+			t.Fatalf("missing edit stop: %+v", stop)
+		}
 	}
 	if r := cmd(ana, `openbox room claim api/payments/refund.go "refunds"`); !strings.Contains(r, "Not claimed") {
 		t.Fatalf("claimed over another claim: %s", r)
@@ -288,10 +304,13 @@ func TestRoomCommandInsideAShell(t *testing.T) {
 }
 
 // A to-do item the agent marked finished no longer says where it works.
-func TestAFinishedToDoNoLongerStopsAnotherSession(t *testing.T) {
+func TestRoomShowsOnlyOpenTodosWithoutBlockingEdits(t *testing.T) {
 	sam, ana, repo, logger := roomPair(t)
-	if s := MultiplayerGate(logger, editEv(ana, repo, "api/auth/login.go", t), "auto"); s.Text == "" {
-		t.Fatal("the open to-do item did not stop the file")
+	if s := MultiplayerGate(logger, editEv(ana, repo, "api/auth/login.go", t), "auto"); s.Text != "" {
+		t.Fatal("an open to-do alone stopped the file")
+	}
+	if !strings.Contains(roomCmd(t, logger, ana, "openbox room who api/auth/login.go"), "token refresh") {
+		t.Fatal("missing open to-do")
 	}
 	in := PerCallInput{Scope: sam.Scope, Tool: "TodoWrite", Input: json.RawMessage(`{"todos":[` +
 		`{"content":"Refactor api/auth/login.go token refresh","status":"completed"},` +
@@ -304,8 +323,41 @@ func TestAFinishedToDoNoLongerStopsAnotherSession(t *testing.T) {
 	if len(st.AgentPlan) != 2 || len(st.AgentPlanDone) != 1 {
 		t.Fatalf("plan %q, done %q", st.AgentPlan, st.AgentPlanDone)
 	}
-	// Sam's goal still names the auth middleware but no area, so only the to-do stopped it.
+	if strings.Contains(roomCmd(t, logger, ana, "openbox room who api/auth/login.go"), "token refresh") {
+		t.Fatal("finished to-do is still listed")
+	}
 	if s := MultiplayerGate(logger, editEv(ana, repo, "api/auth/login.go", t), "auto"); s.Text != "" {
 		t.Fatalf("a finished to-do still stops the file: %s", s.Text)
+	}
+}
+
+func TestRoomChecksAllTargetsInOneCall(t *testing.T) {
+	sam, ana, repo, logger := roomPair(t)
+	MultiplayerNote(logger, "PostToolUse", editEv(sam, repo, "api/auth/login.go", t))
+	ana.Tool, ana.Input = "Bash", roomBash("echo x > api/payments/other.go && echo y > api/auth/login.go")
+	stop := MultiplayerGate(logger, ana, "auto")
+	if !strings.Contains(stop.Text, "api/auth/login.go") || strings.Contains(stop.Text, "api/payments/other.go") {
+		t.Fatalf("mixed targets: %+v", stop)
+	}
+}
+
+func TestRoomFollowsSymlinkedParentsForSharedEdits(t *testing.T) {
+	sam, ana, repo, logger := roomPair(t)
+	shared := t.TempDir()
+	if err := os.WriteFile(filepath.Join(shared, "file.go"), []byte("a"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"first", "second"} {
+		if err := os.Symlink(shared, filepath.Join(repo, name)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	MultiplayerNote(logger, "PostToolUse", editEv(sam, repo, "first/file.go", t))
+	call := editEv(ana, repo, "second/file.go", t)
+	if stop := MultiplayerGate(logger, call, "auto"); !strings.Contains(stop.Text, "first/file.go") {
+		t.Fatalf("shared alias: %+v", stop)
+	}
+	if note := MultiplayerNote(logger, "PostToolUse", call); !strings.Contains(note, "same physical file") || strings.Contains(note, "merge conflict") {
+		t.Fatalf("shared file note: %s", note)
 	}
 }

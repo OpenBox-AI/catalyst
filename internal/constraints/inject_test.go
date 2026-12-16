@@ -65,6 +65,7 @@ func TestRenderShapeAndFirstSentenceTrim(t *testing.T) {
 func seal(t *testing.T, sid, root string, at time.Time) {
 	t.Helper()
 	if _, err := Update(scopeIn(root, sid), func(s *State) error {
+		s.ContinueRequestedAt = at
 		if s.EffectiveGoal().Text == "" {
 			SetGoal(s, "goal of "+sid)
 			AddConstraint(s, "rule of "+sid, SourceExtracted)
@@ -137,5 +138,65 @@ func TestRenderNeutralisesMarkerLookAlikes(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("render lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestClearStartsFreshWithoutDeveloperRequest(t *testing.T) {
+	for _, dst := range []string{"old", "new"} {
+		t.Run(dst, func(t *testing.T) {
+			isolate(t)
+			now := time.Now()
+			old := scopeIn("/work/x", "old")
+			if _, err := Update(old, func(s *State) error { SetGoal(s, "prior task"); s.DesktopTurnNonce = "old-grant"; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if err := Seal(old, SealReasonClear); err != nil {
+				t.Fatal(err)
+			}
+			dest := scopeIn("/work/x", dst)
+			_, ok := Adopt(dest, now)
+			s, err := Load(dest)
+			if err != nil || ok || s.EffectiveGoal().Text != "" || s.CarriedFrom != "" || s.DesktopTurnNonce != "" {
+				t.Fatalf("clear reused memory of %s: %v", s.SessionID, err)
+			}
+		})
+	}
+}
+
+func TestContinuationDropsSessionAuthorityAndExpires(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		age         time.Duration
+		next, carry bool
+	}{
+		{"requested", time.Second, false, true}, {"expired", 3 * time.Minute, false, false}, {"superseded", time.Second, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolate(t)
+			scope := sc("reused")
+			now := time.Now()
+			if _, err := Update(scope, func(s *State) error {
+				SetGoal(s, "prior task")
+				s.ContinueRequestedAt = now.Add(-tc.age)
+				if tc.next {
+					StartRun(s, "different work")
+				}
+				s.DesktopTurnNonce = "previous"
+				s.Overrides = []Override{{}}
+				s.Latches = []Latch{{}}
+				s.Suppressions = []Suppression{{}}
+				s.PromptRevision = 9
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			got, ok := Adopt(scope, now)
+			if ok != tc.carry || (got.EffectiveGoal().Text != "") != tc.carry || got.PromptRevision <= 9 || !got.ContinueRequestedAt.IsZero() || got.DesktopTurnNonce != "" || len(got.Overrides)+len(got.Latches)+len(got.Suppressions) > 0 {
+				t.Fatalf("clear continued=%v, want=%v, retained authority or stale revision", ok, tc.carry)
+			}
+			if tc.carry && (!strings.Contains(Render(got), "Approvals did not transfer") || got.CarriedFrom != "reused") {
+				t.Fatal("continuation not visible")
+			}
+		})
 	}
 }

@@ -92,7 +92,7 @@ func TestOverlapNoteNamesTheFileAndTheOtherSession(t *testing.T) {
 	clk.t = clk.t.Add(6 * time.Minute)
 	mine, _ := s.AddEdits(me, []string{filepath.Join(main, "a.go")})
 	note := OverlapNote(rec, s.Overlaps(rec, mine), func(sessionstate.Scope) Intent { return Intent{Goal: "billing"} }, nil, clk.t)
-	for _, want := range []string{"a.go: edited 6 min ago by Codex session peer", `its goal: "billing"`, "expect a merge conflict"} {
+	for _, want := range []string{"a.go: edited 6 min ago by Codex session peer", `its goal: "billing"`, "possible merge conflict"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("lacks %q:\n%s", want, note)
 		}

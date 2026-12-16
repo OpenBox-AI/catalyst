@@ -33,12 +33,13 @@ type ruleCandidate struct {
 }
 
 type candidateRule struct {
-	Text        string   `json:"text"`
-	Paths       []string `json:"paths"`
-	Status      string   `json:"status"`
-	Owner       string   `json:"owner"`
-	OnViolation string   `json:"on_violation"`
-	Reference   string   `json:"reference"`
+	Selector    *rulefile.MCPSelector `json:"selector,omitempty"`
+	Text        string                `json:"text"`
+	Paths       []string              `json:"paths"`
+	Status      string                `json:"status"`
+	Owner       string                `json:"owner"`
+	OnViolation string                `json:"on_violation"`
+	Reference   string                `json:"reference"`
 }
 
 func candidateSource(fr rulefile.FileRule) candidateRule {
@@ -47,6 +48,7 @@ func candidateSource(fr rulefile.FileRule) candidateRule {
 		onViolation = fr.OnViolation
 	}
 	return candidateRule{
+		Selector:    fr.Trigger.Selector,
 		Text:        fr.Instruction,
 		Paths:       fr.Trigger.Paths,
 		Status:      fr.Status,
@@ -149,7 +151,7 @@ func (a *app) previewRecompile(ctx context.Context, root, home string, req compi
 	if progress {
 		ctx = a.compileProgress(ctx, file, fr.Label)
 	}
-	req.Text, req.Scope = fr.Instruction, &ruleScope{Paths: fr.Trigger.Paths}
+	req.Text, req.Scope = fr.Instruction, &ruleScope{Paths: fr.Trigger.Paths, Selector: fr.Trigger.Selector}
 	out, err := compileRuleContext(ctx, a, root, req)
 	if err != nil {
 		return a.errorf("%v", err)
@@ -187,7 +189,7 @@ func (a *app) recompileHistory(ctx context.Context, root, home string, ref compi
 	now := replayNow()
 	countsOnly := governedSessionMarker(a.getenv) != ""
 	r := replayRequest{root: root, home: home, since: now.AddDate(0, 0, -devconfig.RetentionDays()), now: now,
-		rule: withCheck(saved, check), replaces: &current, countsOnly: countsOnly, judgeMarked: !countsOnly, judgeFor: replayJudgeFor,
+		rule: withCheck(saved, check), replaces: &current, countsOnly: countsOnly,
 		view: replayRuleView{ID: saved.Label, Source: "rule", Action: saved.OnViolation}}
 	v, err := replayHistory(ctx, r)
 	if err != nil {

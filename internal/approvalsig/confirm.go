@@ -32,6 +32,7 @@ import (
 var lastingKinds = map[string]bool{
 	"allow.always":                           true,
 	"constraints.handoff_exception":          true,
+	"constraints.transfer_once":              true,
 	"constraints.catalyst_bypass":            true,
 	"constraints.latch":                      true,
 	"constraints.suppression":                true,

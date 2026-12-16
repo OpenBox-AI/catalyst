@@ -73,9 +73,13 @@ func TestObligationAcknowledgmentWorkAndFreshness(t *testing.T) {
 	if newRef == ref || len(s.FollowThrough.Items) != 1 || AcknowledgeObligation(&s, ref) == nil {
 		t.Fatal("stale rule accepted")
 	}
+	s.FollowThrough.Dismissals = []HandoffDismissal{{Binding: TextHash("dismissed"), At: time.Now().UTC()}}
 	s.Drift.Segment++
 	if AcknowledgeObligation(&s, newRef) == nil || TrackObligation(&s, r, s.ProjectRoot, "reminder") == newRef {
 		t.Fatal("new task used old state")
+	}
+	if len(s.FollowThrough.Dismissals) != 1 {
+		t.Fatal("new task lost dismissal history")
 	}
 }
 
@@ -171,6 +175,7 @@ func TestObligationStoreConcurrencyRetentionAndPrivacy(t *testing.T) {
 				r.UID = fmt.Sprintf("rule-%d", i)
 				TrackObligation(s, r, "private owner body", "reminder")
 				s.FollowThrough.PendingRepair = "unverified"
+				s.FollowThrough.Dismissals = []HandoffDismissal{{Binding: TextHash("closed"), At: time.Now().UTC()}}
 				return nil
 			})
 			done <- err
@@ -194,7 +199,7 @@ func TestObligationStoreConcurrencyRetentionAndPrivacy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"private owner body", "go test ./..."} {
+	for _, secret := range []string{"private owner body", "go test ./...", "dismissals"} {
 		if bytes.Contains(raw, []byte(secret)) {
 			t.Fatalf("stored raw content %q", secret)
 		}

@@ -413,3 +413,39 @@ func TestRunAdjudicationKeepsVerdictsScoredBeforeTheDeadline(t *testing.T) {
 		t.Fatalf("older path after the deadline: %+v %q", verdicts, fallback)
 	}
 }
+
+func TestAutonomousExactBlockCannotBeOverruled(t *testing.T) {
+	f := newPerCall(t)
+	t.Setenv(devconfig.EnvContentCapture, "1")
+	settings := filepath.Join(t.TempDir(), "managed.json")
+	if err := os.WriteFile(settings, []byte(`{"local_constraints":{"autonomous_judging":true,"enabled":true,"action":"notify"},"locked":["local_constraints"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(devconfig.EnvManagedConfig, settings)
+	var calls atomic.Int32
+	scorer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		fmt.Fprint(w, `{"answer":"compliant","probabilities":{"compliant":0.99,"violating":0.005,"insufficient":0.005}}`)
+	}))
+	defer scorer.Close()
+	cfg := lms.InferenceConfig{ActionJudge: json.RawMessage(fmt.Sprintf(`{"adapter":"jev-style","endpoint":%q}`, scorer.URL+"/v1/score"))}
+	if err := lms.SaveInference(cfg); err != nil {
+		t.Fatal(err)
+	}
+	r := rule("sample", "sample-policy", map[string]any{"engine": "cel", "input_version": 1,
+		"expr": `changed("example-backend/**")`, "applies_to": map[string]any{"kinds": []any{"change"}}})
+	r.Instruction = "Do not change backend files."
+	r.OnViolation = decide.ActionBlock
+	in := PerCallInput{Contract: denyContract{}, Scope: f.scope, Cwd: f.root, Tool: "Write",
+		Input: f.edit(t, "example-backend/example.ts", "update handler"), AlignmentPolicy: devconfig.LocalActionNotify,
+		Reservation:     LocalGateResult{autonomous: true, AlignmentPolicy: devconfig.LocalActionNotify},
+		AutonomousRules: func() (string, []orgconstraints.Rule, error) { return f.root, []orgconstraints.Rule{r}, nil },
+	}
+	logger := log.New(io.Discard, "", 0)
+
+	var out bytes.Buffer
+	res := PerCallGate(t.Context(), &out, logger, in)
+	if !res.Handled || res.Decision != perCallBlock || calls.Load() != 0 || out.Len() == 0 {
+		t.Fatalf("exact block handled=%v decision=%v judge requests=%d response bytes=%d", res.Handled, res.Decision, calls.Load(), out.Len())
+	}
+}

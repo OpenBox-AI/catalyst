@@ -194,7 +194,7 @@ func transferRuleMethod(lock rulelock.File, id string) string {
 }
 
 func sameTransferRule(a, b rulefile.V2Rule) bool {
-	return a.Text == b.Text && slices.Equal(a.ScopePaths, b.ScopePaths) && a.Status == b.Status &&
+	return a.Text == b.Text && sameSelector(a.Selector, b.Selector) && slices.Equal(a.ScopePaths, b.ScopePaths) && a.Status == b.Status &&
 		a.Owner == b.Owner && a.OnViolation == b.OnViolation && a.Reference == b.Reference
 }
 
@@ -233,7 +233,7 @@ func compareTransferRules(current, next transferRuleFiles, opts rulefile.Options
 		// restored scope rather than one placed from the text; an explicit
 		// status, so a rule restored active is not read as "keep the current
 		// status" (the restore writes the status restoredTransferRules set).
-		req := setRequest{ID: r.ID, Text: r.Text, Scope: &ruleScope{Paths: r.ScopePaths}, Status: cmp.Or(r.Status, "active"),
+		req := setRequest{ID: r.ID, Text: r.Text, Scope: &ruleScope{Paths: r.ScopePaths, Selector: r.Selector}, Status: cmp.Or(r.Status, "active"),
 			Owner: r.Owner, OnViolation: r.OnViolation, Reference: r.Reference}
 		// A restored check brings its own method, which decides the action in
 		// force of a rule that writes no on_violation (and a judged one asks).

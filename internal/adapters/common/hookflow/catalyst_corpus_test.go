@@ -1277,6 +1277,9 @@ func runCorpusCase(t *testing.T, corpus catalystCorpus, judge *corpusJudge, acti
 			if on {
 				res.RouteOn, res.ConfirmOn = route, asked
 				corpusCheckOnRoute(t, tc.ID, route, out)
+				if tc.Carrier == "cel" && route != tc.RouteOn {
+					t.Errorf("%s: autonomous judging ON routed the hold to %s, want %s", tc.ID, route, tc.RouteOn)
+				}
 			} else {
 				res.RouteOff, res.ConfirmOff = route, asked
 				if tc.Carrier == "atr" && tc.RouteOff == "chat_question" && e.partialATR {

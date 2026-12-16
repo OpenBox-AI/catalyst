@@ -52,6 +52,8 @@ const SAMPLE_POSITIONALS: Record<string, string[]> = {
   "session review-handoff": [REF],
   "session return-handoff": [REF, "a".repeat(64)],
   "session authorize-handoff": [REF, "a".repeat(64)],
+  "session dismiss-handoff": [REF, "a".repeat(64)],
+  "session recheck-handoff": [REF, "a".repeat(64)],
   "session drift allow-once": ["D-7A3F19C2B4E60D18"],
   trace: ["session-01"],
   restore: ["3fa9c1d2b4e6"],

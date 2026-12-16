@@ -12,16 +12,25 @@ const SENDS = {
   unknown: { description: undefined, badge: <Badge>Unknown</Badge> },
 } as const;
 
-/**
- * Privacy → What Leaves This Mac: one row per selected agent. Each row opens that agent's tab, where
- * "Send prompts and command text" changes it. Saved evidence follows where this build can keep it.
- */
+/** Mixed installations still need the Organization disclosures and controls. */
+export function isPersonalOnly(status: StatusDoc | null) {
+  return status?.mode === "standalone" && !status.tools.some((tool) => tool.selected && tool.mode === "cloud");
+}
+
+const PERSONAL_TITLE = "Your activity stays on this device";
+
 export default function EvidencePrivacy({ status, onOpen }: { status: StatusDoc | null; onOpen: (provider: string) => void }) {
   const tools = status?.tools.filter((tool) => tool.selected) ?? [];
   const title = `What Leaves This ${useDevice()}`;
   return (
     <>
-      {tools.length > 0 && (
+      {isPersonalOnly(status) ? (
+        <Card
+          title={PERSONAL_TITLE}
+          label={PERSONAL_TITLE}
+          sub="Catalyst stores your activity history locally. App analytics are shared only with your consent. Optional cloud features may connect to their configured providers."
+        />
+      ) : tools.length > 0 && (
         <Card title={title} label={title}>
           {tools.map((tool) => {
             const sends = SENDS[captureStateOf(tool.capture)];

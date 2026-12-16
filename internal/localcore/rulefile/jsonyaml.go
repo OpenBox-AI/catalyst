@@ -31,6 +31,8 @@ import (
 type object struct {
 	keys []string
 	vals map[string]any
+	// Keep the integer token for monetary policy, which cannot tolerate JS rounding.
+	threshold *yaml.Node
 }
 
 func (o *object) get(k string) (any, bool) {
@@ -144,6 +146,9 @@ func (l *loader) value(n *yaml.Node) (any, error) {
 			}
 			o.keys = append(o.keys, k)
 			o.vals[k] = v
+			if k == "review_above_pence" {
+				o.threshold = n.Content[i+1]
+			}
 		}
 		return o, nil
 	}

@@ -261,6 +261,8 @@ export const CHECKS: Record<string, { check: Check; mutating: boolean }> = {
   "session review-handoff": { check: handoffReview, mutating: true },
   "session return-handoff": { check: handoffReturn, mutating: true },
   "session authorize-handoff": { check: handoffDecision, mutating: true },
+  "session dismiss-handoff": { check: handoffDecision, mutating: true },
+  "session recheck-handoff": { check: handoffDecision, mutating: true },
   "session answer": { check: sessionAnswerSelector, mutating: true },
   "session drift allow-once": { check: driftAllowOnce, mutating: true },
   "session recover": { check: none, mutating: true },

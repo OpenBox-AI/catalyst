@@ -2,7 +2,15 @@
 // OpenBox decides how to check it (`rules compile`) and the developer can
 // correct it only by marking examples. Nothing here names a rule type.
 
+export interface OperationSelector {
+  version: 1 | 2;
+  server: string;
+  operation: string;
+  review_above_pence?: number;
+}
+
 export interface Draft {
+  selector?: OperationSelector;
   text: string;
   /** Comma- or newline-separated globs; empty means the whole repository. */
   paths: string;
@@ -41,6 +49,9 @@ export interface ReplayHistory {
   window: { from: string; days: number };
   until: string;
   replayable: number;
+  in_scope?: number;
+  undecided?: number;
+  judged?: { sampled: number };
   not_replayable: { total: number };
   matched: number;
   not_held_then: number;
@@ -48,7 +59,13 @@ export interface ReplayHistory {
   counts_only: boolean;
   matches?: ReplayAction[];
   diff?: {
+    previous_in_scope?: number;
+    scope_compared?: number;
+    newly_held?: ReplayAction[];
+    newly_passed?: ReplayAction[];
     compared: boolean;
+    decisions_compared?: number;
+    decisions_skipped?: number;
     note?: string;
     newly_held_count: number;
     newly_passed_count: number;
@@ -78,15 +95,23 @@ export function historyLines(h: ReplayHistory): string[] {
   const lines = [`${h.window.from.slice(0, 10)} to ${h.until.slice(0, 10)}: ${plural(h.replayable, "replayable recorded action")}, ${h.not_replayable.total} not replayable.`];
   if (h.status !== "replayed") lines.push(sentence(h.message));
   if (h.status === "unsupported" || h.status === "not_checked_per_action") return lines;
-  if (h.replayable > 0) {
+  if (h.diff?.scope_compared && h.diff.scope_compared === h.replayable && h.in_scope !== undefined) {
+    lines.push(`Actions in scope: ${h.diff.previous_in_scope ?? 0} before, ${h.in_scope} proposed.`);
+  }
+  if (h.judged?.sampled === 0 && h.replayable > 0) {
+    const count = h.in_scope === undefined ? "Decisions unknown" : `${h.in_scope} unknown`;
+    lines.push(`${count}. Preview checks scope only. No model judged the recorded actions.`);
+  } else if (h.undecided) {
+    lines.push(`${h.undecided} unknown. Recorded facts were insufficient to decide these actions. Confirmed matches: ${h.matched}.`);
+  } else if (h.replayable > 0) {
     lines.push(h.matched === 0
       ? `The check matched none of the ${plural(h.replayable, "replayable action")}. That says nothing about actions that were not recorded or not replayable.`
       : `The check matched ${h.matched} of the ${plural(h.replayable, "replayable action")}, on ${plural(h.days.length, "day")}; ${h.not_held_then} of them nothing held at the time.`);
   }
   const d = h.diff;
   if (d) {
+    if (d.note) lines.push(d.note);
     if (d.compared) lines.push(`Compared with the saved rule: ${d.newly_held_count} newly held, ${d.newly_passed_count} newly passed.`);
-    else if (d.note) lines.push(d.note);
     if (d.evidence) lines.push(`Actions you marked real for this rule: ${d.evidence}.`);
     else if (d.marked_real_passed_count > 0) lines.push(`The change lets through ${d.marked_real_passed_count} of the ${plural(d.marked_real, "action")} you marked real for this rule.`);
   }
@@ -97,7 +122,7 @@ export function historyLines(h: ReplayHistory): string[] {
 export interface RecompileCandidate {
   id: string;
   expected_revision: string;
-  rule: { text: string; paths: string[] | null; status: string; owner: string; on_violation: string; reference: string };
+  rule: { text: string; paths: string[] | null; selector?: OperationSelector; status: string; owner: string; on_violation: string; reference: string };
   current?: { method: string; explanation: string };
   compiled: Record<string, unknown>;
 }
@@ -108,7 +133,7 @@ function candidateOf(v: unknown): RecompileCandidate | undefined {
   return typeof c.id === "string" && typeof c.expected_revision === "string" && typeof c.rule?.text === "string" && typeof c.compiled === "object" ? c : undefined;
 }
 
-function pathsOf(d: Draft): string[] {
+export function pathsOf(d: Draft): string[] {
   return d.paths
     .split(/[\n,]/)
     .map((p) => p.trim())
@@ -118,7 +143,8 @@ function pathsOf(d: Draft): string[] {
 function ruleOf(d: Draft): Record<string, unknown> {
   const rule: Record<string, unknown> = { text: d.text.trim() };
   const paths = pathsOf(d);
-  if (paths.length > 0) rule.scope = { paths };
+  if (d.selector) rule.scope = { paths, selector: d.selector };
+  else if (paths.length > 0) rule.scope = { paths };
   return rule;
 }
 
@@ -184,15 +210,15 @@ export const RULE_ACTIONS: readonly RuleAction[] = ["warn", "acknowledge", "bloc
 /** A new rule warns: the agent goes on, is told, and the developer is notified. */
 export const NEW_RULE_ACTION: RuleAction = "warn";
 
-const ACTION_LABEL: Record<RuleAction, string> = { warn: "Warn", acknowledge: "Ask Me", block: "Block", approve: "Approval Required" };
+const ACTION_LABEL: Record<RuleAction, string> = { warn: "Warn", acknowledge: "Ask", block: "Block", approve: "Approval Required" };
 const ACTION_HINT: Record<RuleAction, string> = {
   warn: "The agent continues and is told; you get a notification.",
-  acknowledge: "The agent waits until you allow it or keep it blocked.",
+  acknowledge: "An eligible agent may review this request in autonomous mode. Ask does not require a human.",
   block: "The change is refused.",
   approve: "The agent waits until the rule’s approver answers.",
 };
 
-/** Why an AI-judged rule offers only Warn and Ask Me: a model's judgement never refuses a change outright. */
+/** A model's judgement never refuses a change outright. */
 export const JUDGED_ACTIONS_HINT = "AI-judged rules can warn or ask; only exact checks can block.";
 
 /** Whether an AI-judged rule may take this action; the CLI refuses Block and Approval Required on one. */
@@ -213,7 +239,7 @@ export function ruleActionOf(onViolation: unknown, method?: unknown): RuleAction
   return null;
 }
 
-/** "Warn", "Ask Me", "Block" or "Approval Required". */
+/** Short label for the requested response. */
 export const ruleActionLabel = (a: RuleAction): string => ACTION_LABEL[a];
 /** One line on what the choice does, under the picker. */
 export const ruleActionHint = (a: RuleAction): string => ACTION_HINT[a];

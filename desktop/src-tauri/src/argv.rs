@@ -1295,6 +1295,20 @@ const SPECS: &[Spec] = &[
         mutating: true,
     },
     Spec {
+        path: &["session", "dismiss-handoff"],
+        flags: &[],
+        required: &[],
+        check: handoff_decision,
+        mutating: true,
+    },
+    Spec {
+        path: &["session", "recheck-handoff"],
+        flags: &[],
+        required: &[],
+        check: handoff_decision,
+        mutating: true,
+    },
+    Spec {
         path: &["session", "drift", "allow-once"],
         flags: &[
             SESSION_REF,
@@ -3122,7 +3136,16 @@ mod tests {
                 "unverified"
             ]
         );
-        assert!(v(&["session", "authorize-handoff", &session, "unverified"]).is_err());
+        let binding = "b".repeat(64);
+        for verb in ["authorize-handoff", "dismiss-handoff", "recheck-handoff"] {
+            assert_eq!(
+                argv(&["session", verb, &session, &binding]),
+                ["session", verb, "--json", &session, &binding]
+            );
+            assert!(v(&["session", verb, &session, "unverified"]).is_err());
+            assert!(v(&["session", verb, "bad", &binding]).is_err());
+            assert!(v(&["session", verb, &session, &binding, "extra"]).is_err());
+        }
         assert!(v(&["session", "return-handoff", "bad", "unverified"]).is_err());
         assert!(v(&["session", "review-handoff", "bad"]).is_err());
         assert!(v(&["session", "review-handoff", &session, "extra"]).is_err());

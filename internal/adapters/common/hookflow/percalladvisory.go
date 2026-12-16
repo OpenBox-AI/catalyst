@@ -2,6 +2,7 @@ package hookflow
 
 import (
 	"context"
+	"io"
 	"log"
 	"runtime/debug"
 	"slices"
@@ -28,7 +29,7 @@ func CollectPersonalJudgements(ctx context.Context, logger *log.Logger, scope co
 	if !devconfig.Standalone() || scope.SessionID == "" {
 		return
 	}
-	r := perCallAdvisory(ctx, logger, PerCallInput{
+	r := perCallAdvisory(ctx, nil, logger, PerCallInput{
 		Scope: scope, Tool: "an earlier action", Rules: org.PerCallRules(), CurrentRules: org.PerCallRules,
 	}, true)
 	warn(r.Notification)
@@ -42,7 +43,7 @@ func decisionRuleCategory(rule constraints.ActiveRule) string {
 	return "rule"
 }
 
-func perCallAdvisory(ctx context.Context, logger *log.Logger, in PerCallInput, deliveryOnly bool) (res PerCallResult) {
+func perCallAdvisory(ctx context.Context, stdout io.Writer, logger *log.Logger, in PerCallInput, deliveryOnly bool) (res PerCallResult) {
 	if in.Activity.InvocationID == "" {
 		in.Activity = TraceActivityFrom(ctx)
 	}
@@ -73,6 +74,9 @@ func perCallAdvisory(ctx context.Context, logger *log.Logger, in PerCallInput, d
 			return PerCallResult{}
 		}
 	}
+	if reason := f.operationHold(); reason != "" {
+		return operationDenied(stdout, logger, in, f, reason)
+	}
 	s, call, kind, changing, apply, uncompiled := f.s, f.call, f.kind, f.changing, f.apply, f.uncompiled
 	attempt := constraints.NewAttempt(in.Tool, in.Input, in.Cwd, in.ToolUseID)
 	basis := constraints.DecisionBasis(s)
@@ -81,7 +85,7 @@ func perCallAdvisory(ctx context.Context, logger *log.Logger, in PerCallInput, d
 		return (in.Scope.RuleDecisionsOnly || constraints.DecisionBasis(st) == basis) &&
 			(in.CurrentRules == nil || ruleSnapshot(in.CurrentRules()) == ruleBasis)
 	}
-	var considered []Considered
+	considered := f.operationGaps()
 	var judged []constraints.ActiveRule
 	var warnings []string
 	for _, r := range apply {

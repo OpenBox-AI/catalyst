@@ -384,7 +384,7 @@ func TestHookStdinCatalystHardBlockOnlyConfirmsOutOfBand(t *testing.T) {
 		t.Fatal(err)
 	}
 	released := func() bool {
-		return constraints.HasCatalystRelease(mustLoad(t, scope), "exact-action", "basis", "findings", "OpenBox's self-protection", time.Now())
+		return constraints.HasCatalystRelease(mustLoad(t, scope), "exact-action", "basis", "findings", "OpenBox's self-protection", false, time.Now())
 	}
 	reply := func(id string) string {
 		raw, _ := json.Marshal(map[string]string{"hook_event_name": "UserPromptSubmit", "session_id": sid, "cwd": root,

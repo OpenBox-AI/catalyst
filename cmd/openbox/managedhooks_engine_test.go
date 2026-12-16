@@ -425,6 +425,13 @@ func TestDesktopSetupInstallsPinnedJevCompanion(t *testing.T) {
 	if !adminEngineCurrent(source) {
 		t.Fatal("one-model installation looks stale")
 	}
+	oldGPUPin := lms.JevGPUScorerSHA256
+	t.Cleanup(func() { lms.JevGPUScorerSHA256 = oldGPUPin })
+	lms.JevGPUScorerSHA256 = strings.Repeat("0", 64)
+	if adminEngineCurrent(source) || applyEngine(source) == nil {
+		t.Fatal("matching CPU-only trees accepted by an engine requiring a GPU scorer")
+	}
+	lms.JevGPUScorerSHA256 = ""
 	if err := applyEngine(source); err != nil {
 		t.Fatal(err)
 	}
@@ -438,18 +445,41 @@ func TestDesktopSetupInstallsPinnedJevCompanion(t *testing.T) {
 		t.Fatal(err)
 	}
 	lms.JevScorerSHA256 = fmt.Sprintf("%x", sha256.Sum256(updated))
-	budget := int64(maxEngineBytes)
-	file, err := stageDesktopEngineFile(engineItem{dir, dst}, false, activation.AdminPlan{UID: os.Getuid()}, nilEngineCheck, &budget, nil)
-	if err != nil {
-		t.Fatal(err)
+	upgrade := func() {
+		t.Helper()
+		budget := int64(maxEngineBytes)
+		file, err := stageDesktopEngineFile(engineItem{dir, dst}, false, activation.AdminPlan{UID: os.Getuid()}, nilEngineCheck, &budget, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if file.staged == "" {
+			t.Fatal("updated scorer was skipped")
+		}
+		if err := file.publish(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(file.previous); err != nil {
+			t.Fatal(err)
+		}
+		if err := lms.VerifyStagedJevBundle(dst); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if file.staged == "" {
-		t.Fatal("updated scorer was skipped")
-	}
-	if err := file.publish(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(file.previous); err != nil {
+	upgrade()
+	gpuName := lms.JevGPUExecutableName()
+	if gpu, err := os.ReadFile(filepath.Join(assets, gpuName)); err == nil {
+		lms.JevGPUScorerSHA256 = fmt.Sprintf("%x", sha256.Sum256(gpu))
+		if err := os.WriteFile(filepath.Join(dir, gpuName), gpu, 0755); err != nil {
+			t.Fatal(err)
+		}
+		upgrade()
+		if err := os.Remove(filepath.Join(dir, gpuName)); err != nil {
+			t.Fatal(err)
+		}
+		lms.JevGPUScorerSHA256 = ""
+		upgrade()
+		t.Log("verified GPU upgrade and CPU-only rollback")
+	} else if !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	after, err := os.Stat(model)
@@ -476,5 +506,30 @@ func TestJevWeightRejectsIncompleteDownload(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, w.Name)); !os.IsNotExist(err) {
 			t.Fatal("partial model left behind")
 		}
+	}
+}
+
+func TestInstalledDesktopCompanionsRequireMatchingEngine(t *testing.T) {
+	root := t.TempDir()
+	staged := filepath.Join(root, "bin", "openbox")
+	packaged := filepath.Join(root, "Desktop", "openbox")
+	old := lms.JevScorerSHA256
+	t.Cleanup(func() { lms.JevScorerSHA256 = old })
+	lms.JevScorerSHA256 = strings.Repeat("0", 64)
+	writeEngineFile(t, staged, "same")
+	writeEngineFile(t, packaged, "same")
+	if matchesDesktopPackage(staged, packaged) {
+		t.Fatal("missing companions accepted")
+	}
+	writeEngineFile(t, filepath.Join(filepath.Dir(packaged), lms.JevBundleDir, "openbox-jev"), "test scorer")
+	if !matchesDesktopPackage(staged, packaged) {
+		t.Fatal("matching packaged engine rejected")
+	}
+	writeEngineFile(t, packaged, "diff")
+	if matchesDesktopPackage(staged, packaged) {
+		t.Fatal("different packaged engine accepted")
+	}
+	if matchesDesktopPackage(staged, filepath.Join(root, "absent")) {
+		t.Fatal("absent package accepted")
 	}
 }

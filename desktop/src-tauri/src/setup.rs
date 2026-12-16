@@ -1361,6 +1361,7 @@ async fn apply(
         }
     });
     phase(app, "complete", "Setup is complete.");
+    crate::startup_upgrade::warm_jev_once(app);
     if request.notifications {
         use tauri_plugin_notification::NotificationExt;
         // OS authorization is optional and cannot be revoked by restoring app files.

@@ -28,6 +28,8 @@ import (
 type observedRuleFixture struct {
 	label, expression, scope string
 	reminder                 bool
+	defaultAction            bool
+	transferScope            bool
 }
 
 func writeObservedRuleSet(t *testing.T, root string, rules ...observedRuleFixture) (string, map[string]string) {
@@ -42,7 +44,13 @@ func writeObservedRuleSet(t *testing.T, root string, rules ...observedRuleFixtur
 	var document strings.Builder
 	document.WriteString("version: 2\nrules:\n")
 	for _, r := range rules {
-		fmt.Fprintf(&document, "  - id: %s\n    text: Follow the %s requirement\n    on_violation: warn\n", r.label, r.label)
+		fmt.Fprintf(&document, "  - id: %s\n    text: Follow the %s requirement\n", r.label, r.label)
+		if !r.defaultAction {
+			document.WriteString("    on_violation: warn\n")
+		}
+		if r.transferScope {
+			document.WriteString("    scope: { selector: { version: 2, server: test-tools, operation: transfer_funds, review_above_pence: 100000 } }\n")
+		}
 		if r.scope != "" {
 			fmt.Fprintf(&document, "    scope: { paths: [%q] }\n", r.scope)
 		}

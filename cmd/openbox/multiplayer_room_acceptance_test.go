@@ -57,14 +57,22 @@ func TestMultiplayerRoomRealBinary(t *testing.T) {
 		"CLAUDE_PROJECT_DIR":       repo,
 	}
 	login := filepath.Join(repo, "api", "auth", "login.go")
-	hook := func(provider, event, session, mode string, extra map[string]any) string {
+	hookAt := func(t *testing.T, cwd, provider, event, session, mode string, extra map[string]any) string {
 		t.Helper()
-		payload := map[string]any{"hook_event_name": event, "session_id": session, "cwd": repo, "permission_mode": mode, "turn_id": "turn-1"}
+		payload := map[string]any{"hook_event_name": event, "session_id": session, "cwd": cwd, "permission_mode": mode, "turn_id": "turn-1"}
 		for k, v := range extra {
 			payload[k] = v
 		}
-		b, _ := json.Marshal(payload)
+		env["CLAUDE_PROJECT_DIR"] = cwd
+		b, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
 		return invokeAcceptanceHook(t, bin, provider, event, string(b), env, false)
+	}
+	hook := func(provider, event, session, mode string, extra map[string]any) string {
+		t.Helper()
+		return hookAt(t, repo, provider, event, session, mode, extra)
 	}
 	edit := func(provider, session, mode, id string) string {
 		return hook(provider, "PreToolUse", session, mode, map[string]any{"tool_use_id": id, "tool_name": "Edit",
@@ -105,6 +113,56 @@ func TestMultiplayerRoomRealBinary(t *testing.T) {
 	}
 	edited("claude-code", sam, "s1")
 
+	// Each provider edits an independent copy of Sam's file. A second
+	// session in that linked checkout must then see the actual edit.
+	for _, provider := range []string{"claude-code", "codex", "muse"} {
+		t.Run(provider, func(t *testing.T) {
+			linked := filepath.Join(root, provider+"-checkout")
+			if out, err := exec.Command("git", "-C", repo, "worktree", "add", "-q", "--detach", linked, "HEAD").CombinedOutput(); err != nil {
+				t.Fatalf("git worktree add: %v\n%s", err, out)
+			}
+			call := func(session, event string, extra map[string]any) string {
+				t.Helper()
+				return hookAt(t, linked, provider, event, session, "auto", extra)
+			}
+			writer, other := "writer-"+provider, "other-"+provider
+			start := map[string]any{"source": "startup"}
+			call(writer, "SessionStart", start)
+			path := filepath.Join(linked, "api", "auth", "login.go")
+			tool := map[string]any{"tool_use_id": "write-1"}
+			switch provider {
+			case "claude-code":
+				tool["tool_name"] = "Edit"
+				tool["tool_input"] = map[string]string{"file_path": path, "old_string": "auth", "new_string": "auth2"}
+			case "codex":
+				tool["tool_name"] = "Bash"
+				tool["tool_input"] = map[string]string{"command": "echo 'package auth2' > api/auth/login.go"}
+			case "muse":
+				tool["tool_name"] = "write_file"
+				tool["tool_input"] = map[string]string{"path": path, "content": "package auth2\n"}
+			}
+			personalWarningContext(t, call(writer, "PreToolUse", tool))
+			writeAcceptanceFixture(t, path, "package auth2\n", 0o644)
+			tool["tool_response"] = "fixture complete"
+			out := call(writer, "PostToolUse", tool)
+			if provider == "muse" {
+				// Muse does not read asynchronous PostToolUse output.
+				out = call(writer, "UserPromptSubmit", map[string]any{"prompt": "carry on"})
+			}
+			note := personalWarningContext(t, out)
+			if !strings.Contains(note, "possible merge conflict") || !strings.Contains(note, "api/auth/login.go") || strings.Contains(note, "openbox room ask sam-sess") {
+				t.Fatalf("expected advisory for separate copies: %q", out)
+			}
+			call(other, "SessionStart", start)
+			delete(tool, "tool_response")
+			tool["tool_use_id"] = "write-2"
+			reason := wireDenial(t, call(other, "PreToolUse", tool))
+			if !strings.Contains(reason, "writer-") || !strings.Contains(reason, "api/auth/login.go") || strings.Contains(reason, "sam-sess") {
+				t.Fatalf("expected only the local writer to block the edit: %q", reason)
+			}
+		})
+	}
+
 	// Ana, in auto mode, is stopped and told who is there.
 	d, r := decision(edit("claude-code", ana, "auto", "a1"))
 	if d != "deny" || !strings.Contains(r, "Claude Code session sam-sess") || !strings.Contains(r, "api/auth/login.go") ||
@@ -139,7 +197,7 @@ func TestMultiplayerRoomRealBinary(t *testing.T) {
 		t.Fatalf("released file still stopped: %s %q", d, r)
 	}
 
-	// Codex in auto mode is stopped the same way on a file Sam claims.
+	// A claim alone cannot stop Codex from editing a file.
 	_, r = decision(bash("claude-code", sam, "s4", `openbox room claim api/payments "building the checkout endpoints"`))
 	if !strings.Contains(r, "Claimed api/payments") {
 		t.Fatalf("claim: %q", r)
@@ -148,7 +206,5 @@ func TestMultiplayerRoomRealBinary(t *testing.T) {
 	hook("codex", "SessionStart", codex, "", map[string]any{"source": "startup"})
 	out := hook("codex", "PreToolUse", codex, "", map[string]any{"tool_use_id": "c1", "tool_name": "Bash",
 		"tool_input": map[string]string{"command": "mkdir -p api/payments && echo x > api/payments/charge.go"}})
-	if d, r := decision(out); d != "deny" || !strings.Contains(r, "building the checkout endpoints") {
-		t.Fatalf("codex on a claimed path: %s %q (%s)", d, r, out)
-	}
+	personalWarningContext(t, out)
 }

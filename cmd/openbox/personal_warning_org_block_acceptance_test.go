@@ -143,7 +143,7 @@ rules:
 			}
 			for _, id := range []string{"initial", "repeat"} {
 				reason := wireDenial(t, call(id, provider.personalTool, provider.personalInput))
-				if !strings.Contains(reason, "keep-draft") || !strings.Contains(reason, "CEL rule matched") || !strings.Contains(reason, "catalyst-review") {
+				if !strings.Contains(reason, "keep-draft") || !strings.Contains(reason, "CEL rule matched") || strings.Contains(reason, "catalyst-review") || !strings.Contains(reason, "Revise the proposed action or stop") {
 					t.Fatalf("expected an actionable repo rule denial, got %q", reason)
 				}
 			}

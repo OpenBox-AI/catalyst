@@ -25,6 +25,7 @@ const (
 	// decisionClosedSessionEnded resolves what a sealed session left open.
 	decisionClosedSessionEnded = "closed_session_ended"
 	decisionAdvisoryOnly       = "advisory_only"
+	decisionDismissed          = "dismissed"
 )
 
 // desktopDecisionRationale validates a supplied rationale before any approval.
@@ -72,6 +73,18 @@ func sessionDecisions(r sessionRef) (waiting, resolved []attentionItem) {
 	sealed := !s.SealedAt.IsZero()
 	advisory := sessionAdvisoryOnly(r.tool)
 	goal := s.EffectiveGoal()
+	// A pending transfer is visible even without an ordinary question.
+	// Only the original protected prompt can authorize the operation.
+	if review := s.TransferReview; !sealed && s.Recovery == nil && review != nil && review.Status == "pending" &&
+		review.Binding.Digest != "" && review.Binding.Expires > time.Now().UnixNano() {
+		ref := r.token()
+		id := "transfer-" + time.Unix(0, review.Binding.Expires).UTC().Format("20060102T150405.000000000")
+		waiting = append(waiting, attentionItem{
+			ID: ref + ":" + id, QuestionID: id, SessionRef: ref, Provider: r.tool,
+			Kind: "transfer", Summary: "Review a pending transfer", AskedAt: s.UpdatedAt.UTC(),
+			Action: attentionAction{Type: "open_session", SessionRef: ref},
+		})
+	}
 	if binding := s.FollowThrough.Pending; binding != "" {
 		ref := r.token()
 		a := attentionAction{Type: "open_session", SessionRef: ref}
@@ -81,7 +94,21 @@ func sessionDecisions(r sessionRef) (waiting, resolved []attentionItem) {
 			a.Type = "review_handoff"
 			a.QuestionID = binding
 		}
-		waiting = append(waiting, attentionItem{ID: ref + ":handoff:" + binding, QuestionID: binding, SessionRef: ref, Provider: r.tool, Kind: "handoff", Summary: "Review unresolved rules before handoff", Reason: hookflow.HandoffGapSummary(s), AskedAt: s.UpdatedAt.UTC(), Action: a})
+		reviews := slices.DeleteFunc(hookflow.SessionRuleReviews(s), func(v hookflow.RuleReview) bool { return !v.Outstanding })
+		reason := hookflow.ReviewSummary(reviews)
+		if binding == "unverified" {
+			reason = "Catalyst could not verify the rules and checkout. Open the session and retry verification."
+		}
+		waiting = append(waiting, attentionItem{ID: ref + ":handoff:" + binding, QuestionID: binding, SessionRef: ref, Provider: r.tool, Kind: "handoff", Summary: "Review unresolved rules before handoff", Reason: reason, RuleReviews: reviews, AskedAt: s.UpdatedAt.UTC(), Action: a})
+	}
+	for _, dismissal := range s.FollowThrough.Dismissals {
+		ref := r.token()
+		item := attentionItem{
+			ID: ref + ":handoff:" + dismissal.Binding, QuestionID: dismissal.Binding,
+			SessionRef: ref, Provider: r.tool, Kind: "handoff", AskedAt: dismissal.At.UTC(),
+			Summary: "Handoff dismissed", Reason: "The developer closed this request without authorizing handoff. Outstanding rules remain open.",
+		}
+		resolved = append(resolved, resolvedAs(item, decisionDismissed, dismissal.At))
 	}
 	reviews := constraints.PendingDriftQuestions(s)
 	for _, p := range reviews {

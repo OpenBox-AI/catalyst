@@ -52,8 +52,9 @@ Each page shows a short tour the first time you open it; click what a step highl
 ![Activity with goal checks grouped by session, a date range and an agent filter](images/user-guide/activity.webp)
 
 To review a proposed completion, look in **Decisions → Waiting** for “Review
-unresolved rules before handoff.” The row lists rules with missing evidence or
-an observed violation. If Catalyst couldn’t verify the rules or checkout,
+outstanding rules before handoff.” Each entry explains what Catalyst could
+verify and what to do next. Repeated checks can appear together. Open
+**Handoff technical details** to copy the review reference when available. If Catalyst couldn’t verify the rules or checkout,
 choose **Retry verification** to check the current work again. If all rules
 have evidence, the row clears. If rules remain open after a complete check,
 you can review them and authorize that handoff once. **Return for correction**
@@ -65,8 +66,12 @@ See [reviewing a proposed completion](operations.md#reviewing-a-proposed-complet
 ## Coordinate sessions in one repository
 
 1. Open **Sessions → Live Now** when sessions share a repository, including
-   linked worktrees. Compare branches, goals, and recent edits. Overlap warnings
-   are advisory. Muse receives overlap information in its next peer update.
+   linked worktrees. Compare branches, goals, and recent edits. Separate copies of
+   the same path can be edited independently. A possible merge conflict is
+   advisory. Muse receives that warning on its next prompt or session start.
+   OpenBox can stop an edit or ask for approval when another live session
+   recently edited the same physical file, even through a different path.
+   Goals, to-do items and claims alone do not stop edits.
 2. To continue in a different tool, use the source session’s row menu. Select
    another session or **Hand Off to the Next Session**. The destination keeps a
    goal you explicitly set there and gains the source’s standing restrictions.

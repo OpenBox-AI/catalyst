@@ -11,6 +11,7 @@ const retention = (preservation: boolean) => ({
 });
 const status = (preservation = false): StatusDoc => ({
   ...STATUS,
+  mode: "cloud",
   retention: retention(preservation),
   tools: [
     { provider: "claude-code", installed: true, selected: true, governed: true, capture: { state: "enabled" } },

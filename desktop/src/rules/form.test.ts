@@ -54,6 +54,17 @@ describe("rule form", () => {
     expect(historyLines(replay({ counts_only: true })).at(-1)).toBe("Counts only: recorded actions are not shown in an agent session.");
   });
 
+  it("distinguishes missing and partial decision comparisons from zero changes", () => {
+    const diff = { compared: false, newly_held_count: 0, newly_passed_count: 0, marked_real: 0, marked_real_passed_count: 0 };
+    const unavailable = "Decision comparison unavailable. No action has known outcomes for both rules.";
+    expect(historyLines(replay({ diff: { ...diff, note: unavailable } })).slice(2)).toEqual([unavailable]);
+    const partial = "Partial comparison: 21 compared, 3 skipped because one or both decisions were unknown.";
+    expect(historyLines(replay({ diff: { ...diff, compared: true, note: partial } })).slice(2)).toEqual([
+      partial,
+      "Compared with the saved rule: 0 newly held, 0 newly passed.",
+    ]);
+  });
+
   it("builds the compile input from text and optional paths", () => {
     expect(compileInput({ text: "  Don't change example-backend ", paths: "" })).toEqual({ text: "Don't change example-backend" });
     expect(compileInput({ text: "Validate input", paths: "src/api/**,\n src/rpc/** \n" })).toEqual({
@@ -97,9 +108,15 @@ describe("rule form", () => {
     expect(parseCompiled({ method: "typed" })).toBeNull();
   });
 
+  it("does not present an unsampled judged preview as zero matches", () => {
+    const lines = historyLines(replay({ judged: { sampled: 0 }, in_scope: 8, matched: 0, undecided: 2 }));
+    expect(lines.join(" ")).toContain("8 unknown");
+    expect(lines.join(" ")).not.toContain("matched none");
+  });
+
   it("names what happens when a rule is broken", () => {
     expect(NEW_RULE_ACTION).toBe("warn");
-    expect(["warn", "acknowledge", "block", "approve"].map((a) => ruleActionLabel(ruleActionOf(a)!))).toEqual(["Warn", "Ask Me", "Block", "Approval Required"]);
+    expect(["warn", "acknowledge", "block", "approve"].map((a) => ruleActionLabel(ruleActionOf(a)!))).toEqual(["Warn", "Ask", "Block", "Approval Required"]);
     expect(ruleActionHint("warn")).toBe("The agent continues and is told; you get a notification.");
     // A rule without one keeps the default for how it is checked.
     expect(ruleActionOf("", "exact")).toBe("block");

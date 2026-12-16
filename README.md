@@ -2,7 +2,7 @@
 
 OpenBox checks what Claude Code, Codex, and Muse Code are about to do. Use the desktop app to set rules, review a session, answer a decision, or see estimated cost.
 
-https://github.com/user-attachments/assets/f749fb3e-8df4-42e9-9c83-47d2a0afcea0
+https://github.com/user-attachments/assets/3f748708-1e7a-486f-a74c-f0ef8c369897
 
 <p align="center"><sub>A 30-second tour of OpenBox Catalyst: watch every agent session, set rules and answer decisions, stop secrets and risky commands, restore changes, see what each task costs, and manage memory, scratch files and account access.</sub></p>
 

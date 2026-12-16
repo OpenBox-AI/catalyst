@@ -78,13 +78,10 @@ func writeReminderHold(stdout io.Writer, logger *log.Logger, in PerCallInput, rs
 			reason.WriteString("\nReminder: ")
 		}
 		reason.WriteString(r.Label + ": " + strings.Join(strings.Fields(r.Text), " "))
-		if r.Ref != "" {
-			reason.WriteString(" [" + r.Ref + "]")
-		}
 	}
 	reason.WriteString("\nDo what the reminder asks, then retry the same action.")
 	if len(rs) > 0 && rs[0].Ref != "" {
-		reason.WriteString("\nInspect tracked rules with openbox session show. End a proposed final handoff with " + HandoffMarker + ".")
+		reason.WriteString("\nInspect tracked rules with openbox session show. Only mark a final handoff, never a request for input, with " + HandoffMarker + ".")
 	}
 	delivered := func(written bool) {
 		if written {

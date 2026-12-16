@@ -104,7 +104,7 @@ func MultiplayerNote(logger *log.Logger, hook string, ev MultiplayerEvent) (note
 		if ev.Failed {
 			return ""
 		}
-		paths := editedPaths(ev.Tool, ev.Input, ev.Cwd)
+		paths := editedPaths(ev.Tool, ev.Input, ev.Cwd, ev.Scope.Checkout)
 		if len(paths) == 0 {
 			if !ev.Main || ev.NoContext {
 				return ""
@@ -125,7 +125,18 @@ func MultiplayerNote(logger *log.Logger, hook string, ev MultiplayerEvent) (note
 			logger.Printf("multiplayer: edits: %v", err)
 			return ""
 		}
-		note := JoinNotes(multiplayer.OverlapNote(rec, s.Overlaps(rec, edits), sessionIntent, constraints.Quoted, s.Clock()),
+		overlaps := s.Overlaps(rec, edits)
+		// Muse ignores post-tool output. Deliver merge advice on the next readable hook.
+		if ev.NoContext && ev.Main {
+			for _, o := range overlaps {
+				if !o.SharedFile && o.Peer.Scope.Checkout != rec.Scope.Checkout {
+					if err := s.Notice(o.Peer.Record, rec.Key(), "Separate worktree, possible merge conflict on "+o.Path+". Review both changes before merging."); err != nil {
+						logger.Printf("multiplayer: merge notice: %v", err)
+					}
+				}
+			}
+		}
+		note := JoinNotes(multiplayer.OverlapNote(rec, overlaps, sessionIntent, constraints.Quoted, s.Clock()),
 			multiplayer.TeamOverlapNote(multiplayer.TeamOverlaps(teammates(s, rec), edits), constraints.Quoted))
 		if ev.Main && !ev.NoContext {
 			note = JoinNotes(note, roomInboxNote(s, rec))
@@ -212,15 +223,17 @@ var errNoRead = errors.New("multiplayer reads no file contents")
 
 // editedPaths are the absolute files a tool call changed, as the rule
 // checks read the call (constraints.Normalise), without reading any file.
-func editedPaths(tool string, input json.RawMessage, cwd string) []string {
+func editedPaths(tool string, input json.RawMessage, cwd, checkout string) []string {
 	if tool == "" || len(input) == 0 {
 		return nil
 	}
 	var out []string
 	for _, c := range constraints.Normalise(tool, input, cwd, func(string) ([]byte, error) { return nil, errNoRead }) {
-		p := c.CanonicalPath
-		if p == "" {
-			p = c.Path
+		// Retain a local spelling through a symlinked directory. Resolving
+		// it first could discard a shared target outside this checkout.
+		p := c.Path
+		if rel, err := filepath.Rel(checkout, p); err != nil || !filepath.IsLocal(rel) {
+			p = c.CanonicalPath
 		}
 		if p != "" && filepath.IsAbs(p) {
 			out = append(out, p)

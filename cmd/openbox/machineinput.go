@@ -340,5 +340,5 @@ func sessionChange(args []string) bool {
 		return args[2] == "set" || args[2] == "remove"
 	}
 	return len(args) > 1 && args[0] == "session" &&
-		slices.Contains([]string{"goal", "constraint", "ack", "answer", "drift", "recover", "review-handoff", "return-handoff", "authorize-handoff"}, args[1])
+		slices.Contains([]string{"goal", "constraint", "ack", "answer", "drift", "recover", "review-handoff", "recheck-handoff", "dismiss-handoff", "return-handoff", "authorize-handoff"}, args[1])
 }

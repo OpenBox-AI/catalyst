@@ -17,10 +17,17 @@ import (
 // action id an invocation can record its own finding, but cannot join another
 // invocation's tool result.
 func (a TraceActivity) decisionFindingRef(category, rule, fingerprint string) string {
+	return a.decisionFindingRefAt(correlationID(a.Correlation.ToolCallID), category, rule, fingerprint)
+}
+
+// decisionFindingRefAt is decisionFindingRef for the native action with id
+// action: a repeated Catalyst hold reports the references of the tool call
+// that first held the action (PersonalWarnDecision.Origin), so one held
+// action keeps one finding until it is decided.
+func (a TraceActivity) decisionFindingRefAt(action, category, rule, fingerprint string) string {
 	if a.SessionRef == "" || a.InvocationID == "" || a.Correlation.ThreadID == "" {
 		return ""
 	}
-	action := correlationID(a.Correlation.ToolCallID)
 	if action == "" {
 		action = a.InvocationID
 	}

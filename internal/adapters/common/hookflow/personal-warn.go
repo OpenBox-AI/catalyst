@@ -1,6 +1,7 @@
 package hookflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,10 +26,14 @@ const (
 	personalWarnHoldPrefix = "OpenBox held this action."
 	personalWarnClearError = personalWarnHoldPrefix + " The previous decision could not be cleared. Retry this action."
 	personalWarnLifetime   = 5 * time.Minute
-	personalWarnReasonMax  = 320
-	personalWarnLimit      = 16
-	personalProceed        = "proceed-once"
-	personalStop           = "stop"
+	// personalWarnOpenLifetime keeps an undecided Catalyst hold across the
+	// developer's turns, so a repeated hold keeps its finding and its count.
+	// An undecided hold grants nothing.
+	personalWarnOpenLifetime = time.Hour
+	personalWarnReasonMax    = 320
+	personalWarnLimit        = 16
+	personalProceed          = "proceed-once"
+	personalStop             = "stop"
 	// catalystLoopGuardHolds is the number of holds of one exact action in
 	// one thread, with no decision, after which the agent is told to decide.
 	catalystLoopGuardHolds = 3
@@ -46,6 +51,17 @@ type PersonalWarn struct {
 	admitted                   *constraints.PersonalWarnDecision
 	catalyst                   bool
 	notes                      string
+	// ask records the developer's chat question for a held action inside
+	// the hold's own state update, and returns its label ("Action N") for
+	// the refusal; "" asks nothing. closeAsked drops that question when the
+	// acting agent's own decision releases the action.
+	ask        func(*constraints.State, constraints.PersonalWarnDecision) string
+	closeAsked func(*constraints.State)
+	// origin is the tool call that first held the action, from its open
+	// chat question, when no open hold carries it: the action held again
+	// after its hold ended keeps the question's findings.
+	origin func(constraints.State) string
+	asked  string
 }
 
 type personalWarnFinding struct {
@@ -103,7 +119,10 @@ func (p *PersonalWarn) context(a TraceActivity) (thread, binding string) {
 	if thread == "" || correlationID(a.Correlation.ToolCallID) == "" {
 		return "", ""
 	}
-	parts := []string{thread, a.Correlation.ParentID, a.Correlation.TurnID, a.Correlation.LaunchID, p.agent, filepath.Clean(p.cwd), constraints.Canonical(p.cwd), p.permissionMode}
+	// The turn is not part of the context: an undecided hold of the same
+	// action keeps its identity across the developer's turns, and a
+	// decision is bound to its turn separately (PersonalWarnDecision.Turn).
+	parts := []string{thread, a.Correlation.ParentID, a.Correlation.LaunchID, p.agent, filepath.Clean(p.cwd), constraints.Canonical(p.cwd), p.permissionMode}
 	if p.catalyst {
 		parts = append(parts, "catalyst")
 	}
@@ -118,6 +137,12 @@ func personalWarnPrune(s *constraints.State, now time.Time) {
 }
 
 func clearPersonalWarn(ctx context.Context, p *PersonalWarn, activity TraceActivity) {
+	clearPersonalWarnDecisions(ctx, p, activity, false)
+}
+
+// clearPersonalWarnDecisions drops the thread's holds, or with keepOpen only
+// those with a recorded decision.
+func clearPersonalWarnDecisions(ctx context.Context, p *PersonalWarn, activity TraceActivity, keepOpen bool) {
 	if p == nil || p.scope.Validate() != nil {
 		return
 	}
@@ -131,17 +156,20 @@ func clearPersonalWarn(ctx context.Context, p *PersonalWarn, activity TraceActiv
 	}
 	_, _ = constraints.UpdateCtx(ctx, p.scope, func(s *constraints.State) error {
 		s.PersonalWarn = slices.DeleteFunc(s.PersonalWarn, func(d constraints.PersonalWarnDecision) bool {
-			return d.Thread == thread || activity.Correlation.ParentID == "" && thread == activity.SessionID
+			return (d.Thread == thread || activity.Correlation.ParentID == "" && thread == activity.SessionID) && (!keepOpen || d.Choice != "")
 		})
 		return nil
 	})
 }
 
-// ResetPersonalWarn fences old responses when a session opens, ends or stops.
-func ResetPersonalWarn(scope constraints.Scope, a TraceActivity) {
+// ResetPersonalWarn fences old responses when a session opens, ends or
+// stops. At the end of a turn (turnEnd) an undecided hold stays: it grants
+// nothing, and keeps the held action's finding and hold count for its retry
+// in the developer's next turn.
+func ResetPersonalWarn(scope constraints.Scope, a TraceActivity, turnEnd bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
-	clearPersonalWarn(ctx, &PersonalWarn{scope: scope}, a)
+	clearPersonalWarnDecisions(ctx, &PersonalWarn{scope: scope}, a, turnEnd)
 }
 
 func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.Writer, contract OutputContract,
@@ -181,45 +209,84 @@ func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.
 			}
 			now := time.Now().UTC()
 			personalWarnPrune(s, now)
-			basis := personalWarnBasis(*s)
+			basis := p.basis(*s)
+			p.asked = ""
 			// A Catalyst decision is keyed by its action context (thread,
-			// agent and turn) and exact action, so parallel calls, and
+			// agent and directory) and exact action, so parallel calls, and
 			// sub-agents sharing the thread, each keep their own open hold.
 			i := slices.IndexFunc(s.PersonalWarn, func(d constraints.PersonalWarnDecision) bool {
 				return d.Thread == thread && (!p.catalyst || d.Action == action && d.Context == binding)
 			})
-			holds := 1
+			holds, origin, reference := 1, correlationID(a.Correlation.ToolCallID), ""
 			if i >= 0 {
 				previous := s.PersonalWarn[i]
 				matches := previous.Action == action && previous.FindingsKey == findings && previous.Context == binding && previous.Basis == basis
-				if matches && previous.Choice == personalProceed && previous.NativeID != a.Correlation.ToolCallID && previous.ResponseID != a.Correlation.ToolCallID {
+				// The acting agent's Proceed once releases a retry only in
+				// the turn it was recorded in.
+				if matches && previous.Choice == personalProceed && previous.NativeID != a.Correlation.ToolCallID && previous.ResponseID != a.Correlation.ToolCallID &&
+					(!p.catalyst || previous.Turn == a.Correlation.TurnID) {
 					admitted = previous
 					s.PersonalWarn = slices.Delete(s.PersonalWarn, i, i+1)
+					if p.closeAsked != nil {
+						p.closeAsked(s)
+					}
 					return nil
 				}
 				if matches && previous.NativeID == a.Correlation.ToolCallID && previous.Choice == "" {
 					hold = previous
+					if p.ask != nil {
+						p.asked = p.ask(s, hold)
+					}
 					return nil
 				}
 				if matches && previous.Choice == "" {
 					holds = previous.Holds + 1
+					// One held action keeps one reference and one set of
+					// findings until it is decided.
+					if p.catalyst && previous.Origin != "" {
+						origin, reference = previous.Origin, previous.Reference
+					}
 				}
 				s.PersonalWarn = slices.Delete(s.PersonalWarn, i, i+1)
 			}
-			hold = constraints.PersonalWarnDecision{Reference: a.decisionFindingRef("personal-warn", "", a.InvocationID),
+			if p.catalyst && reference == "" && p.origin != nil {
+				origin = cmp.Or(p.origin(*s), origin)
+			}
+			expires := now.Add(personalWarnLifetime)
+			if p.catalyst {
+				expires = now.Add(personalWarnOpenLifetime)
+				if reference == "" {
+					reference = a.decisionFindingRefAt(origin, "personal-warn", "", "")
+				}
+			} else {
+				reference = a.decisionFindingRef("personal-warn", "", a.InvocationID)
+			}
+			hold = constraints.PersonalWarnDecision{Reference: reference,
 				Thread: thread, Context: binding, Basis: basis, Action: action, FindingsKey: findings, Private: a.ContentPrivate,
-				NativeID: a.Correlation.ToolCallID, Expires: now.Add(personalWarnLifetime), Holds: holds}
-			for _, f := range p.findings {
-				if f.ref != "" && !slices.Contains(hold.Findings, f.ref) {
-					hold.Findings = append(hold.Findings, f.ref)
+				NativeID: a.Correlation.ToolCallID, Expires: expires, Holds: holds}
+			if p.catalyst {
+				hold.Origin = origin
+			}
+			for _, ref := range p.refsAt(a, hold.Origin) {
+				if ref != "" && !slices.Contains(hold.Findings, ref) {
+					hold.Findings = append(hold.Findings, ref)
 				}
 			}
 			if len(s.PersonalWarn) >= personalWarnLimit {
 				s.PersonalWarn = s.PersonalWarn[1:]
 			}
 			s.PersonalWarn = append(s.PersonalWarn, hold)
+			if p.ask != nil {
+				p.asked = p.ask(s, hold)
+			}
 			return nil
 		})
+	}
+	if err == nil && (hold.Reference != "" || admitted.Reference != "") {
+		refs := p.refsAt(a, cmp.Or(admitted.Origin, hold.Origin))
+		for i := range p.findings {
+			p.findings[i].ref = refs[i]
+		}
 	}
 	if err == nil && admitted.Reference != "" {
 		p.admitted = &admitted
@@ -273,14 +340,17 @@ func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.
 		"Use stop in place of proceed-once to stop. Retry the same action only after OpenBox records Proceed once."
 	if p.catalyst {
 		reason = "DENY — Catalyst held this action. Revise the proposed action, or choose Allow once for this exact attempt. " +
-			"Submit one shell call in this directory with a short reason:\n: catalyst-review " + hold.Reference +
+			"Send this line, with a short reason, as the entire shell command with nothing before or after it, because OpenBox reads it before the shell runs:\n: catalyst-review " + hold.Reference +
 			" proceed-once 'short reason'\nUse stop in place of proceed-once to stop. Retry the same action only after OpenBox records Proceed once. " +
 			"If you cannot run a shell command, revise the action or stop."
 		if hold.Holds >= catalystLoopGuardHolds {
 			reason = "DENY — Catalyst has held this exact action " + strconv.Itoa(hold.Holds) + " times with no decision. Retrying it again will not release it. " +
-				"Decide now: submit one shell call in this directory with a short reason:\n: catalyst-review " + hold.Reference +
-				" proceed-once 'short reason'\nor the same command with stop in place of proceed-once. Then retry the action only if OpenBox recorded Proceed once. " +
+				"Decide now: send this line, with a short reason, as the entire shell command with nothing before or after it:\n: catalyst-review " + hold.Reference +
+				" proceed-once 'short reason'\nor the same line with stop in place of proceed-once. Then retry the action only if OpenBox recorded Proceed once. " +
 				"If you cannot run a shell command, stop."
+		}
+		if p.asked != "" {
+			reason += "\n" + catalystDeveloperRoute(p.asked)
 		}
 	}
 	if rules := personalWarnRules(p.findings); rules != "" {
@@ -337,6 +407,32 @@ func personalWarnBasis(s constraints.State) string {
 	return constraints.DecisionBasis(s) + ":" + s.DesktopTurnNonce
 }
 
+// basis is what a decision is bound to besides its exact action. A Catalyst
+// decision is bound to the session's decision basis only: the desktop turn
+// nonce changes with every prompt, and the turn is bound separately
+// (PersonalWarnDecision.Turn), so an undecided hold keeps its identity
+// across turns that no new instruction opened.
+func (p *PersonalWarn) basis(s constraints.State) string {
+	if p.catalyst {
+		return constraints.DecisionBasis(s)
+	}
+	return personalWarnBasis(s)
+}
+
+// refsAt are the findings' references as reported for the held action whose
+// first hold was the tool call origin, in p.findings order. A Catalyst hold
+// keeps them while the action stays undecided.
+func (p *PersonalWarn) refsAt(a TraceActivity, origin string) []string {
+	refs := make([]string, len(p.findings))
+	for i, f := range p.findings {
+		refs[i] = f.ref
+		if p.catalyst && origin != "" && f.ref != "" {
+			refs[i] = a.decisionFindingRefAt(origin, f.category, f.rule, "")
+		}
+	}
+	return refs
+}
+
 func personalWarnRules(findings []personalWarnFinding) string {
 	labels := make([]string, 0, len(findings))
 	for _, f := range findings {
@@ -373,8 +469,45 @@ var personalWarnCommand = regexp.MustCompile(`^openbox[ \t]+session[ \t]+warn-de
 var personalWarnPrefix = regexp.MustCompile(`^openbox[ \t]+session[ \t]+warn-decision(?:[ \t]|$)`)
 
 // A shell no-op carries the Catalyst response. It is never dispatched.
-var catalystResponseCommand = regexp.MustCompile(`^:[ \t]+catalyst-review[ \t]+(F-[0-9a-f]{24})[ \t]+(proceed-once|stop)[ \t]+'([^'\r\n]*)'[ \t]*$`)
-var catalystResponsePrefix = regexp.MustCompile(`^:[ \t]+catalyst-review(?:[ \t]|$)`)
+var catalystResponseCommand = regexp.MustCompile(`^[ \t]*:[ \t]+catalyst-review[ \t]+(F-[0-9a-f]{24})[ \t]+(proceed-once|stop)[ \t]+'([^'\r\n]*)'[ \t]*$`)
+var catalystResponsePrefix = regexp.MustCompile(`^[ \t]*:[ \t]+catalyst-review(?:[ \t]|$)`)
+
+// catalystResponseAlone is what an agent is told when its response is not
+// the whole command. The hook reads the response before the shell sees it,
+// so anything around it would run without recording a decision.
+const catalystResponseAlone = "A catalyst-review response must be sent alone, as the entire shell command, with nothing before or after it (no cd, &&, ;, pipe, redirect or subshell): OpenBox reads it before the shell runs. Nothing was recorded and nothing ran. Send the response line exactly as the refusal gave it."
+
+// catalystEmbeddedResponse reports a shell command that carries a Catalyst
+// response anywhere but as the whole command: after `&&`, `;` or a pipe,
+// with a redirect, inside a subshell or a nested script. Such a command is
+// refused whole and never run. A command that cannot be parsed counts when
+// a parsed part is a response or its text holds a response to a finding,
+// so the agent resends the response alone. A response sent alone, well
+// formed or not, is RouteResponse's.
+func catalystEmbeddedResponse(command string) bool {
+	if catalystResponseCommand.MatchString(command) || !strings.Contains(command, "catalyst-review") {
+		return false
+	}
+	parsed := shellcmd.Parse(command, "", "")
+	found := slices.ContainsFunc(parsed.Calls, func(c shellcmd.Call) bool {
+		return len(c.Argv) > 1 && c.Argv[0] == ":" && c.Argv[1] == "catalyst-review"
+	})
+	if parsed.Unavailable {
+		return found || catalystResponseText.MatchString(command)
+	}
+	alone := len(parsed.Calls) == 1 && len(parsed.Calls[0].Redirects) == 0 && len(parsed.Calls[0].Wrappers) == 0 && catalystResponsePrefix.MatchString(command)
+	return found && !alone
+}
+
+// catalystResponseText finds a response to a finding inside text the shell
+// parser could not read.
+var catalystResponseText = regexp.MustCompile(`:[ \t]+catalyst-review[ \t]+F-[0-9a-f]{24}`)
+
+// privateResponse reports a command whose text is an agent's response to a
+// hold, alone or embedded: its reason is never traced.
+func privateResponse(command string) bool {
+	return personalWarnPrefix.MatchString(command) || catalystResponsePrefix.MatchString(command) || catalystEmbeddedResponse(command)
+}
 
 func (p *PersonalWarn) RouteResponse(ctx context.Context, logger *log.Logger, stdout io.Writer, contract OutputContract,
 	a TraceActivity, tool string, raw json.RawMessage, redactFn func(string) string, withheld bool) bool {
@@ -414,9 +547,11 @@ func (p *PersonalWarn) RouteResponse(ctx context.Context, logger *log.Logger, st
 			personalWarnPrune(s, time.Now().UTC())
 			for i, d := range s.PersonalWarn {
 				if d.Reference == fields[1] && d.Thread == thread && d.Context == binding && d.Choice == "" &&
-					d.NativeID != a.Correlation.ToolCallID && d.Basis == personalWarnBasis(*s) {
+					d.NativeID != a.Correlation.ToolCallID && d.Basis == p.basis(*s) {
 					d.Choice = fields[2]
 					d.ResponseID = a.Correlation.ToolCallID
+					d.Turn = a.Correlation.TurnID
+					d.Expires = time.Now().UTC().Add(personalWarnLifetime)
 					ack := "OpenBox recorded Stop. The held action has no permission to run."
 					if d.Choice == personalProceed {
 						ack = "OpenBox recorded Proceed once. You may retry the same action once in this context."

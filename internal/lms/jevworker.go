@@ -30,7 +30,7 @@ func jevWorkerDir() (string, error) {
 	if err != nil || len(JevScorerSHA256) != 64 {
 		return "", jevNativeUnavailable()
 	}
-	key := sha256.Sum256([]byte(devconfig.AdminEnginePath() + "\x00" + JevScorerSHA256))
+	key := sha256.Sum256([]byte(devconfig.AdminEnginePath() + "\x00" + JevScorerSHA256 + "\x00" + JevGPUScorerSHA256))
 	dir := filepath.Join(root, fmt.Sprintf("openbox-jev-%x", key[:12]))
 	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
@@ -41,7 +41,8 @@ func jevWorkerDir() (string, error) {
 	return dir, nil
 }
 
-func launchJevWorker() error {
+// LaunchJevWorker starts the protected worker without waiting for inference.
+func LaunchJevWorker() error {
 	engine := devconfig.AdminEnginePath()
 	if devconfig.CheckAdminOwned(engine) != nil {
 		return jevNativeUnavailable()
@@ -69,7 +70,7 @@ func scoreSharedJev(ctx context.Context, large bool, payload []byte) ([]byte, er
 	if err != nil {
 		return nil, jevNativeUnavailable()
 	}
-	raw, err := exchangeJev(ctx, dir, devconfig.AdminEnginePath(), large, payload, launchJevWorker)
+	raw, err := exchangeJev(ctx, dir, devconfig.AdminEnginePath(), large, payload, LaunchJevWorker)
 	if ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
 		return nil, &Error{Code: CodeTimeout}
 	}
@@ -168,6 +169,12 @@ func serveJev(dir, executable string, idle time.Duration) error {
 		return err
 	}
 	defer listener.Close()
+	large := weight.Name == JevLargeFile
+	return serveJevRequests(listener, executable, large, idle, startJevGPU(dir, executable, large))
+}
+
+func serveJevRequests(listener net.Listener, executable string, large bool, idle time.Duration, gpu *jevGPU) error {
+	defer gpu.close()
 	var session *jevNativeSession
 	defer func() {
 		if session != nil {
@@ -177,7 +184,7 @@ func serveJev(dir, executable string, idle time.Duration) error {
 	for {
 		// The idle timer runs only during Accept, never during inference.
 		timer := time.AfterFunc(idle, func() { _ = listener.Close() })
-		conn, err := listener.Accept()
+		conn, err := gpu.accept(listener, &session)
 		timer.Stop()
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
@@ -185,7 +192,18 @@ func serveJev(dir, executable string, idle time.Duration) error {
 			}
 			return err
 		}
-		session = handleJev(conn, executable, weight.Name == JevLargeFile, session)
+		if gpu.cancel != nil && !gpu.healthy() {
+			gpu.cancel()
+			if session != nil && session.executable != executable {
+				session.close()
+				session = nil
+			}
+		}
+		accelerated := session != nil && session.executable != executable
+		session = handleJev(conn, executable, large, session)
+		if accelerated && session == nil {
+			gpu.failed()
+		}
 	}
 }
 
@@ -217,7 +235,8 @@ func handleJev(conn net.Conn, executable string, large bool, session *jevNativeS
 	if session == nil {
 		session = &jevNativeSession{ctx: context.Background(), executable: executable, large: large}
 	}
-	raw, err := session.score(ctx, jevStyleActionJudge{executable: executable, large: large}, frame[:len(frame)-1])
+	judge := jevStyleActionJudge{executable: session.executable, large: large, gpu: session.executable != executable}
+	raw, err := session.score(ctx, judge, frame[:len(frame)-1])
 	if err == nil {
 		_, err = decodeJevStyleScore(raw)
 	}

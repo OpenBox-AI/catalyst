@@ -2,6 +2,7 @@ package multiplayer
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,12 +12,18 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/sessionstate"
 )
 
-// roomFixture is two live sessions in one repository: sam (the main
-// checkout) and ana (a linked worktree).
 func roomFixture(t *testing.T) (*Store, *fakeClock, Record, Record) {
+	t.Helper()
+	return checkoutFixture(t, false)
+}
+
+func checkoutFixture(t *testing.T, linked bool) (*Store, *fakeClock, Record, Record) {
 	t.Helper()
 	s, c := newStore(t)
 	main, wt, _ := gitRepo(t)
+	if !linked {
+		wt = main
+	}
 	sam, err := s.Touch(scope("claude-code", "sam-session-0001", main))
 	if err != nil {
 		t.Fatal(err)
@@ -26,6 +33,18 @@ func roomFixture(t *testing.T) (*Store, *fakeClock, Record, Record) {
 		t.Fatal(err)
 	}
 	return s, c, sam, ana
+}
+
+func roomFile(t *testing.T, r Record, rel string) string {
+	t.Helper()
+	name := filepath.Join(r.Scope.Checkout, rel)
+	if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	return name
 }
 
 func edit(t *testing.T, s *Store, r Record, rel ...string) {
@@ -75,15 +94,16 @@ func TestWhoNearbyWhenAnotherSessionWorksInTheSameArea(t *testing.T) {
 
 func TestWhoOverlapOnARecentEditOfTheSameFile(t *testing.T) {
 	s, c, sam, ana := roomFixture(t)
+	roomFile(t, sam, "api/auth/login.go")
 	edit(t, s, sam, "api/auth/login.go")
 	c.t = c.t.Add(5 * time.Minute)
 	a := only(t, s.Who(ana, []string{"api/auth/login.go"}, nil))
-	if a.Result != ResultOverlap || !strings.Contains(a.Why, "edited it 5 min ago") {
+	if !a.PhysicalEdit || a.Result != ResultOverlap || !strings.Contains(a.Why, "edited it 5 min ago") {
 		t.Fatalf("answer: %+v", a)
 	}
 	// Idle past IdleAfter, the file is free (the area is still nearby).
 	c.t = c.t.Add(IdleAfter)
-	if a := only(t, s.Who(ana, []string{"api/auth/login.go"}, nil)); a.Result != ResultNearby {
+	if a := only(t, s.Who(ana, []string{"api/auth/login.go"}, nil)); a.Result != ResultNearby || a.PhysicalEdit {
 		t.Fatalf("after idle: %+v", a)
 	}
 }
@@ -92,7 +112,7 @@ func TestWhoReadsTheToDoList(t *testing.T) {
 	s, _, sam, ana := roomFixture(t)
 	in := intents(map[string]Intent{sam.Scope.SessionID: {Todo: []string{"Refactor the API auth middleware", "Fix login.go token refresh"}}})
 	a := only(t, s.Who(ana, []string{"api/auth/login.go"}, in))
-	if a.Result != ResultOverlap || len(a.Todo) != 1 || a.Todo[0] != "Fix login.go token refresh" {
+	if a.PhysicalEdit || a.Result != ResultOverlap || len(a.Todo) != 1 || a.Todo[0] != "Fix login.go token refresh" {
 		t.Fatalf("file named in the to-do: %+v", a)
 	}
 	a = only(t, s.Who(ana, []string{"api/payments/charge.go"}, in))
@@ -111,6 +131,7 @@ func TestWhoGoalAreaIsAnOverlap(t *testing.T) {
 
 func TestTheSessionThatWasThereFirstKeepsTheFile(t *testing.T) {
 	s, c, sam, ana := roomFixture(t)
+	roomFile(t, sam, "api/auth/login.go")
 	edit(t, s, sam, "api/auth/login.go")
 	c.t = c.t.Add(time.Hour)
 	edit(t, s, sam, "api/auth/login.go")
@@ -132,7 +153,7 @@ func TestClaimsAndReleases(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := only(t, s.Who(ana, []string{"api/payments/charge.go"}, nil))
-	if a.Result != ResultOverlap || !strings.Contains(a.Why, "building the checkout endpoints") {
+	if a.PhysicalEdit || a.Result != ResultOverlap || !strings.Contains(a.Why, "building the checkout endpoints") {
 		t.Fatalf("claimed: %+v", a)
 	}
 	// Ana cannot claim what Sam claimed.
@@ -227,6 +248,7 @@ func TestMessagesExpire(t *testing.T) {
 // cannot be claimed: a session claims free parts, never another's work.
 func TestAFolderClaimSeesWorkInsideIt(t *testing.T) {
 	s, c, sam, ana := roomFixture(t)
+	roomFile(t, sam, "api/payments/charge.go")
 	edit(t, s, ana, "api/payments/charge.go")
 	c.t = c.t.Add(time.Minute)
 	answers, err := s.Claim(sam, "api/payments", "mine now", nil)
@@ -284,13 +306,14 @@ func TestAToDoNamingAPathMatchesOnlyThatPath(t *testing.T) {
 // edit keeps it, so a developer's "change it anyway" holds for what follows.
 func TestTwoEditorsOfAFileNeverStopEachOther(t *testing.T) {
 	s, c, sam, ana := roomFixture(t)
+	roomFile(t, sam, "web/app.ts")
 	edit(t, s, ana, "web/app.ts")
 	c.t = c.t.Add(2 * time.Minute)
 	edit(t, s, sam, "web/app.ts") // after the developer approved it
 	c.t = c.t.Add(time.Minute)
 	samA := only(t, s.Who(sam, []string{"web/app.ts"}, nil))
 	anaA := only(t, s.Who(ana, []string{"web/app.ts"}, nil))
-	if samA.Result != ResultNearby || anaA.Result != ResultOverlap {
+	if samA.Result != ResultNearby || samA.PhysicalEdit || anaA.Result != ResultOverlap || !anaA.PhysicalEdit {
 		t.Fatalf("exactly one keeps the file: sam %+v, ana %+v", samA, anaA)
 	}
 	// Sam's next edits are not stopped again.
@@ -304,6 +327,7 @@ func TestTwoEditorsOfAFileNeverStopEachOther(t *testing.T) {
 // to-do or goal names it; the other session is stopped, not the editor.
 func TestAnEditorKeepsItsFileAgainstAToDoOrGoal(t *testing.T) {
 	s, c, sam, ana := roomFixture(t)
+	roomFile(t, sam, "internal/invoices/render.go")
 	edit(t, s, ana, "internal/invoices/render.go")
 	c.t = c.t.Add(40 * time.Minute)
 	edit(t, s, ana, "internal/invoices/render.go")
@@ -313,5 +337,84 @@ func TestAnEditorKeepsItsFileAgainstAToDoOrGoal(t *testing.T) {
 	}
 	if a := only(t, s.Who(sam, []string{"internal/invoices/render.go"}, in)); a.Result != ResultOverlap {
 		t.Fatalf("the session with only a to-do went through: %+v", a)
+	}
+}
+
+func TestLinkedWorktreesCoordinateWithoutTakingEachOthersClaims(t *testing.T) {
+	s, _, sam, ana := checkoutFixture(t, true)
+	const p = "api/auth/login.go"
+	roomFile(t, sam, p)
+	roomFile(t, ana, p)
+	edit(t, s, sam, p)
+	if _, err := s.Claim(sam, p, "fix login", nil); err != nil {
+		t.Fatal(err)
+	}
+	in := intents(map[string]Intent{sam.Scope.SessionID: {Areas: []string{"api/auth"}, Todo: []string{"Update login.go"}}})
+	a := only(t, s.Who(ana, []string{p}, in))
+	if a.Result != ResultNearby || a.PhysicalEdit || !strings.Contains(a.Why, "another worktree") {
+		t.Fatalf("independent file: %+v", a)
+	}
+	for _, claim := range []string{p, "api"} {
+		if _, err := s.Claim(ana, claim, "independent feature", in); err != nil {
+			t.Fatalf("independent claim %s: %v", claim, err)
+		}
+	}
+}
+
+func TestMissingTargetCannotProvePhysicalEdit(t *testing.T) {
+	s, _, sam, ana := roomFixture(t)
+	edit(t, s, sam, "missing.go")
+	if a := only(t, s.Who(ana, []string{"missing.go"}, nil)); a.PhysicalEdit {
+		t.Fatalf("missing file: %+v", a)
+	}
+}
+
+func TestSharedFileThroughAnotherWorktreeAlias(t *testing.T) {
+	s, c, sam, ana := checkoutFixture(t, true)
+	src := roomFile(t, sam, "one.go")
+	if err := os.Link(src, filepath.Join(ana.Scope.Checkout, "two.go")); err != nil {
+		t.Fatal(err)
+	}
+	edit(t, s, sam, "one.go")
+	query := func() Answer { return only(t, s.Who(ana, []string{"two.go"}, nil)) }
+	if a := query(); !a.PhysicalEdit || a.Result != ResultOverlap || !strings.Contains(a.Why, "one.go") {
+		t.Fatalf("shared target: %+v", a)
+	}
+	if _, err := s.Claim(ana, "two.go", "my turn", nil); !errors.Is(err, ErrClaimTaken) {
+		t.Fatalf("claim over shared target: %v", err)
+	}
+	if _, err := s.Send(sam, ana.Key(), KindReply, "", "go ahead", []string{"one.go"}); err != nil {
+		t.Fatal(err)
+	}
+	if a := query(); a.PhysicalEdit || a.Result != ResultNone {
+		t.Fatalf("released alias: %+v", a)
+	}
+	c.t = c.t.Add(time.Minute)
+	edit(t, s, ana, "two.go")
+	if a := only(t, s.Who(sam, []string{"one.go"}, nil)); !a.PhysicalEdit {
+		t.Fatalf("latest editor did not keep shared file: %+v", a)
+	}
+}
+
+func TestClaimCannotOverrideAnotherSessionsPhysicalEdit(t *testing.T) {
+	s, c, sam, ana := roomFixture(t)
+	const p = "login.go"
+	roomFile(t, sam, p)
+	if _, err := s.Claim(sam, p, "login", nil); err != nil {
+		t.Fatal(err)
+	}
+	if a := only(t, s.Who(ana, []string{p}, nil)); a.PhysicalEdit {
+		t.Fatalf("claim alone stopped an editor: %+v", a)
+	}
+	edit(t, s, ana, p)
+	if a := only(t, s.Who(sam, []string{p}, nil)); !a.PhysicalEdit {
+		t.Fatalf("claim overrode actual edit: %+v", a)
+	}
+	c.t = c.t.Add(time.Minute)
+	edit(t, s, sam, p)
+	c.t = c.t.Add(time.Minute)
+	edit(t, s, ana, p)
+	if a := only(t, s.Who(sam, []string{p}, nil)); !a.PhysicalEdit {
+		t.Fatalf("claim overrode more recent edit: %+v", a)
 	}
 }

@@ -133,16 +133,40 @@ describe("Rules", () => {
     ]));
     await screen.findByText("Store money as integer cents");
     expect(within(row("Store money as integer cents")).getByText("Warn")).toBeTruthy();
-    expect(within(row("Ask before deleting files")).getByText("Warn")).toBeTruthy();
-    expect(within(row("Never commit .env files")).getByText("Warn")).toBeTruthy();
-    expect(within(row("Migrations need review")).getByText("Warn")).toBeTruthy();
-    expect(within(row("Never touch vendor")).getByText("Warn")).toBeTruthy();
-    expect(within(row("Keep handlers small")).getByText("Warn")).toBeTruthy();
+    expect(within(row("Ask before deleting files")).getByText("Ask")).toBeTruthy();
+    expect(within(row("Never commit .env files")).getByText("Block")).toBeTruthy();
+    expect(within(row("Migrations need review")).getByText("Approval Required")).toBeTruthy();
+    expect(within(row("Never touch vendor")).getByText("Block")).toBeTruthy();
+    expect(within(row("Keep handlers small")).getByText("Ask")).toBeTruthy();
     fireEvent.click(row("Store money as integer cents"));
     const dialog = await screen.findByRole("dialog", { name: "Edit Rule" });
     expect(within(dialog).getByRole("radio", { name: "Warn" }).getAttribute("aria-checked")).toBe("true");
     // The rule is AI-judged, so Edit Rule does not offer Block.
     expect((within(dialog).getByRole("radio", { name: "Block" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("retains transfer scope and the original Ask choice when editing", async () => {
+    const selector = { version: 2, server: "bank", operation: "transfer_funds", review_above_pence: 100000 };
+    const cli = standalone([{ ...repoRule, trigger: { selector }, on_violation: "acknowledge",
+      on_violation_written: "acknowledge", failure_behavior: "Hold for review" }], {
+      "rules compile --repo /r/api": { lines: [doc({ method: "exact", check: { engine: "cel" } })] },
+      "rules set --repo /r/api --dry-run": { lines: [doc({ file: "rules.yaml", rule_file: "rules: []", status: "probation",
+        failure_behavior: "Record only", on_violation: "acknowledge" })] },
+    });
+    renderWith(<Rules />, cli);
+    await screen.findByText("bank / transfer_funds");
+    fireEvent.click(row("Don't change example-backend"));
+    const editor = within(await screen.findByRole("dialog", { name: "Edit Rule" }));
+    expect(editor.getByRole("radio", { name: "Ask" }).getAttribute("aria-checked")).toBe("true");
+    expect(editor.getByText(/Hold for review/)).toBeTruthy();
+    expect(editor.getByLabelText<HTMLInputElement>("Review above (GBP pence)").value).toBe("100000");
+    fireEvent.click(editor.getByRole("button", { name: "Edit Rule" }));
+    await editor.findByRole("button", { name: "Confirm" });
+    expect(editor.getByText(/Record only/)).toBeTruthy();
+    expect(editor.getByText("probation")).toBeTruthy();
+    const input = JSON.parse(cli.calls.find(c => c.args[1] === "set")?.stdin ?? "{}");
+    expect(input.scope.selector).toEqual(selector);
+    expect(input.on_violation).toBeUndefined();
   });
 
   it("shows no action for rules that are not ready", async () => {
@@ -160,15 +184,15 @@ describe("Rules", () => {
     expect(within(row("No TODO comments")).queryByText("Warn")).toBeNull();
   });
 
-  it("shows the effective warning behavior for a rule merged from two files", async () => {
+  it("distinguishes the effective action from the saved choice for merged rules", async () => {
     const note = "Your personal rule with the same id makes this Block.";
     renderWith(<Rules />, standalone([{ ...repoRule, on_violation: "block", on_violation_written: "warn", note }]));
     await screen.findByText("Don't change example-backend");
-    expect(within(row("Don't change example-backend")).getByText("Warn")).toBeTruthy();
+    expect(within(row("Don't change example-backend")).getByText("Block")).toBeTruthy();
     fireEvent.click(row("Don't change example-backend"));
     const dialog = await screen.findByRole("dialog", { name: "Edit Rule" });
     expect(within(dialog).getByRole("radio", { name: "Warn" }).getAttribute("aria-checked")).toBe("true");
-    expect(within(dialog).queryByText(note)).toBeNull();
+    expect(within(dialog).getByText(note)).toBeTruthy();
   });
 
   it("opens Edit Rule on a rule whose file does not set its action, writing nothing for it unless chosen", async () => {
@@ -180,10 +204,10 @@ describe("Rules", () => {
     await screen.findByText("Don't change example-backend");
     fireEvent.click(row("Don't change example-backend"));
     const dialog = await screen.findByRole("dialog", { name: "Edit Rule" });
-    expect(within(dialog).getByRole("radio", { name: "Warn" }).getAttribute("aria-checked")).toBe("true");
+    expect(within(dialog).getByRole("radio", { name: "Block" }).getAttribute("aria-checked")).toBe("true");
     fireEvent.click(within(dialog).getByRole("button", { name: "Edit Rule" }));
     await within(dialog).findByText("AI-judged");
-    expect(within(dialog).getByRole("radio", { name: "Warn" }).getAttribute("aria-checked")).toBe("true");
+    expect(within(dialog).getByRole("radio", { name: "Ask" }).getAttribute("aria-checked")).toBe("true");
     await waitFor(() => expect(cli.argsOf()).toContain("rules set --repo /r/api --dry-run"));
     expect("on_violation" in JSON.parse(cli.calls.at(-1)?.stdin ?? "{}")).toBe(false);
   });

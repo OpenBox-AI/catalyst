@@ -6,9 +6,11 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/constraints/checkinput"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/orgconstraints"
 )
@@ -21,7 +23,10 @@ import (
 
 // ReplayCall is one recorded tool call as a replay evaluates it.
 type ReplayCall struct {
-	Provider string
+	TransferEvidence *checkinput.TransferEvidence `json:"-"`
+	At               time.Time                    `json:"-"`
+	MCP              *constraints.MCPInvocation   `json:"-"`
+	Provider         string
 	// Root is the checkout the rule's paths are relative to.
 	Root  string
 	Cwd   string
@@ -68,6 +73,9 @@ func replayRule(rule orgconstraints.Rule, legacyCommand bool) (constraints.Activ
 // MethodJudged, or ErrReplayUnsupported.
 func ReplayMethod(rule orgconstraints.Rule) (string, error) {
 	r, err := replayRule(rule, false)
+	if typedTransfer(r) {
+		return constraints.MethodExact, err
+	}
 	return r.Method, err
 }
 
@@ -77,6 +85,15 @@ func ReplayRule(rule orgconstraints.Rule, c ReplayCall, setting RuleSetting) (Re
 	in := PerCallInput{Scope: constraints.Scope{Provider: c.Provider, Checkout: c.Root}, Cwd: c.Cwd, Tool: c.Tool,
 		Input: c.Input, ruleCheckout: c.Root, CheckReads: true}
 	in.Reservation.autonomous = true
+	in.MCP = c.MCP
+	// Native kinds and discovery survive in the recorded host envelope.
+	// Never consult today's inventory for a historical server binding.
+	if in.MCP == nil {
+		in.MCP = NativeMCPInvocation(c.Provider, c.Tool)
+		if in.MCP == nil {
+			in.MCP = &constraints.MCPInvocation{}
+		}
+	}
 	effect := classifyCall(in.Scope, in.Cwd, in.Tool, in.Input)
 	frame := perCallFrameForState(in, constraints.State{}, perCallChangeForEffect(in.Cwd, in.Tool, in.Input, effect))
 	active, err := replayRule(rule, frame.kind == constraints.CallCommand && len(frame.call.Changes) > 0)
@@ -84,30 +101,33 @@ func ReplayRule(rule orgconstraints.Rule, c ReplayCall, setting RuleSetting) (Re
 		return ReplayResult{}, err
 	}
 	res := ReplayResult{Judged: active.Method != constraints.MethodExact, Action: replayAction(frame), in: in, frame: frame, rule: active}
+	if typedTransfer(active) {
+		res.Judged = false
+		res.Action = "Transfer operation"
+	}
 	inspection := catalystInspectionEvidence(frame, in)
+	e := &CatalystActionEvaluation{describe: true}
+	baseShape, readPaths := e.ruleShape(context.Background(), frame, in, []constraints.ActiveRule{active})
+	switch frame.selectAction(active, baseShape, len(readPaths) > 0, inspection).State {
+	case constraints.SelectionMismatch:
+		return res, nil
+	case constraints.SelectionUnknown:
+		res.Applies, res.Undecided = true, true
+		return res, nil
+	}
+	if typedTransfer(active) {
+		d := checkinput.EvaluateTransfer(*active.Selector, c.MCP, c.Input, c.TransferEvidence, c.At)
+		res.Applies = true
+		res.Undecided = d.State == checkinput.TransferUnknown
+		res.Matched = d.State == checkinput.TransferReview || d.State == checkinput.TransferInvalid
+		return res, nil
+	}
 	if res.Judged {
 		class := catalystClass{class: setting.Class, scope: setting.Scope, triggers: setting.Commands}
 		classes := catalystClasses{in: in}
-		if class.skip(in, frame, inspection, classes.runStateWrite) != "" {
+		if class.skip(in, frame, inspection, classes.runStateWrite) != "" || addedLineOutsideScope(in, frame, inspection, nativeShellCommand(in), readPaths, active.Text) {
 			return res, nil
 		}
-	}
-	e := &CatalystActionEvaluation{describe: true}
-	baseShape, readPaths := e.ruleShape(context.Background(), frame, in, []constraints.ActiveRule{active})
-	shape := literalReadRuleShape(baseShape, active, len(readPaths) > 0)
-	applicable, _ := constraints.Applicable([]constraints.ActiveRule{active}, shape)
-	if len(applicable) == 0 && frame.shape.Kind == constraints.CallCommand {
-		effectShape := shape
-		switch {
-		case len(frame.call.Changes) > 0:
-			effectShape.Kind = constraints.CallChange
-		case inspection != "" && active.Method != constraints.MethodExact:
-			effectShape.Kind = constraints.CallRead
-		}
-		applicable, _ = constraints.Applicable([]constraints.ActiveRule{active}, effectShape)
-	}
-	if len(applicable) == 0 || (res.Judged && addedLineOutsideScope(in, frame, inspection, nativeShellCommand(in), readPaths, active.Text)) {
-		return res, nil
 	}
 	res.Applies = true
 	if res.Judged {
@@ -129,7 +149,7 @@ func NewReplayJudge(provider string, logger *log.Logger) lms.ActionJudge {
 // ReplayJudged asks judge about a judged rule's call that ReplayRule found
 // in scope, as one judge call. Anything else is returned unchanged.
 func ReplayJudged(ctx context.Context, judge lms.ActionJudge, res ReplayResult) ReplayResult {
-	if !res.Judged || !res.Applies || judge == nil {
+	if !res.Judged || !res.Applies || res.Undecided || judge == nil {
 		return res
 	}
 	evidence := catalystInspectionEvidence(res.frame, res.in)

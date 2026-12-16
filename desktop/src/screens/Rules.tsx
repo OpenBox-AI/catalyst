@@ -4,6 +4,7 @@ import { TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { STATUS_SUMMARY_ARGS, useApp, useCli, useDocument } from "../app-context";
 import { isLocalRules, isRules, isSessionList, isStatus, type Rule, type RuleModeSetting } from "../cli/types";
 import { CompilationStatus } from "../rules/CompilationStatus";
+import type { OperationSelector } from "../rules/form";
 import { isCompilationModel } from "../rules/compilation";
 import { offerPutOff, probationAdvice, probationLine, probationOf, putOffOffer, type Probation } from "../rules/probation";
 import { Callout } from "../ui/callout";
@@ -19,7 +20,7 @@ import CommitStamping from "./commit-stamping";
 import { effortLabel, modelName } from "./DefaultModel";
 import RuleEditor, { ActionBadge, MethodBadge, WorkflowBadge, isWorkflowReminder } from "./RuleEditor";
 
-type ShownRule = Rule & RuleModeSetting & { authority?: string; source_file?: string; method?: unknown; explanation?: unknown; text?: unknown; on_violation_written?: unknown; note?: unknown; class?: unknown; probation?: unknown };
+type ShownRule = Rule & RuleModeSetting & { authority?: string; source_file?: string; method?: unknown; explanation?: unknown; text?: unknown; on_violation_written?: unknown; note?: unknown; failure_behavior?: string; class?: unknown; probation?: unknown };
 
 /** Whether a rule has a compiled check: exact or AI-judged. */
 const checkedRule = (r: ShownRule) => r.method === "exact" || r.method === "judged";
@@ -39,7 +40,7 @@ function probationSummary(r: ShownRule): string {
   return [probationLine(p), probationAdvice(p)].filter(Boolean).join(" ");
 }
 
-const reminderOf = (r: ShownRule) => r.method === "judged" && (r.mode ? r.mode === "reminder" : isWorkflowReminder(r.method, r.class));
+const reminderOf = (r: ShownRule) => selectorOf(r)?.version !== 2 && r.method === "judged" && (r.mode ? r.mode === "reminder" : isWorkflowReminder(r.method, r.class));
 
 const writtenOf = (r: ShownRule): string => typeof r.on_violation_written === "string" ? r.on_violation_written : r.on_violation;
 
@@ -76,7 +77,9 @@ function checkerLine(provider: string, model: string | undefined, effort: string
 /** A rule not checked yet has no rule_uid; its file and id name it. */
 const ruleKey = (r: ShownRule) => r.rule_uid || `${r.source_file ?? r.scope_type}#${r.label}`;
 
-type Editing = { id?: string; text?: string; personal: boolean; recompile?: boolean; paths?: string[]; repo?: string; reminder?: boolean; setting?: RuleModeSetting };
+const selectorOf = (r: ShownRule) => (r.trigger as { selector?: OperationSelector } | null)?.selector;
+
+type Editing = { id?: string; text?: string; personal: boolean; recompile?: boolean; paths?: string[]; repo?: string; reminder?: boolean; setting?: RuleModeSetting; saved?: ShownRule };
 type Deleting = { id: string; text: string; personal: boolean };
 
 /**
@@ -177,7 +180,7 @@ export default function Rules() {
   const rechecking = (r: ShownRule) =>
     compilation.running && compilation.repo === root &&
     (compilation.reference ? compilation.reference.id === r.label && compilation.reference.personal === (r.authority === "personal") : editable(r) && awaitsCheck(r));
-  const edit = (r: ShownRule, recompile?: boolean) => setEditing({ id: r.label, text: ruleText(r), personal: r.authority === "personal", recompile, repo: root ?? undefined, paths: rulePaths(r), reminder: reminderOf(r), setting: r.method === "judged" ? r : undefined });
+  const edit = (r: ShownRule, recompile?: boolean) => setEditing({ id: r.label, text: ruleText(r), personal: r.authority === "personal", recompile, repo: root ?? undefined, paths: rulePaths(r), reminder: reminderOf(r), setting: r.method === "judged" ? r : undefined, saved: r });
   // Once the rules are read, the wanted rule opens in Edit Rule if this repository has it; either way it is no longer wanted.
   if (wanted !== null && loaded) {
     const rule = rules.find((r) => r.label === wanted && editable(r));
@@ -210,19 +213,22 @@ export default function Rules() {
         className={cn("items-center", mine && OPENS, r.status === "disabled" && "opacity-60")}
         title={<span data-user-content className="block truncate font-normal" title={text}>{text}</span>}
         // An organization's rule has no editor to open, so how it is checked stays on its row.
-        description={mine && inProbation(r) ? probationSummary(r)
-          : !mine && typeof r.explanation === "string" && r.explanation !== "" ? r.explanation : undefined}
+        description={[
+          selectorOf(r) && `${selectorOf(r)?.server} / ${selectorOf(r)?.operation}`,
+          mine && inProbation(r) ? probationSummary(r)
+            : !mine && typeof r.explanation === "string" ? r.explanation : undefined,
+        ].filter(Boolean).join(" · ") || undefined}
         control={
           <>
             {/* The product tour points at the badge of the AI-judged rule it then opens. */}
             <span className="inline-flex" {...(mine && r.method === "judged" && !reminderOf(r) ? { "data-tour": "rules-badge" } : {})}>
-              {r.status === "disabled" ? <Badge>Disabled</Badge> : <MethodBadge method={r.method} rechecking={rechecking(r)} />}
+              {r.status === "disabled" ? <Badge>Disabled</Badge> : <MethodBadge method={selectorOf(r)?.version === 2 && checkedRule(r) ? "exact" : r.method} rechecking={rechecking(r)} />}
             </span>
             {r.status !== "disabled" && !rechecking(r) && reminderOf(r) && <WorkflowBadge />}
             {r.status !== "disabled" && !rechecking(r) && r.method === "judged" && r.mode === "enforcement" && <Badge>Enforcement</Badge>}
             {mine && inProbation(r) && <Badge tone="warn">Probation</Badge>}
             {r.status !== "disabled" && !(r.method === "uncompiled" && (standalone || writtenOf(r) === "")) && (
-              <ActionBadge onViolation={standalone ? "warn" : r.on_violation} method={r.method} />
+              <ActionBadge onViolation={r.on_violation} method={r.method} />
             )}
             {mine && (
               <RowMenu
@@ -385,6 +391,12 @@ export default function Rules() {
           id={editing.id}
           initialText={editing.text}
           initialPaths={editing.paths}
+          initialSelector={editing.saved && selectorOf(editing.saved)}
+          policy={editing.saved && {
+            written: writtenOf(editing.saved), effective: editing.saved.on_violation,
+            status: editing.saved.status, method: editing.saved.method,
+            failure: editing.saved.failure_behavior, note: editing.saved.note,
+          }}
           recompile={editing.recompile}
           personal={editing.personal}
           reminder={editing.reminder}

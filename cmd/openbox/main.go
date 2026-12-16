@@ -208,7 +208,32 @@ func (a *app) loginConfig(d *devicelogin.Discovery, hc *http.Client, org string)
 	return c
 }
 
+// Desktop has already verified setup. Recheck engine identity in case a
+// replacement raced the asynchronous launch. The worker owns scorer checks.
+func warmDesktopJev() bool {
+	if lms.JevGPUScorerSHA256 == "" {
+		return false
+	}
+	engine := devconfig.AdminEnginePath()
+	weight, err := lms.InstalledJevWeight(filepath.Join(filepath.Dir(engine), lms.JevBundleDir))
+	if err != nil || !lms.JevGPUEligible(weight.Name == lms.JevLargeFile) {
+		return false
+	}
+	source, err := desktopEngineExecutable()
+	if err != nil || checkAdminEngine() != nil {
+		return false
+	}
+	same, err := sameEngineTree(source, engine)
+	return err == nil && same && lms.LaunchJevWorker() == nil
+}
+
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "jev-warmup" {
+		if !warmDesktopJev() {
+			os.Exit(exitError)
+		}
+		return
+	}
 	// The local inference worker must never trace request data or initialize a provider.
 	if len(os.Args) == 2 && os.Args[1] == lms.JevWorkerCommand {
 		if lms.RunJevWorker() != nil {

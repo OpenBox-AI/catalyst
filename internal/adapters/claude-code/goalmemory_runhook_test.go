@@ -137,6 +137,7 @@ func TestSessionStart_InjectsAllSources_Claude(t *testing.T) {
 			sid := "sess-" + source
 			if source == "clear" {
 				seedGoal(t, "sess-before-clear")
+				runHookOut(t, "UserPromptSubmit", promptPayload("sess-before-clear", "OpenBox continue after clear"))
 				if err := constraints.Seal(goalScopeOf(t, "sess-before-clear"), "clear"); err != nil {
 					t.Fatal(err)
 				}
@@ -182,6 +183,7 @@ func TestClear_AdoptsSealedState(t *testing.T) {
 	})
 	old, _ := constraints.Load(goalScopeOf(t, oldSID))
 
+	runHookOut(t, "UserPromptSubmit", promptPayload(oldSID, "OpenBox continue after clear"))
 	if out := runHookOut(t, "SessionEnd", sessionEndPayload(oldSID, "clear")); out != "" {
 		t.Fatalf("SessionEnd wrote %q", out)
 	}
@@ -214,6 +216,7 @@ func TestClear_AmbiguousAdoptsNone(t *testing.T) {
 	storageCleanupOff(t)
 	for _, sid := range []string{"sess-a", "sess-b"} {
 		seedGoal(t, sid)
+		runHookOut(t, "UserPromptSubmit", promptPayload(sid, "OpenBox continue after clear"))
 		runHookOut(t, "SessionEnd", sessionEndPayload(sid, "clear"))
 	}
 	lines := hookLines(t, runHookOut(t, "SessionStart", sessionStartPayload("sess-c", "clear")))

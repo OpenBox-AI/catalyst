@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
 	"net"
@@ -30,15 +31,22 @@ type ConfigSources struct {
 	ClaudeJSON string
 	// CodexConfig is Codex's config.toml.
 	CodexConfig string
+	// MuseSettings is Muse's user settings file.
+	MuseSettings string
 }
 
 // DefaultSources resolves the configuration files the agents read, honouring
 // CLAUDE_CONFIG_DIR and CODEX_HOME as the agents do.
 func DefaultSources(userHome string, getenv func(string) string) ConfigSources {
 	_, claudeState := devconfig.ClaudeConfigPaths(userHome, getenv)
+	config := getenv("XDG_CONFIG_HOME")
+	if config == "" {
+		config = filepath.Join(userHome, ".config")
+	}
 	return ConfigSources{
-		ClaudeJSON:  claudeState,
-		CodexConfig: filepath.Join(devconfig.CodexHome(userHome, getenv), "config.toml"),
+		MuseSettings: filepath.Join(config, "muse", "settings.json"),
+		ClaudeJSON:   claudeState,
+		CodexConfig:  filepath.Join(devconfig.CodexHome(userHome, getenv), "config.toml"),
 	}
 }
 
@@ -156,10 +164,13 @@ func (id ServerIdentity) Fingerprint() string { return fieldsDigest(id.Fields) }
 // ResolveServer finds the configured identity of an agent's MCP server for a
 // project, in the agent's own precedence: for Claude Code the local scope
 // (~/.claude.json projects[<root>]), then the project's .mcp.json, then the
-// user scope; for Codex its config.toml. ok is false when no file names it
+// user scope; for Codex its config.toml. Muse accepts only unambiguous
+// local user settings without a conflicting project declaration. ok is false when no file names it
 // (a plugin or managed server, or one the agent was given another way).
 func ResolveServer(src ConfigSources, provider, projectRoot, name string) (ServerIdentity, bool, error) {
 	switch provider {
+	case "muse":
+		return resolveMuseServer(src.MuseSettings, projectRoot, name)
 	case "claude-code":
 		var doc struct {
 			MCPServers map[string]json.RawMessage `json:"mcpServers"`
@@ -333,4 +344,62 @@ func changedFields(trusted, cur map[string]string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+func museConfig(path, name string, user bool) (map[string]any, error) {
+	raw, err := devconfig.ReadRegularNoFollow(path, maxConfigBytes)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Version int                       `json:"schema_version"`
+		Servers map[string]map[string]any `json:"mcpServers"`
+	}
+	if jsonv2.Unmarshal(raw, &doc) != nil || user && doc.Version != 1 {
+		return nil, fmt.Errorf("inventory: unsupported Muse configuration")
+	}
+	entry, exists := doc.Servers[name]
+	if exists && entry == nil {
+		return nil, fmt.Errorf("inventory: invalid Muse server entry")
+	}
+	return entry, nil
+}
+
+// A project declaration can shadow user settings depending on Muse's
+// project trust. Do not infer which was selected or launch either one.
+func resolveMuseServer(settings, root, name string) (ServerIdentity, bool, error) {
+	if !filepath.IsAbs(settings) || root != "" && !filepath.IsAbs(root) {
+		return ServerIdentity{}, false, nil
+	}
+	entry, err := museConfig(settings, name, true)
+	if err != nil || entry == nil {
+		return ServerIdentity{}, false, err
+	}
+	command, _ := entry["command"].(string)
+	if strings.TrimSpace(command) == "" || entry["url"] != nil {
+		return ServerIdentity{}, false, nil
+	}
+	if typ, ok := entry["type"]; ok && typ != "stdio" {
+		return ServerIdentity{}, false, nil
+	}
+	if enabled, ok := entry["enabled"]; ok && enabled != true {
+		return ServerIdentity{}, false, nil
+	}
+	for dir := root; dir != ""; dir = filepath.Dir(dir) {
+		project, err := museConfig(filepath.Join(dir, ".mcp.json"), name, false)
+		if err != nil || project != nil {
+			return ServerIdentity{}, false, err
+		}
+		_, err = os.Lstat(filepath.Join(dir, ".git"))
+		if err == nil || filepath.Dir(dir) == dir {
+			break
+		}
+		if !os.IsNotExist(err) {
+			return ServerIdentity{}, false, err
+		}
+	}
+	return identityFromMap(settings, entry), true, nil
 }

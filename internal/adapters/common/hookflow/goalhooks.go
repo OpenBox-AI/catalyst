@@ -42,10 +42,9 @@ const LMSChildLogName = "lms-child.log"
 // so the block is re-told on the first prompt as well.
 const injectDeadline = 4 * time.Second
 
-// noCarryMessage is the developer-facing note when a /clear could not be
-// matched to exactly one earlier session.
-const noCarryMessage = "OpenBox: no goal or constraints were carried over from before /clear " +
-	"(none, or more than one, earlier session matched). Run `openbox session show` to see what this session remembers."
+const continueAfterClear = "OpenBox continue after clear"
+const noCarryMessage = "OpenBox: no goal or constraints were carried over from before /clear. " +
+	"To keep temporary rules next time, type `" + continueAfterClear + "` before clearing. Review with `openbox session show`."
 
 const missingPlanMessage = "OpenBox could not read the plan you selected, so only your prompt's own words were read for the goal. Paste the plan, or give its exact plan path inside this checkout."
 
@@ -529,7 +528,7 @@ func contextReminders(scope constraints.Scope) ([]constraints.RuleReminder, erro
 	}
 	var due []ruleOpportunity
 	reminders, err := loadWorkflowReminders(scope, func(r constraints.ActiveRule, owner, moment string) string {
-		if moment == "first_change" || len(r.Scope) > 0 && !slices.Contains(r.Scope, "**") {
+		if moment == "first_change" || !taskDuty(before.EffectiveGoal(), r.Text) || len(r.Scope) > 0 && !slices.Contains(r.Scope, "**") {
 			return ""
 		}
 		due = append(due, ruleOpportunity{r, owner, "reminder"})
@@ -631,10 +630,10 @@ func LifecycleGoalHooks(logger *log.Logger, hook string, ev GoalEvent, hookStart
 	}
 	if hook == "SessionStart" && ev.Scope.SessionID != "" {
 		var err error
-		if localConstraintsOn() {
-			err = constraints.StartProtection(ev.Scope, ev.Source == "clear")
-		} else if ev.Source == "clear" {
-			err = constraints.EndProtection(ev.Scope)
+		if localConstraintsOn() && ev.Source != "clear" {
+			err = constraints.StartProtection(ev.Scope, false)
+		} else if !localConstraintsOn() && ev.Source == "clear" {
+			err = constraints.ClearTemporary(ev.Scope)
 		}
 		if err != nil {
 			logger.Printf("session protection: start: %v", err)
@@ -666,13 +665,13 @@ func sessionStartGoal(logger *log.Logger, hook string, ev GoalEvent, hookStart t
 		if ev.EndReasonUnknown {
 			adopt = constraints.AdoptAnySeal
 		}
-		if s, ok := adopt(ev.Scope, time.Now()); ok {
-			st = s
-		} else {
+		var ok bool
+		st, ok = adopt(ev.Scope, time.Now())
+		if !ok {
 			msg = noCarryMessage
 		}
 	}
-	if st.SessionID == "" {
+	if ev.Source != "clear" {
 		s, err := constraints.Load(ev.Scope)
 		if err != nil {
 			logger.Printf("goal memory: load: %v", err)
@@ -882,6 +881,22 @@ func HandleDeveloperPrompt(ctx context.Context, logger *log.Logger, stdout io.Wr
 			logger.Printf("chat answers: the prompt cannot answer a held action or state intent: %s", why)
 			trusted, unattended, ctx = false, true, withPromptDistrust(ctx, why)
 		}
+	}
+	if trusted && p.Typed && !ev.Subagent && localConstraintsOn() && ev.Scope.SessionID != "" && strings.EqualFold(strings.TrimSpace(ev.Prompt), continueAfterClear) {
+		msg := "OpenBox could not record a continuation request. Clear will start fresh."
+		if _, err := constraints.UpdateCtx(ctx, ev.Scope, func(s *constraints.State) error {
+			constraints.StartRun(s, ev.Prompt)
+			s.ContinueRequestedAt = time.Now().UTC()
+			return nil
+		}); err == nil {
+			msg = "OpenBox will try to carry your goal and temporary constraints if you clear within two minutes, before another prompt. Approvals will expire."
+		} else {
+			logger.Printf("goal memory: continue after clear: %v", err)
+		}
+		if err := WriteContext(stdout, p.Hook, "", msg); err != nil {
+			logger.Printf("goal memory: continuation notice: %v", err)
+		}
+		return true, true
 	}
 	// An answer to a Catalyst hold asked in the chat, in every mode.
 	if p.Typed && !ev.Subagent && resolveCatalystReply(ctx, stdout, logger, ev.Scope, ev.PromptID, ev.Prompt, trusted, &lms.Client{Logger: logger}) {

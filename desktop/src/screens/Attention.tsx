@@ -1,9 +1,10 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import { Input } from "@/components/ui/input";
 import { useAttentionReconciliation, useCli, useDocument, usePagedDocument } from "../app-context";
 import { isAttention, isSession, type AttentionDoc, type AttentionGroup, type AttentionItem, type AttentionState } from "../cli/types";
 import { Callout } from "../ui/callout";
+import { HandoffReview } from "./handoff-review";
 import { Pager } from "../ui/Pager";
 import { Button, Field, PopUp, SegmentedControl } from "../ui/controls";
 import { CardBody, Heading, Note, OPENS, Page, SettingRow, opens } from "../ui/layout";
@@ -11,6 +12,7 @@ import { Badge, Card, EmptyState, ErrorNote, Loading, ToolLogo, clock, humanize,
 import { ALLOW_ONCE, DRIFT_ALLOWED, KEEP_BLOCKED, decisionKind, decisionOutcome } from "../ui/sections";
 import { Toolbar, Window } from "../ui/window";
 import type { TimelineSelection } from "./SessionActivityList";
+import { TransferReviewNotice } from "./transfer-review";
 
 const PROVIDERS = ["claude-code", "codex", "muse"] as const;
 const STATES = [
@@ -142,18 +144,43 @@ function unverifiedHandoff(item: AttentionItem) {
 
 /** A finding's decision, with supporting evidence when available. Human answers belong to Waiting. */
 export function Decision({
-  item, answers, pending, onEvidence, disabled = false,
+  item, answers, pending, onEvidence, disabled = false, handoffError,
 }: {
   item: AttentionItem;
   answers: (reason: string | null) => ReactNode;
   pending: boolean;
   onEvidence?: () => void;
   disabled?: boolean;
+  handoffError?: string | null;
 }) {
   const [reasonInput, setReasonInput] = useState("");
+  const handoffActions = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (handoffError) handoffActions.current?.scrollIntoView?.({ block: "nearest" });
+  }, [handoffError]);
   const kind = decisionKind(item.kind);
   const outcome = item.outcome ? decisionOutcome(item.final_decision === "allow" ? "once" : item.outcome) : null;
   const at = item.resolved_at ?? item.asked_at;
+  if (item.kind === "handoff" && !outcome) {
+    const incomplete = unverifiedHandoff(item);
+    return (
+      <CardBody className="flex flex-col gap-2 border-t py-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <Heading level={4} className="text-sm">{incomplete ? "Handoff verification incomplete" : "Review outstanding rules before handoff"}</Heading>
+          <time dateTime={at} className="text-xs text-muted-foreground">{clock(at)}</time>
+        </div>
+        <Note>{incomplete
+          ? "Catalyst couldn’t verify the current rules or checkout. You can retry or return the work for correction. Outstanding rules stay open."
+          : "If the rules or checkout changed, review again to check the current work. Dismissing clears this request without approving the handoff or closing outstanding rules."}</Note>
+        <HandoffReview reviews={item.rule_reviews} binding={item.question_id} legacyReason={item.reason} />
+        {pending && <Note role="status" className="text-secondary-foreground">{SAVED}</Note>}
+        <div ref={handoffActions} className="flex scroll-my-3 flex-col gap-2">
+          <ErrorNote message={handoffError ?? null} />
+          <div className="flex flex-wrap justify-end gap-2">{answers("")}</div>
+        </div>
+      </CardBody>
+    );
+  }
   const issue = item.summary || kind;
   const actor = decisionActor(item);
   const explanation = decisionExplanation(item);
@@ -209,9 +236,7 @@ export function Decision({
         <>
           {requiresReason && !pending && <DecisionReasonField disabled={disabled} input={reasonInput} onChange={setReasonInput} />}
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-            {unverifiedHandoff(item)
-              ? <Note>Catalyst couldn’t verify the current rules or checkout. You can retry or return the work for correction. Outstanding rules stay open.</Note>
-              : <Reference id={item.question_id} />}
+            <Reference id={item.question_id} />
             {/* The safe answer is the default, on the trailing edge; letting a held action through never is. */}
             <div className="ml-auto flex flex-wrap justify-end gap-2">{answers(requiresReason ? (validDecisionReason(reason) ? reason : null) : "")}</div>
           </div>
@@ -243,7 +268,9 @@ export default function Attention({
   const base = ["attention", ...(state === "resolved" ? ["--state", "resolved", ...(legacyHistory ? [] : ["--history"])] : []), ...(provider ? ["--provider", provider] : [])];
   const attention = usePagedDocument(base, isAttention, (document) => document.page, HISTORY_SNAPSHOT);
   const answer = useCli();
+  const [handoffId, setHandoffId] = useState<string | null>(null);
   const [busyItem, setBusyItem] = useState<string | null>(null);
+  const [outdated, setOutdated] = useState(() => new Set<string>());
   const [notice, setNotice] = useState<string | null>(null);
   const attentionDoc = attention.doc;
   const oldHelper = state === "resolved" && !legacyHistory && /flag provided but not defined:\s+-history\b/.test(attention.error ?? "");
@@ -267,6 +294,7 @@ export default function Attention({
 
   /** Runs one decision's CLI answer, then reconciles it out of the waiting list. */
   async function settle(group: AttentionGroup, item: AttentionItem, args: string[]): Promise<boolean> {
+    setHandoffId(item.kind === "handoff" ? item.id : null);
     setBusyItem(item.id);
     setNotice(null);
     const out = await answer.run(args);
@@ -274,7 +302,12 @@ export default function Attention({
     if (!out || out.kind !== "result" || !out.ok) {
       if (item.kind === "handoff") {
         attention.refresh();
-        if (out && out.kind !== "error") answer.setError("Couldn’t save the handoff decision. Check the current request and try again.");
+        if (out?.kind === "error" && /rules or checkout changed/i.test(out.message)) {
+          setOutdated((ids) => new Set(ids).add(item.id));
+          answer.setError("The rules or checkout changed. Choose Review again to check the current work or Dismiss handoff to close this request without approval.");
+        } else if (out && out.kind !== "error") {
+          answer.setError("Couldn’t save the handoff decision. Check the current request and try again.");
+        }
       }
       return false;
     }
@@ -286,14 +319,20 @@ export default function Attention({
 
   // A retry can legitimately leave the same item waiting. It isn't a saved answer.
   async function retryVerification(item: AttentionItem) {
+    setHandoffId(item.id);
     setBusyItem(item.id);
     setNotice("Verifying the current rules and checkout…");
-    const out = await answer.run(["session", "review-handoff", item.session_ref]);
+    const out = await answer.run(unverifiedHandoff(item)
+      ? ["session", "review-handoff", item.session_ref]
+      : ["session", "recheck-handoff", item.session_ref, item.question_id]);
     attention.refresh();
     onReconcile(item.session_ref);
     setBusyItem(null);
     setNotice(null);
-    if (!out || out.kind === "error") return;
+    if (!out || out.kind === "error") {
+      if (!unverifiedHandoff(item)) setOutdated((ids) => new Set(ids).add(item.id));
+      return;
+    }
     if (out.kind !== "result" || !out.ok || typeof out.body.session !== "object") {
       answer.setError("Couldn’t retry verification. Open the session to check its status.");
       return;
@@ -305,6 +344,13 @@ export default function Attention({
     } else if (fresh.pending_handoff && !/^[a-f0-9]{64}$/.test(fresh.pending_handoff)) {
       answer.setError("Verification is still incomplete. Check the rules and checkout or return the work for correction.");
     } else {
+      if (fresh.pending_handoff === item.question_id) {
+        setOutdated((ids) => {
+          const next = new Set(ids);
+          next.delete(item.id);
+          return next;
+        });
+      }
       setNotice(fresh.pending_handoff ? "Verification finished. Review the outstanding rules before deciding." : "No handoff decision is pending.");
     }
   }
@@ -364,13 +410,17 @@ export default function Attention({
         });
       case "review_handoff": {
         const { session_ref, question_id } = item.action;
-        if (question_id !== item.question_id || session_ref !== item.session_ref || session_ref !== group.session_ref) {
+        if (item.kind !== "handoff" || question_id !== item.question_id || session_ref !== item.session_ref || session_ref !== group.session_ref) {
           return <Button variant="secondary" size="sm" onClick={() => openGroup(group)}>Open Session</Button>;
         }
         return <>
           {refresh}
-          <Button variant="secondary" size="sm" disabled={disabled} onClick={() => void settle(group, item, ["session", "return-handoff", session_ref, question_id])}>Return for correction</Button>
-          <Button variant="secondary" size="sm" disabled={disabled} onClick={() => void settle(group, item, ["session", "authorize-handoff", session_ref, question_id])}>Authorize this handoff once</Button>
+          <Button variant="tertiary" size="sm" disabled={disabled} onClick={() => void settle(group, item, ["session", "dismiss-handoff", session_ref, question_id])}>Dismiss handoff</Button>
+          <Button variant="secondary" size="sm" disabled={disabled} onClick={() => void retryVerification(item)}>Review again</Button>
+          {!outdated.has(item.id) && <>
+            <Button variant="secondary" size="sm" disabled={disabled} onClick={() => void settle(group, item, ["session", "return-handoff", session_ref, question_id])}>Return for correction</Button>
+            <Button variant="secondary" size="sm" disabled={disabled} onClick={() => void settle(group, item, ["session", "authorize-handoff", session_ref, question_id])}>Authorize this handoff once</Button>
+          </>}
         </>;
       }
       case "allow_drift_once":
@@ -391,7 +441,7 @@ export default function Attention({
     <Window
       toolbar={
         <Toolbar title="Decisions" page="attention">
-          <SegmentedControl label="Show" tour="attention-show" options={STATES} value={state} onChange={(next) => { setState(next); setNotice(null); }} />
+          <SegmentedControl label="Show" tour="attention-show" options={STATES} value={state} onChange={(next) => { setState(next); setNotice(null); answer.setError(null); }} />
           {/* Only worth choosing when decisions span more than one agent, or one is already chosen. */}
           {(agents.length > 1 || provider) && (
             <PopUp
@@ -411,7 +461,8 @@ export default function Attention({
             <Button variant="secondary" size="sm" onClick={attention.refresh}>Refresh Decisions</Button>
           </div>
         )}
-        <ErrorNote message={answer.error} />
+        {/* A refreshed list can remove the request before its failure is displayed. */}
+        {(!handoffId || !visibleItems.has(handoffId)) && <ErrorNote message={answer.error} />}
         {notice && <div role="status"><Callout tone="brand">{notice}</Callout></div>}
         {!attentionDoc && (!attention.error || oldHelper) && <Loading label="Loading decisions…" />}
         {attentionDoc && attentionDoc.total_groups === 0 && detached.length === 0 && (
@@ -422,7 +473,10 @@ export default function Attention({
         {groups.map((group) => (
           <Card key={group.session_ref} label={group.project || `${toolName(group.provider)} session`} tour={state === "waiting" ? "attention-decision" : undefined} title={group.project && <span data-user-content="">{group.project}</span>}>
             <SessionLine group={group} onOpen={() => openGroup(group)} tour={state === "waiting" ? "attention-open-session" : undefined} />
+            {group.transfer_review && <CardBody><TransferReviewNotice review={group.transfer_review}
+              onOpenGoal={group.transfer_review.status === "pending" ? () => openGroup(group) : undefined} /></CardBody>}
             {group.items.map((item) => {
+              if (item.kind === "transfer" && group.transfer_review) return null;
               const pending = reconciliation.pending.get(item.id);
               const disabled = busyItem === item.id || !!pending || busyItem !== null;
               const activityId = item.activity_id;
@@ -430,6 +484,7 @@ export default function Attention({
                 <Decision
                   key={item.id}
                   item={item}
+                  handoffError={item.id === handoffId ? answer.error : null}
                   pending={!!pending}
                   onEvidence={activityId ? () => openEvidence(group, item, activityId) : undefined}
                   disabled={disabled}

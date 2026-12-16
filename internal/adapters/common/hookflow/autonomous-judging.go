@@ -149,8 +149,14 @@ func autonomousPerCallGate(ctx context.Context, stdout io.Writer, logger *log.Lo
 	}
 	attempt := constraints.NewAttempt(in.Tool, in.Input, in.Cwd, in.ToolUseID)
 	effect := classifyCall(in.Scope, in.Cwd, in.Tool, in.Input)
+	effect.Changes = f.call.Changes
 	if findings := constraints.CheckProtection(s, effect.ProtectionChanges()); len(findings) > 0 {
 		return deny(constraints.ProtectionDenyText(findings))
+	}
+	if reason := f.operationHold(); reason != "" {
+		result = deny(reason)
+		result.Considered = f.operationGaps()
+		return result
 	}
 	items, considered := autonomousItems(in, f, effect, attempt)
 	for _, check := range considered {
@@ -284,7 +290,7 @@ func autonomousPerCallGate(ctx context.Context, stdout io.Writer, logger *log.Lo
 
 func autonomousItems(in PerCallInput, f perCallFrame, effect constraints.MCPEffect, attempt constraints.Attempt) ([]adjudicationItem, []Considered) {
 	var items []adjudicationItem
-	var considered []Considered
+	considered := f.operationGaps()
 	notChecked := func(r constraints.ActiveRule, reason string) {
 		considered = append(considered, Considered{RuleUID: r.UID, Label: structuralLabel(r.Label), Source: r.Source, Method: r.Method, Result: "not_checked", Reason: reason})
 	}

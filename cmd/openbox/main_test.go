@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"math/rand/v2"
 	"os"
@@ -1046,38 +1047,36 @@ func TestSessionStartReachesCoreFirstWithALiveFlusher(t *testing.T) {
 			// turns it off instead.
 		)
 		sessionID := fmt.Sprintf("session-start-race-%d", i)
-		// The synchronous timing assertions finish before the realtime child's
-		// debounce window. Wait for its drain to finish before removing its home.
+		// Every hook leaves detached children writing into dir after it
+		// returns: the FinOps worker each hook starts, and the realtime flusher
+		// when one is spawned. A child that has started but has not yet taken
+		// its shared home lease holds no lock this test could wait on, so dir
+		// is removed only after the last of them has exited. Each hook inherits
+		// alive's write end as an extra descriptor, and its children inherit it
+		// from the hook, so reading alive reaches EOF exactly when the hooks and
+		// every process they started have exited. The deadline only turns a
+		// child that never exits into a failure instead of a hung test.
+		alive, aliveWriter, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
 		t.Cleanup(func() {
-			lock := (hookflow.Spool{Dir: spool}).FlushLockPath(sessionID)
-			deadline := time.Now().Add(10 * time.Second)
-			for {
-				_, err := os.Stat(lock)
-				if os.IsNotExist(err) {
-					break
-				}
-				if err != nil || time.Now().After(deadline) {
-					t.Errorf("realtime drain did not release %s: %v", lock, err)
-					return
-				}
-				time.Sleep(20 * time.Millisecond)
-			}
-			// The flusher drops the debounce lock before its final drain and
-			// proc.exit trace. Its shared home lease covers both writes.
-			ctx, cancel := context.WithDeadline(context.Background(), deadline)
-			defer cancel()
-			release, err := lockDesktopTransfer(ctx, dir, true)
-			if err != nil {
-				t.Errorf("wait for realtime flusher exit: %v", err)
+			aliveWriter.Close()
+			defer alive.Close()
+			if err := alive.SetReadDeadline(time.Now().Add(2 * time.Minute)); err != nil {
+				t.Errorf("iteration %d: %v", i, err)
 				return
 			}
-			release()
+			if _, err := io.Copy(io.Discard, alive); err != nil {
+				t.Errorf("iteration %d: a process its hooks started did not exit: %v", i, err)
+			}
 		})
 		runHook := func(hook, payload string) time.Duration {
 			t.Helper()
 			cmd := exec.Command(bin, "hook", "claude-code", hook)
 			cmd.Stdin = strings.NewReader(payload)
 			cmd.Env = env
+			cmd.ExtraFiles = []*os.File{aliveWriter}
 			var stdout, stderr strings.Builder
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			start := time.Now()

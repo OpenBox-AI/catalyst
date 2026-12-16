@@ -37,14 +37,14 @@ func TestCatalystWrongIsALabelNotAnAnswer(t *testing.T) {
 	if open := OpenCatalystQuestions(s); len(open) != 1 || open[0].ID != q.ID {
 		t.Fatalf("the label consumed the question: %+v", open)
 	}
-	if len(s.CatalystChat.Receipts) != 0 || HasCatalystRelease(s, "a", "b", "findings", "", now) || CatalystDeclined(s, "a") {
+	if len(s.CatalystChat.Receipts) != 0 || HasCatalystRelease(s, "a", "b", "findings", "", false, now) || CatalystDeclined(s, "a") {
 		t.Fatalf("the label was recorded as an answer: %+v", s.CatalystChat.Receipts)
 	}
 	// The answer still works after the label, and is the only receipt.
 	if r := AnswerCatalyst(&s, CatalystAnswer{SessionID: s.SessionID, QuestionID: q.ID, Explicit: true, Form: CatalystOnce, EventID: "e2"}, now); r.Status != CatalystApplied {
 		t.Fatalf("answer after the label = %+v", r)
 	}
-	if len(s.CatalystChat.Receipts) != 1 || !HasCatalystRelease(s, "a", "b", "findings", "", now) {
+	if len(s.CatalystChat.Receipts) != 1 || !HasCatalystRelease(s, "a", "b", "findings", "", false, now) {
 		t.Fatalf("receipts = %+v", s.CatalystChat.Receipts)
 	}
 	// Repeated, or redelivered, it is recorded once.

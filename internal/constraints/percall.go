@@ -42,6 +42,7 @@ var allCallKinds = []string{CallChange, CallCommand, CallRead, CallSearch, CallF
 // authored rule's compiled check, so a recompile is told apart from the
 // rule's own revision, which covers its text and settings only.
 type ActiveRule struct {
+	Selector         *MCPSelector `json:"selector,omitempty"`
 	UID              string
 	RevisionUID      string
 	CheckRevisionUID string
@@ -69,6 +70,7 @@ func (r ActiveRule) Probation() bool { return r.Status == RuleProbation }
 // repo-relative paths it changes or reads, and whether some change has no
 // known path (which every scope covers).
 type CallShape struct {
+	MCP         *MCPInvocation `json:"-"`
 	Kind        string
 	Paths       []string
 	UnknownPath bool
@@ -83,17 +85,7 @@ type CallShape struct {
 // paths only meets an unscoped rule.
 func Applicable(rules []ActiveRule, call CallShape) (apply, uncompiled []ActiveRule) {
 	for _, r := range rules {
-		kinds := r.Kinds
-		if len(kinds) == 0 {
-			kinds = allCallKinds
-			if r.Method == MethodExact {
-				kinds = []string{CallChange}
-			}
-		}
-		if !slices.Contains(kinds, call.Kind) || !touches(r.Scope, call) {
-			continue
-		}
-		if r.Method == MethodExact && call.Kind == CallChange && !touches(r.Paths, call) {
+		if SelectRule(r, call).State == SelectionMismatch {
 			continue
 		}
 		if r.Method == MethodUncompiled {
@@ -103,6 +95,36 @@ func Applicable(rules []ActiveRule, call CallShape) (apply, uncompiled []ActiveR
 		apply = append(apply, r)
 	}
 	return apply, uncompiled
+}
+
+// SelectRule applies existing kind and path gates before optional operation scope.
+func SelectRule(r ActiveRule, call CallShape) Selection {
+	// The typed operation defines its own predicate. A text compiler's
+	// inferred file or command kinds cannot exclude a transfer.
+	if r.Selector != nil && r.Selector.Version == 2 {
+		if len(r.Scope) > 0 && !slices.Equal(r.Scope, []string{"**"}) {
+			return Selection{SelectionUnknown, "transfer cannot be restricted by file path"}
+		}
+		return r.Selector.selectInvocation(call.MCP)
+	}
+	kinds := r.Kinds
+	if len(kinds) == 0 {
+		kinds = allCallKinds
+		if r.Method == MethodExact {
+			kinds = []string{CallChange}
+		}
+	}
+	if !slices.Contains(kinds, call.Kind) {
+		return Selection{SelectionMismatch, "different call kind"}
+	}
+	if !touches(r.Scope, call) || r.Method == MethodExact && call.Kind == CallChange && !touches(r.Paths, call) {
+		return Selection{SelectionMismatch, "outside path scope"}
+	}
+
+	if r.Selector != nil {
+		return r.Selector.selectInvocation(call.MCP)
+	}
+	return Selection{SelectionMatch, "call kind and paths in scope"}
 }
 
 // touches reports whether a call meets globs: no globs or "**" meets every

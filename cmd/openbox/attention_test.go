@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -242,5 +243,80 @@ func TestAttentionNotificationsNeverAdvanceCursorIntoFuture(t *testing.T) {
 	}
 	if len(doc.Items) != 1 || doc.Items[0].AskedAt.After(now) {
 		t.Fatalf("future item entered cursor batch: %+v", doc)
+	}
+}
+
+func TestAttentionTransferStatusAddsNoAuthority(t *testing.T) {
+	isolateHome(t)
+	seedAttentionAsks(t, "payment-review", 1, time.Now().Add(-time.Minute))
+	_, err := constraints.Update(goalScopeOf(t, "payment-review"), func(s *constraints.State) error {
+		s.TransferReview = &constraints.TransferReview{Status: "uncertain", Binding: constraints.TransferBinding{Expires: time.Now().Add(time.Minute).UnixNano(), Digest: "private-binding"}}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, out, errb := testApp(nil)
+	if code := a.run([]string{"attention", "--json"}); code != exitOK {
+		t.Fatal(errb.String())
+	}
+	var doc attentionView
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.TotalItems != 1 || len(doc.Groups) != 1 || doc.Groups[0].TransferReview == nil || doc.Groups[0].TransferReview.Status != "uncertain" || doc.Groups[0].Route.Type != "open_session" {
+		t.Fatal("transfer status must accompany existing decisions without adding a grant action")
+	}
+}
+
+func TestAttentionPendingTransferWithoutChatQuestion(t *testing.T) {
+	isolateHome(t)
+	const sid = "pending-transfer"
+	seedDemoSession(t, sid)
+	scope := goalScopeOf(t, sid)
+	previous := sessionNow
+	sessionNow = func() time.Time { return time.Now().Add(2 * time.Second) }
+	t.Cleanup(func() { sessionNow = previous })
+	for _, tc := range []struct {
+		status string
+		until  time.Duration
+		want   int
+	}{{"pending", time.Minute, 1}, {"pending", -time.Minute, 0}, {"refused", time.Minute, 0}, {"uncertain", time.Minute, 0}} {
+		_, err := constraints.Update(scope, func(s *constraints.State) error {
+			s.TransferReview = &constraints.TransferReview{Status: tc.status, Binding: constraints.TransferBinding{Expires: time.Now().Add(tc.until).UnixNano(), Digest: "fixture-binding"}}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, out, errb := testApp(nil)
+		if a.run([]string{"attention", "--json"}) != exitOK {
+			t.Fatal(errb.String())
+		}
+		var doc attentionView
+		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.TotalItems != tc.want || len(doc.Groups) != tc.want {
+			t.Fatalf("%s: got %d waiting decisions, want %d", tc.status, doc.TotalItems, tc.want)
+		}
+		if tc.want == 1 {
+			if strings.Contains(out.String(), "fixture-binding") {
+				t.Fatal("binding leaked to Decisions")
+			}
+			a, out, errb := testApp(nil)
+			if a.run([]string{"attention", "notifications", "--json"}) != exitOK {
+				t.Fatal(errb.String())
+			}
+			var arrivals attentionNotifications
+			if err := json.Unmarshal(out.Bytes(), &arrivals); err != nil || len(arrivals.Items) != 0 || arrivals.NextAfter != "" {
+				t.Fatal("protected prompt must not create a second system notification")
+			}
+
+			g := doc.Groups[0]
+			if g.TransferReview == nil || len(g.Items) != 1 || g.Items[0].Kind != "transfer" || g.Items[0].Action.Type != "open_session" || g.Items[0].Action.SessionRef != g.SessionRef {
+				t.Fatal("transfer must open its owning session without granting chat authority")
+			}
+		}
 	}
 }

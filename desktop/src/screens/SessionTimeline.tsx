@@ -13,6 +13,8 @@ import { useShell } from "../ui/window";
 import { SegmentedControl } from "../ui/controls";
 import { agentOf, commandNotice } from "./timeline-actions";
 import { prependOlder } from "./timeline-pages";
+import type { TransferReview } from "../cli/types";
+import { TransferReviewNotice } from "./transfer-review";
 
 /** What the timeline shows: every action, only what needs a look, what was blocked, what failed, the files
  *  the agent changed, or the raw trace. */
@@ -30,7 +32,7 @@ type Page = TimelineListDoc | TimelineRawDoc | TimelineFreshDoc;
  * `view`, `query` and `filters` come from the session toolbar (its Show pop-up, search field and
  * Filters). `onClearFilters` lets an empty filtered view offer to clear them.
  */
-type Props = { sessionRef: string; initialActivity?: TimelineSelection; onInitialActivityOpened?: () => void; provider?: string; projectRoot?: string; onOpenGoal?: () => void; view?: TimelineView; onViewChange?: (view: TimelineView) => void; query?: string; filters?: TimelineFilters; onClearFilters?: () => void };
+type Props = { sessionRef: string; transferReview?: TransferReview; initialActivity?: TimelineSelection; onInitialActivityOpened?: () => void; provider?: string; projectRoot?: string; onOpenGoal?: () => void; view?: TimelineView; onViewChange?: (view: TimelineView) => void; query?: string; filters?: TimelineFilters; onClearFilters?: () => void };
 type Older = "idle" | "loading" | "failed";
 /** How far above the conversation's top an older page starts loading, so it is usually there before the reader is. */
 const OLDER_MARGIN = "400px 0px 0px 0px";
@@ -59,7 +61,7 @@ function listFilters(request: Request): string[] {
 export default function SessionTimeline(props: Props) {
   return <Timeline key={props.sessionRef} {...props} />;
 }
-function Timeline({ sessionRef, initialActivity, onInitialActivityOpened, provider, projectRoot, onOpenGoal, view = "all", onViewChange, query = "", filters: given = NO_FILTERS, onClearFilters }: Props) {
+function Timeline({ sessionRef, transferReview, initialActivity, onInitialActivityOpened, provider, projectRoot, onOpenGoal, view = "all", onViewChange, query = "", filters: given = NO_FILTERS, onClearFilters }: Props) {
   const { runCli } = useApp();
   // The raw trace takes no filters, whatever the toolbar still holds for the conversation.
   const filters = VIEW_FILTERS[view] ?? given;
@@ -291,6 +293,7 @@ function Timeline({ sessionRef, initialActivity, onInitialActivityOpened, provid
       <Button variant="tertiary" size="sm" aria-pressed={view === "raw"} onClick={() => onViewChange(view === "raw" ? "all" : "raw")}>{view === "raw" ? "Back to Log" : "Raw Trace"}</Button>
     </div></div>}
     {/* The newest action, held for the developer's approval: pinned above the log, since it may still be waiting. */}
+    {transferReview && <div className="px-(--page-gutter) pt-3"><TransferReviewNotice review={transferReview} onOpenGoal={onOpenGoal} /></div>}
     {held && <div className="px-(--page-gutter) pt-3"><div data-slot="timeline-held" role="status" className="mx-auto flex w-full min-w-0 items-center gap-3 rounded-xl border border-badge-warning-border bg-badge-warning-bg px-4 py-2.5">
       <span className="shrink-0 rounded-full bg-background/60 px-2 py-0.5 text-xs font-semibold text-badge-warning-fg">HELD FOR YOU</span>
       <span className="min-w-0 flex-1 text-sm">{agent.product === "the agent" ? "The agent" : agent.product} asked to {askedTo(held)} <span className="font-mono text-xs">{held.target}</span>, and OpenBox held it for your approval at {when(held.at)}.</span>

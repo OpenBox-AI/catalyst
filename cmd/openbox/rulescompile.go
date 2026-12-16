@@ -60,7 +60,8 @@ type compileRequest struct {
 }
 
 type ruleScope struct {
-	Paths []string `json:"paths"`
+	Paths    []string              `json:"paths"`
+	Selector *rulefile.MCPSelector `json:"selector,omitempty"`
 }
 
 // compileView is what a compile prints: never a rule kind to choose, only
@@ -166,7 +167,7 @@ func (a *app) compileHistory(ctx context.Context, root, home string, req compile
 	defer trace.SetDefault(nil)()
 	now := replayNow()
 	r := replayRequest{root: root, home: home, since: now.AddDate(0, 0, -devconfig.RetentionDays()), now: now,
-		countsOnly: governedSessionMarker(a.getenv) != "", judgeFor: replayJudgeFor}
+		countsOnly: governedSessionMarker(a.getenv) != ""}
 	r.rule = draftRule(req.Text, req.Scope, check)
 	if req.Replaces != nil {
 		existing, err := savedRule(root, home, *req.Replaces)
@@ -226,6 +227,11 @@ func compileRule(a *app, root string, req compileRequest) (celcheck.Outcome, err
 func compileRuleContext(ctx context.Context, a *app, root string, req compileRequest) (celcheck.Outcome, error) {
 	var scope []string
 	if req.Scope != nil {
+		if req.Scope.Selector != nil {
+			if err := req.Scope.Selector.Validate(); err != nil {
+				return celcheck.Outcome{}, err
+			}
+		}
 		scope = req.Scope.Paths
 	}
 	if a.ruleClient == nil {
@@ -258,18 +264,20 @@ type setRequest struct {
 }
 
 type setView struct {
-	ID          string                   `json:"id"`
-	File        string                   `json:"file"`
-	LockFile    string                   `json:"lock_file"`
-	Removed     bool                     `json:"removed,omitempty"`
-	Method      string                   `json:"method,omitempty"`
-	Explanation string                   `json:"explanation,omitempty"`
-	Examples    []celcheck.ExampleResult `json:"examples,omitempty"`
-	Uncompiled  bool                     `json:"uncompiled,omitempty"`
-	Note        string                   `json:"note,omitempty"`
-	Converted   bool                     `json:"converted,omitempty"`
-	DryRun      bool                     `json:"dry_run,omitempty"`
-	RuleFile    string                   `json:"rule_file,omitempty"`
+	FailureBehavior string                   `json:"failure_behavior,omitempty"`
+	OnViolation     string                   `json:"on_violation,omitempty"`
+	ID              string                   `json:"id"`
+	File            string                   `json:"file"`
+	LockFile        string                   `json:"lock_file"`
+	Removed         bool                     `json:"removed,omitempty"`
+	Method          string                   `json:"method,omitempty"`
+	Explanation     string                   `json:"explanation,omitempty"`
+	Examples        []celcheck.ExampleResult `json:"examples,omitempty"`
+	Uncompiled      bool                     `json:"uncompiled,omitempty"`
+	Note            string                   `json:"note,omitempty"`
+	Converted       bool                     `json:"converted,omitempty"`
+	DryRun          bool                     `json:"dry_run,omitempty"`
+	RuleFile        string                   `json:"rule_file,omitempty"`
 	// Status is the status the save wrote: probation for a new rule that
 	// would block, else what the request or the file says.
 	Status string `json:"status,omitempty"`
@@ -340,6 +348,17 @@ func (a *app) runRulesSet(args []string) int {
 			if code, stop := a.refuseInAgentSession(command); stop {
 				return code, true
 			}
+			if req.ID != "" && req.Scope != nil && req.Scope.Selector != nil && outcome != nil {
+				ref := compileReference{ID: req.ID, Personal: *personal}
+				preview, err := a.compileHistory(context.Background(), root, home, compileRequest{Text: req.Text, Scope: req.Scope, Replaces: &ref}, outcome.Check)
+				if err != nil {
+					return a.errorf("%v", err), true
+				}
+				if preview == nil {
+					return a.errorf("missing operation scope preview"), true
+				}
+				loosens = append([]string{scopePreviewSummary(preview)}, loosens...)
+			}
 			if ok, code := a.confirmDeveloperLasting(command, weakeningReason("loosen your OpenBox rules", loosens)); !ok {
 				return code, true
 			}
@@ -356,6 +375,24 @@ func (a *app) runRulesSet(args []string) int {
 	return a.printJSON(view)
 }
 
+func scopePreviewSummary(preview *replayView) string {
+	d := preview.Diff
+	if d == nil || preview.Replayable == 0 {
+		return "history unavailable for comparison"
+	}
+	summary := "history in scope unavailable"
+	if d.ScopeCompared == preview.Replayable {
+		summary = fmt.Sprintf("history in scope: %d before, %d proposed (MCP identity unknown)", d.PreviousInScope, preview.InScope)
+	}
+	if d.DecisionsSkipped > 0 {
+		summary += ". " + d.Note
+	}
+	if d.Compared {
+		summary = strings.TrimSuffix(summary, ".") + fmt.Sprintf(". Changes: %d newly held, %d newly passed", d.NewlyHeldCount, d.NewlyPassedCount)
+	}
+	return summary
+}
+
 // errSetStopped is a save gate refused: it already reported why, with the
 // exit code in setView.stopCode.
 var errSetStopped = errors.New("rules set stopped")
@@ -369,6 +406,14 @@ var errSetStopped = errors.New("rules set stopped")
 // stop returns errSetStopped with its exit code in the view.
 func (a *app) setRule(root, home, file string, opts rulefile.Options, req setRequest, dryRun bool, gate func(*celcheck.Outcome) (int, bool)) (setView, error) {
 	view := setView{File: file, LockFile: rulelock.PathFor(file), DryRun: dryRun}
+	if req.Scope != nil && req.Scope.Selector != nil {
+		if req.Remove || req.Recompile != nil {
+			return view, errors.New("operation scope requires a rule save")
+		}
+		if err := req.Scope.Selector.Validate(); err != nil {
+			return view, err
+		}
+	}
 	if req.Recompile != nil {
 		// The candidate is the compile: nothing more runs before the gate.
 		if gate != nil {
@@ -401,6 +446,17 @@ func (a *app) setRule(root, home, file string, opts rulefile.Options, req setReq
 			} else {
 				view.Uncompiled, view.Note = true, "not checked yet: "+err.Error()+"; `openbox rules compile --all` compiles it later"
 			}
+		}
+	}
+	if req.Scope != nil && req.Scope.Selector != nil {
+		if outcome == nil {
+			return view, errors.New("compile the check before saving an operation scope")
+		}
+		if _, _, err := rulefile.NormaliseCheck(outcome.Check); err != nil {
+			return view, err
+		}
+		if outcome.Method != rulelock.MethodExact && outcome.Method != rulelock.MethodJudged {
+			return view, errors.New("invalid check method")
 		}
 	}
 	if gate != nil {
@@ -526,6 +582,14 @@ func ruleLoosening(file string, opts rulefile.Options, req setRequest, outcome *
 	if scope == nil {
 		scope = placeScope(req.Text)
 	}
+	if scope != nil && scope.Selector != nil {
+		if err := scope.Selector.Validate(); err != nil {
+			return nil, err
+		}
+		if !sameSelector(scope.Selector, old.Selector) {
+			out = append([]string{fmt.Sprintf("restrict rule %s to %s/%s", req.ID, scope.Selector.Server, scope.Selector.Operation)}, out...)
+		}
+	}
 	if scope != nil && narrowsScope(old.ScopePaths, scope.Paths) {
 		out = append(out, "narrow the files rule "+req.ID+" covers")
 	}
@@ -637,6 +701,13 @@ func applySet(file string, opts rulefile.Options, home string, lock *rulelock.Fi
 			return fmt.Errorf("no rule %q in %s; leave id out to add a rule", req.ID, file)
 		}
 		r := rulefile.V2Rule{ID: req.ID, Text: req.Text, Status: req.Status, Owner: req.Owner, OnViolation: req.OnViolation, Reference: req.Reference}
+		// Preserve explicit operation scope when older editors omit it.
+		if idx >= 0 {
+			r.Selector = rules[idx].Selector
+		}
+		if req.Scope != nil && req.Scope.Selector != nil {
+			r.Selector = req.Scope.Selector
+		}
 		kept := idx >= 0 && req.OnViolation == ""
 		if kept {
 			// Left out, on_violation keeps what the file says for this rule.
@@ -644,6 +715,14 @@ func applySet(file string, opts rulefile.Options, home string, lock *rulelock.Fi
 		}
 		if req.Scope != nil && !(len(req.Scope.Paths) == 1 && req.Scope.Paths[0] == "**") {
 			r.ScopePaths = req.Scope.Paths
+		}
+		if r.Selector != nil && r.Selector.Version == 2 {
+			if r.OnViolation == "" {
+				r.OnViolation = "acknowledge"
+			}
+			if r.OnViolation != "acknowledge" {
+				return errors.New("transfer review requires Ask (on_violation: acknowledge)")
+			}
 		}
 		if kept && judgedBlocks(r.OnViolation, setMethod(r, outcome, opts, *lock)) {
 			// A kept block or approve on a judged check already runs as
@@ -683,15 +762,18 @@ func applySet(file string, opts rulefile.Options, home string, lock *rulelock.Fi
 		if statusNote != "" {
 			view.Note = joinNote(view.Note, strings.ReplaceAll(statusNote, "<id>", r.ID))
 		}
-		if err := writeRuleFile(file, rules, dryRun, view); err != nil {
+		// Validate the proposed rule file and lock entry before replacing the
+		// active file. In particular, a selector cannot leave an unreadable
+		// rule behind if its paths or response are incompatible.
+		parsed, err := rulefile.ParseWith(rulefile.MarshalV2(rules), opts)
+		if err != nil {
 			return err
 		}
 		if outcome == nil {
-			return nil
-		}
-		parsed, err := rulefile.ParseWith([]byte(view.RuleFile), opts)
-		if err != nil {
-			return err
+			if r.Selector != nil {
+				return errors.New("compile the check before saving an operation scope")
+			}
+			return writeRuleFile(file, rules, dryRun, view)
 		}
 		for _, fr := range parsed {
 			if fr.Label != r.ID {
@@ -706,10 +788,20 @@ func applySet(file string, opts rulefile.Options, home string, lock *rulelock.Fi
 				return err
 			}
 			view.compiled = &fr
+			view.OnViolation = actionInForce(r.OnViolation, outcome.Method)
+			timeout := fr.OnTimeout
+			if r.OnViolation == "" && outcome.Method == rulelock.MethodExact {
+				timeout = "block"
+			}
+			view.FailureBehavior = ruleFailureBehavior(r.Selector, timeout, view.Status)
 		}
 		view.Method, view.Explanation, view.Examples = outcome.Method, outcome.Explanation, outcome.Examples
-		return nil
+		return writeRuleFile(file, rules, dryRun, view)
 	}
+}
+
+func sameSelector(a, b *rulefile.MCPSelector) bool {
+	return a == b || a != nil && b != nil && *a == *b
 }
 
 func changedRule(old, next rulefile.V2Rule) string {
@@ -720,7 +812,7 @@ func changedRule(old, next rulefile.V2Rule) string {
 		return "disabled"
 	case old.Text != next.Text || cmp.Or(old.Status, "active") != cmp.Or(next.Status, "active") ||
 		old.Owner != next.Owner || old.OnViolation != next.OnViolation || old.Reference != next.Reference ||
-		!slices.Equal(old.ScopePaths, next.ScopePaths):
+		!slices.Equal(old.ScopePaths, next.ScopePaths) || !sameSelector(old.Selector, next.Selector):
 		return "edited"
 	default:
 		return ""

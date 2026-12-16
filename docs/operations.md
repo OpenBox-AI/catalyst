@@ -72,6 +72,16 @@ apply to Resources on macOS and Linux, without the scanner version checks.
 `GOGC` or `GOMEMLIMIT` in the service's environment overrides the values above.
 The `scanner: compiled` log line shows what applied (`-1` means the environment's value).
 
+### Limit a rule to a connected operation
+
+In **Rules**, choose **Limit to one MCP operation** and enter the exact server and operation names. Existing rules keep their scope. Narrowing a rule requires confirmation. Use a matching Desktop and CLI version before saving. Older readers cannot load the version 2 lock that accompanies a scoped rule. Keep the prior rule file and matching lock together for rollback.
+
+A verified unrelated native action or discovery skips the scoped rule. Other checks still apply. Catalyst compares the configured launch identity with the recorded tool definition. Without matching evidence an enforcing rule can hold the action. Muse can verify a local stdio server in version 1 user settings when no project declaration shadows it. A connected command requires a verified local working directory to evaluate relative targets.
+
+**Ask** retains agent review eligibility in autonomous mode. The optional **Check amount and prior payee** condition for `transfer_funds` uses whole GBP pence. It requires review for a new payee or an amount strictly above the threshold. Only the synthetic fixture supplies verified prior payees and one-time confirmation. If multiple rules require confirmation, the fixture holds the transfer because a single answer cannot satisfy both. An active rule holds a real transfer when that evidence is missing or stale. A provider response alone cannot establish a debit. Check the receiver before retrying an uncertain operation. When a host reuses the session ID after clear, Catalyst keeps the record needed to reconcile a spent or uncertain transfer. Clearing the session discards permission to act. A pending fixture transfer appears in Decisions even without a chat question. Open the session to check the deadline. Only the original protected prompt can confirm it. If that prompt is unavailable, keep the transfer on hold.
+
+If redaction changes an input that a rule or review already checked, Catalyst stops the revised write. Resubmit a clean proposal without the private value.
+
 ### Rules in probation
 
 1. Create the rule in **Rules**. A new rule that would block or require approval normally starts in probation.
@@ -81,7 +91,7 @@ The `scanner: compiled` log line shows what applied (`-1` means the environment'
 ### Test a rule on recorded history
 
 From the repository, replay a draft before saving it. Replay uses available local history.
-A call missing evidence cannot prove the rule would pass. A draft can use the configured model to compile.
+A call missing evidence cannot prove the rule would pass. A draft can use the configured model to compile. The editor’s historical preview does not request a live judgment. Unknown operation bindings remain undecided. When comparing exact checks, the preview counts changes only where both decisions are known. If no decisions can be compared, the preview reports that the comparison is unavailable. The separate CLI replay can sample a judged check.
 
 ```sh
 openbox rules test --draft "Do not edit generated files" --since 7d
@@ -109,7 +119,7 @@ flowchart TD
     C -->|Confirmed| R
 ```
 
-- **Autonomous judging on.** For eligible rule, goal, outbound personal-data or complete bundled ATR denials, the acting agent may revise, stop or authorize one exact retry. It cannot release protected-file, self-protection or incomplete-scan denials.
+- **Autonomous judging on.** For eligible rule, goal, outbound personal-data or complete bundled ATR denials, the acting agent may revise, stop or authorize one exact retry. It cannot release explicit exact rule blocks, protected-file, self-protection or incomplete-scan denials.
 - **Off.** In the attended main-agent chat, answer `Action N: Allow once` or `Action N: No` using the number shown. A releasable hard block also needs system confirmation. `Action N: Wrong` labels the hold for review and leaves it in force.
 - Organization ATR policy, unreadable session state and a prior developer refusal for this goal remain binding. Native agent permissions still apply. [Review tests](../internal/adapters/common/hookflow/catalystreview_test.go)
 
@@ -228,7 +238,13 @@ rule stays open.
 
 Catalyst recognizes a completion such as “I finished the guide.” on the first or last line.
 For an ambiguous summary or another language, the agent can end its message with
-`[Catalyst handoff]`. A clarification leaves the repair opportunity open. The
+`[Catalyst handoff]`. Reserve the marker for a final proposal. Questions and requests
+for approval, clarification or feedback leave the repair opportunity open,
+even when the agent appends the marker. A reminder in the initial context
+does not by itself require a decision. Catalyst checks the task, the actions
+it observed and the rule's scope. Explicit completion duties still apply to
+read-only work. Missing evidence means Catalyst could not verify a step.
+A violation means a check observed a problem. The
 developer can also run `openbox session review-handoff <session-ref>`. When
 rules remain unresolved, the first request asks for correction. On a second
 request, inspect **Decisions** or the session details for the pending question.
@@ -242,6 +258,16 @@ finish, the hook and CLI report the reason and keep the handoff open.
 A checkout or rule change can invalidate the question. Incomplete checkout
 visibility or unavailable native confirmation can prevent authorization.
 An ordinary provider reply is never proof that Catalyst verified the work.
+
+If the rules or checkout changed, open **Decisions → Waiting** and choose
+**Review again** to check the current work. Review the new result before
+authorizing anything. If the old request is no longer needed, choose
+**Dismiss handoff** and confirm. This closes only that request, even if the
+checkout is unavailable. Recorded sessions show the dismissal in **History**.
+Neither action authorizes work or waives a rule. Both actions check that the
+displayed request is still pending, including requests created before an upgrade.
+The equivalent commands are `openbox session recheck-handoff <session-ref> <binding>`
+and `openbox session dismiss-handoff <session-ref> <binding>`.
 
 For an unverified handoff, **Retry verification** requests a fresh measurement.
 Desktop runs `openbox session review-handoff --json <session-ref>` only for a

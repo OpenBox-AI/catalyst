@@ -170,9 +170,6 @@ func reminderSection(reminders []RuleReminder, told, listed int) string {
 			b.WriteString(" (your personal rule)")
 		}
 		b.WriteString(": " + Quoted(r.Text))
-		if r.Ref != "" {
-			b.WriteString(" [" + r.Ref + "]")
-		}
 		if len(r.Paths) > 0 {
 			b.WriteString(" (files: " + Quoted(strings.Join(r.Paths, ", ")) + ")")
 		}
@@ -191,7 +188,7 @@ func reminderSection(reminders []RuleReminder, told, listed int) string {
 		b.WriteString("\nThe developer can list every rule's words with `openbox rules show --local`.")
 	}
 	if slices.ContainsFunc(reminders[:told], func(r RuleReminder) bool { return r.Ref != "" }) {
-		b.WriteString("\nInspect receipts with openbox session show. End a proposed final handoff with [Catalyst handoff].")
+		b.WriteString("\nInspect receipts with openbox session show. Only mark a final handoff, never a request for input, with [Catalyst handoff].")
 	}
 	return b.String()
 }
@@ -207,6 +204,12 @@ func renderMemory(s State, maxChars, maxRunes int) string {
 	}
 	reqs := goal.Requirements
 	warn := StateWarning(s)
+	if s.CarriedFrom != "" {
+		if warn != "" {
+			warn += "\n"
+		}
+		warn += "OpenBox continued the previous session’s goal and temporary constraints after clear. Approvals did not transfer."
+	}
 	if n := ActiveProtectionCount(s); n > 0 {
 		if warn != "" {
 			warn += "\n"
@@ -338,41 +341,78 @@ func Seal(scope Scope, reason string) error {
 	return err
 }
 
-// Adopt gives the session in scope the goal and constraints (same UIDs and
-// revisions) of the one state of the same provider, agent and checkout
-// sealed by a clear (SealedReason SealReasonClear) within AdoptWindow of now
-// and not yet adopted. Nothing the developer granted carries: exception
-// latches, once-overrides and suppressions were granted to the old session.
-// A suppression is a lasting grant, and the seal and adoption that pick the
-// successor (SealedAt, SealedReason, AdoptedBy) are unsigned fields of a file
-// the agent can write, so carrying one would hand it to whichever session
-// those fields name; the new session asks again and the developer confirms
-// the match afresh. A state sealed for any other reason is another session that
-// ended, never a candidate. Zero or several candidates adopt nothing:
-// guessing between two sessions would hand one session's rules to another.
-// A state already under the scope (a harness that kept the id across the
-// reset) is simply loaded, and unsealed.
+// A continuation request is short-lived and only carries descriptive memory.
+// The session file is unsigned. Nothing in it can authorize a grant on clear.
+func continuationRequested(s State, at time.Time) bool {
+	age := at.Sub(s.ContinueRequestedAt)
+	return !s.ContinueRequestedAt.IsZero() && age >= -adoptClockSkew && age <= 2*time.Minute
+}
+
+// Adopt handles a clear on hosts that report the end reason. A reused ID
+// is also a new session. Preserve protection history and recovery warnings,
+// and advance the prompt revision so late extractions cannot apply.
 func Adopt(scope Scope, now time.Time) (State, bool) {
 	return adopt(scope, now, true)
 }
 
+func carryMemory(dst *State, src State) {
+	dst.Accepted, dst.Extracted = src.Accepted, src.Extracted
+	dst.CarriedFrom = src.SessionID
+	carryDriftLedger(dst, src)
+}
+
+func resetOnClear(s *State, now time.Time, carry bool) {
+	old := *s
+	expireProtection(s, now.UTC())
+	*s = fill(State{CreatedAt: now.UTC(), Recovery: s.Recovery, Protection: s.Protection,
+		PromptRevision: old.PromptRevision + 1}, ScopeOf(old))
+	// The receiver still needs to reconcile a spent request after clear.
+	// Keep its evidence in this scope without carrying any approval.
+	if r := old.TransferReview; r != nil && (r.Status == "consumed" || r.Status == "uncertain") {
+		s.TransferReview = &TransferReview{Binding: r.Binding, Status: r.Status}
+	}
+	if carry {
+		carryMemory(s, old)
+	}
+}
+
+// ClearTemporary also drops per-session grants when local memory is disabled.
+func ClearTemporary(scope Scope) error {
+	own, err := Load(scope)
+	if err != nil || (own.CreatedAt.IsZero() && !scope.RuleDecisionsOnly) {
+		return err
+	}
+	_, err = Update(scope, func(s *State) error {
+		resetOnClear(s, nowFn(), false)
+		return nil
+	})
+	return err
+}
+
 func adopt(scope Scope, now time.Time, clearOnly bool) (State, bool) {
-	if own, err := Load(scope); err == nil && hasContent(own) && own.AdoptedBy == "" {
-		if own.SealedAt.IsZero() {
-			return own, true
-		}
+	own, err := Load(scope)
+	if err != nil {
+		return State{}, false
+	}
+	if scope.RuleDecisionsOnly || !own.CreatedAt.IsZero() || own.Recovery != nil {
 		s, err := Update(scope, func(s *State) error {
-			s.SealedAt, s.SealedReason = time.Time{}, ""
+			carry := !scope.RuleDecisionsOnly && hasContent(*s) && s.AdoptedBy == "" && continuationRequested(*s, now) &&
+				(s.SealedAt.IsZero() || sealedWithin(*s, now, clearOnly))
+			resetOnClear(s, now, carry)
 			return nil
 		})
-		return s, err == nil
+		if err != nil {
+			logf("clear: %v", err)
+			return State{}, false
+		}
+		return s, s.CarriedFrom != ""
 	}
 	start := time.Now()
 	for {
 		at := now.Add(time.Since(start))
 		cands, unsealedPeers := adoptCandidates(scope, at, clearOnly)
 		switch {
-		case len(cands) == 1:
+		case len(cands) == 1 && !unsealedPeers && continuationRequested(cands[0], at):
 			return take(scope, cands[0], at, clearOnly)
 		case len(cands) == 0 && unsealedPeers && time.Since(start) < adoptPollBound:
 			time.Sleep(50 * time.Millisecond)
@@ -407,7 +447,7 @@ func adoptCandidates(scope Scope, at time.Time, clearOnly bool) (cands []State, 
 		switch {
 		case sealedWithin(s, at, clearOnly):
 			cands = append(cands, s)
-		case s.SealedAt.IsZero():
+		case s.SealedAt.IsZero() && continuationRequested(s, at):
 			unsealedPeers = true
 		}
 	}
@@ -426,7 +466,7 @@ func take(scope Scope, cand State, at time.Time, clearOnly bool) (State, bool) {
 	from := ScopeOf(cand)
 	var won State
 	_, err := Update(from, func(s *State) error {
-		if s.AdoptedBy != "" || !sealedWithin(*s, at, clearOnly) || !hasContent(*s) {
+		if !continuationRequested(*s, at) || s.AdoptedBy != "" || !sealedWithin(*s, at, clearOnly) || !hasContent(*s) {
 			return errStale
 		}
 		s.AdoptedBy = scope.SessionID
@@ -440,10 +480,11 @@ func take(scope Scope, cand State, at time.Time, clearOnly bool) (State, bool) {
 		return State{}, false
 	}
 	s, err := Update(scope, func(s *State) error {
-		s.Accepted = won.Accepted
-		s.Extracted = won.Extracted
-		s.CarriedFrom = won.SessionID
-		carryDriftLedger(s, won)
+		if hasContent(*s) || s.PromptRevision != 0 {
+			return errStale
+		}
+		resetOnClear(s, at, false)
+		carryMemory(s, won)
 		return nil
 	})
 	if err != nil {

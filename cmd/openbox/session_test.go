@@ -665,3 +665,29 @@ func TestSessionView_DenialIsOnlyTheRulesOpenDenial(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionTransferReviewRedacted(t *testing.T) {
+	isolateHome(t)
+	root := seedDemoSession(t, "session-transfer")
+	scope := goalScope(t, "session-transfer", root)
+	deadline := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
+	for _, tc := range []struct{ stored, want string }{{"pending", "pending"}, {"uncertain", "uncertain"}, {"consumed", "consumed"}, {"approved", "unverified"}, {"refused", "refused"}, {"arbitrary-sensitive-input", "unverified"}} {
+		_, err := constraints.Update(scope, func(s *constraints.State) error {
+			s.TransferReview = &constraints.TransferReview{Status: tc.stored, Signature: "private-signature", Binding: constraints.TransferBinding{Digest: "private-binding", Expires: deadline.UnixNano()}}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, out, errb := testApp(nil)
+		if code := a.run([]string{"session", "show", "--json"}); code != exitOK {
+			t.Fatal(errb.String())
+		}
+		var view struct {
+			Review map[string]string `json:"transfer_review"`
+		}
+		if json.Unmarshal(out.Bytes(), &view) != nil || len(view.Review) != 2 || view.Review["status"] != tc.want || view.Review["expires_at"] != deadline.Format(time.RFC3339) || strings.Contains(out.String(), "private-") || strings.Contains(out.String(), "arbitrary-sensitive-input") {
+			t.Fatalf("unsafe or missing projection for %s", tc.stored)
+		}
+	}
+}

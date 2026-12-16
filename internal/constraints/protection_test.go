@@ -106,7 +106,10 @@ func TestProtectionLifecycleAndGC(t *testing.T) {
 	if err != nil || s.Protection == nil {
 		t.Fatalf("GC lost active protection: %v", err)
 	}
-	if own, ok := Adopt(scope, time.Now()); !ok || len(CheckProtection(own, []FileChange{{Coverage: CoverageUnavailable}})) == 0 {
+	if err := StartProtection(scope, false); err != nil {
+		t.Fatal(err)
+	}
+	if own, err := Load(scope); err != nil || len(CheckProtection(own, []FileChange{{Coverage: CoverageUnavailable}})) == 0 {
 		t.Fatal("reconnect lost protection")
 	}
 	if err := Seal(scope, SealReasonClear); err != nil {
@@ -117,7 +120,7 @@ func TestProtectionLifecycleAndGC(t *testing.T) {
 		t.Fatalf("end: %+v", s.Protection)
 	}
 	own, ok := Adopt(scope, time.Now())
-	if !ok || len(CheckProtection(own, []FileChange{{Coverage: CoverageUnavailable}})) != 0 {
+	if ok || len(CheckProtection(own, []FileChange{{Coverage: CoverageUnavailable}})) != 0 {
 		t.Fatal("same-id clear revived protection")
 	}
 }

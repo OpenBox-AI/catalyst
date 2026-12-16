@@ -21,4 +21,11 @@ type PersonalWarnDecision struct {
 	// Holds counts how many times in a row this exact action was held in
 	// its thread with no decision recorded. An older engine ignores it.
 	Holds int `json:"holds,omitempty"`
+	// Origin is the tool call that first held the action in this run of
+	// holds: every later hold of it with no decision reports the finding
+	// references derived from it. A decision ends the run.
+	Origin string `json:"origin,omitempty"`
+	// Turn is the provider turn a Catalyst decision was recorded in: the
+	// acting agent's Proceed once releases a retry only in that turn.
+	Turn string `json:"turn,omitempty"`
 }

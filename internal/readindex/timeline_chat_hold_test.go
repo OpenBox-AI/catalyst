@@ -87,3 +87,78 @@ func TestChatHoldProjectsDeveloperDecision(t *testing.T) {
 		})
 	}
 }
+
+// The same action held three times before a decision keeps one finding
+// reference. The timeline shows three held attempts of one finding; the
+// decision and the released retry belong to the last hold before the reply,
+// and decision history keeps one finding.
+func TestRepeatedHoldKeepsOneFindingAndThreeAttempts(t *testing.T) {
+	const ref = "F-0000000000000000000000d1"
+	for _, tc := range []struct {
+		name, reply, category, check string
+	}{
+		{"agent proceeds after the third hold", "agent_proceed_once", "rule", ""},
+		{"developer allows a privacy hold in chat", "developer_allow_once", "security", "privacy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			path := filepath.Join(f.src.TraceDir, "trace-repeat.jsonl")
+			row := func(stage, hook, invocation, tool, outcome string, offset time.Duration) trace.Record {
+				r := decisionTestRow(stage, hook, timelineTestScope, "thread", tool, invocation, testNow.Add(offset))
+				r.Activity.Tool, r.Outcome, r.EventType = "Bash", outcome, hook
+				r.Detail = map[string]any{"finding_ref": ref}
+				return r
+			}
+			var rows []trace.Record
+			for i, id := range []string{"1", "2", "3"} {
+				at := time.Duration(i) * 10 * time.Second
+				finding := row(trace.StageDecisionFinding, "PreToolUse", "hold-"+id, "call-"+id, "block", at)
+				finding.Correlation.TurnID = "turn-" + id
+				finding.Detail["decision_required"], finding.Detail["category"], finding.Detail["source"], finding.Detail["mode"] = true, tc.category, "catalyst", "block"
+				if tc.reply == "developer_allow_once" {
+					finding.Detail["route"] = "chat"
+				}
+				if tc.check != "" {
+					finding.Detail["check"] = tc.check
+				}
+				hold := row("activity.governance", "PreToolUse", "hold-"+id, "call-"+id, "deny", at+time.Second)
+				hold.Correlation.TurnID = "turn-" + id
+				hold.Detail = nil
+				hold.Activity.Governance = &trace.GovernanceEvidence{Source: "catalyst", Verdict: "deny", Applied: "deny", Emitted: true, Refused: true, WriteState: "complete"}
+				hold.Activity.Execution = "prevented"
+				rows = append(rows, finding, row(trace.StageDecisionNotice, "PreToolUse", "hold-"+id, "call-"+id, "model", at+time.Second), hold)
+			}
+			answer := row(trace.StageDecisionResponse, "PreToolUse", "reply", "call-reply", tc.reply, 25*time.Second)
+			if tc.reply == "developer_allow_once" {
+				answer = row(trace.StageDecisionResponse, "UserPromptSubmit", "prompt", "", tc.reply, 25*time.Second)
+				answer.Activity.Kind, answer.Activity.Tool = "prompt", ""
+				answer.Detail["actor"], answer.Detail["channel"] = "developer", "chat"
+			}
+			retry := row(trace.StageDecisionRetry, "PreToolUse", "retry", "call-retry", "authorized", 26*time.Second)
+			rows = append(rows, answer, retry)
+			appendDecisionRows(t, path, rows...)
+			f.ingest(t)
+
+			history, _, err := f.db.ReadDecisionHistory(t.Context(), testNow.Add(time.Minute), "")
+			if err != nil || len(history) != 1 || history[0].Ref != ref || history[0].Outcome != tc.reply || history[0].FinalDecision != "allow" {
+				t.Fatalf("decision history = %+v, %v; want one finding, released", history, err)
+			}
+			snapshot, held, err := f.db.ReadTimeline(t.Context(), f.src.TraceDir, timelineTestScope, "", timeline.Filters{Verdict: "block"}, "", false)
+			if err != nil || len(held.Items) != 2 {
+				t.Fatalf("held attempts = %+v, %v; want the first two holds", held, err)
+			}
+			for _, item := range held.Items {
+				if h := item.HoldOutcome; item.Status != "blocked" || h == nil || h.Decision != nil || h.FinalDecision != "" {
+					t.Fatalf("an earlier hold took the decision: %+v, %+v", item, h)
+				}
+			}
+			_, allowed, err := f.db.ReadTimeline(t.Context(), f.src.TraceDir, timelineTestScope, snapshot.Encoded, timeline.Filters{Verdict: "allow"}, "", false)
+			if err != nil || len(allowed.Items) != 1 {
+				t.Fatalf("released attempts = %+v, %v; want the third hold", allowed, err)
+			}
+			if h := allowed.Items[0].HoldOutcome; h == nil || h.Decision == nil || h.Decision.Outcome != tc.reply || h.FinalDecision != "allow" {
+				t.Fatalf("the last hold = %+v", h)
+			}
+		})
+	}
+}

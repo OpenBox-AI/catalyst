@@ -3,7 +3,6 @@ package hookflow
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"slices"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/constraints/checkinput"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/decide"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/ruleclass"
@@ -56,6 +56,8 @@ type CatalystActionCheck struct {
 }
 
 type CatalystActionEvaluation struct {
+	transfer               *checkinput.TransferReviewDetails
+	sessionBasis           string
 	ReminderHold           []constraints.RuleReminder
 	reminderTurn           time.Time
 	Verdict, Reason, Basis string
@@ -131,6 +133,8 @@ func (c CatalystActionCheck) gapNotice() (AgentNotice, bool) {
 	}
 	code := ""
 	switch {
+	case (c.Method == "scope" || c.Method == "transfer") && c.unevaluated:
+		code = "operation_unverified"
 	case c.Skipped:
 		code = "evidence_withheld"
 	case c.Fallback && (c.scored || c.quiet && !c.probation):
@@ -309,6 +313,8 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	in.CheckReads, in.Reservation.autonomous = true, true
 	effect := classifyCall(in.Scope, in.Cwd, in.Tool, in.Input)
 	frame := perCallFrameForState(in, state, perCallChangeForEffect(in.Cwd, in.Tool, in.Input, effect))
+	result.bindOperation(in, frame.shape.MCP)
+	effect.Changes = frame.call.Changes
 	home, _ := devconfig.Home()
 	if bad, v := constraints.SelfAckViolation(in.Tool, in.Input, in.Cwd, home); bad {
 		result.protect("security", selfProtectionText(in.Tool, v))
@@ -360,27 +366,38 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 		if uncompiled {
 			rule.Method = constraints.MethodJudged
 		}
+		selection := frame.selectAction(rule, baseShape, len(readPaths) > 0, inspection)
+		if selection.State == constraints.SelectionUnknown || rule.Selector != nil && selection.State == constraints.SelectionMismatch {
+			verdict := catalystAllow
+			if selection.State == constraints.SelectionUnknown && breakDecision(rule.Action) != perCallAllow {
+				verdict = catalystDeny
+			}
+			result.add(group, rule.UID, "scope", verdict, ruleReason(rule, "Operation scope: "+selection.Reason+"."))
+			if selection.State == constraints.SelectionUnknown {
+				check := &result.Checks[len(result.Checks)-1]
+				check.unevaluated = true
+				check.Advisory = rule.Action == decide.ActionWarn
+				check.privateReason = "The operation identity could not be verified."
+				if verdict == catalystDeny && !rule.Probation() {
+					check.final = true
+					result.NonOverridable = true
+				}
+			}
+			continue
+		}
+		if typedTransfer(rule) {
+			result.checkTransfer(in, frame, rule)
+			continue
+		}
 		if fileChange && !rule.Probation() && class.moment == "first_change" && !reminderWasTold(state.Run.RemindersTold, in.ReminderTurnID, rule.UID) {
 			owner := in.ruleCheckout
 			if owner == "" {
 				owner = in.Scope.Checkout
 			}
-			observations = append(observations, ruleOpportunity{rule, owner, "reminder"})
+			// Deliver the turn notice here. Only matching actions below create a receipt.
 			due = append(due, constraints.RuleReminder{Ref: constraints.ObligationRef(state, rule, owner, "reminder"), UID: rule.UID, Label: rule.Label, Text: rule.Text, Moment: class.moment})
 		}
-		shape := literalReadRuleShape(baseShape, rule, len(readPaths) > 0)
-		applicable, _ := constraints.Applicable([]constraints.ActiveRule{rule}, shape)
-		if len(applicable) == 0 && frame.shape.Kind == constraints.CallCommand {
-			effectShape := shape
-			switch {
-			case len(frame.call.Changes) > 0:
-				effectShape.Kind = constraints.CallChange
-			case inspection != "" && rule.Method != constraints.MethodExact:
-				effectShape.Kind = constraints.CallRead
-			}
-			applicable, _ = constraints.Applicable([]constraints.ActiveRule{rule}, effectShape)
-		}
-		if len(applicable) == 0 {
+		if selection.State == constraints.SelectionMismatch {
 			result.add(group, rule.UID, "scope", catalystAllow, "The action falls outside this rule's configured scope.")
 			continue
 		}
@@ -395,7 +412,7 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 			if uncompiled {
 				tracked.Method = constraints.MethodUncompiled
 			}
-			if class.moment != "first_change" || fileChange {
+			if handoffActionApplies(tracked, class, baseShape, state.EffectiveGoal(), fileChange, provablyReads(frame, inspection)) {
 				owner := in.ruleCheckout
 				if owner == "" {
 					owner = in.Scope.Checkout
@@ -417,6 +434,11 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 			}
 			result.add(group, rule.UID, "cel", verdict, ruleReason(rule, reason))
 			result.Checks[len(result.Checks)-1].unevaluated = checked.Err != nil
+			// An explicit block requires the protected release route. An
+			// advisory probation finding must not harden an unrelated Ask.
+			if verdict == catalystDeny && rule.Action == decide.ActionBlock && !rule.Probation() {
+				result.NonOverridable = true
+			}
 		} else {
 			runStateNote := ""
 			if !uncompiled {
@@ -485,6 +507,7 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	selection := lms.ResolveActionJudge(in.Scope.Provider)
 	result.judgeItems(ctx, logger, in, frame, attempt, judged, probationJudged, selection)
 	basis, ruleBasis := constraints.DecisionBasis(state), ruleSnapshot(in.Rules)
+	result.sessionBasis = basis
 	result.Basis = constraints.TextHash(strings.Join([]string{basis, in.ruleCheckout, ruleBasis, string(security.Final), security.Source, security.DecidingRule, strings.Join(security.RuleIDs, ",")}, "\x00"))
 	if len(judged) > 0 {
 		result.Basis = constraints.TextHash(fmt.Sprintf("%s/%#v/%t", result.Basis, selection, result.describe))
@@ -576,7 +599,7 @@ func (e *CatalystActionEvaluation) settleProbation() {
 			continue
 		}
 		c.probation = true
-		if c.Method == "scope" || c.Method == "class" {
+		if (c.Method == "scope" && !c.unevaluated) || c.Method == "class" {
 			continue
 		}
 		undecided := c.Fallback || c.Skipped || c.unevaluated
@@ -658,12 +681,9 @@ func catalystActiveRules(in PerCallInput, state constraints.State, frame perCall
 		if r.Status != "active" && r.Status != constraints.RuleProbation || slices.ContainsFunc(rules, func(a constraints.ActiveRule) bool { return a.UID == r.RuleUID && a.Source == ruleSource(r.ScopeType) }) {
 			continue
 		}
-		var trigger struct {
-			Paths []string `json:"paths"`
-		}
-		_ = json.Unmarshal(r.Trigger, &trigger)
+		trigger := decodeRuleTrigger(r.Trigger)
 		rules = append(rules, constraints.ActiveRule{UID: r.RuleUID, RevisionUID: r.RuleRevisionUID, CheckRevisionUID: RuleCheckRevision(r), Status: r.Status,
-			Label: r.Label, Text: r.Instruction, Scope: trigger.Paths, Source: ruleSource(r.ScopeType), Method: constraints.MethodJudged, Action: r.OnViolation})
+			Label: r.Label, Text: r.Instruction, Scope: trigger.Paths, Selector: trigger.Selector, Source: ruleSource(r.ScopeType), Method: constraints.MethodJudged, Action: r.OnViolation})
 	}
 	return rules
 }

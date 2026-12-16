@@ -440,6 +440,7 @@ func TestSuppressionsNeverCarryPastAdoption(t *testing.T) {
 	withSuppression := func(sid, root string) {
 		t.Helper()
 		if _, err := Update(scopeIn(root, sid), func(s *State) error {
+			s.ContinueRequestedAt = now
 			SetGoal(s, "goal of "+sid)
 			AddConstraint(s, "rule of "+sid, SourceExtracted)
 			s.Suppressions = []Suppression{signed(t, *s, Suppression{ConstraintUID: "u", Revision: 1, CheckKind: KindPathScope,

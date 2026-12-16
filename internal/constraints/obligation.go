@@ -25,6 +25,9 @@ const (
 // Only rule identifiers, hashes and fixed outcomes are retained. Rule text,
 // commands, stdout and file contents aren't part of the ledger.
 type Obligation struct {
+	Hint          string    `json:"-"`
+	RequiredFile  bool      `json:"-"`
+	Label         string    `json:"-"` // Resolved for the current local review only.
 	Ref           string    `json:"ref"`
 	RuleUID       string    `json:"rule_uid"`
 	Revision      string    `json:"revision"`
@@ -42,15 +45,22 @@ type Obligation struct {
 	measured      string    // Present only in memory for this measurement pass.
 }
 
+// HandoffDismissal records a closed request without changing rule evidence.
+type HandoffDismissal struct {
+	Binding string    `json:"binding"`
+	At      time.Time `json:"at"`
+}
+
 type FollowThroughState struct {
-	Snapshot      string            `json:"snapshot,omitempty"`
-	Task          string            `json:"task,omitempty"`
-	Items         []Obligation      `json:"items,omitempty"`
-	Overflow      bool              `json:"overflow,omitempty"`
-	Generation    string            `json:"generation,omitempty"`
-	PendingRepair string            `json:"pending_repair,omitempty"`
-	Pending       string            `json:"pending,omitempty"`
-	Grant         *HandoffException `json:"grant,omitempty"`
+	Dismissals    []HandoffDismissal `json:"dismissals,omitempty"`
+	Snapshot      string             `json:"snapshot,omitempty"`
+	Task          string             `json:"task,omitempty"`
+	Items         []Obligation       `json:"items,omitempty"`
+	Overflow      bool               `json:"overflow,omitempty"`
+	Generation    string             `json:"generation,omitempty"`
+	PendingRepair string             `json:"pending_repair,omitempty"`
+	Pending       string             `json:"pending,omitempty"`
+	Grant         *HandoffException  `json:"grant,omitempty"`
 }
 
 func ledgerHash(v any) string {
@@ -111,7 +121,7 @@ func TrackObligation(s *State, r ActiveRule, owner, mode string, authoredText ..
 	f := &s.FollowThrough
 	task := obligationTask(*s)
 	if f.Task != task {
-		*f = FollowThroughState{Task: task, Generation: NewUID()}
+		*f = FollowThroughState{Task: task, Generation: NewUID(), Dismissals: f.Dismissals}
 	}
 	ref := ObligationRef(*s, r, owner, mode)
 	if ref == "" {
@@ -125,9 +135,10 @@ func TrackObligation(s *State, r ActiveRule, owner, mode string, authoredText ..
 		text = ""
 	}
 	prerequisite := len(text) <= 512 && approvalBeforeEdit.MatchString(strings.ToLower(strings.Join(strings.Fields(text), " ")))
-	item := Obligation{Ref: ref, RuleUID: r.UID, Revision: r.RevisionUID, Source: r.Source, Mode: mode, Owner: TextHash(owner), Definition: ledgerHash(r), Outcome: ObligationUnverified, Prerequisite: prerequisite}
+	item := Obligation{Label: r.Label, Ref: ref, RuleUID: r.UID, Revision: r.RevisionUID, Source: r.Source, Mode: mode, Owner: TextHash(owner), Definition: ledgerHash(r), Outcome: ObligationUnverified, Prerequisite: prerequisite}
 	for i, o := range f.Items {
 		if o.Ref == ref {
+			f.Items[i].Label = r.Label
 			if o.boundRef(task) != ref {
 				f.Items[i] = item
 			} else if prerequisite && !o.Prerequisite {

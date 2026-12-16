@@ -26,7 +26,7 @@ func goalSeed(t *testing.T, sid string) {
 	}
 }
 
-// Every Codex SessionStart source re-tells the goal. Codex's clear may keep
+// A requested continuation re-tells the goal. Codex's clear may keep
 // the session id or mint a new one (not yet measured): both are covered, the
 // kept id by loading the state, a new id by the single-candidate adoption.
 func TestSessionStart_InjectsAllSources_Codex(t *testing.T) {
@@ -46,6 +46,7 @@ func TestSessionStart_InjectsAllSources_Codex(t *testing.T) {
 				goalSeed(t, c.sid)
 			} else {
 				goalSeed(t, c.sealed)
+				runHook(t, "UserPromptSubmit", standInPrompt(c.sealed, "/tmp", "OpenBox continue after clear"))
 				if out, _ := runHook(t, "SessionEnd", `{"hook_event_name":"SessionEnd","session_id":"`+c.sealed+`","cwd":"/tmp","reason":"other"}`); out != "" {
 					t.Fatalf("SessionEnd wrote %q", out)
 				}

@@ -196,9 +196,12 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 		}
 		switch hook {
 		case HookUserPromptSubmit:
+			// A developer prompt opens a new turn: a decision the agent recorded
+			// in the last one is spent or void, even when no turn id was sent.
+			hookflow.ResetPersonalWarn(goalScope, activity, true)
 			hookflow.RecordDesktopTurn(logger, goalScope, ev.TurnID)
 		case HookSessionStart, HookSessionEnd, HookStop:
-			hookflow.ResetPersonalWarn(goalScope, activity)
+			hookflow.ResetPersonalWarn(goalScope, activity, hook == HookStop)
 			hookflow.RecordDesktopTurn(logger, goalScope, "")
 		}
 	}

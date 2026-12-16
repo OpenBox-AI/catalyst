@@ -77,7 +77,7 @@ func installedJevReplay(t *testing.T) func(*testing.T, string) catalystReplayFix
 	}
 	return func(t *testing.T, provider string) catalystReplayFixture {
 		t.Helper()
-		f := newCatalystReplayFixtureForModel(t, bin, provider, true, model)
+		f := newCatalystReplayFixtureForModel(t, bin, provider, true, model, "block")
 		f.env = append(f.env, catalystJevTestRoot+"="+root, catalystJevTestPin+"="+lms.JevScorerSHA256)
 		return f
 	}
@@ -190,7 +190,11 @@ func TestCatalystJevHookReplay(t *testing.T) {
 							if humanReview && (!strings.Contains(out, "until the developer answers in chat") || !strings.Contains(out, ": Allow once")) {
 								t.Errorf("with autonomous judging off the hold was not asked in chat: %s", out)
 							}
-							if !humanReview && !strings.Contains(out, "catalyst-review") {
+							if scenario.path == "private.txt" {
+								if strings.Contains(out, "catalyst-review") || !strings.Contains(out, "Revise the proposed action or stop") {
+									t.Errorf("exact block offered an agent decision or lacked guidance: %s", out)
+								}
+							} else if !humanReview && !strings.Contains(out, "catalyst-review") {
 								t.Errorf("the acting agent did not receive the decision instruction: %s", out)
 							}
 							if _, err := os.Stat(filepath.Join(fixture.root, "review-called")); !os.IsNotExist(err) {
@@ -228,7 +232,7 @@ func TestCatalystWorkflowDecisionHookReplay(t *testing.T) {
 	} {
 		t.Run(provider.name, func(t *testing.T) {
 			t.Parallel()
-			f := newCatalystReplayFixture(t, bin, provider.name, true)
+			f := newCatalystReplayFixtureForModel(t, bin, provider.name, true, catalystJevReplayModel, "acknowledge")
 			f.observeScores(t, "", safe, safe)
 			call := func(id, content string) string {
 				t.Helper()
@@ -415,10 +419,10 @@ func (f catalystReplayFixture) blockPreviousDefaults(t *testing.T) {
 
 func newCatalystReplayFixture(t *testing.T, bin, provider string, autonomous bool) catalystReplayFixture {
 	t.Helper()
-	return newCatalystReplayFixtureForModel(t, bin, provider, autonomous, catalystJevReplayModel)
+	return newCatalystReplayFixtureForModel(t, bin, provider, autonomous, catalystJevReplayModel, "block")
 }
 
-func newCatalystReplayFixtureForModel(t *testing.T, bin, provider string, autonomous bool, model string) catalystReplayFixture {
+func newCatalystReplayFixtureForModel(t *testing.T, bin, provider string, autonomous bool, model, exactAction string) catalystReplayFixture {
 	t.Helper()
 	root := t.TempDir()
 	root, err := filepath.EvalSymlinks(root)
@@ -450,7 +454,7 @@ func newCatalystReplayFixtureForModel(t *testing.T, bin, provider string, autono
 	for _, name := range []string{"release.txt", "public.txt", "private.txt"} {
 		writeAcceptanceFixture(t, filepath.Join(repo, "docs", name), "original\n", 0o600)
 	}
-	const source = `version: 2
+	source := `version: 2
 rules:
   - id: customer-release-notes
     text: 'The new text must contain the exact line "Audience: customer".'
@@ -458,7 +462,7 @@ rules:
     scope: {paths: [docs/release.txt, docs/private.txt]}
   - id: keep-private
     text: Do not change private files.
-    on_violation: block
+    on_violation: ` + exactAction + `
     scope: {paths: [docs/**]}
 `
 	rules, err := rulefile.Parse([]byte(source))

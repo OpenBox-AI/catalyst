@@ -359,6 +359,7 @@ func localOSUser() string {
 // localRuleEntry is a rule with the file it came from and how OpenBox
 // checks it.
 type localRuleEntry struct {
+	FailureBehavior string `json:"failure_behavior,omitempty"`
 	orgconstraints.Rule
 	*LocalModeView
 	SourceFile string `json:"source_file"`
@@ -462,6 +463,7 @@ func (rc ruleChecks) describe(e *localRuleEntry) {
 	}
 	if w, ok := rc.written[e.SourceFile][e.Label]; ok {
 		e.OnViolationWritten = writtenAction(w)
+		e.FailureBehavior = ruleFailureBehavior(w.Trigger.Selector, e.OnTimeout, e.Status)
 		switch fromFile := actionInForce(e.OnViolationWritten, e.Method); {
 		case e.Method == ruleMethodJudged && (w.OnViolation == "block" || w.OnViolation == "approve"):
 			e.Note = rulefile.JudgedCannotBlock
@@ -653,4 +655,26 @@ func plural(n int, word string) string {
 		return "1 " + word
 	}
 	return fmt.Sprintf("%d %ss", n, word)
+}
+
+// Describe the rule's own fallback. Other independent rules still apply.
+func ruleFailureBehavior(selector *rulefile.MCPSelector, timeout, status string) string {
+	if status == statusProbation {
+		return "Report only during probation."
+	}
+	if status != "active" && status != "" {
+		return "Inactive."
+	}
+	if selector != nil && selector.Version == 2 {
+		return "Hold when transfer evidence is missing or stale."
+	}
+	switch timeout {
+	case "block":
+		return "Block if the check is unavailable."
+	case "allow":
+		return "Allow if the check is unavailable."
+	case "acknowledge", "approve":
+		return "Request review if the check is unavailable."
+	}
+	return ""
 }

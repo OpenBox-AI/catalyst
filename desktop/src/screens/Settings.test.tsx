@@ -467,7 +467,7 @@ describe("General", () => {
 
 describe("An agent's tab", () => {
   it("groups what is sent to OpenBox, the goal rules, and Advanced, and holds each change for the save bar", async () => {
-    const cli = settingsCli({ "config set": ok({ changes: [] }) });
+    const cli = settingsCli({ status: statusOf(["claude-code"], { mode: "cloud" }), "config set": ok({ changes: [] }) });
     renderWith(<Settings initialTab="claude-code" />, cli);
     const sent = await screen.findByRole("region", { name: "Sent to OpenBox" });
     expect(within(sent).getAllByRole("switch").map((s) => s.getAttribute("aria-label"))).toEqual(["Send prompts and command text", "Send activity to OpenBox", "Send token usage"]);
@@ -480,7 +480,7 @@ describe("An agent's tab", () => {
 
   it("drops a change undone before Save, and Discard drops them all", async () => {
     renderWith(<Settings initialTab="claude-code" />, settingsCli());
-    const capture = await screen.findByRole("switch", { name: "Send prompts and command text" });
+    const capture = await screen.findByRole("switch", { name: "Capture prompts and command text" });
     fireEvent.click(capture);
     fireEvent.click(capture);
     expect(saveBar()).toBeNull();
@@ -596,7 +596,7 @@ describe("An agent's tab", () => {
   });
 
   it("keeps Organization Advanced closed and holds the approver wait in seconds", async () => {
-    const cli = settingsCli({ "config get --provider claude-code": config("claude-code", { mode: "cloud" }), "config set": ok({ changes: [] }) });
+    const cli = settingsCli({ status: statusOf(["claude-code"], { mode: "cloud" }), "config get --provider claude-code": config("claude-code", { mode: "cloud" }), "config set": ok({ changes: [] }) });
     renderWith(<Settings initialTab="claude-code" />, cli);
     await screen.findByRole("region", { name: "Sent to OpenBox" });
     expect(screen.queryByRole("switch", { name: "Detect secrets" })).toBeNull();
@@ -650,7 +650,7 @@ describe("An agent's tab", () => {
 
   it("asks nothing about trusting hooks in Codex: its administrator-owned hooks need no approval there", async () => {
     renderWith(<Settings initialTab="codex" />, settingsCli());
-    await screen.findByRole("region", { name: "Sent to OpenBox" });
+    await screen.findByRole("region", { name: "Activity settings" });
     expect(document.body.textContent).not.toMatch(/approve OpenBox again|Trust OpenBox|\/hooks/);
   });
 
@@ -681,19 +681,19 @@ describe("An agent's tab", () => {
   it("drops unsaved edits and switches tabs on Discard", async () => {
     const cli = settingsCli();
     renderWith(<Settings initialTab="claude-code" />, cli);
-    fireEvent.click(await screen.findByRole("switch", { name: "Send prompts and command text" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
     fireEvent.click(screen.getByRole("tab", { name: "Safety Checks" }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "Safety Checks" }).getAttribute("aria-selected")).toBe("true"));
     expect(saveBar()).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Claude Code" }));
-    expect((await screen.findByRole("switch", { name: "Send prompts and command text" })).getAttribute("aria-checked")).toBe("false");
+    expect((await screen.findByRole("switch", { name: "Capture prompts and command text" })).getAttribute("aria-checked")).toBe("false");
     expect(savesOf(cli)).toEqual([]);
   });
 
   it("stays on its tab when a Save from the question fails, with the error in the save bar", async () => {
     renderWith(<Settings initialTab="claude-code" />, settingsCli({ "config set": fail("read_only", "content_capture is set by OPENBOX_CONTENT_CAPTURE") }));
-    fireEvent.click(await screen.findByRole("switch", { name: "Send prompts and command text" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
     fireEvent.click(screen.getByRole("tab", { name: "General" }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name: "Save" }));
     expect((await within(saveBar()!).findByRole("alert")).textContent).toContain("set by OPENBOX_CONTENT_CAPTURE");
@@ -702,7 +702,7 @@ describe("An agent's tab", () => {
 
   it("shows a refused change in the save bar", async () => {
     renderWith(<Settings initialTab="claude-code" />, settingsCli({ "config set": fail("read_only", "content_capture is set by OPENBOX_CONTENT_CAPTURE") }));
-    fireEvent.click(await screen.findByRole("switch", { name: "Send prompts and command text" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
     fireEvent.click(within(saveBar()!).getByRole("button", { name: "Save" }));
     expect((await within(saveBar()!).findByRole("alert")).textContent).toContain("set by OPENBOX_CONTENT_CAPTURE");
   });
@@ -711,7 +711,7 @@ describe("An agent's tab", () => {
     const cli = settingsCli({ "config set": ok({ changes: [] }) });
     const release = cli.hold("config set");
     renderWith(<Settings initialTab="claude-code" />, cli);
-    fireEvent.click(await screen.findByRole("switch", { name: "Send prompts and command text" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
     const save = within(saveBar()!).getByRole<HTMLButtonElement>("button", { name: "Save" });
     fireEvent.click(save);
     await waitFor(() => expect(save.disabled).toBe(true));
@@ -724,7 +724,7 @@ describe("An agent's tab", () => {
       "init --provider claude-code --standalone": ok(),
     });
     renderWith(<Settings initialTab="claude-code" />, cli);
-    fireEvent.click(await screen.findByRole("switch", { name: "Send prompts and command text" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
     fireEvent.click(within(saveBar()!).getByRole("button", { name: "Save" }));
     fireEvent.click(await screen.findByRole("button", { name: "Apply Now" }));
     await waitFor(() => expect(cli.argsOf()).toContain("init --provider claude-code --standalone"));
@@ -740,7 +740,7 @@ describe("An agent's tab", () => {
       [`admin-finalize --plan ${plan}`]: ok({ confirmed: true }),
     });
     const { platform } = renderWith(<Settings initialTab="claude-code" />, cli);
-    fireEvent.click(await screen.findByRole("switch", { name: "Send prompts and command text" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
     fireEvent.click(within(saveBar()!).getByRole("button", { name: "Save" }));
     fireEvent.click(await screen.findByRole("button", { name: "Apply Now" }));
     const dialog = await screen.findByRole("dialog", { name: platform.strings.adminTitle });
@@ -754,7 +754,7 @@ describe("An agent's tab", () => {
 
   it("says a change that can lower protection is confirmed in a macOS prompt", async () => {
     const { platform } = renderWith(<Settings initialTab="claude-code" />, settingsCli());
-    fireEvent.click(await screen.findByRole("switch", { name: "Send prompts and command text" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
     expect(screen.queryByText(platform.strings.systemConfirm)).toBeNull();
     fireEvent.click(screen.getByRole("switch", { name: "Remember goals and session rules" }));
     expect(within(saveBar()!).getByText(platform.strings.systemConfirm)).toBeTruthy();
@@ -762,7 +762,7 @@ describe("An agent's tab", () => {
 
   it("pins the save bar to the window's bottom, edge to edge, on an opaque brand-edged surface, with its content in the page gutter", async () => {
     renderWith(<Settings initialTab="claude-code" />, settingsCli());
-    fireEvent.click(await screen.findByRole("switch", { name: "Send prompts and command text" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
     const classes = saveBar()?.getAttribute("class")?.split(/\s+/) ?? [];
     expect(classes).toEqual(expect.arrayContaining(["sticky", "bottom-0", "border-t-2", "border-primary", "bg-card", "shadow-lg"]));
     expect(classes.filter((c) => c.startsWith("max-w-") || c.includes("/"))).toEqual([]);
@@ -848,7 +848,7 @@ describe("Leaving with unsaved changes", () => {
 
   it("lets the window leave at once with nothing unsaved, and stops guarding once Settings closes", async () => {
     const { leave, guardLeave, unmount } = guarded("claude-code");
-    await screen.findByRole("switch", { name: "Send prompts and command text" });
+    await screen.findByRole("switch", { name: "Capture prompts and command text" });
     const move = vi.fn();
     expect(leave(move)).toBe(false);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -858,7 +858,7 @@ describe("Leaving with unsaved changes", () => {
 
   it("holds the window's move for Save, Discard or Cancel", async () => {
     const { leave } = guarded("claude-code", settingsCli({ "config set": ok({ changes: [] }) }));
-    fireEvent.click(await screen.findByRole("switch", { name: "Send prompts and command text" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
     const move = vi.fn();
     expect(leave(move)).toBe(true);
     fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name: "Cancel" }));
@@ -879,7 +879,7 @@ describe("Leaving with unsaved changes", () => {
 
   it("asks before a reload key, but lets ⌘R refresh in place with the changes kept", async () => {
     renderWith(<Settings initialTab="claude-code" />, settingsCli());
-    fireEvent.click(await screen.findByRole("switch", { name: "Send prompts and command text" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
     fireEvent.keyDown(window, { key: "r", metaKey: true });
     expect(screen.queryByRole("dialog")).toBeNull();
     for (const key of [{ key: "F5" }, { key: "r", ctrlKey: true }, { key: "R", metaKey: true, shiftKey: true }]) {
@@ -922,7 +922,7 @@ describe("Leaving with unsaved changes", () => {
 
   it("holds the window's close only while a change is unsaved, and lets go when Settings closes", async () => {
     const { bridge, listening, unmount } = renderClosable("claude-code");
-    const capture = await screen.findByRole("switch", { name: "Send prompts and command text" });
+    const capture = await screen.findByRole("switch", { name: "Capture prompts and command text" });
     await waitFor(() => expect(listening()).toBe(true));
     expect(bridge.setHeld).toHaveBeenLastCalledWith(false);
     fireEvent.click(capture);
@@ -938,7 +938,7 @@ describe("Leaving with unsaved changes", () => {
 
   it("closes at once when the window's close arrives with nothing unsaved", async () => {
     const { bridge, pressClose, listening } = renderClosable("claude-code");
-    await screen.findByRole("switch", { name: "Send prompts and command text" });
+    await screen.findByRole("switch", { name: "Capture prompts and command text" });
     await waitFor(() => expect(listening()).toBe(true));
     pressClose();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -947,7 +947,7 @@ describe("Leaving with unsaved changes", () => {
 
   it("asks when the window is closed with a change unsaved: Cancel keeps it open, Discard closes it", async () => {
     const { bridge, pressClose, listening } = renderClosable("claude-code");
-    fireEvent.click(await screen.findByRole("switch", { name: "Send prompts and command text" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
     await waitFor(() => expect(listening()).toBe(true));
     pressClose();
     fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name: "Cancel" }));
@@ -962,7 +962,7 @@ describe("Leaving with unsaved changes", () => {
   it("closes the window after Save from the question, once everything is saved", async () => {
     const cli = settingsCli({ "config set": ok({ changes: [] }) });
     const { bridge, pressClose, listening } = renderClosable("claude-code", cli);
-    fireEvent.click(await screen.findByRole("switch", { name: "Send prompts and command text" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
     await waitFor(() => expect(listening()).toBe(true));
     pressClose();
     fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name: "Save" }));
@@ -972,7 +972,7 @@ describe("Leaving with unsaved changes", () => {
 
   it("keeps the window open when the Save it asked for fails, with the error in the save bar", async () => {
     const { bridge, pressClose, listening } = renderClosable("claude-code", settingsCli({ "config set": fail("read_only", "content_capture is set by OPENBOX_CONTENT_CAPTURE") }));
-    fireEvent.click(await screen.findByRole("switch", { name: "Send prompts and command text" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
     await waitFor(() => expect(listening()).toBe(true));
     pressClose();
     fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name: "Save" }));
@@ -997,7 +997,7 @@ describe("Leaving with unsaved changes", () => {
 
   it("asks the browser to warn before unloading only while a change is unsaved", async () => {
     renderWith(<Settings initialTab="claude-code" />, settingsCli());
-    const capture = await screen.findByRole("switch", { name: "Send prompts and command text" });
+    const capture = await screen.findByRole("switch", { name: "Capture prompts and command text" });
     const unload = () => {
       const event = new Event("beforeunload", { cancelable: true });
       window.dispatchEvent(event);
@@ -1146,8 +1146,28 @@ describe("Safety Checks", () => {
 });
 
 describe("Privacy", () => {
+  const agents = ["claude-code", "codex", "muse"];
+  const localTitle = "Your activity stays on this device";
+
+  it("explains local history and optional sharing for every capture state in Personal mode", async () => {
+    renderWith(<Settings initialTab="privacy" />, settingsCli({ status: statusOf(agents) }));
+    const card = await screen.findByRole("region", { name: localTitle });
+    expect(card.textContent).toContain("Catalyst stores your activity history locally. App analytics are shared only with your consent. Optional cloud features may connect to their configured providers.");
+    expect(screen.queryByRole("region", { name: /What Leaves/ })).toBeNull();
+    expect(screen.queryByText("Content")).toBeNull();
+    expect(screen.queryByText("Metadata")).toBeNull();
+  });
+
+  it("keeps disclosures when a selected agent is still connected to an organization", async () => {
+    const mixed = tools(agents).map(tool => ({ ...tool, mode: tool.provider === "muse" ? "cloud" : "standalone" }));
+    renderWith(<Settings initialTab="privacy" />, settingsCli({ status: statusOf(agents, { tools: mixed }) }));
+    const card = await screen.findByRole("region", { name: "What Leaves This Mac" });
+    expect(within(card).getAllByRole("button")).toHaveLength(3);
+    expect(screen.queryByRole("region", { name: localTitle })).toBeNull();
+  });
+
   it("has Records, What Leaves This Mac and Sharing", async () => {
-    renderWith(<Settings initialTab="privacy" />, settingsCli());
+    renderWith(<Settings initialTab="privacy" />, settingsCli({ status: statusOf(agents, { mode: "cloud" }) }));
     await screen.findByRole("region", { name: "What Leaves This Mac" });
     expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label")).filter((l) => ["Records", "What Leaves This Mac", "Sharing"].includes(l ?? ""))).toEqual(["Records", "What Leaves This Mac", "Sharing"]);
   });
@@ -1212,7 +1232,7 @@ describe("Privacy", () => {
   });
 
   it("opens an agent's tab from its What Leaves This Mac row", async () => {
-    renderWith(<Settings initialTab="privacy" />, settingsCli());
+    renderWith(<Settings initialTab="privacy" />, settingsCli({ status: statusOf(agents, { mode: "cloud" }) }));
     const row = await within(await screen.findByRole("region", { name: "What Leaves This Mac" })).findByRole("button", { name: /Codex/ });
     expect(row.textContent).toContain("Metadata only");
     fireEvent.click(row);
@@ -1277,7 +1297,7 @@ describe("Unfinished uninstall", () => {
       renderWith(<Settings />, settingsCli());
       expect(await screen.findByRole("region", { name: "Uninstall" })).toBeTruthy();
       expect(screen.getByRole("tab", { name: "Uninstall" }).getAttribute("aria-selected")).toBe("true");
-      await waitFor(() => expect(screen.queryByRole("switch", { name: "Send prompts and command text" })).toBeNull());
+      await waitFor(() => expect(screen.queryByRole("switch", { name: "Capture prompts and command text" })).toBeNull());
       expect(screen.queryByRole("region", { name: "Account" })).toBeNull();
     } finally {
       clearUninstallPending();

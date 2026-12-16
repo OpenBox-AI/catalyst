@@ -35,13 +35,14 @@ func loadWindowRuleSets(session, checkout string, prior []orgconstraints.Rule, l
 }
 
 type windowCheck struct {
-	triggerGap bool
-	modeKey    string
-	owned      bool
-	set, root  string
-	authored   string
-	rule       constraints.ActiveRule
-	call       celcheck.Call
+	triggerGap   bool
+	operationGap bool
+	modeKey      string
+	owned        bool
+	set, root    string
+	authored     string
+	rule         constraints.ActiveRule
+	call         celcheck.Call
 }
 
 func (e WorktreeEffect) windowChecks(scope constraints.Scope, s constraints.State, t WorktreeTool, prior []orgconstraints.Rule) []windowCheck {
@@ -55,6 +56,7 @@ func (e WorktreeEffect) windowChecks(scope constraints.Scope, s constraints.Stat
 		scope.Checkout = set.root
 		if e.Window != nil && !e.Window.Single {
 			t.Tool = "worktree window"
+			t.MCP = nil
 			t.Input = nil
 		}
 		frame := observedRuleFrame(scope, s, t, e.Changes, set.rules)
@@ -62,6 +64,12 @@ func (e WorktreeEffect) windowChecks(scope constraints.Scope, s constraints.Stat
 		classes := newCatalystClasses(in, s)
 		for _, rule := range slices.Concat(frame.apply, frame.uncompiled) {
 			if seen[rule.UID] || set.name != "session" && rule.Source == constraints.SourceSession {
+				continue
+			}
+			// Post-action file observations cannot attest to a prior payee set.
+			if typedTransfer(rule) || constraints.SelectRule(rule, frame.shape).State == constraints.SelectionUnknown {
+				seen[rule.UID] = true
+				checks = append(checks, windowCheck{operationGap: true, rule: rule, set: set.name, root: set.root})
 				continue
 			}
 			class := classes.of(rule)
