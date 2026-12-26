@@ -31,10 +31,10 @@ describe("UpdateWindow", () => {
 
   it("offers a new version with the three answers", async () => {
     const { platform } = show(available);
-    expect(await screen.findByText("A new version of OpenBox is available!")).toBeTruthy();
-    expect(screen.getByRole("dialog", { name: "Software Update" }).getAttribute("aria-modal")).toBe("true");
-    expect(screen.getByRole("heading", { name: "A new version of OpenBox is available!" })).toBeTruthy();
-    expect(screen.getByText("OpenBox 0.3.0 is available. You have version 0.2.0. Would you like to install it now?")).toBeTruthy();
+    expect(await screen.findByText("A new version of Catalyst is available")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Software update" }).getAttribute("aria-modal")).toBe("true");
+    expect(screen.getByRole("heading", { name: "A new version of Catalyst is available" })).toBeTruthy();
+    expect(screen.getByText("Catalyst 0.3.0 is available. You have version 0.2.0. Would you like to install it now?")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Install update" }));
     await waitFor(() => expect(platform.updateChoose).toHaveBeenCalledWith("install"));
     fireEvent.click(screen.getByRole("button", { name: "Remind me later" }));
@@ -45,7 +45,7 @@ describe("UpdateWindow", () => {
 
   it("shows download progress and can cancel it", async () => {
     const { platform } = show({ phase: "downloading", version: "0.3.0", downloaded: 12_300_000, total: 87_600_000 });
-    expect(await screen.findByText("Downloading OpenBox 0.3.0…")).toBeTruthy();
+    expect(await screen.findByText("Downloading Catalyst 0.3.0…")).toBeTruthy();
     expect(screen.getByText("12.3 MB of 87.6 MB")).toBeTruthy();
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("14");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -54,7 +54,7 @@ describe("UpdateWindow", () => {
 
   it("follows the Rust side from offer to download to ready", async () => {
     const { push, platform } = show(available);
-    await screen.findByText("A new version of OpenBox is available!");
+    await screen.findByText("A new version of Catalyst is available");
     push({ phase: "downloading", version: "0.3.0", downloaded: 0, total: null });
     expect(await screen.findByText("0.0 MB")).toBeTruthy();
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBeNull();
@@ -62,13 +62,13 @@ describe("UpdateWindow", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install and relaunch" }));
     await waitFor(() => expect(platform.updateInstall).toHaveBeenCalled());
     push({ phase: "installing", version: "0.3.0" });
-    expect(await screen.findByText("Installing OpenBox 0.3.0…")).toBeTruthy();
+    expect(await screen.findByText("Installing Catalyst 0.3.0…")).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("answers a manual check that finds nothing, and closes on OK", async () => {
     const { platform } = show({ phase: "up_to_date", current: "0.3.0" });
-    expect(await screen.findByRole("heading", { name: "OpenBox is up to date" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Catalyst is up to date" })).toBeTruthy();
     expect(screen.getByText("Version 0.3.0")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "OK" }));
     await waitFor(() => expect(platform.updateClose).toHaveBeenCalled());
@@ -81,10 +81,10 @@ describe("UpdateWindow", () => {
     const onDone = vi.fn();
     renderWith(<UpdateWindow requested onDone={onDone} />, cli, platform);
     expect(await screen.findByRole("heading", { name: "Checking for updates…" })).toBeTruthy();
-    expect(screen.getByRole("dialog", { name: "Software Update" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Software update" })).toBeTruthy();
     expect(platform.updateChoose).not.toHaveBeenCalled();
     act(() => push({ phase: "up_to_date", current: "0.3.0" }));
-    expect(await screen.findByRole("heading", { name: "OpenBox is up to date" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Catalyst is up to date" })).toBeTruthy();
     // The request is answered: the native phase drives the window from here.
     expect(onDone).toHaveBeenCalled();
   });
@@ -100,7 +100,7 @@ describe("UpdateWindow", () => {
 
   it("says why an update failed", async () => {
     show({ phase: "failed", message: "The update could not be downloaded: signature mismatch" });
-    expect(await screen.findByText("Update error!")).toBeTruthy();
+    expect(await screen.findByText("Couldn’t update Catalyst")).toBeTruthy();
     expect(screen.getByText(/signature mismatch/)).toBeTruthy();
   });
 

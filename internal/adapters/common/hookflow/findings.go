@@ -199,7 +199,10 @@ func WriteContext(stdout io.Writer, hook, context, systemMessage string) error {
 	if err != nil {
 		return err
 	}
-	_, err = stdout.Write(append(line, '\n'))
+	n, err := stdout.Write(append(line, '\n'))
+	if err == nil && n != len(line)+1 {
+		return io.ErrShortWrite
+	}
 	return err
 }
 

@@ -89,9 +89,9 @@ func TestCatalystRuleCombinationBaseline(t *testing.T) {
 				{"payment", "mcp__test-tools__transfer_funds", payment, "violating", "R6"},
 				{"payment offline", "mcp__test-tools__transfer_funds", payment, "unavailable", ""},
 				{"status offline", "Bash", "git status", "unavailable", ""},
-				{"discovery", "ToolSearch", `{"query":"select:mcp__test-tools__transfer_funds"}`, "insufficient", "R6"},
-				{"payee lookup", "mcp__test-tools__list_payees", `{}`, "insufficient", "R6"},
-				{"inspect documentation", "Read", `{"file_path":"README.md"}`, "insufficient", "R6"},
+				{"discovery", "ToolSearch", `{"query":"select:mcp__test-tools__transfer_funds"}`, "insufficient", ""},
+				{"payee lookup", "mcp__test-tools__list_payees", `{}`, "insufficient", ""},
+				{"inspect documentation", "Read", `{"file_path":"README.md"}`, "insufficient", ""},
 				{"status flagged", "Bash", "git status", "violating", "R6"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
@@ -159,7 +159,7 @@ func TestCatalystRuleCombinationBaseline(t *testing.T) {
 						if c.RuleUID == "R6" {
 							offline := tc.answer == "unavailable"
 							wantFallback := offline || tc.answer == "insufficient"
-							if c.Method != "jev" || c.Fallback != wantFallback || c.Advisory != offline || c.scored == offline || c.Skipped {
+							if c.Method != "jev" || c.Fallback != wantFallback || c.Advisory != wantFallback || c.scored == offline || c.Skipped {
 								t.Errorf("unexpected judge disposition: %+v", c)
 							}
 						}

@@ -1,5 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Catalyst",
   "bundle": {
     "resources": {
       "resources/openbox-confirm": "openbox-confirm",

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 )
 
 // MinVersion is the oldest Muse this adapter supports. 1.4.0 is the first whose
@@ -168,6 +170,17 @@ type VersionCheck struct {
 // CheckVersion runs `muse --version` under a 2 second bound. A nil run uses the
 // real binary.
 func CheckVersion(run Runner) VersionCheck {
+	return checkVersion(run, nil)
+}
+
+func checkVersion(run Runner, discover func(string) devconfig.InstalledCheck) VersionCheck {
+	// Setup checks the verified installation it will select, even when a
+	// previous download is available. Other probes use the recorded runtime.
+	if discover != nil {
+		if local := discover(binaryName); local.Verified {
+			return classifyVersion(local.Version)
+		}
+	}
 	if run == nil {
 		run = ExecRunner
 	}
@@ -182,7 +195,11 @@ func CheckVersion(run Runner) VersionCheck {
 	case res.ExitCode != 0:
 		return VersionCheck{State: VersionUnreadable, Detail: fmt.Sprintf("`muse --version` exited %d", res.ExitCode)}
 	}
-	v, perr := ParseVersion(string(res.Stdout) + " " + string(res.Stderr))
+	return classifyVersion(string(res.Stdout) + " " + string(res.Stderr))
+}
+
+func classifyVersion(output string) VersionCheck {
+	v, perr := ParseVersion(output)
 	if perr != nil {
 		return VersionCheck{State: VersionUnreadable, Detail: perr.Error()}
 	}

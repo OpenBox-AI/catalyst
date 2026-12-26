@@ -94,12 +94,13 @@ func seedSystemPACRecord(t *testing.T, home, pacURL, caPath string) {
 // systemPACAlreadyActive's keychain-presence check drives.
 func findCertificateRunner(t *testing.T, sha1 string) activation.Runner {
 	return func(_ context.Context, name string, args ...string) ([]byte, error) {
-		if name == "security" && len(args) > 0 && args[0] == "trust-settings-export" && args[1] == "-d" {
-			raw := `<plist><dict><key>trustVersion</key><integer>1</integer><key>trustList</key><dict><key>` + sha1 + `</key><dict/></dict></dict></plist>`
+		if name == "security" && len(args) > 0 && args[0] == "trust-settings-export" {
+			if args[1] != "-d" {
+				return nil, os.WriteFile(args[len(args)-1], []byte(`<plist><dict><key>trustVersion</key><integer>1</integer><key>trustList</key><dict/></dict></plist>`), 0o600)
+			}
+
+			raw := `<plist><dict><key>trustVersion</key><integer>1</integer><key>trustList</key><dict><key>` + sha1 + `</key><dict><key>trustSettings</key><array><dict><key>kSecTrustSettingsPolicy</key><data>KoZIhvdjZAED</data><key>kSecTrustSettingsPolicyName</key><string>sslServer</string></dict></array></dict></dict></dict></plist>`
 			return nil, os.WriteFile(args[2], []byte(raw), 0o600)
-		}
-		if name == "security" && len(args) > 0 && args[0] == "verify-cert" {
-			return nil, nil
 		}
 		if name == "security" && len(args) > 0 && args[0] == "find-certificate" {
 			return []byte("SHA-1 hash: " + sha1 + "\n"), nil
@@ -171,7 +172,7 @@ func TestSystemPACReachedAfterReadiness(t *testing.T) {
 	activateSystemPACFn = func(ctx context.Context, run activation.Runner, plan activation.Plan) (activation.Outcome, error) {
 		calls++
 		return activation.Outcome{Class: activation.Declined, Reason: "the elevation prompt was declined",
-			Manual: []string{"sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain " + plan.CAPath}}, nil
+			Manual: []string{"openbox relay enable"}}, nil
 	}
 
 	a, _, _ := testApp(map[string]string{"HOME": h.home})
@@ -195,7 +196,7 @@ func TestDeclinedLeavesLaneInstalledAndNamesManualCommands(t *testing.T) {
 	h := newLaneHarness(t)
 	h.seedCA(t)
 
-	const manualCmd = "sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain /fake/ca.pem"
+	const manualCmd = "openbox relay enable"
 	origActivate := activateSystemPACFn
 	t.Cleanup(func() { activateSystemPACFn = origActivate })
 	activateSystemPACFn = func(context.Context, activation.Runner, activation.Plan) (activation.Outcome, error) {

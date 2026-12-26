@@ -17,6 +17,7 @@ package hookflow
 // lane's own refusal, and nothing here panics into the hook.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -29,6 +30,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/api"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/lane"
+	"github.com/openbox-ai/openbox-shift-left/internal/resources/runaway"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/shellcmd"
 )
 
@@ -68,6 +70,7 @@ type ResourceEvent struct {
 	Input      json.RawMessage
 	Background bool   // the shell command runs in the background
 	Reason     string // SessionEnd's reason
+	Output     string // what a failed call printed, to recognise the process limit
 }
 
 func (e ResourceEvent) req() api.Req {
@@ -123,7 +126,7 @@ func ResourceGate(logger *log.Logger, ev ResourceEvent) (deny string) {
 		return ""
 	}
 	req := ev.req()
-	req.Cmd, req.Gate = cmd, true
+	req.Cmd, req.CmdShown, req.Gate = cmd, redact(cmd), true
 	var resp api.TouchResp
 	if err := resourceCall(resourceGateBudget, "/touch", req, &resp); err != nil {
 		if !errors.Is(err, errNoResourceLane) {
@@ -131,10 +134,14 @@ func ResourceGate(logger *log.Logger, ev ResourceEvent) (deny string) {
 		}
 		return ""
 	}
-	if resp.Acquire == nil || resp.Acquire.Granted {
-		return ""
+	if resp.Refuse != "" {
+		return TruncateBytes(resp.Refuse, 3800)
 	}
-	return ResourceDenyText(resp.Kind, resp.Acquire.Reason)
+	if resp.Acquire != nil && !resp.Acquire.Granted {
+		return ResourceDenyText(resp.Kind, resp.Acquire.Reason)
+	}
+	writeTrialLimit(logger, ev, cmd, resp.RunLimit)
+	return ""
 }
 
 // ResourceDenyText is the reason a held heavy command is given.
@@ -157,6 +164,7 @@ func ResourceRenew(logger *log.Logger, ev ResourceEvent) (ok bool) {
 	req := ev.req()
 	if cmd := ev.command(); cmd != "" {
 		req.Cmd, req.RunInBackground = cmd, ev.Background || inputInBackground(ev.Input)
+		writeTrialLimit(logger, ev, cmd, 0) // it has read its limit by now
 	}
 	if err := resourceCall(resourceNoteBudget, "/renew", req, nil); err != nil {
 		if !errors.Is(err, errNoResourceLane) {
@@ -167,26 +175,80 @@ func ResourceRenew(logger *log.Logger, ev ResourceEvent) (ok bool) {
 	return true
 }
 
+// ResourceNotes is what a hook adds to its answer from the lane.
+type ResourceNotes struct {
+	Text string
+	// told tells the lane that the agent was given the runaway messages in Text. They count
+	// as told only then, so one that was never written is given again.
+	told func()
+}
+
 // ResourceNote renews what the session holds (ResourceRenew) and returns the
-// lane's questions for it, for the hook's additionalContext. Questions it
-// returns count as delivered: call it only on a hook whose answer the tool
-// reads.
-func ResourceNote(logger *log.Logger, ev ResourceEvent) (note string) {
+// lane's messages for it, for the hook's additionalContext: what was stopped,
+// then the lane's questions. Questions it returns count as delivered: call it
+// only on a hook whose answer the tool reads.
+func ResourceNote(logger *log.Logger, ev ResourceEvent) (note ResourceNotes) {
 	if !ResourceRenew(logger, ev) {
-		return ""
+		return ResourceNotes{}
 	}
 	defer func() {
 		if r := recover(); r != nil {
 			logger.Printf("resources: inbox: %v", r)
-			note = ""
+			note = ResourceNotes{}
 		}
 	}()
 	var inbox api.InboxResp
 	if err := resourceCall(resourceNoteBudget, "/inbox", ev.req(), &inbox); err != nil {
 		logger.Printf("resources: inbox: %v", err)
-		return ""
+		return ResourceNotes{}
 	}
-	return TruncateBytes(strings.Join(inbox.Questions, "\n\n"), warningContextBytes)
+	var parts, ids []string
+	size := 0
+	for _, i := range inbox.Incidents {
+		if size += len(i.Text) + 2; size > warningContextBytes {
+			break // the rest is given with the next answer
+		}
+		parts, ids = append(parts, i.Text), append(ids, i.ID)
+	}
+	if len(ids) == 0 && ev.command() != "" && processRefused(ev.Output) {
+		if limit := publishedLimit(); limit > 0 {
+			parts = append(parts, runaway.RefusedNote(limit))
+		}
+	}
+	note.Text = TruncateBytes(strings.Join(append(parts, inbox.Questions...), "\n\n"), warningContextBytes)
+	if len(ids) > 0 {
+		note.told = func() {
+			req := ev.req()
+			req.IncidentIDs = ids
+			if err := resourceCall(resourceNoteBudget, "/told", req, nil); err != nil {
+				logger.Printf("resources: told: %v", err)
+			}
+		}
+	}
+	return note
+}
+
+// ResourceTurnEnd is the reminder for an agent that ends its turn with a
+// runaway unfixed, or nil. The lane gives it until it was sent once.
+func ResourceTurnEnd(logger *log.Logger, ev ResourceEvent) *CleanupAsk {
+	var resp api.InboxResp
+	if err := resourceCall(resourceNoteBudget, "/turn-end", ev.req(), &resp); err != nil {
+		if !errors.Is(err, errNoResourceLane) {
+			logger.Printf("resources: turn end: %v", err)
+		}
+		return nil
+	}
+	if len(resp.Incidents) == 0 {
+		return nil
+	}
+	note := resp.Incidents[0]
+	return &CleanupAsk{Text: TruncateBytes(note.Text, warningContextBytes), Sent: func() {
+		req := ev.req()
+		req.IncidentIDs, req.Reminder = strings.Split(note.ID, ","), true
+		if err := resourceCall(resourceNoteBudget, "/told", req, nil); err != nil {
+			logger.Printf("resources: told: %v", err)
+		}
+	}}
 }
 
 // ResourceEnd tells the lane the session is over: its leases are released and
@@ -203,8 +265,33 @@ func ResourceEnd(logger *log.Logger, ev ResourceEvent) {
 	}
 }
 
-// WithResourceNote merges the lane's note into the hook's one answer line
-// (WithContextNote).
-func WithResourceNote(stdout io.Writer, hook, note string, maxBytes int) (io.Writer, func()) {
-	return WithContextNote(stdout, hook, note, maxBytes)
+// WithResourceNote merges the lane's messages into the hook's one answer line
+// (WithContextNote), and tells the lane once the line that carries them was
+// written.
+func WithResourceNote(stdout io.Writer, hook string, note ResourceNotes, maxBytes int) (io.Writer, func()) {
+	if note.told == nil || stdout == nil {
+		return WithContextNote(stdout, hook, note.Text, maxBytes)
+	}
+	seen := &writtenLine{w: stdout}
+	w, finish := WithContextNote(seen, hook, note.Text, maxBytes)
+	return w, func() {
+		finish()
+		if seen.carried {
+			note.told()
+		}
+	}
+}
+
+// writtenLine notices a runaway message that was written whole.
+type writtenLine struct {
+	w       io.Writer
+	carried bool
+}
+
+func (s *writtenLine) Write(p []byte) (int, error) {
+	n, err := s.w.Write(p)
+	if err == nil && n == len(p) && bytes.Contains(p, []byte("Catalyst stopped `")) {
+		s.carried = true
+	}
+	return n, err
 }

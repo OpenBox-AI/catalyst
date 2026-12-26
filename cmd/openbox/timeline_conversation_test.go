@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -177,6 +178,70 @@ func TestTimelineAttentionFlagIsListOnly(t *testing.T) {
 	r, err := parseTimelineArgs([]string{"--json", "--session-ref", timelineTestRef, "--attention"})
 	if err != nil || !r.filters.Attention || r.mode != "list" {
 		t.Fatalf("attention not parsed: %+v %v", r, err)
+	}
+}
+
+// The list says how many questions, corrections and stopped actions there are,
+// and --outcome opens the records behind each number.
+func TestTimelineOutcomeOpensTheRecordsOfANumber(t *testing.T) {
+	dir := seedTimelineCLI(t)
+	call := func(id string, offset time.Duration) trace.Record {
+		r := conversationRecord("tool", "PreToolUse", "inv-"+id, "turn", offset)
+		r.Correlation.ToolCallID, r.Activity.Tool = id, "Bash"
+		return r
+	}
+	digest, problem := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	check := call("held", 0)
+	check.Stage, check.Outcome = trace.StagePerCall, "catalyst"
+	check.Detail = map[string]any{"verdict": "DENY", "action_digest": digest}
+	check.Activity.Hold = &trace.HoldEvidence{Action: digest}
+	hold := call("held", time.Second)
+	hold.Stage = "activity.governance"
+	hold.Activity.Governance = &trace.GovernanceEvidence{Verdict: "deny", Source: "local", Applied: "deny", Emitted: true, Refused: true, WriteState: "complete"}
+	hold.Activity.Execution = "prevented"
+	hold.Activity.Hold = &trace.HoldEvidence{Action: digest, Guided: true, Corrected: true, Problems: []string{problem}}
+	next := call("next", time.Minute)
+	next.Stage = "activity.governance"
+	next.Activity.Governance = &trace.GovernanceEvidence{Verdict: "allow", Source: "catalyst", WriteState: "not_rendered"}
+	nextCheck := call("next", time.Minute-time.Second)
+	nextCheck.Stage, nextCheck.Outcome = trace.StagePerCall, "catalyst"
+	nextCheck.Detail = map[string]any{"verdict": "ALLOW", "action_digest": strings.Repeat("c", 32)}
+	nextCheck.Activity.Hold = &trace.HoldEvidence{Action: strings.Repeat("c", 32), Acts: true}
+	for i, r := range []trace.Record{check, hold, nextCheck, next} {
+		writeTimelineCLI(t, dir, r, i > 0)
+	}
+	schema := timelineSchema(t)
+	for outcome, want := range map[string]int{"": 2, "asked": 0, "corrected": 1, "stopped": 1} {
+		var args []string
+		if outcome != "" {
+			args = []string{"--outcome", outcome}
+		}
+		code, doc, _ := timelineCLI(t, "", args...)
+		if code != 0 {
+			t.Fatalf("%q: exit %d: %v", outcome, code, doc)
+		}
+		if err := schema.Validate(doc); err != nil {
+			t.Fatalf("%q: %v", outcome, err)
+		}
+		got, _ := json.Marshal(doc["session"].(map[string]any)["decisions"])
+		if string(got) != `{"corrected":1,"questions":0,"stopped":1}` {
+			t.Errorf("%q: decisions = %s", outcome, got)
+		}
+		if items := doc["items"].([]any); len(items) != want {
+			t.Errorf("%q: %d records, want %d", outcome, len(items), want)
+		}
+	}
+	code, doc, _ := timelineCLI(t, "", "--raw-fresh")
+	if code != 0 {
+		t.Fatalf("raw: exit %d: %v", code, doc)
+	}
+	if err := schema.Validate(doc); err != nil {
+		t.Errorf("raw: %v", err)
+	}
+	for _, args := range [][]string{{"--outcome", "other"}, {"--raw-fresh", "--outcome", "asked"}} {
+		if code, doc, _ := timelineCLI(t, "", args...); code != exitUsage || doc["code"] != "invalid_query" {
+			t.Errorf("args %v accepted: %v", args, doc)
+		}
 	}
 }
 

@@ -123,3 +123,21 @@ func resolveMode(userMode, userAgentID string, userBroken bool) string {
 func registeredCloud(userMode, userAgentID string) bool {
 	return strings.TrimSpace(userAgentID) != "" && !strings.EqualFold(strings.TrimSpace(userMode), ModeStandalone)
 }
+
+// ManagedModeLock reports the mode the managed layer fixes for every tool, and
+// whether it fixes one: a readable managed file's locked mode, or cloud for a
+// managed file that exists but cannot be read, the same cases ResolveMode lets
+// win over dev.json, OPENBOX_MODE and `init --standalone`.
+func ManagedModeLock() (string, bool) {
+	m := cachedManaged()
+	if m.broken {
+		return ModeCloud, true
+	}
+	if !m.readable || !m.locked["mode"] || m.cfg.Mode == "" {
+		return "", false
+	}
+	if v := strings.ToLower(strings.TrimSpace(m.cfg.Mode)); v == ModeStandalone {
+		return v, true
+	}
+	return ModeCloud, true
+}

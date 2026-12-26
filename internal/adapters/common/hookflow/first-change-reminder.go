@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
@@ -128,7 +129,8 @@ func recordReminderDelivery(out io.Writer, logger *log.Logger, scope constraints
 		return
 	}
 	afterProviderWrite(out, func(ok bool) {
-		if !ok {
+		buffered, _ := out.(*sessionWarningOutput)
+		if !ok || buffered != nil && buffered.contextTrimmed {
 			return
 		}
 		current, err := constraints.Load(scope)
@@ -154,4 +156,62 @@ func recordReminderDelivery(out io.Writer, logger *log.Logger, scope constraints
 			logger.Printf("rule delivery receipt unavailable: %v", err)
 		}
 	})
+}
+
+func discardEarlyGuidance(s *constraints.State) {
+	if s.Run.StartedAt.IsZero() {
+		return
+	}
+	s.Run.PromptContextLost = true
+	s.Run.RemindersTold = slices.DeleteFunc(s.Run.RemindersTold, func(ref string) bool { return strings.HasPrefix(ref, "early:") })
+}
+
+// A prompt receipt identifies the complete definition and owner. It cannot
+// satisfy an approval or create a completion obligation on a read-only turn.
+func earlyReceipt(turn, ref string) string {
+	return "early:" + constraints.TextHash(turn+"\x00"+ref)
+}
+
+// Queue the fingerprint and all delivery receipts in one transaction after
+// the provider write. A partial write must leave all of them owed.
+func recordEarlyGuidance(out io.Writer, logger *log.Logger, ev GoalEvent, started time.Time, full []constraints.RuleReminder, fingerprint string) bool {
+	turn := ""
+	if ev.Scope.Provider == lms.Codex {
+		turn = ev.PromptID
+	}
+	var receipts []string
+	for _, r := range full {
+		if r.Moment == "first_change" && r.Ref != "" {
+			receipts = append(receipts, earlyReceipt(turn, r.Ref))
+		}
+	}
+	if len(receipts) == 0 || started.IsZero() {
+		return false
+	}
+	afterProviderWrite(out, func(ok bool) {
+		buffered, _ := out.(*sessionWarningOutput)
+		if !ok || buffered != nil && buffered.contextTrimmed {
+			return
+		}
+		if _, err := constraints.Update(ev.Scope, func(s *constraints.State) error {
+			if !s.Run.StartedAt.Equal(started) || s.Recovery != nil || s.Run.PromptContextLost {
+				return nil
+			}
+			s.RetoldRuleFingerprint = fingerprint
+			for _, r := range full {
+				if r.Ref != "" {
+					constraints.DeliverObligation(s, r.Ref)
+				}
+			}
+			for _, receipt := range receipts {
+				if !slices.Contains(s.Run.RemindersTold, receipt) {
+					s.Run.RemindersTold = append(s.Run.RemindersTold, receipt)
+				}
+			}
+			return nil
+		}); err != nil {
+			logger.Printf("could not record early rule guidance: %v", err)
+		}
+	})
+	return true
 }

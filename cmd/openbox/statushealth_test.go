@@ -183,7 +183,7 @@ func TestStatusReportsAScannerThatIsNotRunning(t *testing.T) {
 	if doc["health"] != "error" {
 		t.Fatalf("health = %v, want error with the scanner down", doc["health"])
 	}
-	if p := problemsOf(doc); !slices.ContainsFunc(p, func(s string) bool { return strings.Contains(s, "scanner is not running") }) {
+	if p := problemsOf(doc); !slices.ContainsFunc(p, func(s string) bool { return strings.Contains(s, "safety checks aren’t running") }) {
 		t.Fatalf("problems = %v", p)
 	}
 }

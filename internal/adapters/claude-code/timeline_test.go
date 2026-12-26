@@ -12,6 +12,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/sessionstate"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
@@ -110,7 +111,7 @@ func TestTimelineGovernanceWorkflowHoldUsesObservedAction(t *testing.T) {
 	w := seedAlignment(t, sid)
 	out := runHookOut(t, "PreToolUse", w.backendEdit(sid, "timeline-local-call"))
 	decision, reason := denyOf(t, out)
-	if decision != ccDecisionDeny || !strings.Contains(reason, ": catalyst-review ") {
+	if decision != ccDecisionDeny || !strings.Contains(reason, hookflowtest.OnlyCorrected) {
 		t.Fatalf("local deny stdout changed: %q", out)
 	}
 	rows, _, err := trace.Read(dir, nil)
@@ -126,7 +127,7 @@ func TestTimelineGovernanceWorkflowHoldUsesObservedAction(t *testing.T) {
 				t.Fatal("local deny observation lost the tool call")
 			}
 		}
-		if r.Stage == "activity.governance" && r.Activity.Governance.Source == "catalyst" && r.Activity.Governance.WriteState == "complete" {
+		if r.Stage == "activity.governance" && r.Activity.Governance.Source == "local_constraints" && r.Activity.Governance.WriteState == "complete" {
 			denied = i
 			if r.Activity.Execution != "prevented" || r.Activity.Governance.Applied != "deny" {
 				t.Fatal("local provider refusal was not recorded as applied")

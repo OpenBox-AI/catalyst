@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	// Register the lasting choices and their consent descriptions in the approval service.
 	_ "github.com/openbox-ai/openbox-shift-left/internal/localcore/rulechoice"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/settings/weakening"
@@ -13,5 +14,6 @@ import (
 func installSealGenerations() {
 	if s := platformSealGenerations(); s != nil {
 		weakening.SetStore(s)
+		devconfig.RequireEnrollment = true
 	}
 }

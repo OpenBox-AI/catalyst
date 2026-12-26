@@ -307,6 +307,8 @@ type Content struct {
 // DevEvent is the normalized developer-runtime event a caller hands to Emit,
 // built from a provider's native payload via the adapter's SPI emit().
 type DevEvent struct {
+	// QueueBinding is local spool provenance, never part of a wire payload.
+	QueueBinding  string    `json:"-"`
 	SchemaVersion string    `json:"schema_version"`
 	EventID       string    `json:"event_id"` // client idempotency key
 	EventType     EventType `json:"event_type"`

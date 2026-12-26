@@ -115,6 +115,7 @@ type Activity struct {
 	Timing                  []trace.TimingEvidence        `json:"timing"`
 	Matches                 bool                          `json:"-"`
 	Completeness            string                        `json:"-"`
+	decision                decisionFacts
 	groupKey                string
 	tool                    string
 	previewField            string

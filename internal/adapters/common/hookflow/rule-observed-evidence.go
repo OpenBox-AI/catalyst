@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/localcore/ruleclass"
 	"github.com/openbox-ai/openbox-shift-left/internal/orgconstraints"
 )
 
@@ -146,5 +147,89 @@ func bindJudgementEvidence(s *constraints.State, item windowCheck, e WorktreeEff
 			constraints.ReviseObligationWork(s, ref, judgementWork(ref, id))
 			return
 		}
+	}
+}
+
+// A verified, paired no-op retires only its own unincurred proposals. Never
+// let a late completion cancel another tool's work or erase a finding.
+func reconcileProposals(s *constraints.State, t WorktreeTool, e WorktreeEffect, rows []orgconstraints.Rule) {
+	if t.ID == "" || !e.attributableWindow() || e.pathGap || e.Outcome != "no_change" && e.Outcome != "verified" {
+		return
+	}
+	root := e.evidenceRoot(s.ProjectRoot)
+	for _, set := range e.sets {
+		if set.root == root {
+			if set.err != nil {
+				return
+			}
+			rows = set.rules
+			break
+		}
+	}
+	var paths []string
+	for _, ch := range e.Changes {
+		paths = append(paths, ch.Path, ch.OldPath)
+	}
+	settleProposals(s, t.ID, root, paths, rows)
+}
+
+func settleProposals(s *constraints.State, toolID, root string, paths []string, rows []orgconstraints.Rule) {
+	proposal, owner := constraints.TextHash(toolID), constraints.TextHash(root)
+	f := &s.FollowThrough
+	paired := func(o constraints.Obligation) bool {
+		return o.Trigger == "proposed" && o.Proposal == proposal && o.Owner == owner && o.Work == "" && o.Outcome == constraints.ObligationUnverified
+	}
+	if toolID == "" || !slices.ContainsFunc(f.Items, paired) {
+		return
+	}
+	scope := constraints.ScopeOf(*s)
+	scope.Checkout = root
+	in := PerCallInput{Scope: scope, Cwd: root, ruleCheckout: root, Rules: rows}
+	classes := newCatalystClasses(in, *s)
+	shape := constraints.CallShape{Kind: constraints.CallChange}
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil || !filepath.IsLocal(rel) {
+			return
+		}
+		shape.Paths = append(shape.Paths, filepath.ToSlash(rel))
+	}
+	remove := map[string]bool{}
+	for _, r := range catalystActiveRules(in, *s, perCallFrame{}) {
+		class := classes.of(r)
+		mode := "enforced"
+		if class.class == ruleclass.Workflow {
+			mode = "reminder"
+		}
+		ref := constraints.ObligationRef(*s, r, root, mode)
+		if !slices.ContainsFunc(f.Items, func(o constraints.Obligation) bool { return o.Ref == ref && paired(o) }) {
+			continue
+		}
+		matches, _ := constraints.Applicable([]constraints.ActiveRule{r}, shape)
+		if len(shape.Paths) > 0 && len(matches) > 0 && handoffActionApplies(r, class, shape, s.EffectiveGoal(), true, false) {
+			constraints.MarkTrigger(s, ref, "observed")
+			continue
+		}
+		due := intentTrigger(*s, r.Text, class.subject)
+		if mode == "reminder" && due != "" && class.moment != "first_change" && (len(r.Scope) == 0 || slices.Contains(r.Scope, "**")) {
+			for i, o := range f.Items {
+				if o.Ref == ref {
+					f.Items[i].Trigger = due
+					f.Items[i].Proposal = ""
+					f.Generation = constraints.NewUID()
+					f.Grant = nil
+				}
+			}
+		} else {
+			remove[ref] = true
+		}
+	}
+	if len(remove) > 0 {
+		f.Items = slices.DeleteFunc(f.Items, func(o constraints.Obligation) bool { return remove[o.Ref] })
+		f.Generation = constraints.NewUID()
+		f.Grant = nil
 	}
 }

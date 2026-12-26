@@ -37,6 +37,8 @@ const (
 	AdminOpTrustCA = "trust_ca"
 	// AdminOpUntrustCA removes the trust setting of the CA with this SHA-1.
 	AdminOpUntrustCA = "untrust_ca"
+	// AdminOpRetireRelay requests independent discovery when no prior identity remains.
+	AdminOpRetireRelay = "retire_relay"
 	// AdminOpDeleteCA deletes an OpenBox CA certificate with this SHA-1 from
 	// the System keychain.
 	AdminOpDeleteCA = "delete_ca"
@@ -160,6 +162,7 @@ var adminOpArgs = map[string][]string{
 	AdminOpRestoreScope:        {"service"},
 	AdminOpTrustCA:             {},
 	AdminOpUntrustCA:           {"sha1"},
+	AdminOpRetireRelay:         {},
 	AdminOpDeleteCA:            {"sha1"},
 	AdminOpWriteManagedClaude:  {},
 	AdminOpWriteManagedCodex:   {},
@@ -305,6 +308,8 @@ func (p AdminPlan) validate() error {
 		}
 		remove, hooks := hooksPlanOp(op.Kind)
 		switch {
+		case op.Kind == AdminOpRetireRelay && (p.Purpose != AdminPurposeDeactivate || len(p.Ops) != 1):
+			return fmt.Errorf("activation: Relay discovery requires a standalone deactivation plan")
 		case p.Purpose == AdminPurposeRecoverEngine && (len(p.Ops) != 2 ||
 			(i == 0 && op.Kind != AdminOpInstallEngine) || (i == 1 && op.Kind != AdminOpWriteApprovalPin)):
 			return fmt.Errorf("activation: protection recovery requires the packaged engine followed by approval recovery")

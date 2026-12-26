@@ -1,4 +1,4 @@
-// How FinOps colours a figure. Colour only reinforces what the text already says: the text never changes.
+// How Costs colours a figure. Colour only reinforces what the text already says: the text never changes.
 // The status text colours are the badge foregrounds, which reach 4.5:1 on a card and on a table's header
 // band in both themes (light: teal-700, red-700, amber-700; dark: teal-300, red-300, amber-300).
 
@@ -27,7 +27,7 @@ const COST_BAND_TONE: Record<CostBand, string> = { within: 'text-badge-success-f
 
 /**
  * The colour for a comparison with the typical task, read from the ratio the comparison shows ("1.8×",
- * "2.4× (partial)"), so the colour always matches the figure on screen. No comparison, no colour. A
+ * "2.4× · priced so far"), so the colour always matches the figure on screen. No comparison, no colour. A
  * partial figure is a floor on the real cost, so it can still read as far above typical but never as
  * within it.
  */
@@ -35,5 +35,5 @@ export function comparedTone(compared: { ratio: string } | undefined): string {
  const ratio = compared ? Number.parseFloat(compared.ratio) : Number.NaN;
  if (!Number.isFinite(ratio)) return '';
  const band = costBand(ratio);
- return band === 'within' && compared!.ratio.includes('partial') ? '' : COST_BAND_TONE[band];
+ return band === 'within' && compared!.ratio.includes('priced so far') ? '' : COST_BAND_TONE[band];
 }

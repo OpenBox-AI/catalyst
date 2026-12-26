@@ -84,7 +84,7 @@ export default function InstallBanner() {
       const current = await migrate.run(STATUS_SUMMARY_ARGS);
       if (!current || current.kind === "error") return;
       if (current.kind !== "document" || !isStatus(current.body)) {
-        migrate.setError("OpenBox could not verify which CLI the hooks use.");
+        migrate.setError("Catalyst couldn’t confirm which version is checking your agents. Choose Repair in Agents.");
         return;
       }
       moveQueue.current = hookMoveCalls(current.body, view.report.cli_path);
@@ -129,27 +129,27 @@ export default function InstallBanner() {
         </p>
       ))}
       {providerUpdate === "required" && <p className="mb-1">
-        Update the OpenBox command-line helper to use bundled agents.{" "}
-        {platform.updateProviderCli && <Button variant="secondary" size="sm" disabled={updating} onClick={() => void updateProviderCli()}>Update Helper</Button>}
+        Part of Catalyst needs updating to use the built-in agents.{" "}
+        {platform.updateProviderCli && <Button variant="secondary" size="sm" disabled={updating} onClick={() => void updateProviderCli()}>Update</Button>}
       </p>}
       {providerUpdate === "newer_installed" && <p className="mb-1">
-        A newer OpenBox helper is installed. Use a matching or newer OpenBox app to use bundled agents.
+        This app is older than the rest of Catalyst. Update the app.
       </p>}
       {r && offerNewer && (
         <p className="mb-1">
-          A newer OpenBox helper is installed ({r.installed_version}).{" "}
+          A newer version of Catalyst is installed ({r.installed_version}).{" "}
           {confirming ? (
             <Button variant="secondary" size="sm" onClick={() => void replace()}>{`Replace with ${r.bundled_version}`}</Button>
           ) : (
-            <Button variant="secondary" size="sm" onClick={() => setConfirming(true)}>Use this app's version</Button>
+            <Button variant="secondary" size="sm" onClick={() => setConfirming(true)}>Use this version</Button>
           )}
         </p>
       )}
       {offerMigrate && (
         <p className="mb-1">
-          Your hooks run another copy of OpenBox.{" "}
+          Your agents are being checked by another copy of Catalyst.{" "}
           <Button variant="secondary" size="sm" onClick={() => void moveHooks()} disabled={moving || status.loading || moveAdmin.busy || moveAdmin.plan !== null}>
-            Move hooks to this app's copy
+            Use this copy instead
           </Button>
         </p>
       )}

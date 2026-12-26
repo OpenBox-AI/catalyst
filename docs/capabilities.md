@@ -1,15 +1,30 @@
 # Capabilities
 
 Use this page to choose a mode, find the right desktop view, and understand
-what OpenBox can establish about an agent’s actions. For the first-session
+what Catalyst can establish about an agent’s actions. For the first-session
 walkthrough, follow the [user guide](user-guide.md).
+
+## Workspace desktop trial
+
+The trial groups recorded sessions by project under **Workspace**. Open **More actions**
+for **Timeline**, **Goal & rules** or **Changes made**. [Start a conversation](user-guide.md#try-a-workspace-conversation)
+only when your build and agent support it. Claude Code exposes supported slash
+commands. Codex exposes project and personal skills and `/compact`. For an
+update to one existing file inside the project, review the diff and choose
+**Allow once** or **Decline**. Workspace declines file requests involving a
+move, creation, deletion, multiple files, an oversized preview or ongoing
+access. Agent approval does not override a Catalyst decision. The
+[native checks](../desktop/src-tauri/src/workspace/qualification.rs) restrict
+new conversations to verified macOS Apple silicon debug configurations.
+Muse Code 1.5.0 requires a verified Meta subscription and offers commands advertised by the agent. Existing terminal sessions
+can still be reviewed. A missing Catalyst record establishes no execution result.
 
 ## Two ways to run
 
 | Choose | What happens |
 |---|---|
-| **Personal** (Just Me) | No OpenBox account required. Local safety checks, repository and personal rules, session goals, history, and FinOps are available. Governance records stay on the device. |
-| **Organization** (My Organization) | Each coding tool is registered with your organization. Eligible events, policy checks and approval requests go to its hosted or self-hosted OpenBox platform. Your organization can lock settings. |
+| **Personal** (Just Me) | No organization account required. Local safety checks, repository and personal rules, session goals, history, and FinOps are available. Governance records stay on the device. |
+| **Organization** (My Organization) | Each coding tool is registered with your organization. Eligible events, policy checks and approval requests go to its hosted or self-hosted organization platform. Your organization can lock settings. |
 
 In either mode, configured model providers can receive eligible redacted
 context for goal extraction, rule compilation, or task naming. Jev evaluates
@@ -20,13 +35,14 @@ device. [See data destinations before choosing capture settings](data-and-privac
 
 | To answer this question | Open |
 |---|---|
-| Is protection working? | **Overview** for recent work and warnings. **Protection → Agents** to verify a fresh session, **Diagnostics** to identify a repair. |
-| Who needs to answer? | **Decisions → Waiting** for app decisions. Review **History** after answering. Chat questions and organization approvals have their own [approval routes](#approvals). |
-| What did this session do? | **Sessions → Timeline** for actions, **Goal & Rules** for intent. Use **Live Now** to [coordinate sessions or hand off work](user-guide.md#coordinate-sessions-in-one-repository). |
-| Which checks keep triggering? | **Activity → Goal Checks**, **Findings**, or **Rule Activity**. Narrow by agent and time before reviewing individual actions. |
-| What did a task cost? | **FinOps** for usage and estimates or **Sessions → Work Receipts** for task-level evidence. |
-| Where do I change expectations? | **Rules** for repository and personal rules or **Sessions → Goal & Rules** for one session. **Settings** covers model selection, reporting, safety checks, and retention. |
-| What can I recover or revoke? | **Resources** for memory and unused processes, **Storage** for session scratch files, and **Vault** for account grants. [Supported platforms and controls](user-guide.md#manage-resources-scratch-files-and-account-access) |
+| Is protection working? | **Overview** for recent work and warnings. **Agents** for connection status and **Open diagnostics** for repairs. |
+| Who needs to answer? | **Decisions → Waiting** for app decisions. Review **Answered** after answering. Chat questions and organization approvals have their own [approval routes](#approvals). |
+| What did this session do? | **Workspace → More actions → Timeline** for actions, **Goal & rules** for intent. Use **Live now** to [coordinate sessions or hand off work](user-guide.md#coordinate-sessions-in-one-repository). |
+| Which checks keep triggering? | **Activity → Goal Checks**, **Findings**, or **Rule activity**. Narrow by agent and time before reviewing individual actions. |
+| What did a task cost? | **Costs** for usage and estimates, then **Details** beside the task. |
+| Where do I change expectations? | **Rules** for repository and personal rules or **Workspace → More actions → Goal & rules** for one session. **Settings** covers model selection, reporting, safety checks, and retention. |
+| Why was a command stopped? | **Settings → Resources** lists commands that started too many processes or used up memory or disk space. [Runaway protection](operations.md#runaway-protection) |
+| What can I recover or revoke? | **Settings → Resources** for memory and unused processes, **Storage** for session scratch files, and **Vault** for account grants. [Supported platforms and controls](user-guide.md#manage-resources-scratch-files-and-account-access) |
 | How do I learn a page? | Each page shows a short tour the first time you open it. **? → Tour This Page** takes it again, and **? → Show Onboarding** replays the walkthrough. Onboarding tours |
 
 ## What governs each action
@@ -34,7 +50,7 @@ device. [See data destinations before choosing capture settings](data-and-privac
 ### Policy enforcement (cloud)
 
 The organization platform evaluates eligible prompts and tool calls. It can
-allow, block, request approval, or halt. When an evaluation fails, OpenBox
+allow, block, request approval, or halt. When an evaluation fails, Catalyst
 denies that attempt. Local checks can also hold an action. A halt’s effect
 depends on the [provider and hook](coverage.md).
 
@@ -42,12 +58,17 @@ depends on the [provider and hook](coverage.md).
 
 1. Check the session, action, and reason. Answer an in-app decision under
    **Decisions**. A numbered chat question belongs in the coding conversation.
-2. **Autonomous judging**, enabled on new profiles, lets the acting agent
-   review eligible holds and authorize an exact retry. Turn it off in
-   **Settings → General** to answer those yourself.
+2. You answer held actions. **Let my agent decide**, where available in **Settings → General** and
+   off by default, lets the acting agent review eligible holds and authorize an
+   exact retry instead.
 3. Some hard blocks also require system confirmation. Organization requests
    assigned to an approver must be decided on the platform. See [Catalyst
    decisions](operations.md#agent-decisions-for-catalyst-denials) before retrying.
+
+For some actions, Catalyst suggests a correction before asking for approval.
+The attempted action stays blocked. Review the [retry and chat rules](operations.md#guided-answers-to-held-actions)
+and check **Timeline** for the result. A Claude Code background session accepts
+numbered answers in its main chat.
 
 ### Rules you write
 
@@ -63,19 +84,19 @@ completion](operations.md#reviewing-a-proposed-completion).
 
 ### Goal and constraint memory
 
-A session remembers its goal and standing restrictions. Open **Sessions →
-Goal & Rules** to review, correct, or release them. [Session memory and
+A session remembers its goal and standing restrictions. Open **Workspace → More actions →
+Goal & rules** to review, correct, or release them. [Session memory and
 commands](operations.md#goal-and-constraint-memory)
 
 ### Protected files for one session
 
-Select **Protect Files** in **Goal & Rules** and review the stated scope.
+Select **Protect files** in **Goal & rules** and review the stated scope.
 Coverage depends on the coding tool, the action, and the available path
 evidence. [Protection limits](operations.md#protect-files-for-one-session)
 
 ### The safety check
 
-Open **Settings → Safety Checks** to review the preset and each check’s
+Open **Settings → Safety checks** to review the preset and each check’s
 effective mode. In **Activity → Findings**, look at when a finding was made.
 A finding observed in output is evidence collected after execution.
 [Safety modes, reviews, and recovery](operations.md#safety-check)
@@ -88,7 +109,7 @@ sign a protected change. [Confirmation requirements](operations.md#changes-that-
 
 ### Local secret redaction
 
-OpenBox applies pattern-based redaction before eligible content is reported.
+Catalyst applies pattern-based redaction before eligible content is reported.
 Some secrets can still pass through. Review [redaction coverage and exceptions](credentials-and-secrets.md)
 and per-tool [capture controls](data-and-privacy.md).
 
@@ -110,7 +131,7 @@ and [provider coverage](coverage.md) to interpret the evidence.
 
 ### FinOps
 
-Compare usage, estimated costs, and work receipts in **FinOps**. Check for
+Compare usage and estimated costs in **Costs**. Check for
 unpriced usage and missing coverage before treating an estimate as complete.
 [Rates and local storage](local-data-and-privacy.md#local-finops)
 
@@ -122,9 +143,9 @@ session. Organization deployment events can connect that commit to a deploy.
 
 ### System scan
 
-On a supported Mac, **Protection → Scan** checks agent configurations and
+On a supported Mac, **Agents → Run Security Check** checks agent configurations and
 shows the files and tools affected. Review the omitted scope, repair the
-cause, and **Rescan to verify**. [Scan scope](operations.md#scan-this-mac)
+cause, and **Retry Security Check**. [Scan scope](operations.md#scan-this-mac)
 
 ### Local data and retention
 
@@ -146,7 +167,7 @@ and evidence gaps. Build coverage alone does not verify a native workflow.
 
 ## Limits
 
-- Local OpenBox state is generally plaintext and accessible to processes
+- Local Catalyst state is generally plaintext and accessible to processes
   running as you. The macOS Vault uses Keychain for personal account secrets.
   [What each granted command receives](credentials-and-secrets.md#the-vault-keeps-your-accounts-secrets-in-the-keychain-macos)
 - Fleet-wide enforcement requires [managed settings](../deployments/managed/README.md)

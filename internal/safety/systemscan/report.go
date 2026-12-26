@@ -215,7 +215,7 @@ func validateResult(r *Result) error {
 	var previous provider.Name
 	for _, p := range r.Providers {
 		if !slices.Contains(provider.Supported(), string(p.Name)) || p.Name <= previous ||
-			p.Discovered < 0 || p.Scanned < 0 || p.Scanned > p.Discovered || p.Skipped < 0 || p.Unavailable < 0 {
+			p.Discovered < 0 || p.Scanned < 0 || p.Scanned > p.Discovered || p.Skipped < 0 || p.Unavailable < 0 || p.Truncated < 0 {
 			return errors.New("invalid scan provider summary")
 		}
 		previous = p.Name

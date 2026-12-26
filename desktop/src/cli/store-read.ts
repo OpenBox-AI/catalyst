@@ -1,5 +1,5 @@
 // The app's most frequent reads (the session list, a session's timeline opened
-// from its end, today's FinOps summary) are documents the CLI also caches in
+// from its end, today's Costs summary) are documents the CLI also caches in
 // its local store. The Rust `read_store_doc` command reads them read-only and
 // returns the CLI's own stdout, or a reason to run the CLI instead
 // (docs/architecture.md). This transport tries the
@@ -33,6 +33,8 @@ export function storeCachedRead(args: string[], stdin: string | undefined): bool
   if (a[0] === "finops") return a.length === 3 && a[1] === "summary" && a[2] === "--query-stdin" && stdin !== undefined;
   if (stdin !== undefined) return false;
   if (a[0] === "session" && a[1] === "list") {
+    // Origin depends on provider evidence outside the legacy document cache.
+    if (a.includes("--workspace-view")) return false;
     return a.length === 2 || (a.length === 3 && a[2] === "--all") || (a.length === 4 && a[2] === "--state" && SESSION_STATES.has(a[3] ?? ""));
   }
   return a.length === 4 && a[0] === "timeline" && a[1] === "--session-ref" && a[3] === "--from-end";
@@ -71,7 +73,7 @@ export function directReadTransport(inner: CliTransport, read: StoreReader, now:
     try {
       answer = await read(args, stdin);
     } catch (cause) {
-      note(`the local store could not be read (${cause instanceof Error ? cause.message : String(cause)})`);
+      note(`Catalyst couldn’t read its saved data (${cause instanceof Error ? cause.message : String(cause)}).`);
       return null;
     }
     // Store fallbacks are logged and counted by the Rust reader.
@@ -81,7 +83,7 @@ export function directReadTransport(inner: CliTransport, read: StoreReader, now:
     }
     if (writtenAt !== null) {
       if (answer.heartbeat_at_ms <= writtenAt) {
-        note("the local store has not yet seen this app's last change");
+        note("Catalyst is still saving your last change.");
         return null;
       }
       writtenAt = null;

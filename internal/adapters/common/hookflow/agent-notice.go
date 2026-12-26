@@ -150,3 +150,9 @@ func findingNotice(source, ref, subject, reason, next string) AgentNotice {
 func gapNotice(source, code, ref, subject, reason, next string) AgentNotice {
 	return AgentNotice{Kind: NoticeGap, Source: source, ReasonCode: code, Ref: ref, Subject: subject, Reason: reason, Next: next}
 }
+
+// An unavailable security judge leaves a coverage record in every mode.
+// The deciding check independently renders any required warning or hold.
+func (activity TraceActivity) recordSecurityGap(gap AgentNotice) {
+	activity.deliverNotices(true, gap)
+}

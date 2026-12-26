@@ -10,6 +10,7 @@ import (
 // Sources names the files the store ingests. An empty path skips that source.
 type Sources struct {
 	FindingsDir string
+	AuditDir    string // local security review only, never a transfer journal
 	// EnforcementPath and AdvisoryPath are the configured sink paths; their
 	// dated segments beside them are ingested with them (segments.go).
 	EnforcementPath string

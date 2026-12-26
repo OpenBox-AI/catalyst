@@ -235,13 +235,26 @@ func (a *app) step(name, status, detail string, extra map[string]any) {
 
 // rowStep is a.row's machine-mode event: every labelled report row is a step.
 // A row that starts NOT reports something that did not happen.
-func (a *app) rowStep(label, text string) {
+func (a *app) rowStep(label, text string) { a.rowStepWith(label, text, nil) }
+
+// rowStepWith is rowStep with extra step fields (an uninstall row's item, kind and outcome).
+func (a *app) rowStepWith(label, text string, extra map[string]any) {
 	if !a.machine || label == "" {
 		return
 	}
 	if o := a.nextRowStep; o != nil {
 		a.nextRowStep = nil
-		a.step(label, o.status, text, o.fields)
+		fields := extra
+		if len(o.fields) > 0 {
+			fields = map[string]any{}
+			for k, v := range extra {
+				fields[k] = v
+			}
+			for k, v := range o.fields {
+				fields[k] = v
+			}
+		}
+		a.step(label, o.status, text, fields)
 		return
 	}
 	status := "done"
@@ -251,7 +264,7 @@ func (a *app) rowStep(label, text string) {
 	case label == "skipped":
 		status = "skipped"
 	}
-	a.step(label, status, text, nil)
+	a.step(label, status, text, extra)
 }
 
 // rowStepOverride sets the status of the next labelled row's step.
@@ -340,5 +353,5 @@ func sessionChange(args []string) bool {
 		return args[2] == "set" || args[2] == "remove"
 	}
 	return len(args) > 1 && args[0] == "session" &&
-		slices.Contains([]string{"goal", "constraint", "ack", "answer", "drift", "recover", "review-handoff", "recheck-handoff", "dismiss-handoff", "return-handoff", "authorize-handoff"}, args[1])
+		slices.Contains([]string{"workspace-interaction", "goal", "constraint", "ack", "answer", "drift", "recover", "review-handoff", "recheck-handoff", "dismiss-handoff", "return-handoff", "authorize-handoff"}, args[1])
 }

@@ -37,7 +37,7 @@ func autonomousOff(t *testing.T) *atomic.Int32 {
 
 func (s claudeReviewSession) chatHold(payload string) string {
 	s.t.Helper()
-	out := runHookOut(s.t, "PreToolUse", payload)
+	out := heldHook(s.t, payload)
 	decision, reason := denyOf(s.t, out)
 	if strings.Contains(reason, "The question for the developer could not be recorded") {
 		// Recording the question waits a bounded time for the session's
@@ -124,6 +124,33 @@ func TestCatalystChatRelease_Claude(t *testing.T) {
 	}
 }
 
+// A developer chatting with a Claude Code background session releases a hold
+// there, once. The same reply from a `claude -p` the agent starts in that
+// session's tool shell releases nothing.
+func TestCatalystChatReleaseInABackgroundSession_Claude(t *testing.T) {
+	s := newClaudeReviewSession(t, "sess-background-release")
+	autonomousOff(t)
+	background := map[string]string{"CLAUDE_CODE_SESSION_ATTENDED": "0", "CLAUDE_JOB_DIR": "/Users/dev/.claude/jobs/1a2b"}
+	edit := func(id string) string { return s.backendEdit("", id, "organization: string;") }
+	label := s.chatHold(edit("toolu_held"))
+	reply := label + ": Allow once"
+
+	restore := hookflow.SetSessionProbeForTest(background, "sh", "claude", "zsh", "claude")
+	out := s.prompt("nested", reply)
+	restore()
+	if strings.Contains(out, "recorded the developer's") || !strings.Contains(out, "cannot verify a person is attending") {
+		t.Fatalf("a nested run answered the hold: %s", out)
+	}
+	defer hookflow.SetSessionProbeForTest(background, "sh", "claude", "claude")()
+	if out := s.prompt("typed", reply); !strings.Contains(out, "recorded the developer's Allow once for "+label) {
+		t.Fatalf("the developer's reply was not taken: %s", out)
+	}
+	s.admitted(edit("toolu_retry"), "toolu_retry")
+	if next := s.chatHold(edit("toolu_second")); next == label {
+		t.Fatalf("the second retry reused %s", label)
+	}
+}
+
 // hardBlockConfirmer gives the hook a machine with the out-of-band
 // confirmation a hard block's release needs, and returns the confirmation
 // requests the hook started.
@@ -207,4 +234,16 @@ func TestCatalystHardBlockIsReleasedOnlyOutOfBand_Claude(t *testing.T) {
 	if next := s.chatHold(write("toolu_second")); next == label {
 		t.Fatalf("the second retry reused %s", label)
 	}
+}
+
+// agentDecides turns on "Let my agent decide" through managed policy, for
+// tests about the acting agent reviewing its own held action. Without it the
+// developer is asked, which is the default.
+func agentDecides(t *testing.T) {
+	t.Helper()
+	cfg := filepath.Join(t.TempDir(), "managed.json")
+	if err := os.WriteFile(cfg, []byte(`{"local_constraints":{"enabled":true,"autonomous_judging":true},"locked":["local_constraints"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(devconfig.EnvManagedConfig, cfg)
 }

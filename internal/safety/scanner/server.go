@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/atr"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/decision"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/store"
 )
 
@@ -658,7 +659,24 @@ func (s *Server) writeUnavailable(j *job, rule string) {
 }
 
 func (s *Server) append(ref string, recs []store.Record, unique bool) error {
-	if len(recs) == 0 {
+	// One verdict per job. The scanner only observes work after the fact.
+	in := decision.Input{Lane: "scanner", Modes: map[string]decision.Mode{"scanner": {Mode: "monitor"}}}
+	for _, rec := range recs {
+		id, _ := rec.Safety["rule_id"].(string)
+		severity, _ := rec.Safety["severity"].(string)
+		class := "finding"
+		if rec.Safety["outcome"] == "unavailable" {
+			class = "unavailable"
+		}
+		in.Findings = append(in.Findings, decision.Finding{Source: "scanner", Check: "scanner", Class: class, RuleID: id, Severity: severity})
+	}
+	v := decision.Evaluate(in)
+	if s.Dir != "" {
+		if err := decision.Write(s.Dir, in, v); err != nil && s.Logger != nil {
+			s.Logger.Error("scanner: write decision", "err", err)
+		}
+	}
+	if v.Action == decision.Allow || len(recs) == 0 {
 		return nil
 	}
 	count := len(recs)

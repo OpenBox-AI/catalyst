@@ -51,13 +51,17 @@ func TestGateDrain_SlowCoreNeverHaltsTheRun(t *testing.T) {
 
 	// Seed a backlog event for this session directly into the spool, as if
 	// an earlier call's own inline attempt had already left it queued.
-	seedAd := New(Identity{DeveloperDID: "did:aip:dev"}, spoolDir)
+	identity, err := ResolveIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedAd := New(identity, spoolDir)
 	if err := seedAd.Spool.Append(client.DevEvent{
 		SchemaVersion: client.SchemaVersion,
 		EventID:       backlogEventID,
 		EventType:     client.EventSessionStarted,
 		SessionID:     sessionID,
-		DeveloperDID:  "did:aip:dev",
+		DeveloperDID:  identity.DeveloperDID,
 		Timestamp:     "2026-08-01T12:00:00Z",
 	}); err != nil {
 		t.Fatalf("seed backlog: %v", err)
@@ -137,7 +141,11 @@ func TestGateDrain_ExplicitRejectionInsideTheWindowNeverHaltsAndStillEscalates(t
 	f := fakecore.New(t, fakecore.Script{AlwaysStatus: 401})
 	evalCreds(t, f.URL())
 
-	seedAd := New(Identity{DeveloperDID: "did:aip:dev"}, spoolDir)
+	identity, err := ResolveIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedAd := New(identity, spoolDir)
 	if err := seedAd.Spool.Append(client.DevEvent{
 		SchemaVersion: client.SchemaVersion,
 		EventID:       backlogEventID,

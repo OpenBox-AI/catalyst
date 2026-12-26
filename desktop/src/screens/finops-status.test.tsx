@@ -58,15 +58,15 @@ it('offers every other status, and Reopen only for a finished task', () => {
 
 it('explains a conflict instead of retrying with another revision', async () => {
  const { run, runCli } = cli(() => ({ schema_version: 1, event: 'error', code: 'revision_conflict', message: 'Reload current state.' }));
- await expect(setTaskStatus(runCli, 'w', 'completed')).rejects.toMatchObject({ code: 'revision_conflict', message: 'FinOps records changed while you chose. The list has been refreshed; try again.' });
+ await expect(setTaskStatus(runCli, 'w', 'completed')).rejects.toMatchObject({ code: 'revision_conflict', message: 'The list changed while you were choosing, so we’ve refreshed it. Try again.' });
  expect(run.mock.calls.filter(c => c[0][1] === 'mutate')).toHaveLength(1);
 });
 
 it('says what each suggestion proposes, the proposed status first', () => {
  const since = '2026-11-10T09:00:00Z';
- expect(suggestionView({ kind: 'ready_to_close', since, bases: ['origin/main'] }, 'in_progress')).toEqual({ text: 'Ready to close · on origin/main', tone: 'ok', actions: [{ label: 'Mark Completed', status: 'completed' }, { label: 'Keep Open', status: 'in_progress' }] });
- expect(suggestionView({ kind: 'idle_unmerged', since, unmerged: 3 }, 'in_progress')).toEqual({ text: 'Idle · 3 unmerged commits', tone: 'warn', actions: [{ label: 'Abandon', status: 'abandoned' }, { label: 'Keep Open', status: 'in_progress' }] });
- expect(suggestionView({ kind: 'idle', since }, 'reopened').actions.map(a => a.label)).toEqual(['Mark Completed', 'Abandon', 'Keep Open']);
+ expect(suggestionView({ kind: 'ready_to_close', since, bases: ['origin/main'] }, 'in_progress')).toEqual({ text: 'Ready to close · on origin/main', tone: 'ok', actions: [{ label: 'Mark completed', status: 'completed' }, { label: 'Keep open', status: 'in_progress' }] });
+ expect(suggestionView({ kind: 'idle_unmerged', since, unmerged: 3 }, 'in_progress')).toEqual({ text: 'Idle · 3 commits not merged yet', tone: 'warn', actions: [{ label: 'Abandon', status: 'abandoned' }, { label: 'Keep open', status: 'in_progress' }] });
+ expect(suggestionView({ kind: 'idle', since }, 'reopened').actions.map(a => a.label)).toEqual(['Mark completed', 'Abandon', 'Keep open']);
  expect(suggestionView({ kind: 'idle', since }, 'reopened').text).toBe('Idle since Nov 10');
  expect(suggestionView({ kind: 'active_again', since }, 'abandoned')).toEqual({ text: 'Active again since Nov 10', tone: 'brand', actions: [{ label: 'Reopen', status: 'reopened' }, { label: 'Ignore', status: 'abandoned' }] });
 });
@@ -85,8 +85,8 @@ it('changes the status from the menu', async () => {
  const trigger = screen.getByRole('button', { name: 'Change status of Fix timeline reads' });
  fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
  const menu = await screen.findByRole('menu');
- expect(within(menu).getAllByRole('menuitem').map(i => i.textContent)).toEqual(['Mark Completed', 'Mark Abandoned']);
- fireEvent.click(within(menu).getByRole('menuitem', { name: 'Mark Completed' }));
+ expect(within(menu).getAllByRole('menuitem').map(i => i.textContent)).toEqual(['Mark completed', 'Mark abandoned']);
+ fireEvent.click(within(menu).getByRole('menuitem', { name: 'Mark completed' }));
  await waitFor(() => expect(chosen).toEqual(['completed']));
 });
 
@@ -94,9 +94,9 @@ it('offers a suggestion’s statuses and applies only the one chosen', async () 
  const chosen: string[] = [];
  render(<TaskBadges item={item()} outcome={suggested({ kind: 'idle_unmerged', since: '2026-11-10T09:00:00Z', unmerged: 2 })} onStatus={async s => { chosen.push(s); }}/>);
  const row = screen.getByLabelText('Suggestion for Fix timeline reads');
- expect(within(row).getByText('Idle · 2 unmerged commits')).toBeTruthy();
- expect(within(row).getAllByRole('button').map(b => b.textContent)).toEqual(['Abandon', 'Keep Open']);
- fireEvent.click(within(row).getByRole('button', { name: 'Keep Open' }));
+ expect(within(row).getByText('Idle · 2 commits not merged yet')).toBeTruthy();
+ expect(within(row).getAllByRole('button').map(b => b.textContent)).toEqual(['Abandon', 'Keep open']);
+ fireEvent.click(within(row).getByRole('button', { name: 'Keep open' }));
  await waitFor(() => expect(chosen).toEqual(['in_progress']));
 });
 
@@ -112,7 +112,7 @@ it('shows no controls and no suggestion where status cannot be changed, or witho
 it('disables the controls while a change runs and shows a failure', async () => {
  let fail: (e: Error) => void = () => {};
  render(<TaskBadges item={item()} outcome={suggested({ kind: 'idle', since: '2026-11-10T09:00:00Z' })} onStatus={() => new Promise((_, reject) => { fail = reject; })}/>);
- fireEvent.click(screen.getByRole('button', { name: 'Mark Completed' }));
+ fireEvent.click(screen.getByRole('button', { name: 'Mark completed' }));
  await waitFor(() => expect((screen.getByRole('button', { name: 'Abandon' }) as HTMLButtonElement).disabled).toBe(true));
  fail(new Error('This task changed while you chose. Try again.'));
  expect(await screen.findByText('This task changed while you chose. Try again.')).toBeTruthy();
@@ -120,6 +120,6 @@ it('disables the controls while a change runs and shows a failure', async () => 
 });
 
 it('keeps a reopened task reopened', () => {
- const keep = suggestionView({ kind: 'idle', since: '2026-11-10T09:00:00Z' }, 'reopened').actions.find(a => a.label === 'Keep Open');
+ const keep = suggestionView({ kind: 'idle', since: '2026-11-10T09:00:00Z' }, 'reopened').actions.find(a => a.label === 'Keep open');
  expect(keep?.status).toBe('reopened');
 });

@@ -51,10 +51,13 @@ function validValue(flag: FlagSpec, v: string): boolean {
     case "cursor": return v.length > 0 && bytes(v) <= 512 && /^[A-Za-z0-9_-]+$/.test(v);
     case "text": return bytes(v) <= 2000 && !rustBlank(v);
     case "storage_key": return /^[0-9a-f]{12}$/.test(v);
+    case "storage_gib": return /^[1-9][0-9]{0,6}$/.test(v) && Number(v) <= 1048576;
+    case "free_percent": return /^[1-9][0-9]{0,2}$/.test(v) && Number(v) <= 100;
     case "retention_days": return /^[1-9][0-9]{0,2}$/.test(v) && Number(v) <= 365;
     case "command_prefix": return bytes(v) <= 80 && v.length > 0 && v.split(" ").length <= 6 &&
       v.split(" ").every(word => word.length > 0 && !/[\p{White_Space}\p{Cc}]/u.test(word)) &&
       ![..."|&;<>()$`\\\"'*?[]{}"].some(c => v.includes(c));
+    case "rule_about": return bytes(v) <= 2000 && /^(read|change|delete|network|command)( [ -~]*)?$/.test(v);
     default: return false;
   }
 }
@@ -62,6 +65,9 @@ function validValue(flag: FlagSpec, v: string): boolean {
 // One function per check in argv.rs, named as there (in camelCase); `argv.test.ts` pairs them by name.
 function none(pos: string[]): string | null {
   return pos.length === 0 ? null : "takes no arguments";
+}
+function sessionList(pos: string[], flags: Flags): string | null {
+  return none(pos) ?? (flags.has("--workspace-agent") && !flags.has("--workspace-view") ? "--workspace-agent requires --workspace-view" : null);
 }
 function oneSessionSelector(pos: string[], flags: Flags): string | null {
   return none(pos) ?? (flags.has("--session") && flags.has("--session-ref") ? "takes only one of --session or --session-ref" : null);
@@ -115,6 +121,9 @@ function ruleMode(pos: string[], flags: Flags): string | null {
   }
   return "needs a rule id and a valid reminder, enforcement, or suggested setting";
 }
+function ruleScope(pos: string[], flags: Flags): string | null {
+  return pos.length === 1 && isToken(pos[0]!, 200) && flags.has("--about") ? null : "needs a rule id and 1 to 16 parts it is about";
+}
 function checksWrong(pos: string[]): string | null {
   return pos.length === 1 && isToken(pos[0]!, 128) ? null : "takes one occurrence id";
 }
@@ -136,8 +145,18 @@ function storageSelection(pos: string[], flags: Flags): string | null {
   const ok = (pos.length === 1 && selectors === 0 && /^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$/.test(pos[0]!)) || (pos.length === 0 && selectors === 1);
   return ok ? null : "takes one trash item id, --session KEY or --all";
 }
+function storageAction(pos: string[], apply: boolean): string | null {
+  const [action, key, token] = pos;
+  const trash = action === "restore" || action === "empty";
+  const valid = trash ? /^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$/.test(key ?? "")
+    : ["keep", "release", "finish", "retry"].includes(action ?? "") && /^[0-9a-f]{12}$/.test(key ?? "");
+  return valid && (apply ? pos.length === 3 && /^[0-9a-f]{64}$/.test(token ?? "") : pos.length === 2)
+    ? null : "invalid storage action or selection";
+}
+function storagePreview(pos: string[]) { return storageAction(pos, false); }
+function storageApply(pos: string[]) { return storageAction(pos, true); }
 function storageConfig(pos: string[], flags: Flags): string | null {
-  return none(pos) ?? (flags.size === 0 ? "needs --retention-days or --cleanup" : null);
+  return none(pos) ?? (flags.size === 0 ? "needs a storage setting" : null);
 }
 const isVaultApproval = (s: string) => /^[0-9a-f]{12}$/.test(s);
 const isVaultAccount = (s: string) => /^[a-z0-9][a-z0-9._-]{0,47}$/.test(s);
@@ -173,6 +192,12 @@ function resourcesMark(pos: string[]): string | null {
 function resourcesLeak(pos: string[]): string | null {
   return pos.length === 2 && ["accept", "dismiss"].includes(pos[0]!) && isToken(pos[1]!, 64) ? null : "takes accept or dismiss, then a leak id";
 }
+function resourcesConfig(pos: string[], flags: Flags): string | null {
+  return pos.length === 0 && flags.size === 1 ? null : "takes one setting";
+}
+function resourcesIncident(pos: string[]): string | null {
+  return pos.length === 2 && isToken(pos[0]!, 64) && ["allow", "block"].includes(pos[1]!) ? null : "takes an incident id, then allow or block";
+}
 
 /** Each verb's positional and flag-combination check, and whether it changes state: SPECS in argv.rs. */
 export const CHECKS: Record<string, { check: Check; mutating: boolean }> = {
@@ -191,7 +216,8 @@ export const CHECKS: Record<string, { check: Check; mutating: boolean }> = {
   "resources deny": { check: resourcesId, mutating: true },
   "resources collect": { check: none, mutating: true },
   "resources leak": { check: resourcesLeak, mutating: true },
-  "resources config": { check: none, mutating: true },
+  "resources config": { check: resourcesConfig, mutating: true },
+  "resources incident": { check: resourcesIncident, mutating: true },
   "finops status": { check: none, mutating: false },
   "finops summary": { check: none, mutating: false },
   "finops items": { check: none, mutating: false },
@@ -202,6 +228,8 @@ export const CHECKS: Record<string, { check: Check; mutating: boolean }> = {
   "storage status": { check: none, mutating: false },
   "storage restore": { check: storageSelection, mutating: true },
   "storage empty": { check: storageSelection, mutating: true },
+  "storage preview": { check: storagePreview, mutating: true },
+  "storage apply": { check: storageApply, mutating: true },
   "storage config": { check: storageConfig, mutating: true },
   timeline: { check: timeline, mutating: false },
   auth: { check: none, mutating: true },
@@ -227,6 +255,7 @@ export const CHECKS: Record<string, { check: Check; mutating: boolean }> = {
   "safety set": { check: safetySet, mutating: true },
   "safety report": { check: safetyReport, mutating: true },
   restore: { check: snapshotId, mutating: true },
+  "checks review": { check: none, mutating: false },
   "checks wrong": { check: checksWrong, mutating: true },
   "git-hooks status": { check: none, mutating: false },
   "git-hooks install": { check: none, mutating: true },
@@ -235,6 +264,7 @@ export const CHECKS: Record<string, { check: Check; mutating: boolean }> = {
   "rules set": { check: none, mutating: true },
   "rules arm": { check: ruleId, mutating: true },
   "rules mode": { check: ruleMode, mutating: true },
+  "rules scope": { check: ruleScope, mutating: true },
   "rules confirm-real": { check: ruleAction, mutating: true },
   "lms migrate": { check: none, mutating: true },
   "lms status": { check: none, mutating: false },
@@ -247,9 +277,10 @@ export const CHECKS: Record<string, { check: Check; mutating: boolean }> = {
   "evidence show": { check: none, mutating: false },
   "evidence preserve": { check: none, mutating: true },
   "evidence delete": { check: none, mutating: true },
-  "session list": { check: none, mutating: false },
+  "session list": { check: sessionList, mutating: false },
   "session show": { check: oneSessionSelector, mutating: false },
   "session peers": { check: none, mutating: false },
+  "session handoff": { check: none, mutating: true },
   "session protection set": { check: none, mutating: true },
   "session protection remove": { check: none, mutating: true },
   "session goal set": { check: oneText, mutating: true },
@@ -288,7 +319,7 @@ function timeline(pos: string[], flags: Flags): string | null {
   const selected = ["--activity-id", "--evidence-id", "--raw", "--raw-fresh", "--check-snapshot", "--turns-stdin"].filter((m) => flags.has(m));
   if (selected.length > 1) return bad;
   const mode = selected[0] ?? "list";
-  if (mode !== "list" && ["--kind", "--verdict", "--result", "--evidence-state", "--source", "--query-stdin", "--attention"].some((f) => flags.has(f))) return bad;
+  if (mode !== "list" && ["--kind", "--verdict", "--result", "--evidence-state", "--source", "--outcome", "--query-stdin", "--attention"].some((f) => flags.has(f))) return bad;
   if (["--activity-id", "--evidence-id", "--raw"].includes(mode) && !flags.has("--snapshot")) return bad;
   if (["--raw-fresh", "--check-snapshot"].includes(mode) && flags.has("--snapshot")) return bad;
   if (flags.has("--cursor") && (!["list", "--raw"].includes(mode) || !flags.has("--snapshot"))) return bad;
@@ -303,7 +334,10 @@ export const wellFormed = (s: string) => !/[\uD800-\uDFFF]/u.test(s);
 
 /** `argv::cancellable`: a command the page can cancel runs only under a handle the server issues. */
 export const cancellable = (cmd: LiveCommand) =>
-  (cmd.argv[0] === "rules" && cmd.argv[1] === "compile") || holdsStdin(cmd);
+  (cmd.argv[0] === "rules" && cmd.argv[1] === "compile") || organizationSignIn(cmd) || holdsStdin(cmd);
+
+/** `argv::organization_sign_in`: `auth` without `--login`, cancellable until it reports saving_login. */
+const organizationSignIn = (cmd: LiveCommand) => cmd.argv[0] === "auth" && !cmd.argv.some((a) => a.startsWith("--login"));
 
 /** `argv::holds_stdin`: its stdin stays open while it runs, and closing it is the cancel. */
 export const holdsStdin = (cmd: LiveCommand) => cmd.argv[0] === "lms" && (cmd.argv[1] === "login" || cmd.argv[1] === "verify");
@@ -328,6 +362,7 @@ function validateInner(args: string[]): LiveCommand | { refusal: string } {
   const flags: Flags = new Map();
   const ordered: [string, string | undefined][] = [];
   const prefixes = new Set<string>();
+  let parts = 0;
   const pos: string[] = [];
   const rest = args.slice(spec.path.length);
   for (let i = 0; i < rest.length; ) {
@@ -352,6 +387,7 @@ function validateInner(args: string[]): LiveCommand | { refusal: string } {
       if (prefixes.size >= 4 || prefixes.has(value)) return { refusal: "needs a rule id and a valid reminder, enforcement, or suggested setting" };
       prefixes.add(value);
     }
+    if (flag.kind === "rule_about" && ++parts > 16) return { refusal: "needs a rule id and 1 to 16 parts it is about" };
     ordered.push([name, value]);
   }
   const problem = entry.check(pos, flags);
@@ -359,7 +395,7 @@ function validateInner(args: string[]): LiveCommand | { refusal: string } {
   // Free text goes as `--flag=value`, so a CLI that reads the first bare word as its positional never takes it for one.
   const kindOf = (name: string) => spec.flags.find((f) => f.name === name)?.kind;
   const argv = [...spec.path, "--json", ...ordered.flatMap(([name, value]) => (value === undefined ? [name] : kindOf(name) === "text" ? [`${name}=${value}`] : [name, value])), ...pos];
-  return { argv, mutating: entry.mutating || (verb === "rules compile" && flags.has("--all")) };
+  return { argv, mutating: (entry.mutating && !(verb === "rules scope" && flags.has("--preview"))) || (verb === "rules compile" && flags.has("--all")) };
 }
 
 /** The largest query document the CLI reads on stdin (`argv::QUERY_DOCUMENT_CAP`). */
@@ -409,13 +445,13 @@ function vaultInputRefusal(cmd: LiveCommand, stdin: string | null): string | nul
   return shaped ? null : refuse("the account document needs an account and its secret");
 }
 
-/** The largest FinOps request the bridge passes on (`validate_finops_input` in cli.rs). */
+/** The largest Costs request the bridge passes on (`validate_finops_input` in cli.rs). */
 export const FINOPS_INPUT_CAP = 64 * 1024;
 
-/** `validate_finops_input`: status and outcome take no stdin; every other FinOps verb takes one bounded object. */
+/** `validate_finops_input`: status and outcome take no stdin; every other Costs verb takes one bounded object. */
 export function finopsInputRefusal(cmd: LiveCommand, stdin: string | null): string | null {
   if (cmd.argv[0] !== "finops") return null;
-  const invalid = "invalid FinOps request";
+  const invalid = "invalid costs request";
   if (cmd.argv[1] === "status" || cmd.argv[1] === "outcome") return stdin === null ? null : invalid;
   if (stdin === null || Buffer.byteLength(stdin) > FINOPS_INPUT_CAP || stdin.includes("\0")) return invalid;
   return serdeObject(stdin) ? null : invalid;

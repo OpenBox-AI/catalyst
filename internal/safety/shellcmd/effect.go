@@ -85,7 +85,7 @@ func Effect(p Parsed) EffectResult {
 		return e
 	}
 	var e EffectResult
-	for _, c := range p.Calls {
+	for _, c := range p.CallsByDirectory {
 		e.add(CallEffect(c))
 	}
 	return e
@@ -406,6 +406,12 @@ func changesProgram(w string) bool {
 // option that runs or configures something (-c, --exec-path) and no flag
 // that writes output to a file or runs a pager program.
 func gitReadsOnly(c Call) bool {
+	if len(c.Argv) > 1 {
+		p := GitInvocation(c.Argv[1:])
+		if p.Verb != "" && (p.Output || p.Helper || p.Index || p.Worktree || p.Network) {
+			return false
+		}
+	}
 	if len(c.Operands) == 0 {
 		return false
 	}

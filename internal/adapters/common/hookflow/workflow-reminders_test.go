@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -287,7 +288,9 @@ func TestEveryPromptRemindersToldEachPrompt(t *testing.T) {
 	}
 }
 
-func TestPromptAndLifecycleContextExcludeFirstChangeReminder(t *testing.T) {
+// The first-change reminder comes with the prompt, and never with a lifecycle
+// message, which would use it up before the work starts.
+func TestOnlyThePromptGivesTheFirstChangeReminder(t *testing.T) {
 	f := newReminderFixture(t)
 	captureSpawn(t)
 	stubModelAvailable(t)
@@ -298,7 +301,7 @@ func TestPromptAndLifecycleContextExcludeFirstChangeReminder(t *testing.T) {
 	for _, p := range []string{"Start", "Continue"} {
 		out, _ := promptOnce(t, f.scope, p)
 		s := agentContext(t, out)
-		if strings.Contains(s, planRule) || !strings.Contains(s, summaryRule) {
+		if !strings.Contains(s, planRule) || !strings.Contains(s, summaryRule) {
 			t.Fatalf("wrong reminders: %s", s)
 		}
 	}
@@ -424,4 +427,120 @@ func stubModelAvailable(t *testing.T) {
 	prev := modelKnownUnavailable
 	modelKnownUnavailable = func(string) string { return "" }
 	t.Cleanup(func() { modelKnownUnavailable = prev })
+}
+
+type incompleteContext struct{}
+
+func (incompleteContext) Write(b []byte) (int, error) { return len(b) - 1, nil }
+
+func TestEarlyReminderRequiresDelivery(t *testing.T) {
+	f := newReminderFixture(t)
+	captureSpawn(t)
+	stubModelAvailable(t)
+	approvalsigtest.Confirmed(t, false)
+	if err := rulechoice.Put(t.Context(), f.home, rulechoice.Choice{Source: f.repoFile, Rule: "repo:plan", TextHash: ruleclass.TextHash(planRule), Setting: rulechoice.Setting{Mode: "reminder", Moment: "first_change"}}); err != nil {
+		t.Fatal(err)
+	}
+	ev := GoalEvent{Scope: f.scope, Prompt: "Update the docs", PromptID: "turn1"}
+	if PromptGoalHooks(discard(), "UserPromptSubmit", ev, incompleteContext{}) {
+		t.Fatal("short write reported as complete")
+	}
+	check := func(want int) {
+		t.Helper()
+		st, err := constraints.Load(f.scope)
+		if err != nil || len(st.Run.RemindersTold) != want {
+			t.Fatalf("receipts %v err %v", st.Run.RemindersTold, err)
+		}
+	}
+	check(0)
+	var out bytes.Buffer
+	ev.Activity.ContentPrivate = true
+	PromptGoalHooks(discard(), "UserPromptSubmit", ev, &out)
+	check(0)
+	ev.Activity.ContentPrivate = false
+	out.Reset()
+	buf, warn, finish := WithSessionWarnings(&out, discard(), "UserPromptSubmit", f.scope.Provider, f.scope.SessionID, true, WarningOutputPolicy{MaxBytes: 180})
+	warn("Review the proposed change")
+	PromptGoalHooks(discard(), "UserPromptSubmit", ev, buf)
+	finish()
+	if out.Len() == 0 || strings.Contains(out.String(), planRule) {
+		t.Fatalf("expected truncated context: %q", out.String())
+	}
+	check(0)
+	out.Reset()
+	if !PromptGoalHooks(discard(), "UserPromptSubmit", ev, &out) || !strings.Contains(agentContext(t, out.String()), planRule) {
+		t.Fatalf("missing early context %s", out.String())
+	}
+	check(1)
+	if earlyReceipt("turn1", "a") == earlyReceipt("turn2", "a") || earlyReceipt("turn1", "a") == earlyReceipt("turn1", "b") {
+		t.Fatal("receipt lost turn or rule identity")
+	}
+}
+
+func TestEarlyReminderLostContext(t *testing.T) {
+	for _, source := range []string{"compact", "resume", "deferred"} {
+		t.Run(source, func(t *testing.T) {
+			f := newReminderFixture(t)
+			captureSpawn(t)
+			stubModelAvailable(t)
+			approvalsigtest.Confirmed(t, false)
+			if err := rulechoice.Put(t.Context(), f.home, rulechoice.Choice{Source: f.repoFile, Rule: "repo:plan", TextHash: ruleclass.TextHash(planRule), Setting: rulechoice.Setting{Mode: "reminder", Moment: "first_change"}}); err != nil {
+				t.Fatal(err)
+			}
+			ev := GoalEvent{Scope: f.scope, Prompt: "Update the guide", PromptID: "turn1"}
+			var out bytes.Buffer
+			PromptGoalHooks(discard(), "UserPromptSubmit", ev, &out)
+			state, err := constraints.Load(f.scope)
+			if err != nil || len(state.Run.RemindersTold) != 1 {
+				t.Fatalf("missing delivery %v %v", state.Run.RemindersTold, err)
+			}
+			if source == "deferred" {
+				RetellOnNextPrompt(discard(), f.scope)
+			} else {
+				LifecycleGoalHooks(discard(), "SessionStart", GoalEvent{Scope: f.scope, Source: source}, time.Now(), &out)
+			}
+			recordEarlyGuidance(&out, discard(), ev, state.Run.StartedAt, []constraints.RuleReminder{{Ref: "late", Moment: "first_change"}}, "late")
+			after, err := constraints.Load(f.scope)
+			if err != nil || len(after.Run.RemindersTold) != 0 {
+				t.Fatalf("context loss left a prompt receipt %v %v", after.Run.RemindersTold, err)
+			}
+		})
+	}
+}
+
+// Measure prompt processing and the receipt write. Model extraction is
+// queued but never run.
+func TestEarlyReminderTiming(t *testing.T) {
+	if os.Getenv("OPENBOX_TEST_REMINDER_TIME") != "1" {
+		t.Skip("opt-in prompt timing")
+	}
+	f := newReminderFixture(t)
+	captureSpawn(t)
+	stubModelAvailable(t)
+	approvalsigtest.Confirmed(t, false)
+	if err := rulechoice.Put(t.Context(), f.home, rulechoice.Choice{Source: f.repoFile, Rule: "repo:plan", TextHash: ruleclass.TextHash(planRule), Setting: rulechoice.Setting{Mode: "reminder", Moment: "first_change"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range []string{lms.Claude, lms.Codex, lms.Muse} {
+		var elapsed []time.Duration
+		for i := range 102 {
+			scope, err := GoalScopeFor(provider, "measure-"+strconv.Itoa(i), f.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ev := GoalEvent{Scope: scope, Prompt: "Update the guide", PromptID: "turn"}
+			var out bytes.Buffer
+			start := time.Now()
+			PromptGoalHooks(discard(), "UserPromptSubmit", ev, &out)
+			took := time.Since(start)
+			if !strings.Contains(agentContext(t, out.String()), planRule) {
+				t.Fatalf("%s is missing the early reminder", provider)
+			}
+			if i >= 2 {
+				elapsed = append(elapsed, took)
+			}
+		}
+		slices.Sort(elapsed)
+		t.Logf("%s 100 prompts, p95 %v", provider, elapsed[94])
+	}
 }

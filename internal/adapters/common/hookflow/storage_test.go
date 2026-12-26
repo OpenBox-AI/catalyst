@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,10 +22,6 @@ import (
 func storageEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv(storage.EnvScratchDir, t.TempDir())
-}
-
-func countedAsk(text string, sent *int) *CleanupAsk {
-	return &CleanupAsk{Text: text, Sent: func() { *sent++ }}
 }
 
 // A clean run holds the Stop once with the cleanup request alone.
@@ -144,7 +141,8 @@ func TestStorageHooksEndToEnd(t *testing.T) {
 	storageStart = func(c *exec.Cmd) error { started = c.Args; return nil }
 	t.Cleanup(func() { storageSelfOverride, storageStart = prevSelf, prevStart })
 	StorageSessionEnd(logger, "claude-code", "s1")
-	if strings.Join(started, " ") != "/opt/openbox/bin/openbox storage collect --provider claude-code --session s1" {
+	want := []string{storageSelfOverride, "storage", "collect", "--provider", "claude-code", "--session", "s1", "--generation", "1"}
+	if !slices.Equal(started, want) {
 		t.Fatalf("child = %v", started)
 	}
 	// A session cleanup never saw starts nothing.
@@ -152,6 +150,25 @@ func TestStorageHooksEndToEnd(t *testing.T) {
 	StorageSessionEnd(logger, "claude-code", "never-started")
 	if started != nil {
 		t.Fatalf("child for an unknown session: %v", started)
+	}
+	st := storageStore()
+	sess, err := st.Session("claude-code", "s1")
+	if err != nil || sess == nil {
+		t.Fatalf("read ledger: %v", err)
+	}
+	sess.Generation = 0
+	legacy, err := json.Marshal(sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range [][]byte{legacy, []byte("{")} {
+		if err := os.WriteFile(filepath.Join(st.Root, "sessions", sess.Key+".json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		StorageSessionEnd(logger, "claude-code", "s1")
+		if started != nil {
+			t.Fatalf("child without a readable generation: %v", started)
+		}
 	}
 }
 

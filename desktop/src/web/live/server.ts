@@ -18,7 +18,7 @@ export const API = "/__openbox";
 const STDERR_CAP = 64 * 1024;
 /** Output still read after the CLI exits, in case something it started holds the pipe (`DRAIN`). */
 const DRAIN_MS = 2_000;
-/** A FinOps read that takes longer is stopped (`supervise_timeline`'s bound). */
+/** A Costs read that takes longer is stopped (`supervise_timeline`'s bound). */
 const FINOPS_DEADLINE_MS = 30_000;
 /** `run_cancellable`'s input cap. */
 const COMPILE_INPUT_CAP = 256 * 1024;
@@ -204,7 +204,7 @@ function forwardLines(stream: NodeJS.ReadableStream, onLine: (line: string) => v
   });
 }
 
-/** `forward_timeline`: the one bounded JSON document a timeline or FinOps read prints. */
+/** `forward_timeline`: the one bounded JSON document a timeline or Costs read prints. */
 function boundedDocument(stream: NodeJS.ReadableStream): Promise<string> {
   return new Promise((resolve, reject) => {
     let bytes = Buffer.alloc(0);
@@ -327,7 +327,7 @@ export function createLiveBridge({ port, env = process.env, home = homedir(), lo
         send(cancelledExit(cmd));
         return true;
       }
-      if (closing) throw new RunError("OpenBox is quitting");
+      if (closing) throw new RunError("Catalyst is quitting");
       if (verb === "timeline" && stdin !== null && Buffer.byteLength(stdin) > QUERY_DOCUMENT_CAP) throw new RunError("invalid timeline response");
       const child = await start(cmd, stdin);
       const stderr = tail(child.stderr);
@@ -352,7 +352,7 @@ export function createLiveBridge({ port, env = process.env, home = homedir(), lo
           const reading = boundedDocument(child.stdout!);
           reading.catch(() => undefined);
           const exit = exited(child);
-          // The FinOps bound covers the whole read, the CLI's exit included.
+          // The Costs bound covers the whole read, the CLI's exit included.
           const bound = verb === "finops" ? deadline(FINOPS_DEADLINE_MS, "request_timeout") : null;
           const never = new Promise<never>(() => undefined);
           let document: string;
@@ -418,7 +418,7 @@ export function createLiveBridge({ port, env = process.env, home = homedir(), lo
   async function cli(req: IncomingMessage, res: ServerResponse) {
     let body: Record<string, unknown>;
     try { body = await readBody(req); } catch (e) { return reject(res, 400, (e as Error).message); }
-    if (closing) return reject(res, 503, "OpenBox is quitting");
+    if (closing) return reject(res, 503, "Catalyst is quitting");
     const stdin = stdinOf(body);
     if (stdin !== null && typeof stdin === "object") return reject(res, 400, stdin.refusal);
     const verb = Array.isArray(body.args) ? body.args[0] : undefined;

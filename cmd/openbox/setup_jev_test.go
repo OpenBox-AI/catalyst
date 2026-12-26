@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -13,19 +14,73 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/activation"
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/providers"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/setuptransaction"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 )
 
 func TestSetupDefersOneHooksPlanUntilAllAgentsArePrepared(t *testing.T) {
 	home := isolateStandaloneHome(t)
+	withMuseRunner(t, museVersion("1.4.0"))
+	id := prepareCombinedSetup(t, home, []string{"claude-code", "codex", "muse"})
+	remaining := setupRollbackDocument(t, id)["admin_cleanup_required"].([]any)
+	if len(remaining) < 2 {
+		t.Fatalf("rollback lost administrator changes: %v", remaining)
+	}
+}
+
+// Capture before TestMain isolates subprocesses. Only the opt-in version probe may run.
+var setupMuseRunner = providers.MuseRunner
+
+func TestSetupWithVerifiedLocalMuse(t *testing.T) {
+	bin := os.Getenv("OPENBOX_TEST_MUSE_BIN_DIR")
+	if bin == "" || runtime.GOOS != "darwin" {
+		t.Skip("set OPENBOX_TEST_MUSE_BIN_DIR to a signed Muse installation on macOS")
+	}
+	previous := providers.MuseRunner
+	t.Cleanup(func() { providers.MuseRunner = previous })
+	providers.MuseRunner = func(ctx context.Context, dir string, args ...string) (providers.MuseRunResult, error) {
+		if len(args) != 1 || args[0] != "--version" {
+			t.Fatalf("unexpected Muse command: %v", args)
+		}
+		return setupMuseRunner(ctx, dir, args...)
+	}
+	pinDesktopManifest(t)
+	home := isolateStandaloneHome(t)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	discovered, err := devconfig.PreferredProviderRuntime("muse")
+	if err != nil || discovered.Source != devconfig.RuntimeExternalVerified {
+		t.Fatalf("Muse discovery: %+v, %v", discovered, err)
+	}
+	t.Logf("verified local Muse %s", discovered.Version)
+	tools := []string{"codex", "muse", "claude-code"}
+	id := prepareCombinedSetup(t, home, tools)
+	if _, err := devconfig.BundledProviderRuntime("muse"); err == nil {
+		t.Fatal("Muse was selected before setup verification")
+	}
+	portOccupied = func(string) (bool, string) { return true, "" }
+	for _, op := range []string{"verify", "commit"} {
+		a, out, errb := testApp(nil)
+		if op == "verify" {
+			input, _ := json.Marshal(map[string]any{"providers": tools})
+			a.stdin = strings.NewReader(string(input))
+		}
+		if code := a.run([]string{"setup", op, "--transaction", id, "--json"}); code != exitOK {
+			t.Fatalf("%s: %d %s %s", op, code, out, errb)
+		}
+	}
+	if rt, err := devconfig.BundledProviderRuntime("muse"); err != nil || rt.Source != devconfig.RuntimeExternalVerified || rt.Path != discovered.Path {
+		t.Fatalf("saved Muse: %+v, %v", rt, err)
+	}
+}
+
+func prepareCombinedSetup(t *testing.T, home string, tools []string) string {
+	t.Helper()
 	engine := filepath.Join(os.Getenv("HOME"), ".local", "bin", "openbox")
 	writeEngineFile(t, engine, "#!/bin/sh\nexit 0\n")
 	withEngineSource(t, engine)
 	withEngineSourceCheck(t, nil)
-	withMuseRunner(t, museVersion("1.4.0"))
 	withElevation(t, elevationNeedsApp)
-	tools := []string{"claude-code", "codex", "muse"}
 	id, err := setuptransaction.Begin(home, os.Getpid(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +121,7 @@ func TestSetupDefersOneHooksPlanUntilAllAgentsArePrepared(t *testing.T) {
 	if err != nil || state.HooksConfirmed {
 		t.Fatalf("unapproved plan cannot pass verification: %v", err)
 	}
-	for _, name := range tools[:2] {
+	for _, name := range []string{"claude-code", "codex"} {
 		if !strings.Contains(out, name) {
 			t.Fatalf("missing agent %s: %s", name, out)
 		}
@@ -83,10 +138,7 @@ func TestSetupDefersOneHooksPlanUntilAllAgentsArePrepared(t *testing.T) {
 	if err != nil || !state.HooksConfirmed {
 		t.Fatalf("combined approval was not recorded: %v", err)
 	}
-	remaining := setupRollbackDocument(t, id)["admin_cleanup_required"].([]any)
-	if len(remaining) < 2 {
-		t.Fatalf("rollback lost administrator changes: %v", remaining)
-	}
+	return id
 }
 
 func TestPreparedJevCopyChecksIdentityAndContent(t *testing.T) {

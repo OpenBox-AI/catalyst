@@ -7,9 +7,12 @@ package vault
 
 import (
 	"fmt"
+	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/model"
@@ -31,6 +34,60 @@ var (
 
 var levels = map[string]int{"read": 1, "write": 2, "admin": 3}
 
+var hostLabel = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+
+// APIEndpoint checks the effective upstream without changing the account
+// shown for approval. The lane's local proxy address is a separate URL.
+func APIEndpoint(a model.VaultAccount) (*url.URL, error) {
+	raw := a.APIURL
+	switch a.Kind {
+	case model.VaultGitHub:
+		if raw == "" {
+			raw = githubAPI(a)
+		}
+	case model.VaultAWS:
+		if a.Region != "" && !hostLabel.MatchString(a.Region) {
+			return nil, fmt.Errorf("%s: correct the AWS region in Vault", a.Name)
+		}
+		if raw == "" {
+			raw, _ = stsEndpoint(a)
+		}
+	case model.VaultAPIKey:
+	default:
+		return nil, nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !validAPIURL(u) || strings.Contains(raw, "#") {
+		return nil, fmt.Errorf("%s: correct the API address in Vault: use an absolute HTTPS URL with a host and no user information, query or fragment", a.Name)
+	}
+	return u, nil
+}
+
+func validAPIURL(u *url.URL) bool {
+	if u == nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" || dotted(u.Path) || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return false
+		}
+	}
+	host := u.Hostname()
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.Zone() == "" && ip.Is6() == strings.HasPrefix(u.Host, "[")
+	}
+	if strings.ContainsAny(u.Host, "[]") || len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if !hostLabel.MatchString(label) {
+			return false
+		}
+	}
+	return true
+}
+
 // CheckAccount reports what is wrong with an account's settings, before it is saved.
 func CheckAccount(a *model.VaultAccount) error {
 	if !nameRE.MatchString(a.Name) {
@@ -46,6 +103,9 @@ func CheckAccount(a *model.VaultAccount) error {
 		if e != "" && !envRE.MatchString(e) {
 			return fmt.Errorf("%s: %q is not an environment variable name", a.Name, e)
 		}
+	}
+	if _, err := APIEndpoint(*a); err != nil {
+		return err
 	}
 	switch a.Kind {
 	case model.VaultGitHub:
@@ -63,9 +123,6 @@ func CheckAccount(a *model.VaultAccount) error {
 			}
 		}
 	case model.VaultAPIKey:
-		if !strings.HasPrefix(a.APIURL, "https://") && !strings.HasPrefix(a.APIURL, "http://127.0.0.1") && !strings.HasPrefix(a.APIURL, "http://localhost") {
-			return fmt.Errorf("%s: the API address must start with https://", a.Name)
-		}
 		for _, s := range a.Scopes {
 			if s != "full" && s != "read" {
 				return fmt.Errorf("%s: an API key's scopes are full and read (GET only), not %q", a.Name, s)

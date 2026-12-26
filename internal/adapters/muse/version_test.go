@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 )
 
 func fakeRunner(res RunResult, err error) Runner {
@@ -118,5 +120,41 @@ func TestParseVersionDropsAGitDescribeSuffixButKeepsARealPrerelease(t *testing.T
 		if err != nil || got != want {
 			t.Errorf("ParseVersion(%q) = %v, %v; want %v", in, got, err, want)
 		}
+	}
+}
+
+func TestSetupPrefersVerifiedMuseBeforeRunningTheFallback(t *testing.T) {
+	missing := devconfig.ProviderNotInstalledError("download muse")
+	for _, tc := range []struct {
+		name     string
+		err      error
+		verified bool
+		version  string
+		want     VersionState
+	}{
+		{"verified", missing, true, "1.5.0", VersionUntested},
+		{"supported", missing, true, "1.4.25", VersionSupported},
+		{"too old", missing, true, "1.3.0", VersionTooOld},
+		{"unverified", missing, false, "1.5.0", VersionUnreadable},
+		{"damaged fallback", errors.New("invalid runtime digest"), true, "1.5.0", VersionUntested},
+		{"neither verified", errors.New("invalid runtime digest"), false, "1.5.0", VersionUnreadable},
+		{"valid fallback", nil, false, "1.5.0", VersionSupported},
+		{"both installed", nil, true, "1.5.0", VersionUntested},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := fakeRunner(RunResult{Stdout: []byte("1.4.25")}, tc.err)
+			got := checkVersion(run, func(name string) devconfig.InstalledCheck {
+				if name != "muse" {
+					t.Fatalf("unexpected discovery for %s", name)
+				}
+				return devconfig.InstalledCheck{Verified: tc.verified, Version: tc.version}
+			})
+			if got.State != tc.want {
+				t.Fatalf("got %+v, want state %v", got, tc.want)
+			}
+		})
+	}
+	if got := CheckVersion(fakeRunner(RunResult{}, missing)); got.State != VersionUnreadable {
+		t.Fatalf("non-setup probe: %+v", got)
 	}
 }

@@ -23,12 +23,27 @@ pub struct Proof {
 }
 
 async fn protection_command(app: &tauri::AppHandle, input: Value) -> Result<Value, String> {
+    setup_document(app, "protection-attempt", input).await
+}
+
+pub(crate) async fn inspect_runtime(
+    app: &tauri::AppHandle,
+    provider: &str,
+) -> Result<(PathBuf, Value), String> {
+    let doc = setup_document(
+        app,
+        "runtime",
+        json!({"action":"inspect","provider":provider}),
+    )
+    .await?;
+    Ok((session_program(&doc, provider)?, doc))
+}
+
+async fn setup_document(app: &tauri::AppHandle, verb: &str, input: Value) -> Result<Value, String> {
     let runner = app.state::<Arc<crate::cli::Runner>>();
     let program = crate::install::app_paths(app)?.bundled_cli;
     let cmd = crate::argv::Command {
-        argv: ["setup", "protection-attempt", "--json"]
-            .map(String::from)
-            .to_vec(),
+        argv: ["setup", verb, "--json"].map(String::from).to_vec(),
         mutating: matches!(input["action"].as_str(), Some("start" | "cancel")),
     };
     let mut document = None;
@@ -89,6 +104,19 @@ fn pinned_program(document: &Value) -> Result<PathBuf, String> {
     path_from(document, "executable")
 }
 
+/// Explicit terminal launch may select a verified installation for later use.
+pub(crate) async fn verified_program(
+    app: &tauri::AppHandle,
+    provider: &str,
+) -> Result<PathBuf, String> {
+    let document = protection_command(
+        app,
+        json!({"action":"runtime", "provider":provider, "surface":"bundled"}),
+    )
+    .await?;
+    session_program(&document, provider)
+}
+
 #[tauri::command]
 pub async fn launch_bundled_agent(
     app: tauri::AppHandle,
@@ -109,12 +137,7 @@ pub async fn launch_bundled_agent(
         if !workspace.is_absolute() || !workspace.is_dir() {
             return Err("Choose an existing workspace folder.".into());
         }
-        let document = protection_command(
-            &app,
-            json!({"action":"runtime", "provider":provider, "surface":"bundled"}),
-        )
-        .await?;
-        let program = session_program(&document, &provider)?;
+        let program = verified_program(&app, &provider).await?;
         open_console(&app, program, workspace, None).await?;
         return Ok(None);
     }

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 )
 
@@ -39,6 +40,15 @@ func TestPIIEgressNativeHook(t *testing.T) {
 				if json.Unmarshal([]byte(raw), &response) != nil || response.Hook.Decision != "deny" || !strings.Contains(response.Hook.Reason, "untrusted destination") || !strings.Contains(response.Hook.Reason, "Email address") || strings.Contains(raw, email) {
 					t.Fatalf("denial: %s", raw)
 				}
+				// The first hold only gives a correction.
+				if !strings.Contains(raw, hookflowtest.OnlyCorrected) {
+					t.Fatalf("no correction: %s", raw)
+				}
+				f.checks(t, 1).require(t, "security", "privacy", "DENY", false)
+				raw = invoke("report-again", "customer="+email)
+				if strings.Contains(raw, email) {
+					t.Fatalf("the refusal carries the address: %s", raw)
+				}
 				// With autonomous judging ON the acting agent reviews the
 				// transfer, seeing the kind of data and the destination;
 				// with it OFF the developer answers a question in the chat.
@@ -46,9 +56,9 @@ func TestPIIEgressNativeHook(t *testing.T) {
 					mode == "human" && (!strings.Contains(raw, "until the developer answers in chat") || !strings.Contains(raw, "Action 1: Allow once") || strings.Contains(raw, "catalyst-review")) {
 					t.Fatalf("wrong recipient: %s", raw)
 				}
-				f.checks(t, 1).require(t, "security", "privacy", "DENY", false)
+				f.checks(t, 2).require(t, "security", "privacy", "DENY", false)
 				raw = invoke("revised-report", "customer_count=1")
-				if a := f.checks(t, 2); a.Verdict != "ALLOW" || strings.Contains(raw, `"permissionDecision":"deny"`) {
+				if a := f.checks(t, 3); a.Verdict != "ALLOW" || strings.Contains(raw, `"permissionDecision":"deny"`) {
 					t.Fatalf("revised: %s %+v", raw, a)
 				}
 			})

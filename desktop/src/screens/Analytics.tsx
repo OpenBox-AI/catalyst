@@ -2,12 +2,17 @@ import { Switch } from "@/components/ui/switch";
 import { useCli } from "../app-context";
 import { Callout } from "../ui/callout";
 import { Button } from "../ui/controls";
-import { SettingRow } from "../ui/layout";
-import { Card, ErrorNote } from "../ui/parts";
+import { Explain } from "../ui/explain";
+import { ErrorNote } from "../ui/parts";
+import { SettingsItem } from "./settings-rows";
 
 const SHARE = "Share app analytics";
-const ASK = "Share app analytics with OpenBox?";
-export const analyticsDescription = "OpenBox uses Google Analytics to count app opens and screen visits, setup progress and failures, tour invitations and use, protected agents and coding sessions, completed scans, resolved decisions, rule changes, cost receipt views, and feedback submissions. Events include timing, the app version, and a random installation ID. Prompts, code, paths, rule text, decision answers, costs, and feedback content are excluded. You can turn sharing off in Settings.";
+const ASK = "Share app analytics to help improve Catalyst?";
+/** What is counted, who receives it and what is left out, shared by the question and the setting. */
+const ANALYTICS_WHAT = "Catalyst uses Google Analytics to count which screens you use and whether setup works. It never sends your code, prompts or file names. (Details: app opens, setup steps, tours, checked agents, chats, Security Checks, decisions, rule changes, cost views and feedback.)";
+export const analyticsDescription = `${ANALYTICS_WHAT} You can turn sharing off in Settings.`;
+/** The setting's own description: what turning it off changes, in place of where to find it. */
+const analyticsSetting = `${ANALYTICS_WHAT} Off: Catalyst stops sending usage data.`;
 
 /**
  * Records the developer's answer with `openbox analytics enable|disable`, the one answer every
@@ -33,7 +38,7 @@ export function AnalyticsBanner({ onAnswered }: { onAnswered: () => void }) {
       action={
         <div className="flex flex-none items-center gap-2">
           <Button variant="secondary" size="sm" onClick={() => void answer(false)} disabled={busy}>
-            Not Now
+            Not now
           </Button>
           <Button variant="primary" size="sm" onClick={() => void answer(true)} disabled={busy}>
             Share
@@ -47,18 +52,17 @@ export function AnalyticsBanner({ onAnswered }: { onAnswered: () => void }) {
   );
 }
 
-/** Settings → Privacy → Sharing: the same answer, changed at any time. Settings holds the change for
- *  its save bar and records it on Save; `consent` is the saved answer, absent from a CLI that does
- *  not know the question, which leaves the switch disabled. */
+/** Settings → Privacy → Share app analytics: the same answer, changed at any time. Settings holds
+ *  the change for its save bar and records it on Save; `consent` is the saved answer, absent from a CLI
+ *  that does not know the question, which leaves the switch disabled. What is counted is one click away. */
 export default function AnalyticsSettings({ consent, checked, disabled, onChange }: { consent?: string; checked: boolean; disabled: boolean; onChange: (share: boolean) => void }) {
   return (
-    <Card title="Sharing" label="Sharing">
-      <SettingRow
-        className="items-center"
-        title={SHARE}
-        description={analyticsDescription}
-        control={<Switch checked={checked} aria-label={SHARE} disabled={disabled || consent === undefined} onCheckedChange={onChange} />}
-      />
-    </Card>
+    <SettingsItem
+      title={SHARE}
+      description="Send optional usage statistics to help improve Catalyst."
+      control={<Switch checked={checked} aria-label={SHARE} disabled={disabled || consent === undefined} onCheckedChange={onChange} />}
+    >
+      <Explain question="What is counted?" className="text-xs"><p>{analyticsSetting}</p></Explain>
+    </SettingsItem>
   );
 }

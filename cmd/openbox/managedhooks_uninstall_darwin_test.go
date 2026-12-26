@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,19 @@ import (
 )
 
 func TestMacDesktopRetryUninstallAfterLegacyUpdate(t *testing.T) {
+	testMacDesktopUninstall(t, false, false)
+}
+
+func TestMacDesktopPausedUninstall(t *testing.T) {
+	testMacDesktopUninstall(t, true, false)
+}
+
+func TestMacDesktopUninstallAfterInterruptedResume(t *testing.T) {
+	testMacDesktopUninstall(t, true, true)
+}
+
+func testMacDesktopUninstall(t *testing.T, paused, interruptedResume bool) {
+	t.Helper()
 	w := newWipeMachine(t)
 	isolateManaged(t)
 	onMac(t, "27.0", t.TempDir())
@@ -61,6 +75,37 @@ func TestMacDesktopRetryUninstallAfterLegacyUpdate(t *testing.T) {
 	}
 	museSettings := installMuseTelemetry(t, w.installedMachine, "")
 
+	var pause *protectionRecord
+	var suspended string
+	if paused {
+		unit := identityOf(scannerUnitSpec(), w.home)
+		suspended = unit.unitPath + ".paused"
+		writeFile(t, suspended, "paused scanner")
+		digest, err := protectionUnitDigest(suspended)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pause, err = beginProtection(w.openboxHome)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pause.Phase, pause.InventorySaved, pause.FilesDetached = "paused", true, true
+		pause.Services = []protectionService{{Name: unit.serviceLabel, Digest: digest, Loaded: true}}
+		if err := pause.save(w.openboxHome); err != nil {
+			t.Fatal(err)
+		}
+		supervisor := run
+		run = func(name string, args ...string) error {
+			if name == "launchctl" && args[0] == "print" {
+				return errors.New("Could not find service")
+			}
+			if name == "launchctl" && args[0] == "bootstrap" {
+				t.Fatal("uninstall tried to restart a service")
+			}
+			return supervisor(name, args...)
+		}
+	}
+
 	uninstall := func() (*app, int, string) {
 		a, out := w.app(t)
 		a.newPrompt = a.machinePrompt
@@ -73,6 +118,11 @@ func TestMacDesktopRetryUninstallAfterLegacyUpdate(t *testing.T) {
 		plan != "" || !exists(legacy) || !exists(recovery) || !exists(w.store) || !exists(museSettings) {
 		t.Fatalf("declining native confirmation did not leave the installation intact (exit %d): %s", code, out)
 	}
+	if paused {
+		if s, err := readProtection(w.openboxHome); err != nil || s == nil || s.Phase != "paused" || !exists(suspended) {
+			t.Fatalf("declining uninstall disturbed the pause: %v", err)
+		}
+	}
 
 	writeFile(t, allow, "")
 	a, code, out = uninstall()
@@ -80,15 +130,50 @@ func TestMacDesktopRetryUninstallAfterLegacyUpdate(t *testing.T) {
 		!exists(bin) || !exists(w.store) {
 		t.Fatalf("expected pending administrator approval (exit %d): %s", code, out)
 	}
+	if paused {
+		state, err := readProtection(w.openboxHome)
+		if err != nil || state == nil || state.Phase != "uninstalling" || state.AdminPlan != plan {
+			t.Fatalf("removal lost its administrator step: %v", err)
+		}
+		status, lines := w.app(t)
+		if code := status.transferEntry([]string{protectionCommand, "status", "--json"}); code != exitOK ||
+			status.resultFields["phase"] != "uninstalling" || status.resultFields["eligible"] != false {
+			t.Fatalf("removal was reported as a pause: %s", lines)
+		}
+		resume, lines := w.app(t)
+		if code := resume.transferEntry([]string{protectionCommand, "resume", "--json"}); code != exitError ||
+			!strings.Contains(lines.String(), "Finish removing") {
+			t.Fatalf("Resume competed with the removal: %s", lines)
+		}
+		// Even the right plan needs a successful live readback.
+		early, lines := w.app(t)
+		early.geteuid = func() int { return 501 }
+		if code := early.transferEntry([]string{"admin-finalize", "--plan", plan, "--json"}); code != exitError ||
+			early.machineFail == nil || early.machineFail.code != "not_confirmed" || !exists(plan) {
+			t.Fatalf("unapplied plan did not survive failed readback: %s", lines)
+		}
+	}
 	admin, adminOut := w.app(t)
 	admin.geteuid = func() int { return 0 }
-	if code := admin.run([]string{"admin-apply", "--plan", plan, "--json"}); code != exitOK {
+	if code := admin.transferEntry([]string{"admin-apply", "--plan", plan, "--json"}); code != exitOK {
 		t.Fatalf("admin-apply exit %d: %s", code, adminOut)
 	}
-	finalize, finalizeOut := w.app(t)
-	finalize.geteuid = func() int { return 501 }
-	if code := finalize.run([]string{"admin-finalize", "--plan", plan, "--json"}); code != exitOK || finalize.resultFields["confirmed"] != true {
-		t.Fatalf("admin-finalize exit %d: %s", code, finalizeOut)
+	if paused {
+		gone(t, "suspended service", suspended)
+	}
+	if interruptedResume {
+		// The old app applied the removal but refused to finalize it. Following
+		// its Resume instruction then stopped at the missing service definition.
+		pause.Phase = "resuming"
+		if err := pause.save(w.openboxHome); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		finalize, finalizeOut := w.app(t)
+		finalize.geteuid = func() int { return 501 }
+		if code := finalize.transferEntry([]string{"admin-finalize", "--plan", plan, "--json"}); code != exitOK || finalize.resultFields["confirmed"] != true {
+			t.Fatalf("admin-finalize exit %d: %s", code, finalizeOut)
+		}
 	}
 
 	a, code, out = uninstall()
@@ -103,4 +188,99 @@ func TestMacDesktopRetryUninstallAfterLegacyUpdate(t *testing.T) {
 			t.Errorf("%s managed hooks survived uninstall", tool)
 		}
 	}
+}
+
+func TestMacDesktopUninstallRejectsUnrelatedPlans(t *testing.T) {
+	h, home, _ := pauseLifecycleHarness(t)
+	isolateManaged(t)
+	s, err := beginProtection(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePlan := func(purpose, op string) string {
+		t.Helper()
+		plan, err := activation.WriteAdminPlan(h.home, activation.AdminPlan{
+			Purpose: purpose, Ops: []activation.AdminOp{{Kind: op}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan.Path
+	}
+	owned := writePlan(activation.AdminPurposeRemoveHooks, activation.AdminOpRemoveManagedClaude)
+	other := writePlan(activation.AdminPurposeRemoveHooks, activation.AdminOpRemoveManagedCodex)
+	install := writePlan(activation.AdminPurposeInstallHooks, activation.AdminOpWriteManagedClaude)
+	for _, test := range []struct {
+		plan  string
+		flags []string
+	}{
+		{owned, []string{"--plan", other}},
+		{owned, []string{"--plan", owned, "--plan", other}},
+		{install, []string{"--plan", install}},
+	} {
+		s.Phase, s.AdminPlan = "uninstalling", test.plan
+		if err := s.save(home); err != nil {
+			t.Fatal(err)
+		}
+		a, out, _ := testApp(map[string]string{"HOME": h.home})
+		a.geteuid = func() int { return 501 }
+		if code := a.transferEntry(append([]string{"admin-finalize", "--json"}, test.flags...)); code != exitError ||
+			a.machineFail == nil || a.machineFail.code != "bad_plan" || !exists(other) || !exists(install) {
+			t.Fatalf("unexpected finalization of %v: %s", test.flags, out)
+		}
+	}
+}
+
+func TestMacDesktopUninstallKeepsUnfinishedProtection(t *testing.T) {
+	h, home, _ := pauseLifecycleHarness(t)
+	isolateManaged(t)
+	prompts := fakeConfirm(t, nil)
+	s, err := beginProtection(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit := identityOf(scannerUnitSpec(), h.home)
+	s.InventorySaved, s.FilesDetached = true, true
+	s.Services = []protectionService{{Name: unit.serviceLabel, Loaded: true}}
+	blocked := func() {
+		t.Helper()
+		if err := s.save(home); err != nil {
+			t.Fatal(err)
+		}
+		a, out, _ := testApp(map[string]string{"HOME": h.home})
+		a.newPrompt = a.machinePrompt
+		a.stdin = strings.NewReader(`{"confirm":true}`)
+		if code := a.transferEntry([]string{"uninstall", "--json", "--purge-home"}); code != exitError {
+			t.Fatalf("uninstall admitted during %s: %s", s.Phase, out)
+		}
+		result := terminalEvent(t, requireMachineLines(t, out.String()))
+		if result["code"] != "uninstall_protection_pending" || strings.Contains(out.String(), "Settings") || len(*prompts) != 0 {
+			t.Fatalf("unexpected preflight response: %s", out)
+		}
+		if after, err := readProtection(home); err != nil || after == nil || after.Phase != s.Phase {
+			t.Fatalf("interrupted %s changed: %v", s.Phase, err)
+		}
+	}
+	blocked() // pausing
+	s.Phase = "resuming"
+	blocked() // no removal plan
+	plan, err := activation.WriteAdminPlan(h.home, activation.AdminPlan{
+		Purpose: activation.AdminPurposeRemoveHooks,
+		Ops:     []activation.AdminOp{{Kind: activation.AdminOpRemoveManagedClaude}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.AdminPlan = plan.Path
+	blocked() // lifecycle has its own administrator step
+	s.Phase = "paused"
+	blocked() // an incomplete pause rollback is also reported as paused
+	s.Phase = "resuming"
+	s.AdminPlan = ""
+	writeFile(t, unit.unitPath+".paused", "retained definition")
+	blocked()
+	if err := os.Rename(unit.unitPath+".paused", unit.unitPath); err != nil {
+		t.Fatal(err)
+	}
+	blocked() // service restoration has already started
 }

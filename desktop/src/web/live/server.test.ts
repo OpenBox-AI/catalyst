@@ -146,7 +146,7 @@ describe("live web bridge: writes reach the CLI exactly as from the desktop", ()
     }
   });
 
-  it("hands a bounded FinOps read back as one document", async () => {
+  it("hands a bounded Costs read back as one document", async () => {
     const { transport, close } = await serve();
     try {
       const lines: string[] = [];
@@ -348,8 +348,8 @@ describe("live web bridge: refuses what the Rust bridge refuses, before any proc
     [["timeline", "--session-ref", "nope"], undefined, "invalid timeline arguments"],
     [["timeline", "--session-ref", REF, "--query-stdin"], `{"text":"${"a".repeat(8 << 10)}"}`, "too large"],
     [["timeline", "--session-ref", REF, "--query-stdin"], '{"text":"\\ud800"}', "not one JSON object"],
-    [["finops", "summary", "--query-stdin"], `{"t":"${"a".repeat(64 * 1024)}"}`, "invalid FinOps request"],
-    [["finops", "status"], "{}", "invalid FinOps request"],
+    [["finops", "summary", "--query-stdin"], `{"t":"${"a".repeat(64 * 1024)}"}`, "invalid costs request"],
+    [["finops", "status"], "{}", "invalid costs request"],
     [["rules", "compile", "--repo", "/workspace/openbox"], `{"t":"${"a".repeat(256 * 1024)}"}`, "compilation input too large"],
   ])("refuses %j", async (args, stdin, reason) => {
     const { transport, close } = await serve();

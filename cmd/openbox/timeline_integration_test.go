@@ -23,6 +23,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/client"
 	"github.com/openbox-ai/openbox-shift-left/internal/client/fakecore"
 	"github.com/openbox-ai/openbox-shift-left/internal/client/memhttptest"
@@ -149,9 +150,12 @@ func timelineIntegrationEnv(t *testing.T, root string, capture bool, baseURL str
 	if capture {
 		value = "1"
 	}
+	tmp := t.TempDir()
+	// Registered after the folders, so it runs before they are removed.
+	awaitHookChildrenOf(t, home)
 	return []string{
 		"PATH=" + os.Getenv("PATH"),
-		"TMPDIR=" + t.TempDir(),
+		"TMPDIR=" + tmp,
 		"HOME=" + filepath.Join(root, "user-home"),
 		"XDG_CONFIG_HOME=" + filepath.Join(root, "xdg"),
 		"OPENBOX_HOME=" + home,
@@ -247,6 +251,7 @@ func runTimelineIntegrationHook(t *testing.T, bin string, env []string, provider
 	cmd := exec.Command(bin, "hook", provider, managedHookArg, event.hook)
 	cmd.Env = env
 	cmd.Stdin = bytes.NewReader(payload)
+	trackHookChildren(t, cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -703,7 +708,7 @@ func (n *timelineFixtureNormalizer) string(key, value string) string {
 		return value
 	}
 	switch key {
-	case "action_digest":
+	case "action_digest", "action":
 		// A fresh fixture has a fresh session salt. Keep distinct valid
 		// digests distinct, and leave a malformed digest visible.
 		if len(value) == 32 && strings.Trim(value, "0123456789abcdef") == "" {
@@ -1088,6 +1093,7 @@ func TestTimelineIntegrationPausedHooksLeaveNoTrace(t *testing.T) {
 		})
 		child := exec.Command(bin, "hook", "codex", "--home", home, managedHookArg, event.hook)
 		child.Env, child.Stdin = env, bytes.NewReader(payload)
+		trackHookChildren(t, child)
 		out, err := child.CombinedOutput()
 		if err != nil {
 			t.Fatalf("hook: %v: %s", err, out)
@@ -1184,14 +1190,14 @@ func TestTimelineIntegrationPreActionGoalDecision(t *testing.T) {
 			// and what Timeline keeps: the local goal check reads the action
 			// either way, and the native hook holds the conflicting change.
 			nativeReason := wireDenial(t, stdout)
-			if !strings.Contains(nativeReason, ": catalyst-review ") || !strings.Contains(nativeReason, "Goal alignment") || item["execution"] != "prevented" || scores.Load() != 1 {
+			if !strings.Contains(nativeReason, hookflowtest.OnlyCorrected) || !strings.Contains(nativeReason, "Goal alignment") || item["execution"] != "prevented" || scores.Load() != 1 {
 				t.Fatalf("expected the native hook and Timeline to hold the attempt: wire=%q execution=%v calls=%d", stdout, item["execution"], scores.Load())
 			}
 			var saved map[string]any
 			for _, raw := range detail["facts"].([]any) {
 				fact := raw.(map[string]any)
 				check, _ := fact["governance"].(map[string]any)
-				if check["source"] == "catalyst" && check["verdict"] == "deny" {
+				if check["source"] == "local_constraints" && check["verdict"] == "deny" {
 					if check["applied"] != "deny" || check["refused"] != true || check["emitted"] != true || check["write_state"] != "complete" || check["bytes_expected"] != float64(len(stdout)) || check["bytes_written"] != float64(len(stdout)) {
 						t.Fatalf("native refusal evidence = %v, stdout bytes = %d", check, len(stdout))
 					}

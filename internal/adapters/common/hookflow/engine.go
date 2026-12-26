@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/client"
 )
 
@@ -60,6 +61,9 @@ func NewEngine(spoolDir string) *Engine {
 		Advisory:  &Advisory{Path: DefaultAdvisoryPath()},
 		Durations: DurationStash{Dir: filepath.Join(spoolDir, "durations")},
 		Turns:     TurnCursor{Dir: filepath.Join(spoolDir, "turns")},
+	}
+	if tool := devconfig.BoundProvider(); tool != "" {
+		e.Spool.DeliveryBinding, _ = devconfig.DeliveryBindingFor(tool)
 	}
 	e.Spool.OnFailure = func(ev client.DevEvent, err error) {
 		// e.speaking(), not e.Spool directly: it is the copy whose Log is
@@ -291,6 +295,9 @@ func (e *Engine) Retire(ctx context.Context) (int, error) {
 func (e *Engine) emitFunc(em Emitter) FlushFunc {
 	logger := log.New(logfWriter{logf: e.logf}, "", 0)
 	return func(ctx context.Context, ev client.DevEvent) error {
+		if cl, ok := em.(*client.Client); ok && !cl.AcceptsQueued(ev.QueueBinding, ev.DeveloperDID) {
+			return errDeliveryHeld
+		}
 		_, err := Deliver(ctx, em, e.Advisory, ev, logger)
 		return err
 	}

@@ -76,6 +76,9 @@ func (a *app) runRules(args []string) int {
 	if len(args) > 0 && args[0] == "mode" {
 		return a.runRulesMode(args[1:])
 	}
+	if len(args) > 0 && args[0] == "scope" {
+		return a.runRulesScope(args[1:])
+	}
 	if len(args) > 0 && args[0] == "arm" {
 		return a.runRulesArm(args[1:])
 	}

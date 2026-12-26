@@ -28,6 +28,9 @@ func githubAPI(a model.VaultAccount) string {
 }
 
 func mintGitHub(ctx context.Context, a model.VaultAccount, m Material, ask model.VaultAsk, o Opts) (*Credential, error) {
+	if a.InstallationID == "" || strings.ContainsAny(a.InstallationID, "/?#%\\") || dotted(a.InstallationID) {
+		return nil, fmt.Errorf("correct the GitHub installation ID in Vault")
+	}
 	key, err := parseRSAKey(m["private_key"])
 	if err != nil {
 		return nil, fmt.Errorf("%s: the App's private key: %w", a.Name, err)
@@ -45,8 +48,11 @@ func mintGitHub(ctx context.Context, a model.VaultAccount, m Material, ask model
 		body["repositories"] = ask.Repos
 	}
 	b, _ := json.Marshal(body)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		githubAPI(a)+"/app/installations/"+a.InstallationID+"/access_tokens", bytes.NewReader(b))
+	if err != nil {
+		return nil, fmt.Errorf("invalid GitHub installation address")
+	}
 	req.Header.Set("Authorization", "Bearer "+jwt)
 	githubHeaders(req)
 	resp, err := o.client().Do(req)
@@ -69,7 +75,10 @@ func mintGitHub(ctx context.Context, a model.VaultAccount, m Material, ask model
 }
 
 func revokeGitHub(ctx context.Context, a model.VaultAccount, token string, o Opts) error {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodDelete, githubAPI(a)+"/installation/token", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, githubAPI(a)+"/installation/token", nil)
+	if err != nil {
+		return fmt.Errorf("invalid GitHub revocation address")
+	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	githubHeaders(req)
 	resp, err := o.client().Do(req)

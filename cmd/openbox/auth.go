@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/setuptransaction"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
@@ -35,8 +39,15 @@ func (a *app) runAuth(args []string) int {
 	// key. It writes no credential. --repin only qualifies --login.
 	login := fs.Bool("login", false, "sign in through your organization's device flow and link your developer agents to you")
 	repin := fs.Bool("repin", false, "with --login: replace an already pinned safety-bundle signing key with the one your organization serves now")
+	review := fs.Bool("review", false, "read what your organization requires (rules, reviewer, enforced settings) with your login; changes nothing")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
+	}
+	if *review {
+		if *login || *repin || fs.NArg() > 0 {
+			return a.errorf("`openbox auth --review` takes nothing else")
+		}
+		return a.runAuthReview()
 	}
 	if *login {
 		if fs.NArg() > 0 {
@@ -72,16 +83,31 @@ func (a *app) runAuth(args []string) int {
 	if _, err := devconfig.ParseEnvFile(envPath); err != nil {
 		return a.errorf("%v", err)
 	}
-	cfg, _ := devconfig.Load(devconfig.DefaultConfigPath())
-	// Read before anything overwrites it: a replaced login is revoked at the
-	// identity provider of the backend it was made against, not the new one.
-	previousBackendURL := firstNonEmptyStr(cfg.BackendURL, devconfig.DefaultBackendURL)
+	path, err := devconfig.DevConfigWritePath()
+	if err != nil {
+		return a.errorf("%v", err)
+	}
+	cfg, err := devconfig.Load(path)
+	if err != nil {
+		return a.errorf("%v", err)
+	}
+	previous, previousErr := devconfig.CurrentDeployment()
+	if previousErr != nil {
+		previous = devconfig.Deployment{}
+	}
+	defaults, err := devconfig.EnrollmentEndpoints(cfg)
+	if err != nil {
+		defaults, err = devconfig.EnrollmentEndpoints(devconfig.DevConfig{})
+	}
+	if err != nil {
+		return a.errorf("%v", err)
+	}
 
 	// Prefilled from what is on the machine, so a re-run to fix one URL keeps
 	// the organization.
 	f := authFields{
-		backendURL:   firstNonEmptyStr(cfg.BackendURL, devconfig.DefaultBackendURL),
-		baseURL:      firstNonEmptyStr(cfg.BaseURL, devconfig.DefaultBaseURL),
+		backendURL:   defaults.Backend,
+		baseURL:      defaults.Core,
 		organization: cfg.Organization,
 	}
 
@@ -93,6 +119,13 @@ func (a *app) runAuth(args []string) int {
 		return a.errorf("%v", err)
 	}
 
+	dest, err := devconfig.EnrollmentEndpoints(devconfig.DevConfig{BaseURL: f.baseURL, BackendURL: f.backendURL})
+	if err != nil {
+		return a.errorf("%v", err)
+	}
+	f.baseURL, f.backendURL = dest.Core, dest.Backend
+	deployment := devconfig.Deployment{Endpoints: dest, Organization: f.organization}
+
 	// Both URLs are chosen here, so this is where the mismatch is visible. One
 	// default and one override sends events to the hosted core and surfaces
 	// later as a 401 with nothing naming a URL.
@@ -103,20 +136,56 @@ func (a *app) runAuth(args []string) int {
 			f.backendURL, devconfig.DefaultBaseURL)
 	}
 
-	// The login runs before any file is written: a declined or timed-out
-	// login leaves the machine exactly as it was.
-	res, err := a.newLogin(context.Background(), strings.TrimSpace(f.backendURL), f.organization)
-	if err != nil {
-		traceAuthStep("login_failed", "login")
-		return a.errorf("login failed: %v\n  Nothing was written.", err)
+	// Cancelling (Ctrl-C, or the app's Cancel, which sends SIGTERM) stops the run while it waits on
+	// the browser, before anything is written. The signals stay caught to the end of the run, so a
+	// cancel that arrives once saving has started does not stop it between the coordinates and the
+	// login: the save finishes, and the app has been told (saving_login) to stop offering Cancel.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// No login is persisted unless the browser flow succeeds.
+	var res *devicelogin.Result
+	browserLogin := func() error {
+		var loginErr error
+		res, loginErr = a.newLogin(ctx, f.backendURL, f.organization)
+		if ctx.Err() != nil {
+			traceAuthStep("login_failed", "canceled")
+			return errAuthCanceled
+		}
+		if loginErr != nil {
+			traceAuthStep("login_failed", "login")
+			return fmt.Errorf("login failed: %w\n  No login was written.", loginErr)
+		}
+		if res == nil || strings.TrimSpace(res.RefreshToken) == "" {
+			return fmt.Errorf("the identity provider returned no login to save")
+		}
+		return nil
 	}
+	if devconfig.RequireEnrollment {
+		if err := a.ensureEnrollmentAuthority(); err != nil {
+			return a.errorf("%v", err)
+		}
+		deployment.Seal = cfg.Seals[devconfig.DeploymentKey]
+		deployment.Seal, err = a.approveDeployment(deployment.Item(path), browserLogin)
+	} else {
+		err = browserLogin()
+	}
+	if err != nil {
+		return a.errorf("%v", err)
+	}
+
+	if ctx.Err() != nil {
+		return a.errorf("%v", errAuthCanceled)
+	}
+	// From here the run is not cancelled: see the signal handling above.
+	a.event("saving_login", map[string]any{"organization": f.organization})
 
 	// The coordinates first, then the login: a run that cannot write them
 	// must not leave a login paired with a stale or missing organization.
-	if code := a.writeCoordinates(f); code != exitOK {
+	if code := a.writeCoordinates(f, deployment.Seal); code != exitOK {
 		return code
 	}
-	if code := a.writeLogin(envPath, previousBackendURL, res); code != exitOK {
+	if code := a.saveLogin(envPath, previous, deployment, res); code != exitOK {
 		return code
 	}
 	a.warnShadowedByEnv(envPath)
@@ -128,6 +197,9 @@ func (a *app) runAuth(args []string) int {
 	a.printAuthNextSteps(f.organization)
 	return exitOK
 }
+
+// errAuthCanceled is a sign-in stopped before anything was saved.
+var errAuthCanceled = errors.New("sign-in was canceled; nothing was written")
 
 func collectAuthFields(p prompt.Prompter, f authFields) (authFields, error) {
 	var err error
@@ -147,7 +219,7 @@ func collectAuthFields(p prompt.Prompter, f authFields) (authFields, error) {
 	return f, nil
 }
 
-// writeLogin saves the person's login to the org-level credential file, and
+// saveLogin saves the person's login to the org-level credential file, and
 // nothing else, removing the retired organization key in the same write.
 //
 // Say what that costs, because no comment or document in this repo may imply
@@ -164,7 +236,7 @@ func collectAuthFields(p prompt.Prompter, f authFields) (authFields, error) {
 // previousBackendURL, the deployment it was made for. The read and the write
 // hold the login lock, so a concurrent `init` cannot rotate the old token over
 // the new one in between.
-func (a *app) writeLogin(envPath, previousBackendURL string, res *devicelogin.Result) int {
+func (a *app) saveLogin(envPath string, previous, current devconfig.Deployment, res *devicelogin.Result) int {
 	lockCtx, cancel := context.WithTimeout(context.Background(), loginLockWait)
 	defer cancel()
 	release, err := devconfig.LockLogin(lockCtx)
@@ -180,8 +252,7 @@ func (a *app) writeLogin(envPath, previousBackendURL string, res *devicelogin.Re
 		traceAuthStep("login_failed", "no_refresh_token")
 		return a.errorf("login failed: the identity provider returned no login to save.\n  Nothing was written.")
 	}
-	if err := devconfig.WriteEnvFile(envPath,
-		map[string]string{devconfig.EnvLoginRefreshToken: res.RefreshToken}, devconfig.EnvControlToken); err != nil {
+	if err := current.SaveLogin(envPath, res.RefreshToken, devconfig.EnvControlToken); err != nil {
 		traceAuthStep("login_failed", "write_env_file: "+err.Error())
 		return a.errorf("save the login: %v", err)
 	}
@@ -192,8 +263,8 @@ func (a *app) writeLogin(envPath, previousBackendURL string, res *devicelogin.Re
 	}
 	traceAuthStep("login_saved", "")
 
-	if old := existing[devconfig.EnvLoginRefreshToken]; old != "" && old != res.RefreshToken {
-		a.revokeReplacedLogin(strings.TrimSpace(previousBackendURL), old, res.RefreshToken)
+	if old := existing[devconfig.EnvLoginRefreshToken]; old != "" && old != res.RefreshToken && previous.Backend != "" && previous.CheckLogin(existing) == nil {
+		a.revokeReplacedLogin(previous.Backend, old, res.RefreshToken)
 	}
 	return exitOK
 }
@@ -241,12 +312,17 @@ func traceAuthStep(outcome, reason string) {
 // coordinates, never an install's identity or posture. And deliberately unbound: these are the
 // org's coordinates, which `init` reads once and carries into each tool's own
 // config.
-func (a *app) writeCoordinates(f authFields) int {
+func (a *app) writeCoordinates(f authFields, seal ...string) int {
+	var seals map[string]string
+	if len(seal) > 0 && seal[0] != "" {
+		seals = map[string]string{devconfig.DeploymentKey: seal[0]}
+	}
 	path, err := devconfig.DevConfigWritePath()
 	if err != nil {
 		return a.errorf("%v", err)
 	}
 	if err := devconfig.WriteConfig(path, devconfig.Update{
+		Seals:        seals,
 		BackendURL:   strings.TrimSpace(f.backendURL),
 		BaseURL:      strings.TrimSpace(f.baseURL),
 		Organization: strings.TrimSpace(f.organization),
@@ -257,11 +333,7 @@ func (a *app) writeCoordinates(f authFields) int {
 	return exitOK
 }
 
-// warnShadowedByEnv an exported variable and a file that disagree produce a
-// run whose behaviour does not match what was just written. The coordinates
-// are shadowed the usual way: the variable wins, so the file this run wrote
-// will not be used until it is unset.
-//
+// Report ignored environment settings without echoing their values.
 // The organization key gets its own line, because it is not shadowing
 // anything: nothing reads it any more, and a reader who exported it needs to
 // know it did not take, not to reconcile it with a file.
@@ -279,9 +351,7 @@ func (a *app) warnShadowedByEnv(envPath string) {
 		if a.getenv(s.name) == "" {
 			continue
 		}
-		fmt.Fprintf(a.stderr, "warning: %s is set in this environment, so it overrides what was just written to %s.\n"+
-			"         The file is correct; this shell will not use it. Unset the variable to use the file.\n",
-			s.name, s.file)
+		fmt.Fprintf(a.stderr, "warning: %s is set. Stored enrollment uses the deployment in %s.\n", s.name, s.file)
 	}
 	if a.getenv(devconfig.EnvControlToken) != "" {
 		fmt.Fprintf(a.stderr, "warning: %s is set but no longer used; unset it.\n", devconfig.EnvControlToken)
@@ -337,6 +407,10 @@ func (a *app) stepUpLogin(backendURL string, need backend.Assurance, email, subj
 	if err != nil {
 		return "", "", a.errorf("%v\n  Nothing was installed.", err)
 	}
+	d, err := devconfig.CurrentDeployment()
+	if err != nil || (devconfig.RequireEnrollment && (d.Backend != backendURL || d.Organization != alias)) {
+		return "", "", a.errorf("%v", devconfig.ErrEnrollment)
+	}
 	res, err := a.newStepUpLogin(context.Background(), backendURL, alias, devicelogin.StepUp{ACR: need.ACR, LoginHint: email})
 	if err != nil {
 		traceAuthStep("step_up_failed", need.ACR)
@@ -349,7 +423,7 @@ func (a *app) stepUpLogin(backendURL string, need backend.Assurance, email, subj
 			"  Sign out of OpenBox in that browser (or use a private window), then run `openbox init` again.",
 			firstNonEmptyStr(res.Email, "another account"), firstNonEmptyStr(email, "another account"))
 	}
-	if code := a.writeLogin(envPath, backendURL, res); code != exitOK {
+	if code := a.saveLogin(envPath, d, d, res); code != exitOK {
 		return "", "", code
 	}
 	traceAuthStep("step_up_saved", need.ACR)

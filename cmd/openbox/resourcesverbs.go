@@ -19,6 +19,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/lane"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/manager"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/model"
+	"github.com/openbox-ai/openbox-shift-left/internal/resources/runaway"
 )
 
 const resourcesUsage = `openbox resources: memory for the agent sessions on this machine
@@ -48,6 +49,8 @@ Acting (from a terminal, pinning, settings and overriding others wait for approv
   openbox resources priority SESSION urgent|normal
   openbox resources bypass [MINUTES|off]           let everything through for a while
   openbox resources config [--dry-run=BOOL] [--auto-stop LEVEL=on|off] [--grace MIN] [--headroom GB] [--idle MIN] [--pause MIN]
+                                                   [--runaway-stop=BOOL]
+  openbox resources incident ID allow|block        allow one run of a command that ran away twice, or keep it blocked
   openbox resources approve|deny APPROVAL          answer a waiting approval (the OpenBox app only)
 
   openbox resources serve                          the lane itself (installed by openbox init)
@@ -58,6 +61,7 @@ Every verb takes --dir (default <OpenBox home>/resources) and --json (the answer
 // resourcesFlags is every flag the verbs read; each verb uses its own few.
 type resourcesFlags struct {
 	dir, kind, purpose, cost, dryRun, autoStop, note string
+	runawayStop                                      string
 	mem, headroom                                    float64
 	ttl, until, grace, idle, pause, days, restart    int
 	wait, all, last, asJSON, stopped                 bool
@@ -88,6 +92,7 @@ func (a *app) resourcesVerb(verb string, args []string) int {
 	fs.BoolVar(&f.asJSON, "json", false, "print the answer as one JSON line")
 	fs.BoolVar(&f.stopped, "stopped", false, "status: also list what was stopped")
 	fs.StringVar(&f.dryRun, "dry-run", "", "config: true or false")
+	fs.StringVar(&f.runawayStop, "runaway-stop", "", "config: true or false; end a command that starts too many processes or uses up memory or disk")
 	fs.StringVar(&f.autoStop, "auto-stop", "", "config: level=on|off (owner_gone, unclaimed, idle_lease, engine_restart, xcode_helpers)")
 	fs.IntVar(&f.grace, "grace", 0, "config: minutes something may run unclaimed before it is paused")
 	fs.Float64Var(&f.headroom, "headroom", 0, "config: GB kept free after any grant")
@@ -268,6 +273,13 @@ func (c resourcesClient) run(verb string) int {
 			}
 			req.DryRun = &v
 		}
+		if f.runawayStop != "" {
+			v, perr := parseResourcesBool(f.runawayStop)
+			if perr != nil {
+				return c.usage("--runaway-stop: " + perr.Error())
+			}
+			req.RunawayStop = &v
+		}
 		if f.pause >= 0 {
 			p := f.pause
 			req.PauseMinutes = &p
@@ -302,6 +314,16 @@ func (c resourcesClient) run(verb string) int {
 		var r api.CountResp
 		if err = c.callApproved("/leak", req, &r); err == nil {
 			c.out(r, func() { fmt.Fprintln(c.stdout, r.Note) })
+		}
+	case "incident":
+		ok := c.arg(1) == "allow"
+		if c.arg(0) == "" || (!ok && c.arg(1) != "block") {
+			return c.usage("openbox resources incident ID allow|block (see openbox resources status)")
+		}
+		req.IncidentID, req.Approve = c.arg(0), &ok
+		var r api.CountResp
+		if err = c.callApproved("/incident", req, &r); err == nil {
+			c.out(r, func() { fmt.Fprintf(c.stdout, "%s: %s\n", c.arg(0), r.Note) })
 		}
 	case "approve", "deny":
 		ok := verb == "approve"
@@ -515,6 +537,18 @@ func printResourcesDetail(w io.Writer, st api.Status, showStopped bool) {
 	}
 	for _, n := range st.Notes {
 		fmt.Fprintln(w, "note:", n)
+	}
+	if !st.Config.RunawayStop {
+		fmt.Fprintln(w, "runaway protection: off")
+	}
+	for _, i := range st.Incidents {
+		if !i.Open(time.Now()) {
+			continue
+		}
+		fmt.Fprintf(w, "stopped: %s (%s, %s) in %s, %d processes at most; %s\n", i.Command, i.Agent, i.Why, i.Project, i.Peak, i.State)
+		if i.State != runaway.Allowed && i.State != runaway.Trial {
+			fmt.Fprintf(w, "  your answer: openbox resources incident %s allow|block\n", i.ID)
+		}
 	}
 	for i, wt := range st.Waiters {
 		fmt.Fprintf(w, "waiting: %d. %s wants %.1f GB for %s (since %s)\n", i+1, resourcesTrunc(wt.Session, 12), wt.NeedMB/1024, wt.Kind, wt.Since.Format("15:04:05"))

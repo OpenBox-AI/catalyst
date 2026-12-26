@@ -25,7 +25,7 @@ pub async fn launch_uninstaller(app: tauri::AppHandle) -> Result<(), String> {
 fn uninstaller_path(exe: &Path) -> Result<PathBuf, String> {
     Ok(exe
         .parent()
-        .ok_or("Could not find the OpenBox installation folder")?
+        .ok_or("Could not find the Catalyst installation folder")?
         .join("uninstall.exe"))
 }
 
@@ -36,7 +36,8 @@ fn launch_error(path: &Path, err: std::io::Error) -> String {
     if err.raw_os_error() == Some(ERROR_CANCELLED) {
         return "Uninstall was cancelled at the Windows administrator prompt.".into();
     }
-    format!("Could not open {}: {err}", path.display())
+    eprintln!("openbox-desktop: could not open {}: {err}", path.display());
+    "Couldn’t start the uninstaller. Use Windows Settings › Apps to remove Catalyst.".into()
 }
 
 /// OpenBox installs per machine, under Program Files, so its uninstaller's
@@ -146,7 +147,7 @@ mod tests {
         let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "missing");
         assert_eq!(
             launch_error(path, missing),
-            "Could not open uninstall.exe: missing"
+            "Couldn’t start the uninstaller. Use Windows Settings › Apps to remove Catalyst."
         );
     }
 }

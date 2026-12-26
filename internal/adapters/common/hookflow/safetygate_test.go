@@ -120,6 +120,8 @@ func TestSafetyGateSelfTamper(t *testing.T) {
 		{"standalone store", "Write", write(filepath.Join(home, "standalone", "acks.json")), "Rule: self-protection/safety-files"},
 		{"repo rule file", "Write", write(ruleFile), "Rule: self-protection/repo-rule-file (repository rule file, built in). Why: the change edits the repository rule file .openbox/constraints.yaml."},
 		{"private repository lockfile", "Write", write(filepath.Join(privateStore, "active", "constraints.lock.yaml")), "Rule: self-protection/repo-rule-file (repository rule file, built in). Why: the change edits the private repository rule store."},
+		{"safety verb in PowerShell", "PowerShell", bashInput("openbox safety preset relaxed"), "Rule: self-protection/session-commands (OpenBox session commands, built in)."},
+		{"repo rule file in PowerShell", "PowerShell", bashInput(`Set-Content .openbox\constraints.yaml 'rules: []'`), "Rule: self-protection/repo-rule-file"},
 		{"private repository store shell removal", "Bash", bashInput("rm -rf .git/" + rulefile.PrivateRepoStoreDir), "Rule: self-protection/repo-rule-file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

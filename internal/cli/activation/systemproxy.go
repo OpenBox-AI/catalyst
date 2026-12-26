@@ -94,6 +94,8 @@ type Plan struct {
 	// pending record and an admin plan are written in place of the
 	// privileged writes, and the outcome is NeedsAdmin.
 	DeferAdmin bool
+	// ManagedRelay requires administrator provisioning even from a terminal.
+	ManagedRelay bool
 }
 
 // ProxyScope is one network service's prior auto-proxy state, captured
@@ -144,6 +146,7 @@ type SystemEntry struct {
 	// AdminPlan is the id of the admin plan this record waits on, if any:
 	// admin-apply runs only a plan its record names.
 	AdminPlan    string        `json:"admin_plan,omitempty"`
+	ManagedRelay bool          `json:"managed_relay,omitempty"`
 	Declined     bool          `json:"declined,omitempty"`
 	Failed       bool          `json:"failed,omitempty"`
 	Reason       string        `json:"reason,omitempty"`
@@ -243,8 +246,8 @@ func CATrustPresent(ctx context.Context, run Runner, sha1 string) (bool, error) 
 	return catTrustPresentDarwin(ctx, run, sha1)
 }
 
-// CATrustVerified checks the recorded certificate against macOS's local trust
-// evaluation. A certificate merely stored in the keychain is not trusted.
+// CATrustVerified checks the recorded certificate and its SSL-only settings.
+// A live leaf and hostname must be verified separately.
 func CATrustVerified(ctx context.Context, run Runner, ca CATrustState) (bool, error) {
 	if currentGOOS != "darwin" {
 		return false, nil

@@ -11,6 +11,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/activation"
+	"github.com/openbox-ai/openbox-shift-left/internal/storage"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
 
@@ -215,5 +216,85 @@ func requireTimeMachine(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS != "darwin" {
 		t.Skip("Time Machine exclusions are a macOS integration")
+	}
+}
+
+func TestStorageBackupLifecycle(t *testing.T) {
+	requireTimeMachine(t)
+	isolateHomeUnbound(t)
+	t.Setenv(devconfig.EnvHome, "")
+	withTraceDir(t)
+	tm := withTMUtil(t)
+	a, out := backupApp(t, nil)
+	root := filepath.Join(a.homeDir(), ".openbox", "storage")
+	trash, cache := filepath.Join(root, "trash"), filepath.Join(root, "cache")
+	tm.excluded[cache] = true
+	a.excludeFromBackups()
+	a.excludeFromBackups()
+	if !tm.isExcluded(trash) || !tm.isExcluded(cache) || tm.called("addexclusion", cache) || tm.called("isexcluded", root) {
+		t.Fatalf("unexpected exclusions: %v", tm.calls)
+	}
+	out.Reset()
+	a.reportBackupExclusion()
+	for _, dir := range []string{trash, cache} {
+		if !strings.Contains(out.String(), dir+": excluded from Time Machine") {
+			t.Fatalf("missing doctor readback for %s: %s", dir, out)
+		}
+	}
+	entries, err := activation.LoadBackupExclusions(a.homeDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &uninstallState{}
+	a.restoreBackupExclusions(st, uninstallInventory{home: a.homeDir(), backupExclusions: entries})
+	if st.failed || tm.isExcluded(trash) || !tm.isExcluded(cache) || tm.called("removeexclusion", cache) {
+		t.Fatalf("incorrect restore: %v, %s", tm.calls, out)
+	}
+}
+
+func TestStorageBackupLeavesCustomAndRedirectedFoldersAlone(t *testing.T) {
+	requireTimeMachine(t)
+	custom := isolateHomeUnbound(t)
+	withTraceDir(t)
+	tm := withTMUtil(t)
+	a, out := backupApp(t, nil)
+	a.excludeFromBackups()
+	a.reportBackupExclusion()
+	if _, err := os.Stat(filepath.Join(custom, "storage")); !os.IsNotExist(err) || !strings.Contains(out.String(), "custom location, backup settings unchanged") {
+		t.Fatalf("custom storage folder: %v, %s", err, out)
+	}
+	t.Setenv(devconfig.EnvHome, "")
+	root := filepath.Join(a.homeDir(), ".openbox", "storage")
+	if err := os.MkdirAll(filepath.Dir(root), 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if err := os.Symlink(target, root); err != nil {
+		t.Fatal(err)
+	}
+	a.excludeFromBackups()
+	a.reportBackupExclusion()
+	for _, leaf := range []string{"trash", "cache"} {
+		if tm.called("isexcluded", filepath.Join(root, leaf)) || tm.called("isexcluded", filepath.Join(custom, "storage", leaf)) {
+			t.Fatalf("queried unmanaged path: %v", tm.calls)
+		}
+	}
+	if entries, err := os.ReadDir(target); err != nil || len(entries) != 0 {
+		t.Fatalf("redirected writes: %v, %v", entries, err)
+	}
+}
+
+func TestStorageBackupSkipsAncestorOfCustomScratch(t *testing.T) {
+	requireTimeMachine(t)
+	isolateHomeUnbound(t)
+	t.Setenv(devconfig.EnvHome, "")
+	withTraceDir(t)
+	tm := withTMUtil(t)
+	a, _ := backupApp(t, nil)
+	cache := filepath.Join(a.homeDir(), ".openbox", "storage", "cache")
+	t.Setenv(storage.EnvScratchDir, filepath.Join(cache, "private"))
+	a.excludeFromBackups()
+	if tm.called("isexcluded", cache) || tm.called("addexclusion", cache) {
+		t.Fatalf("handled parent of custom scratch: %v", tm.calls)
 	}
 }

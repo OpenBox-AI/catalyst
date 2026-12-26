@@ -31,7 +31,7 @@ it("reviews saved settings without writing and applies only the explicitly chose
   const apply = await screen.findByRole<HTMLButtonElement>("button", { name: "Apply Claude Code preferences" });
   await waitFor(() => expect(apply.disabled).toBe(false));
   expect(screen.getByText("Send prompts and command text")).toBeTruthy();
-  expect(screen.getAllByText(/organization mode sends them to OpenBox/)).toHaveLength(1);
+  expect(screen.getAllByText(/If you’re connected to an organization, they’re also sent to OpenBox/)).toHaveLength(1);
   expect(screen.getByText("Local rule checks")).toBeTruthy();
   expect((screen.getByRole("button", { name: "Apply Codex preferences" }) as HTMLButtonElement).disabled).toBe(true);
   expect(cli.argsOf()).not.toContain("config set");

@@ -55,7 +55,7 @@ func SessionCommandRoute(args []string) ProtectedCommandRoute {
 		case "goal set", "goal release", "constraint add", "constraint check", "constraint remove", "drift allow-once":
 			return ProtectedCommandRoute{Operation: args[0] + " " + args[1], Effect: CommandWrite}
 		}
-	case "publish", "propose", "retract", "ack", "answer", "recover", "handoff":
+	case "publish", "propose", "retract", "ack", "answer", "recover", "handoff", "workspace-interaction":
 		return ProtectedCommandRoute{Operation: args[0], Effect: CommandWrite}
 	}
 	return ProtectedCommandRoute{}
@@ -147,6 +147,11 @@ func protectedCommandRoute(args []string) ProtectedCommandRoute {
 		return ProtectedCommandRoute{}
 	}
 	switch args[0] {
+	case "storage":
+		if len(args) > 1 && (args[1] == "status" || args[1] == "help" || args[1] == "--help" || args[1] == "-h") {
+			return ProtectedCommandRoute{Operation: args[1], Effect: CommandRead, HookRead: true}
+		}
+		return ProtectedCommandRoute{Operation: "storage", Effect: CommandWrite}
 	case "session":
 		return SessionCommandRoute(args[1:])
 	case "safety":

@@ -122,7 +122,7 @@ func TestHandoffRechecksRequiredFileAfterCorrection(t *testing.T) {
 		t.Fatal(err)
 	}
 	var target string
-	_, err = loadWorkflowReminders(f.scope, func(r constraints.ActiveRule, root, _ string) string {
+	_, err = loadWorkflowReminders(f.scope, func(r constraints.ActiveRule, root string, _ catalystClass) string {
 		if r.Source == constraints.SourceRepo && r.Label == "plan" {
 			target = r.UID
 		}

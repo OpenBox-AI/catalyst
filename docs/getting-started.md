@@ -1,6 +1,6 @@
 # Getting started
 
-Install OpenBox, connect one coding tool, and verify a fresh session before
+Install Catalyst, connect one coding tool, and verify a fresh session before
 adding the rest. See [what setup changes](footprint.md) for files, processes,
 and network destinations.
 
@@ -8,32 +8,43 @@ and network destinations.
 
 - **Desktop** provides guided setup and a visual test. Follow [Desktop setup](#desktop-setup).
 - **Terminal** users on macOS or Linux can follow [CLI setup](#cli-setup).
-- **Already set up?** Jump to [agent and terminal commands](#using-openbox-through-an-agent).
+- **Already set up?** Jump to [agent and terminal commands](#using-catalyst-through-an-agent).
 
 ## Desktop setup
 
 1. Get the desktop app for your OS and CPU from the public
    [OpenBox Catalyst releases](https://github.com/OpenBox-AI/catalyst/releases)
-   if available: `OpenBox-arm64.zip` for Apple silicon, `OpenBox-amd64.zip` for
-   Intel. A CLI archive does not contain the app. On macOS, you can
+   if available. On macOS, choose `OpenBox-arm64.zip` for Apple silicon or
+   `OpenBox-amd64.zip` for Intel. On [Windows](#windows-install-for-all-users),
+   choose the installer ending in `windows-arm64-setup.exe` or
+   `windows-x64-setup.exe` for your processor. A CLI archive does not contain the app. On macOS, you can
    also [build Desktop from this checkout](contributing.md#desktop-development-macos).
-2. Choose the agents to protect. Select **Just Me** for Personal mode or **My Organization** for platform
-   policy and reporting. Organization setup needs the [Developer role](#2-have-the-developer-role).
-   On a self-hosted platform, supply **both** backend and core URLs.
-3. Connect the selected agents. If a tool is missing, let OpenBox download
-   and verify its copy. An internet connection is required. Select **Connect**
-   and sign in to each provider. If Claude asks for a code, copy it from the
-   provider’s sign-in page into **Submit Code**.
-4. Select **Continue**, choose the default model, review notifications and
-   analytics, then select **Protect My Agents**. If a model check appears,
-   review it and choose **Confirm**. On first installation, OpenBox downloads
-   the Jev model while it prepares your agents. You can follow the download
-   in the setup window. Complete any organization sign-in and approve the
-   combined administrator prompt when it appears. Use **Retry Recovery** if setup was interrupted.
-5. Open **Protection → Agents → Verify Protection**. Start a bundled session or
-   follow the instructions for your existing app. Wait for **Protection
-   verified**. Start fresh coding sessions, including restarting Muse.
+2. On **Choose your agents**, select one coding tool. Wait for any download,
+   select **Sign in…** and follow the provider’s instructions.
+3. When you see **Signed in · Ready**, choose a model under **AI check**.
+   Review **What is sent?**, then choose **Turn on Catalyst**.
+4. Review **Allow background checks?** and choose **Continue**. Complete
+   the system prompt. Initial setup can download a local Jev model.
+5. Check **Agents** for **Checks on**, then start a fresh chat in your coding
+   tool and look for it in **Overview → Recent chats**.
    [Try a first session](user-guide.md#set-up-and-verify-your-first-session)
+
+For organization enrollment, confirm the [Developer role](#2-have-the-developer-role)
+and follow [organization setup](#3-connect-your-organization). Self-hosted
+installations need both backend and core URLs.
+
+### Check for updates
+
+Choose **Check for Updates…** in the Catalyst menu, or wait for the automatic
+check at launch and then daily. Stable builds offer only newer stable releases.
+A release candidate (RC) checks the public GitHub release list at
+`api.github.com` and offers the newest stable version above your installed
+version. If none qualifies, it offers the newest higher RC. For example,
+0.3.0-rc.10 prefers 0.3.0 over 0.4.0-rc.1.
+
+Older builds through 0.3.0-rc.11 check only the stable feed. To move from one
+of those builds to a newer RC, install it once from
+[Catalyst releases](https://github.com/OpenBox-AI/catalyst/releases).
 
 ### After an update
 
@@ -42,7 +53,7 @@ installs the resource service if it was missing. A paused setup stays paused.
 If launch reports **Reopen OpenBox Outside the Agent**, quit and launch from
 the Dock or Finder. Follow the recovery message if a background check times out.
 
-In **Protection → Agents**, choose **Update Protection** if offered.
+In **Agents**, choose **Update Protection** if offered.
 Compatible updates retain approvals and authenticated rule modes. **Recover
 Protection** can replace the macOS approval key. Read the impact before
 approving and re-confirm affected approvals or rule modes afterward. For
@@ -57,33 +68,38 @@ Bundled Session** to confirm that Codex sends a fresh event. To see when each
 hook ran, open a recorded session’s **Timeline → Raw Trace** and inspect a
 `hook.in` row for its event type and timestamp. Codex hooks also run when
 Windows PowerShell is locked to Constrained Language mode. Only in that mode
-does a missing OpenBox engine let Codex tool calls through instead of
+does a missing Catalyst engine let Codex tool calls through instead of
 blocking them.
 
 ### Windows: install for all users
 
-The Windows installer installs the OpenBox app for every account on the
+Windows may show **Unknown publisher** for a self-signed installer. Before
+granting administrator access, verify the signing certificate's SHA-256
+fingerprint with your administrator or the publisher through a trusted channel.
+Catalyst checks the pinned signer without installing a Windows root certificate.
+
+The Windows installer installs the Catalyst app for every account on the
 machine, under `C:\Program Files\OpenBox Desktop`, and asks for administrator
 rights once. Setup's administrator step needs that location: Windows raises
-only an OpenBox CLI that sits where only an administrator can change it and
-that carries OpenBox's pinned signature. That step then copies the engine the
+only a Catalyst CLI that sits where only an administrator can change it and
+that carries Catalyst's pinned signature. That step then copies the engine the
 managed hooks run into its own folder, `C:\Program Files\OpenBox`
 ([where the hooks go](#where-the-hooks-go)), which the app never installs
 into. The engine is removed only by `openbox uninstall`'s administrator
-step, together with the managed hooks that run it. An
-installer named `…-unsigned-internal-setup.exe`, or an internal test build
-made without a test certificate, cannot complete that step.
+step, together with the managed hooks that run it. An unsigned installer
+cannot complete that step or repair approval after an interrupted setup.
+See [Windows uninstall recovery](operations.md#windows-desktop).
 
-If an earlier OpenBox build is installed for your account only, the installer
+If an earlier Catalyst build is installed for your account only, the installer
 removes it first and keeps your settings, sign-in and history. If you approve
 the prompt with a different administrator account, as a standard Windows
 account must, the installer cannot see your account's copy. After it finishes,
 quit that copy from the tray and run
 `"%LOCALAPPDATA%\OpenBox\uninstall.exe" /UPDATE`, which removes it and keeps
 your data. Do not remove it from **Installed apps** instead: a full uninstall
-also deletes your OpenBox settings and history.
+also deletes your Catalyst settings and history.
 
-## Using OpenBox through an agent
+## Using Catalyst through an agent
 
 In your project directory, ask the agent to check version, health, and the
 current session. Desktop setup installs the CLI at these paths.
@@ -118,7 +134,7 @@ Check the exit status and validate the JSON response before continuing. A
 ### Before you start
 
 Sign in to Claude Code, Codex, or Muse Code. Have an administrator available
-to install the managed hooks. Personal mode works without an OpenBox account.
+to install the managed hooks. Personal mode works without an organization account.
 For Organization mode, ask your administrator for the Developer role,
 organization name, and platform URLs.
 
@@ -141,23 +157,39 @@ For the short commands below, add the install directory to this terminal’s PAT
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-**Linux.** Use the release installer from the public OpenBox Catalyst
-releases, which needs no GitHub login and verifies the downloaded archive.
-The source fallback uses Go and Git to build the matching public tag. Older
-tags may contain downloads only. For those versions use a prebuilt archive.
+**Linux and standalone macOS releases.** Install GitHub CLI independently
+with support for `gh release verify` and `gh release verify-asset`. Authenticate
+to github.com if needed. Choose an immutable release whose release notes
+confirm installer attestation checks and Mac CLI signing. Earlier installers
+(including v0.3.0-rc.11) do not enforce these checks. Enter the chosen tag
+when prompted. The following commands verify the installer before running it.
 
 ```bash
-curl -fsSL https://github.com/OpenBox-AI/catalyst/releases/latest/download/install.sh | bash
-export PATH="$HOME/.local/bin:$PATH"
-openbox version
+(
+  set -eu
+  repo=github.com/OpenBox-AI/catalyst
+  read -r -p "Release tag (vX.Y.Z): " tag </dev/tty
+  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || exit 1
+  gh release verify "$tag" --repo "$repo"
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  gh release download "$tag" --repo "$repo" --pattern install.sh --dir "$work"
+  gh release verify-asset "$tag" "$work/install.sh" --repo "$repo"
+  OPENBOX_VERSION="$tag" bash "$work/install.sh"
+)
 ```
+
+The installer verifies the checksums and archive against the same GitHub
+release, checks SHA-256 and requires the OpenBox publisher, executable
+identifiers and hardened runtime on macOS. If verification fails, stop.
+For development, explicitly build from a trusted checkout as shown above.
 
 The [installer](../install.sh) documents version and install-directory
 overrides. On Windows use the [all-users desktop route](#windows-install-for-all-users).
 
 ### 2. Have the Developer role
 
-**Organization only.** Ask an OpenBox administrator to assign the Developer
+**Organization only.** Ask an organization administrator to assign the Developer
 role and initialize the organization’s identity provider. Sign in as yourself.
 
 ### 3. Connect your organization
@@ -203,7 +235,7 @@ openbox init --provider codex --standalone
 ```
 
 Repeat for another provider if needed. Personal mode keeps governance records
-off the OpenBox platform. Configured model providers still receive eligible
+off the organization platform. Configured model providers still receive eligible
 context. [Data and privacy](data-and-privacy.md#standalone-mode)
 
 ### Mode
@@ -217,7 +249,7 @@ takes precedence over local configuration, environment overrides, and
 Managed hooks and their engine live in administrator-owned locations. Your
 own hooks can continue alongside them. An older user-level installation may
 need another `init` to migrate. On macOS and Linux, Muse’s hooks remain in
-its user settings. See the [per-provider paths](../deployments/managed/README.md#where-openboxs-hooks-go).
+its user settings. See the [per-provider paths](../deployments/managed/README.md#where-catalysts-hooks-go).
 Linux trusts the locally installed engine. Windows requires the pinned signer
 and a protected install location.
 
@@ -237,7 +269,7 @@ affected rule modes. [Desktop engine upgrade and recovery](../desktop/README.md)
 
 **Downgrades** require a separate administrator decision on every system.
 An administrator can authorize one downgrade by writing the exact target
-version to `allow-engine-downgrade` in the administrator-owned OpenBox
+version to `allow-engine-downgrade` in the administrator-owned Catalyst
 directory (`/Library/Application Support/OpenBox`, `/opt/openbox`, or
 `%ProgramData%\OpenBox`). Only administrators may write that file. The
 install consumes a matching authorization. Remove an unused one.
@@ -271,7 +303,7 @@ openbox status --summary --json
 
 Review each tool’s identity, hook status, recording services, and any reported
 remediation. Start a new session in a project, then run `openbox session show --json`
-from that directory. If nothing appears, check **Protection → Diagnostics**
+from that directory. If nothing appears, check **Agents → Open diagnostics**
 or [troubleshooting](operations.md#troubleshooting).
 
 ## Enroll scoped repository instructions

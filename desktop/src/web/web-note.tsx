@@ -32,7 +32,7 @@ export default function WebNote({ label, live, onStartOver }: { label: string; l
       <div aria-live="polite" className="min-w-0 truncate">{standIn && <Badge tone="warn">{`${standIn.action} · ${standIn.detail}`}</Badge>}</div>
       {onStartOver && (
         <Button size="sm" variant="secondary" onClick={onStartOver}>
-          Start Over
+          Start over
         </Button>
       )}
       <div role="note" title={label}>

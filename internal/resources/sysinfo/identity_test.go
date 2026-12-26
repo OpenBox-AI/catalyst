@@ -86,3 +86,13 @@ func TestRealPathIgnoresArgv0(t *testing.T) {
 		}
 	}
 }
+
+// The app is Catalyst.app; an install updated in place keeps its former name, OpenBox.app. Both
+// are the app, and no other bundle name is.
+func TestAppBundleNames(t *testing.T) {
+	for name, want := range map[string]bool{"Catalyst.app": true, "OpenBox.app": true, "Catalyst Approval.app": false, "Terminal.app": false, "": false} {
+		if IsAppBundleName(name) != want {
+			t.Errorf("IsAppBundleName(%q) = %v", name, !want)
+		}
+	}
+}

@@ -16,7 +16,7 @@ const HEARTBEAT_OLD_MS = 10_000;
 const DECODED_CAP = 8 << 20;
 const CODEC_ZSTD = 0x01;
 const FINOPS_INPUT_CAP = 64 * 1024;
-/** `cli::TIMELINE_DOCUMENT_CAP`: the largest timeline or FinOps document the page receives. */
+/** `cli::TIMELINE_DOCUMENT_CAP`: the largest timeline or Costs document the page receives. */
 export const TIMELINE_DOCUMENT_CAP = 2 << 20;
 
 export const FALLBACKS = ["not_cached", "no_home", "store_missing", "open_failed", "read_contract", "no_document", "busy", "query_failed", "unknown_codec", "decode_failed", "too_large", "slow"] as const;
@@ -63,7 +63,7 @@ export function cachedRead(args: string[], stdin: string | null): CachedRead | n
   return { kind: read.kind, key, cap: read.cap };
 }
 
-/** `<OpenBox home>/store/openbox.db`, at the home the CLI resolves; null without one. */
+/** `<Catalyst home>/store/openbox.db`, at the home the CLI resolves; null without one. */
 export function storePathFor(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string | null {
   const configured = env.OPENBOX_HOME;
   if (configured) return isAbsolute(configured) ? join(configured, "store", "openbox.db") : null;

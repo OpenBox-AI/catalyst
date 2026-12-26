@@ -123,7 +123,7 @@ func sessionDecisions(r sessionRef) (waiting, resolved []attentionItem) {
 		}
 		if _, ok := currentDriftQuestion(s, p.ID, p.Result.GoalRevision); ok && outOfBandConfirmCapable() {
 			item.Action = attentionAction{Type: "allow_drift_once", SessionRef: r.token(), QuestionID: p.ID,
-				GoalRevision: p.Result.GoalRevision, ReasonRequired: true}
+				GoalRevision: p.Result.GoalRevision}
 		}
 		waiting = append(waiting, item)
 	}

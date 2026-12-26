@@ -144,6 +144,7 @@
 
   /* The sidebar's current place, and its warning dot. */
   --color-nav-current: var(--nav-current);
+  --color-nav-current-fg: var(--nav-current-fg);
   --color-dot-warning: var(--dot-warning);
 
   /* Body in Inter, headings in IBM Plex Mono. */
@@ -185,6 +186,17 @@
   ::backdrop,
   ::file-selector-button {
     border-color: var(--border);
+  }
+
+  /* The window is the page: html, body and #root fill it exactly and never scroll, so every screen's
+     frame is the window's height (h-full) and scrolls inside itself. A viewport unit (svh) is not used
+     for this: WebKit can keep an old value after the window is resized, which left an empty band under
+     setup's footer and a second scrollbar beside it. */
+  html, body, #root {
+    height: 100%;
+  }
+  html, body {
+    overflow: hidden;
   }
 
   /* The window: the page surface, body copy in Inter at the design system's text-sm. */

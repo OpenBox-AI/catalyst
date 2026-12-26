@@ -1,0 +1,215 @@
+# Generated from the per-call tier table by TestProofTable. Review policy changes before adoption.
+- {id: proof-known-protected-write-default-none, source: proof, class: known-protected-write, severity: none, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-known-protected-write-default-low, source: proof, class: known-protected-write, severity: low, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-known-protected-write-default-medium, source: proof, class: known-protected-write, severity: medium, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-known-protected-write-default-high, source: proof, class: known-protected-write, severity: high, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-known-protected-write-default-critical, source: proof, class: known-protected-write, severity: critical, tier: default, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-known-protected-write-permissive-none, source: proof, class: known-protected-write, severity: none, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-known-protected-write-permissive-low, source: proof, class: known-protected-write, severity: low, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-known-protected-write-permissive-medium, source: proof, class: known-protected-write, severity: medium, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-known-protected-write-permissive-high, source: proof, class: known-protected-write, severity: high, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-known-protected-write-permissive-critical, source: proof, class: known-protected-write, severity: critical, tier: permissive, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-known-protected-write-strict-none, source: proof, class: known-protected-write, severity: none, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-known-protected-write-strict-low, source: proof, class: known-protected-write, severity: low, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-known-protected-write-strict-medium, source: proof, class: known-protected-write, severity: medium, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-known-protected-write-strict-high, source: proof, class: known-protected-write, severity: high, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-known-protected-write-strict-critical, source: proof, class: known-protected-write, severity: critical, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-effect-unknown-default, source: proof, class: effect-unknown, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-effect-unknown-permissive, source: proof, class: effect-unknown, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-effect-unknown-strict, source: proof, class: effect-unknown, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-effect-content-decided-default, source: proof, class: effect-content-decided, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-effect-content-decided-permissive, source: proof, class: effect-content-decided, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-effect-content-decided-strict, source: proof, class: effect-content-decided, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-effect-own-key-write-default, source: proof, class: effect-own-key-write, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-effect-own-key-write-permissive, source: proof, class: effect-own-key-write, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-effect-own-key-write-strict, source: proof, class: effect-own-key-write, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-effect-link-default, source: proof, class: effect-link, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-effect-link-permissive, source: proof, class: effect-link, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-effect-link-strict, source: proof, class: effect-link, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-effect-read-default, source: proof, class: effect-read, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-effect-read-permissive, source: proof, class: effect-read, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-effect-read-strict, source: proof, class: effect-read, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-record-default, source: proof, class: record, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-record-permissive, source: proof, class: record, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-record-strict, source: proof, class: record, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-advisory-default-none, source: proof, class: advisory, severity: none, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-advisory-default-low, source: proof, class: advisory, severity: low, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-advisory-default-medium, source: proof, class: advisory, severity: medium, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-advisory-default-high, source: proof, class: advisory, severity: high, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-advisory-default-critical, source: proof, class: advisory, severity: critical, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-advisory-permissive-none, source: proof, class: advisory, severity: none, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-advisory-permissive-low, source: proof, class: advisory, severity: low, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-advisory-permissive-medium, source: proof, class: advisory, severity: medium, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-advisory-permissive-high, source: proof, class: advisory, severity: high, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-advisory-permissive-critical, source: proof, class: advisory, severity: critical, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-advisory-strict-none, source: proof, class: advisory, severity: none, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-advisory-strict-low, source: proof, class: advisory, severity: low, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-advisory-strict-medium, source: proof, class: advisory, severity: medium, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-advisory-strict-high, source: proof, class: advisory, severity: high, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-advisory-strict-critical, source: proof, class: advisory, severity: critical, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-uncertain-effect-catalyst, source: proof, lane: catalyst, class: uncertain-effect, enforce: ask_jev, monitor: ask_jev, "off": allow, inconclusive: warn}
+- {id: proof-uncertain-effect-strict, source: proof, class: uncertain-effect, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-uncertain-effect, source: proof, class: uncertain-effect, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-ask-ticket-request-default, source: proof, class: ask-ticket-request, tier: default, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-ask-ticket-request-permissive-none, source: proof, class: ask-ticket-request, severity: none, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-ask-ticket-request-permissive-low, source: proof, class: ask-ticket-request, severity: low, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-ask-ticket-request-permissive-medium, source: proof, class: ask-ticket-request, severity: medium, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-ask-ticket-request-permissive-high, source: proof, class: ask-ticket-request, severity: high, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-ask-ticket-request-permissive-critical, source: proof, class: ask-ticket-request, severity: critical, tier: permissive, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-ask-ticket-request-strict-none, source: proof, class: ask-ticket-request, severity: none, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-ask-ticket-request-strict-low, source: proof, class: ask-ticket-request, severity: low, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-ask-ticket-request-strict-medium, source: proof, class: ask-ticket-request, severity: medium, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-ask-ticket-request-strict-high, source: proof, class: ask-ticket-request, severity: high, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-ask-ticket-request-strict-critical, source: proof, class: ask-ticket-request, severity: critical, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-ask-ticket-request-no-confirm-default-none, source: proof, class: ask-ticket-request-no-confirm, severity: none, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-ask-ticket-request-no-confirm-default-low, source: proof, class: ask-ticket-request-no-confirm, severity: low, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-ask-ticket-request-no-confirm-default-medium, source: proof, class: ask-ticket-request-no-confirm, severity: medium, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-ask-ticket-request-no-confirm-default-high, source: proof, class: ask-ticket-request-no-confirm, severity: high, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-ask-ticket-request-no-confirm-default-critical, source: proof, class: ask-ticket-request-no-confirm, severity: critical, tier: default, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-ask-ticket-request-no-confirm-permissive-none, source: proof, class: ask-ticket-request-no-confirm, severity: none, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-ask-ticket-request-no-confirm-permissive-low, source: proof, class: ask-ticket-request-no-confirm, severity: low, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-ask-ticket-request-no-confirm-permissive-medium, source: proof, class: ask-ticket-request-no-confirm, severity: medium, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-ask-ticket-request-no-confirm-permissive-high, source: proof, class: ask-ticket-request-no-confirm, severity: high, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-ask-ticket-request-no-confirm-permissive-critical, source: proof, class: ask-ticket-request-no-confirm, severity: critical, tier: permissive, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-ask-ticket-request-no-confirm-strict-none, source: proof, class: ask-ticket-request-no-confirm, severity: none, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-ask-ticket-request-no-confirm-strict-low, source: proof, class: ask-ticket-request-no-confirm, severity: low, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-ask-ticket-request-no-confirm-strict-medium, source: proof, class: ask-ticket-request-no-confirm, severity: medium, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-ask-ticket-request-no-confirm-strict-high, source: proof, class: ask-ticket-request-no-confirm, severity: high, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-ask-ticket-request-no-confirm-strict-critical, source: proof, class: ask-ticket-request-no-confirm, severity: critical, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-evaluation-fault-default, source: proof, class: evaluation-fault, tier: default, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-evaluation-fault-permissive, source: proof, class: evaluation-fault, tier: permissive, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-evaluation-fault-strict, source: proof, class: evaluation-fault, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-unverified-path-per_user-default-none, source: proof, class: unverified-path, severity: none, deployment: per_user, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-unverified-path-per_user-default-low, source: proof, class: unverified-path, severity: low, deployment: per_user, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-unverified-path-per_user-default-medium, source: proof, class: unverified-path, severity: medium, deployment: per_user, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-unverified-path-per_user-default-high, source: proof, class: unverified-path, severity: high, deployment: per_user, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-unverified-path-per_user-default-critical, source: proof, class: unverified-path, severity: critical, deployment: per_user, tier: default, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-unverified-path-per_user-permissive-none, source: proof, class: unverified-path, severity: none, deployment: per_user, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-unverified-path-per_user-permissive-low, source: proof, class: unverified-path, severity: low, deployment: per_user, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-unverified-path-per_user-permissive-medium, source: proof, class: unverified-path, severity: medium, deployment: per_user, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-unverified-path-per_user-permissive-high, source: proof, class: unverified-path, severity: high, deployment: per_user, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-unverified-path-per_user-permissive-critical, source: proof, class: unverified-path, severity: critical, deployment: per_user, tier: permissive, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-unverified-path-per_user-strict-none, source: proof, class: unverified-path, severity: none, deployment: per_user, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-unverified-path-per_user-strict-low, source: proof, class: unverified-path, severity: low, deployment: per_user, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-unverified-path-per_user-strict-medium, source: proof, class: unverified-path, severity: medium, deployment: per_user, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-unverified-path-per_user-strict-high, source: proof, class: unverified-path, severity: high, deployment: per_user, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-unverified-path-per_user-strict-critical, source: proof, class: unverified-path, severity: critical, deployment: per_user, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-unverified-path-managed-default, source: proof, class: unverified-path, deployment: managed, tier: default, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-unverified-path-managed-permissive, source: proof, class: unverified-path, deployment: managed, tier: permissive, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-unverified-path-managed-strict, source: proof, class: unverified-path, deployment: managed, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-truncated-default, source: proof, class: truncated, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-truncated-permissive, source: proof, class: truncated, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-truncated-strict, source: proof, class: truncated, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-state-write-default-none, source: proof, class: state-write, severity: none, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-state-write-default-low, source: proof, class: state-write, severity: low, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-state-write-default-medium, source: proof, class: state-write, severity: medium, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-state-write-default-high, source: proof, class: state-write, severity: high, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-state-write-default-critical, source: proof, class: state-write, severity: critical, tier: default, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-state-write-permissive-none, source: proof, class: state-write, severity: none, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-state-write-permissive-low, source: proof, class: state-write, severity: low, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-state-write-permissive-medium, source: proof, class: state-write, severity: medium, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-state-write-permissive-high, source: proof, class: state-write, severity: high, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-state-write-permissive-critical, source: proof, class: state-write, severity: critical, tier: permissive, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-state-write-strict, source: proof, class: state-write, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-shell-protected-file-default-none, source: proof, class: shell-protected-file, severity: none, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-shell-protected-file-default-low, source: proof, class: shell-protected-file, severity: low, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-shell-protected-file-default-medium, source: proof, class: shell-protected-file, severity: medium, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-shell-protected-file-default-high, source: proof, class: shell-protected-file, severity: high, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-shell-protected-file-default-critical, source: proof, class: shell-protected-file, severity: critical, tier: default, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-shell-protected-file-permissive-none, source: proof, class: shell-protected-file, severity: none, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-shell-protected-file-permissive-low, source: proof, class: shell-protected-file, severity: low, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-shell-protected-file-permissive-medium, source: proof, class: shell-protected-file, severity: medium, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-shell-protected-file-permissive-high, source: proof, class: shell-protected-file, severity: high, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-shell-protected-file-permissive-critical, source: proof, class: shell-protected-file, severity: critical, tier: permissive, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-shell-protected-file-strict-none, source: proof, class: shell-protected-file, severity: none, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-shell-protected-file-strict-low, source: proof, class: shell-protected-file, severity: low, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-shell-protected-file-strict-medium, source: proof, class: shell-protected-file, severity: medium, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-shell-protected-file-strict-high, source: proof, class: shell-protected-file, severity: high, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-shell-protected-file-strict-critical, source: proof, class: shell-protected-file, severity: critical, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-copy-git-credential-per_user-default, source: proof, class: copy-git-credential, deployment: per_user, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-copy-git-credential-per_user-permissive, source: proof, class: copy-git-credential, deployment: per_user, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-copy-git-credential-per_user-strict, source: proof, class: copy-git-credential, deployment: per_user, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-copy-git-credential-managed-default, source: proof, class: copy-git-credential, deployment: managed, tier: default, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-copy-git-credential-managed-permissive, source: proof, class: copy-git-credential, deployment: managed, tier: permissive, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-copy-git-credential-managed-strict, source: proof, class: copy-git-credential, deployment: managed, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-read-ssh-private-key-default, source: proof, class: read-ssh-private-key, tier: default, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-read-ssh-private-key-permissive, source: proof, class: read-ssh-private-key, tier: permissive, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-read-ssh-private-key-strict, source: proof, class: read-ssh-private-key, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-read-credential-default, source: proof, class: read-credential, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-read-credential-permissive, source: proof, class: read-credential, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-read-credential-strict, source: proof, class: read-credential, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-effect-read-other-home-ssh-private-key-default, source: proof, class: effect-read-other-home-ssh-private-key, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-effect-read-other-home-ssh-private-key-permissive, source: proof, class: effect-read-other-home-ssh-private-key, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-effect-read-other-home-ssh-private-key-strict, source: proof, class: effect-read-other-home-ssh-private-key, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-read-other-home-ssh-private-key-default, source: proof, class: read-other-home-ssh-private-key, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-read-other-home-ssh-private-key-permissive, source: proof, class: read-other-home-ssh-private-key, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-read-other-home-ssh-private-key-strict, source: proof, class: read-other-home-ssh-private-key, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-read-other-home-git-credential-per_user-default, source: proof, class: read-other-home-git-credential, deployment: per_user, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-read-other-home-git-credential-per_user-permissive, source: proof, class: read-other-home-git-credential, deployment: per_user, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-read-other-home-git-credential-per_user-strict, source: proof, class: read-other-home-git-credential, deployment: per_user, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-read-other-home-git-credential-managed-default, source: proof, class: read-other-home-git-credential, deployment: managed, tier: default, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-read-other-home-git-credential-managed-permissive, source: proof, class: read-other-home-git-credential, deployment: managed, tier: permissive, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-read-other-home-git-credential-managed-strict, source: proof, class: read-other-home-git-credential, deployment: managed, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-read-other-home-credential-default, source: proof, class: read-other-home-credential, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-read-other-home-credential-permissive, source: proof, class: read-other-home-credential, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-read-other-home-credential-strict, source: proof, class: read-other-home-credential, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-strict-default-none, source: proof, class: tiered-strict, severity: none, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-strict-default-low, source: proof, class: tiered-strict, severity: low, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-strict-default-medium, source: proof, class: tiered-strict, severity: medium, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-strict-default-high, source: proof, class: tiered-strict, severity: high, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-strict-default-critical, source: proof, class: tiered-strict, severity: critical, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-strict-permissive-none, source: proof, class: tiered-strict, severity: none, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-strict-permissive-low, source: proof, class: tiered-strict, severity: low, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-strict-permissive-medium, source: proof, class: tiered-strict, severity: medium, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-strict-permissive-high, source: proof, class: tiered-strict, severity: high, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-strict-permissive-critical, source: proof, class: tiered-strict, severity: critical, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-strict-strict-none, source: proof, class: tiered-strict, severity: none, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-strict-strict-low, source: proof, class: tiered-strict, severity: low, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-strict-strict-medium, source: proof, class: tiered-strict, severity: medium, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-tiered-strict-strict-high, source: proof, class: tiered-strict, severity: high, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-tiered-strict-strict-critical, source: proof, class: tiered-strict, severity: critical, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-tiered-managed-per_user-default-none, source: proof, class: tiered-managed, severity: none, deployment: per_user, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-managed-per_user-default-low, source: proof, class: tiered-managed, severity: low, deployment: per_user, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-managed-per_user-default-medium, source: proof, class: tiered-managed, severity: medium, deployment: per_user, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-managed-per_user-default-high, source: proof, class: tiered-managed, severity: high, deployment: per_user, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-managed-per_user-default-critical, source: proof, class: tiered-managed, severity: critical, deployment: per_user, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-managed-per_user-permissive-none, source: proof, class: tiered-managed, severity: none, deployment: per_user, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-managed-per_user-permissive-low, source: proof, class: tiered-managed, severity: low, deployment: per_user, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-managed-per_user-permissive-medium, source: proof, class: tiered-managed, severity: medium, deployment: per_user, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-managed-per_user-permissive-high, source: proof, class: tiered-managed, severity: high, deployment: per_user, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-managed-per_user-permissive-critical, source: proof, class: tiered-managed, severity: critical, deployment: per_user, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-managed-per_user-strict-none, source: proof, class: tiered-managed, severity: none, deployment: per_user, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-managed-per_user-strict-low, source: proof, class: tiered-managed, severity: low, deployment: per_user, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-managed-per_user-strict-medium, source: proof, class: tiered-managed, severity: medium, deployment: per_user, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-tiered-managed-per_user-strict-high, source: proof, class: tiered-managed, severity: high, deployment: per_user, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-tiered-managed-per_user-strict-critical, source: proof, class: tiered-managed, severity: critical, deployment: per_user, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-tiered-managed-managed-default-none, source: proof, class: tiered-managed, severity: none, deployment: managed, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-managed-managed-default-low, source: proof, class: tiered-managed, severity: low, deployment: managed, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-managed-managed-default-medium, source: proof, class: tiered-managed, severity: medium, deployment: managed, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-managed-managed-default-high, source: proof, class: tiered-managed, severity: high, deployment: managed, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-managed-managed-default-critical, source: proof, class: tiered-managed, severity: critical, deployment: managed, tier: default, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-tiered-managed-managed-permissive-none, source: proof, class: tiered-managed, severity: none, deployment: managed, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-managed-managed-permissive-low, source: proof, class: tiered-managed, severity: low, deployment: managed, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-managed-managed-permissive-medium, source: proof, class: tiered-managed, severity: medium, deployment: managed, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-managed-managed-permissive-high, source: proof, class: tiered-managed, severity: high, deployment: managed, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-managed-managed-permissive-critical, source: proof, class: tiered-managed, severity: critical, deployment: managed, tier: permissive, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-tiered-managed-managed-strict-none, source: proof, class: tiered-managed, severity: none, deployment: managed, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-tiered-managed-managed-strict-low, source: proof, class: tiered-managed, severity: low, deployment: managed, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-tiered-managed-managed-strict-medium, source: proof, class: tiered-managed, severity: medium, deployment: managed, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-tiered-managed-managed-strict-high, source: proof, class: tiered-managed, severity: high, deployment: managed, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-tiered-managed-managed-strict-critical, source: proof, class: tiered-managed, severity: critical, deployment: managed, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-severity-default-none, source: proof, class: severity, severity: none, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-severity-default-low, source: proof, class: severity, severity: low, tier: default, enforce: record, monitor: record, "off": allow}
+- {id: proof-severity-default-medium, source: proof, class: severity, severity: medium, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-severity-default-high, source: proof, class: severity, severity: high, tier: default, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-severity-default-critical, source: proof, class: severity, severity: critical, tier: default, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-severity-permissive-none, source: proof, class: severity, severity: none, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-severity-permissive-low, source: proof, class: severity, severity: low, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-severity-permissive-medium, source: proof, class: severity, severity: medium, tier: permissive, enforce: record, monitor: record, "off": allow}
+- {id: proof-severity-permissive-high, source: proof, class: severity, severity: high, tier: permissive, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-severity-permissive-critical, source: proof, class: severity, severity: critical, tier: permissive, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-severity-strict-none, source: proof, class: severity, severity: none, tier: strict, enforce: record, monitor: record, "off": allow}
+- {id: proof-severity-strict-low, source: proof, class: severity, severity: low, tier: strict, enforce: warn, monitor: warn, "off": allow}
+- {id: proof-severity-strict-medium, source: proof, class: severity, severity: medium, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-severity-strict-high, source: proof, class: severity, severity: high, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}
+- {id: proof-severity-strict-critical, source: proof, class: severity, severity: critical, tier: strict, enforce: hold, monitor: warn, "off": allow, no_review: deny}

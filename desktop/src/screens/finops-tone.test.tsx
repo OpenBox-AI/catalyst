@@ -18,7 +18,7 @@ it('bands a cost ratio: at most typical, up to twice typical, more than twice', 
 it('colours a comparison from the ratio it shows: success, the text colour, warning, never error', () => {
  expect(comparedTone({ ratio: '1×' })).toBe('text-badge-success-fg');
  // A partial figure is a floor on the cost: it may read as far above typical, never as within it.
- expect(comparedTone({ ratio: '0.6× (partial)' })).toBe('');
+ expect(comparedTone({ ratio: '0.6× · priced so far' })).toBe('');
  expect(comparedTone({ ratio: '1.1×' })).toBe('');
  expect(comparedTone({ ratio: '2×' })).toBe('');
  expect(comparedTone({ ratio: '2.1×' })).toBe('text-badge-warning-fg');

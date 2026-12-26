@@ -335,8 +335,15 @@ var errNoActionSalt = errors.New("session state cannot take an action salt")
 // The salt is made on the session's first digest, one locked write per
 // session; every later call reads it from s.
 func SessionActionDigest(ctx context.Context, scope Scope, s State, action string) string {
-	if action == "" || s.Recovery != nil || s.CreatedAt.IsZero() {
-		return ""
+	return SessionActionDigests(ctx, scope, s, action)[0]
+}
+
+// SessionActionDigests is SessionActionDigest for several forms of one
+// action, with at most one write.
+func SessionActionDigests(ctx context.Context, scope Scope, s State, actions ...string) []string {
+	out := make([]string, len(actions))
+	if actions[0] == "" || s.Recovery != nil || s.CreatedAt.IsZero() {
+		return out
 	}
 	salt := s.ActionSalt
 	if salt == "" {
@@ -357,11 +364,16 @@ func SessionActionDigest(ctx context.Context, scope Scope, s State, action strin
 		})
 		if err != nil {
 			logf("action salt for %s: %v", scope.SessionID, err)
-			return ""
+			return out
 		}
 		salt = got.ActionSalt
 	}
-	return actionDigest(salt, action)
+	for i, action := range actions {
+		if action != "" {
+			out[i] = actionDigest(salt, action)
+		}
+	}
+	return out
 }
 
 // actionDigest is HMAC-SHA256(salt, action), cut to 128 bits, or "" for a

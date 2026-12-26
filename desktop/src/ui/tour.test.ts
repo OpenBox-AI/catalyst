@@ -86,13 +86,13 @@ describe("startTour", () => {
       nextBtnText: "Next",
       prevBtnText: "Back",
       doneBtnText: "Done",
-      closeBtnLabel: "Close Tour",
+      closeBtnLabel: "Close tour",
       popoverClass: "openbox-tour",
       overlayColor: "var(--scrim)",
     });
   });
 
-  it("draws a step as OpenBox's popover with shadcn button styles on driver.js's own buttons", () => {
+  it("draws a step as Catalyst's popover with shadcn button styles on driver.js's own buttons", () => {
     startTour(STEPS, { onClose: () => undefined });
     const box = popover();
     expect(box?.classList.contains("openbox-tour")).toBe(true);
@@ -103,7 +103,7 @@ describe("startTour", () => {
     const close = box?.querySelector<HTMLElement>(".driver-popover-close-btn");
     expect(next?.textContent).toBe("Next");
     expect(back?.textContent).toBe("Back");
-    expect(close?.getAttribute("aria-label")).toBe("Close Tour");
+    expect(close?.getAttribute("aria-label")).toBe("Close tour");
     // The stock classes stay, so driver.js still finds its buttons; the shadcn ones are added.
     expect([...(next?.classList ?? [])]).toEqual(expect.arrayContaining(["driver-popover-next-btn", "bg-primary", "text-primary-foreground", "h-8"]));
     expect([...(back?.classList ?? [])]).toEqual(expect.arrayContaining(["driver-popover-prev-btn", "bg-secondary", "h-8"]));
@@ -223,7 +223,7 @@ describe("Skip and a click on what is highlighted", () => {
   it("offers Skip Tour on every step but the last, where Done ends it, and Skip ends it as Close does", async () => {
     const onClose = vi.fn();
     startTour(STEPS, { onClose });
-    expect(skip()?.textContent).toBe("Skip Tour");
+    expect(skip()?.textContent).toBe("Skip tour");
     popover()?.querySelector<HTMLElement>(".driver-popover-next-btn")?.click();
     await vi.waitFor(() => expect(title()).toBe("Two"));
     expect(skip()).toBeNull();

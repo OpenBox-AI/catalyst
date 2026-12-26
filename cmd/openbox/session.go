@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	obgit "github.com/openbox-ai/openbox-shift-left/internal/adapters/common/git"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints/celcheck"
@@ -58,6 +59,8 @@ func (a *app) runSession(args []string) int {
 		return a.runSessionShow(args[1:])
 	case "list":
 		return a.runSessionList(args[1:])
+	case "workspace-interaction":
+		return a.runWorkspaceInteraction(args[1:])
 	case "ack-rule", "review-handoff", "recheck-handoff", "dismiss-handoff", "return-handoff", "authorize-handoff":
 		return a.runRuleFollowThrough(args)
 	case "peers":
@@ -324,9 +327,16 @@ func visibleTransferReview(r *constraints.TransferReview) *transferReviewView {
 	return v
 }
 
+type retiredViolationView struct {
+	Source    string    `json:"source"`
+	Ref       string    `json:"ref"`
+	CheckedAt time.Time `json:"checked_at,omitzero"`
+}
+
 // sessionView is `session show --json`: the state as the developer sees it,
 // pending prompts by count only.
 type sessionView struct {
+	RetiredViolations       []retiredViolationView                  `json:"retired_violations,omitempty"`
 	TransferReview          *transferReviewView                     `json:"transfer_review,omitempty"`
 	Rules                   []constraints.Obligation                `json:"tracked_rules,omitempty"`
 	PendingHandoff          string                                  `json:"pending_handoff,omitempty"`
@@ -338,6 +348,8 @@ type sessionView struct {
 	DriftApproval           bool                                    `json:"drift_approval,omitempty"`
 	ExtractionUncertainties []string                                `json:"extraction_uncertainties,omitempty"`
 	AlignmentPolicy         *constraints.AlignmentPolicyObservation `json:"alignment_policy,omitempty"`
+	ReadinessComplete       bool                                    `json:"readiness_complete"`
+	ReadinessCheckedAt      time.Time                               `json:"readiness_checked_at,omitzero"`
 	RuleReviews             []hookflow.RuleReview                   `json:"rule_reviews,omitempty"`
 	IntentCapture           *intentCaptureView                      `json:"intent_capture,omitempty"`
 	SessionID               string                                  `json:"session_id"`
@@ -541,9 +553,15 @@ func viewOf(r sessionRef) sessionView {
 		return goalView{Text: g.Text, Source: g.Source, Status: g.Status, Revision: g.Revision, UpdatedAt: g.UpdatedAt.UTC(),
 			NonGoals: g.NonGoals, Requirements: g.Requirements, AreaPaths: goalDisplayPaths(g, s.ProjectRoot)}
 	}
+	readiness := hookflow.CompletionReadiness(s)
+	var retired []retiredViolationView
+	for _, o := range constraints.RetiredViolations(s) {
+		retired = append(retired, retiredViolationView{Source: o.Source, Ref: o.Ref, CheckedAt: o.CheckedAt})
+	}
 	v := sessionView{
-		TransferReview: visibleTransferReview(s.TransferReview),
-		Rules:          visibleTrackedRules(s), PendingHandoff: s.FollowThrough.Pending,
+		RetiredViolations: retired,
+		TransferReview:    visibleTransferReview(s.TransferReview),
+		Rules:             visibleTrackedRules(s), PendingHandoff: s.FollowThrough.Pending,
 		Archived:        r.backupID != "",
 		BackupID:        r.backupID,
 		Protection:      constraints.ProtectionViewOf(s),
@@ -556,7 +574,9 @@ func viewOf(r sessionRef) sessionView {
 		Constraints:             []constraintView{},
 		Questions:               []attentionItem{},
 		ExtractionUncertainties: s.ExtractionUncertainties,
-		RuleReviews:             hookflow.SessionRuleReviews(s),
+		RuleReviews:             readiness.Reviews,
+		ReadinessComplete:       readiness.Complete,
+		ReadinessCheckedAt:      readiness.CheckedAt,
 		CarriedFrom:             s.CarriedFrom,
 		AlignmentPolicy:         s.AlignmentPolicy,
 	}
@@ -1115,9 +1135,9 @@ func (a *app) runSessionAnswer(args []string) int {
 	if err != nil {
 		return a.errorf("%v", err)
 	}
-	line, err := hookflow.AnswerQuestion(r.scope(), pos[0], pos[1], time.Now(), rationale)
+	line, err := hookflow.AnswerQuestionVia(r.scope(), pos[0], pos[1], constraints.AnsweredInApp, time.Now(), rationale)
 	if err != nil {
-		return a.errorf("%v", declinedRecords(name, err))
+		return a.errorf("%v", alreadyResolved(declinedRecords(name, err)))
 	}
 	a.setResult("id", pos[0])
 	a.setResult("answer", pos[1])
@@ -1206,17 +1226,23 @@ func (a *app) setSessionResult(sid string) int {
 
 // sessionListEntry is one session in `session list --json`.
 type sessionListEntry struct {
-	Archived          bool      `json:"archived,omitempty"`
-	BackupID          string    `json:"backup_id,omitempty"`
-	SessionID         string    `json:"session_id"`
-	SessionRef        string    `json:"session_ref"`
-	Tool              string    `json:"tool"`
-	ProjectRoot       string    `json:"project_root"`
-	UpdatedAt         time.Time `json:"updated_at"`
-	Goal              goalView  `json:"goal"`
-	ActiveConstraints int       `json:"active_constraints"`
-	PendingExtraction bool      `json:"pending_extraction"`
-	PendingQuestion   bool      `json:"pending_question"`
+	agentID              string
+	workspaceInteraction string
+	OriginReason         string    `json:"origin_reason,omitempty"`
+	Origin               string    `json:"origin,omitempty"`
+	ParentSessionRef     string    `json:"parent_session_ref,omitempty"`
+	Archived             bool      `json:"archived,omitempty"`
+	BackupID             string    `json:"backup_id,omitempty"`
+	SessionID            string    `json:"session_id"`
+	SessionRef           string    `json:"session_ref"`
+	Tool                 string    `json:"tool"`
+	ProjectRoot          string    `json:"project_root"`
+	ProjectGroupRoot     string    `json:"project_group_root,omitempty"`
+	UpdatedAt            time.Time `json:"updated_at"`
+	Goal                 goalView  `json:"goal"`
+	ActiveConstraints    int       `json:"active_constraints"`
+	PendingExtraction    bool      `json:"pending_extraction"`
+	PendingQuestion      bool      `json:"pending_question"`
 	// RecentBlocks counts the actions OpenBox blocked in this session in the
 	// last 24 hours: rule and constraint verdicts and safety checks alike.
 	RecentBlocks int `json:"recent_blocks"`
@@ -1231,7 +1257,7 @@ const sessionBlockWindow = 24 * time.Hour
 // sessionNow is the clock the session read verbs use; a seam for tests.
 var sessionNow = time.Now
 
-// blocksBySession counts rule blocks and blocked safety findings since since,
+// blocksBySession counts rule and Catalyst blocks and blocked safety findings since since,
 // by session id, as today and status count them.
 func blocksBySession(since, now time.Time, db *readindex.DB) (map[string]int, error) {
 	out := map[string]int{}
@@ -1256,9 +1282,20 @@ func blocksBySession(since, now time.Time, db *readindex.DB) (map[string]int, er
 	for ref, n := range findings {
 		out[ref] += n
 	}
+	local, err := readLocalBlocks(db, since, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	counted := map[string]bool{}
+	for _, b := range local {
+		out[b.SessionID]++
+		counted[b.Invocation] = true
+	}
+	// A goal or session-rule block is in the trace as well; one that is not
+	// there still counts.
 	history, _ := readAlignment(now, db)
 	for _, e := range history {
-		if e.Outcome == intervention.Blocked && !e.At.Before(since) {
+		if e.Outcome == intervention.Blocked && !e.At.Before(since) && (e.InvocationID == "" || !counted[e.InvocationID]) {
 			out[e.SessionID]++
 		}
 	}
@@ -1273,6 +1310,8 @@ func (a *app) runSessionList(args []string) int {
 	asJSON := fs.Bool("json", false, "print the sessions as JSON (required)")
 	all := fs.Bool("all", false, "every session in one list, unpaged (for whole-set readers)")
 	state := fs.String("state", "all", "filter: all, needs-you, on-track, or released")
+	view := fs.String("workspace-view", "", "Workspace activity: chats, unconfirmed, background, or all")
+	agent := fs.String("workspace-agent", "", "restrict the Workspace view to one provider")
 	queryStdin := fs.Bool("query-stdin", false, "read one bounded search query JSON object from stdin")
 	getPage := pageFlags(fs)
 	readMode := noIngestFlag(fs)
@@ -1280,7 +1319,15 @@ func (a *app) runSessionList(args []string) int {
 		return code
 	}
 	if fs.NArg() > 0 || !*asJSON {
-		return a.errorf("usage: openbox session list --json [--page N] [--as-of T] [--all] [--state all|needs-you|on-track|released] [--query-stdin] [--no-ingest]")
+		return a.errorf("usage: openbox session list --json [--page N] [--as-of T] [--all] [--state all|needs-you|on-track|released] [--workspace-view chats|unconfirmed|background|all [--workspace-agent claude-code|codex|muse]] [--query-stdin] [--no-ingest]")
+	}
+	if isFlagSet(fs, "workspace-view") && !slices.Contains([]string{"chats", "unconfirmed", "background", "all"}, *view) {
+		a.errorf("--workspace-view must be chats, unconfirmed, background, or all")
+		return exitUsage
+	}
+	if isFlagSet(fs, "workspace-agent") && (*view == "" || !slices.Contains(provider.Supported(), *agent)) {
+		a.errorf("--workspace-agent requires --workspace-view and one of %s", strings.Join(provider.Supported(), ", "))
+		return exitUsage
 	}
 	if !slices.Contains([]string{"all", "needs-you", "on-track", "released"}, *state) {
 		return a.errorf("--state must be all, needs-you, on-track, or released")
@@ -1304,7 +1351,7 @@ func (a *app) runSessionList(args []string) int {
 		return a.errorf("%v", err)
 	}
 	defer db.Close()
-	entries, err := a.sessionListEntries(db, now)
+	entries, err := a.sessionListEntries(db, now, *view, *agent)
 	if err != nil {
 		return a.errorf("%v", err)
 	}
@@ -1312,7 +1359,12 @@ func (a *app) runSessionList(args []string) int {
 	if err != nil {
 		return a.errorf("%v", err)
 	}
-	return a.printIndexedDocument(sessionListDocument(entries, *state, query, active, *all, req), indexState)
+	doc := sessionListDocument(entries, *state, query, active, *all, req)
+	if *view != "" {
+		doc["workspace_view"] = *view
+		doc["origin_version"] = 1
+	}
+	return a.printIndexedDocument(doc, indexState)
 }
 
 // sessionsWithMatchingActivity is the sessions whose stored activity contains
@@ -1326,14 +1378,27 @@ func sessionsWithMatchingActivity(db *readindex.DB, query string) (map[string]bo
 }
 
 // sessionListEntries is every visible session's list entry, newest first,
-// before any filter.
-func (a *app) sessionListEntries(db *readindex.DB, now time.Time) ([]sessionListEntry, error) {
+// before state, search, and pagination.
+func (a *app) sessionListEntries(db *readindex.DB, now time.Time, view, agent string) ([]sessionListEntry, error) {
 	blocks, err := blocksBySession(now.Add(-sessionBlockWindow), now, db)
 	if err != nil {
 		return nil, err
 	}
+	var sessions []sessionRef
+	if view == "" {
+		sessions = a.visibleSessions(db)
+	} else {
+		// Recording exclusions already applied at capture. Historical suggestion
+		// suppression is display-only and would drop retained decisions here.
+		sessions = listBrowseSessions(db)
+	}
 	var list []sessionListEntry
-	for _, r := range a.visibleSessions(db) {
+	for _, r := range sessions {
+		// A parent link cannot cross providers. Do not consult other
+		// providers' native stores for a single-agent view.
+		if agent != "" && r.tool != agent {
+			continue
+		}
 		v := viewOf(r)
 		// Waiting on the developer: any decision Decisions lists as waiting.
 		var waiting []attentionItem
@@ -1343,6 +1408,10 @@ func (a *app) sessionListEntries(db *readindex.DB, now time.Time) ([]sessionList
 		e := sessionListEntry{Archived: v.Archived, BackupID: v.BackupID, SessionID: v.SessionID, SessionRef: r.token(), Tool: v.Tool, ProjectRoot: v.ProjectRoot,
 			UpdatedAt: r.mtime.UTC(), Goal: v.Goal, PendingExtraction: v.PendingExtraction != nil,
 			PendingQuestion: len(waiting) > 0}
+		if view != "" {
+			e.agentID = r.state.AgentID
+			e.workspaceInteraction = r.state.WorkspaceInteraction
+		}
 		e.RecentBlocks = blocks[v.SessionID]
 		for _, c := range r.state.Drift.Confirmations {
 			if c.Segment == r.state.Drift.Segment {
@@ -1356,7 +1425,57 @@ func (a *app) sessionListEntries(db *readindex.DB, now time.Time) ([]sessionList
 		}
 		list = append(list, e)
 	}
+	if view != "" {
+		annotateWorkspaceOrigins(db, list)
+		list = workspaceEntries(list, view, agent)
+	} else {
+		annotateSessionOrigins(db, list)
+	}
+	groupSessionProjects(list)
 	return list, nil
+}
+
+// Grouping is display-only. Keep checkout identity and archived history intact.
+// Share one Git budget across the list and probe each checkout at most once.
+func groupSessionProjects(list []sessionListEntry) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	groups := make(map[string]string)
+	for i, entry := range list {
+		if entry.Archived || entry.BackupID != "" || !filepath.IsAbs(entry.ProjectRoot) {
+			continue
+		}
+		root := filepath.Clean(entry.ProjectRoot)
+		group, found := groups[root]
+		if !found && ctx.Err() == nil {
+			group = sessionProjectGroup(ctx, root, groups)
+			groups[root] = group
+		}
+		list[i].ProjectGroupRoot = group
+	}
+}
+
+func sessionProjectGroup(ctx context.Context, root string, groups map[string]string) string {
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	for dir := root; ctx.Err() == nil; dir = filepath.Dir(dir) {
+		if group, found := groups[dir]; found {
+			return group
+		}
+		marker, err := os.Lstat(filepath.Join(dir, ".git"))
+		if errors.Is(err, os.ErrNotExist) && filepath.Dir(dir) != dir {
+			continue
+		}
+		if err != nil || !marker.Mode().IsRegular() {
+			return ""
+		}
+		group, _ := (obgit.Git{Dir: dir}).MainWorktreeRoot(ctx)
+		groups[dir] = group
+		return group
+	}
+	return ""
 }
 
 // sessionListDocument is the `session list` document for the entries that
@@ -1374,10 +1493,41 @@ func sessionListDocument(entries []sessionListEntry, state, query string, active
 	if all {
 		info := newPageInfo(len(list), pageReq{Number: 1, AsOf: req.AsOf})
 		info.Size, info.Pages = len(list), 1
-		return map[string]any{"sessions": list, "page": info}
+		return sessionPage(entries, list, info)
 	}
 	page, info := pageOf(list, req)
-	return map[string]any{"sessions": page, "page": info}
+	return sessionPage(entries, page, info)
+}
+
+// Keep navigation context separate from search hits and pagination totals.
+func sessionPage(entries, page []sessionListEntry, info pageInfo) map[string]any {
+	doc := map[string]any{"sessions": page, "page": info}
+	if !slices.ContainsFunc(page, func(e sessionListEntry) bool { return e.ParentSessionRef != "" }) {
+		return doc
+	}
+	byRef := make(map[string]sessionListEntry, len(entries))
+	for _, e := range entries {
+		byRef[e.SessionRef] = e
+	}
+	for _, e := range page {
+		delete(byRef, e.SessionRef)
+	}
+	var ancestors []sessionListEntry
+	for _, e := range page {
+		for ref := e.ParentSessionRef; ref != ""; {
+			parent, ok := byRef[ref]
+			if !ok {
+				break
+			}
+			delete(byRef, ref)
+			ancestors = append(ancestors, parent)
+			ref = parent.ParentSessionRef
+		}
+	}
+	if len(ancestors) > 0 {
+		doc["ancestors"] = ancestors
+	}
+	return doc
 }
 
 const maxSessionQueryInput = 512
@@ -1437,4 +1587,22 @@ func sessionMatchesQuery(e sessionListEntry, query string) bool {
 		}
 	}
 	return false
+}
+
+// alreadyResolved turns an answer to a question that is no longer open into the already_resolved
+// machine error, with the answer it has and, where known, when and where it was given; any other
+// error is returned as it is.
+func alreadyResolved(err error) error {
+	var done *constraints.AlreadyResolvedError
+	if !errors.As(err, &done) {
+		return err
+	}
+	fields := map[string]any{"id": done.ID, "answer": done.Answer}
+	if !done.At.IsZero() {
+		fields["answered_at"] = done.At.UTC().Format(time.RFC3339)
+	}
+	if done.Via != "" {
+		fields["answered_via"] = done.Via
+	}
+	return &machineInputError{code: "already_resolved", exit: exitError, fields: fields, message: err.Error()}
 }

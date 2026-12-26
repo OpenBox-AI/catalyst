@@ -130,14 +130,14 @@ pub fn start_runtime_download(app: AppHandle, provider: String) -> Result<Downlo
     }
     let _setup_gate = crate::setup::ordinary_operation(&app)?;
     if crate::setup::active(&app) || crate::setup::cleanup_started(&app) {
-        return Err("Wait for OpenBox setup or cleanup to finish".into());
+        return Err("Wait for Catalyst setup or cleanup to finish".into());
     }
     let bin = crate::install::app_paths(&app)?.bundled_cli;
     let (job, initial) = {
         let jobs = app.state::<Jobs>();
         let mut state = jobs.state.lock().unwrap_or_else(|p| p.into_inner());
         if state.closing {
-            return Err("OpenBox is quitting".into());
+            return Err("Catalyst is quitting".into());
         }
         if let Some(job) = state.jobs.get(&provider).filter(|job| job.active()) {
             return Ok(job.download.borrow().clone());

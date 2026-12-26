@@ -21,7 +21,7 @@ func TestCatalystPrivateSecurityDenialReturnsToAgent(t *testing.T) {
 			// Use the existing guarded-reference test's generated secret-shaped
 			// marker. Only the hook sees the attempted action.
 			marker := "gh" + "p_" + strings.Repeat("Zq9Lm2", 6)
-			out := f.invoke(t, "PreToolUse", map[string]any{"tool_name": provider.tool,
+			out := f.held(t, map[string]any{"tool_name": provider.tool,
 				"tool_input": map[string]string{provider.field: "echo " + marker}, "tool_use_id": "private-read"})
 			// A bundled ATR denial from a complete scan goes to the acting
 			// agent's review even when its evidence is private: the agent

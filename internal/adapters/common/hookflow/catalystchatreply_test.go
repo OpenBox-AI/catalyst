@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig/approvalsigtest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,6 +16,8 @@ import (
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig"
+	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig/approvalsigtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/orgconstraints"
@@ -59,7 +60,7 @@ func (f chatHoldFixture) edit(t *testing.T, content string) PerCallInput {
 func (f chatHoldFixture) review(t *testing.T, in PerCallInput) (*CatalystReview, string) {
 	t.Helper()
 	var out bytes.Buffer
-	r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &RuntimeATRDecision{Final: "ALLOW"})
+	r := reviewAfterCorrection(t.Context(), &out, discard(), in, &RuntimeATRDecision{Final: "ALLOW"})
 	return r, out.String()
 }
 
@@ -437,7 +438,7 @@ func TestCatalystSubagentCannotSpendTheAnswer(t *testing.T) {
 	}
 	var out bytes.Buffer
 	sub := WithProviderToolIdentity(t.Context(), f.scope.SessionID, "agent-scout")
-	if r := ReviewCatalystAttempt(sub, &out, discard(), in, &RuntimeATRDecision{Final: "ALLOW"}); r != nil || !strings.Contains(out.String(), "a sub-agent's call cannot use that answer") {
+	if r := reviewAfterCorrection(sub, &out, discard(), in, &RuntimeATRDecision{Final: "ALLOW"}); r != nil || !strings.Contains(out.String(), "a sub-agent's call cannot use that answer") {
 		t.Fatalf("sub-agent retry = %v, %q", r, out.String())
 	}
 	state, err := constraints.Load(f.scope)
@@ -449,7 +450,7 @@ func TestCatalystSubagentCannotSpendTheAnswer(t *testing.T) {
 	}
 	main := WithProviderToolIdentity(t.Context(), f.scope.SessionID, "")
 	out.Reset()
-	if r := ReviewCatalystAttempt(main, &out, discard(), in, &RuntimeATRDecision{Final: "ALLOW"}); r == nil {
+	if r := reviewAfterCorrection(main, &out, discard(), in, &RuntimeATRDecision{Final: "ALLOW"}); r == nil {
 		t.Fatalf("the main agent's retry was not released: %q", out.String())
 	}
 }
@@ -501,7 +502,7 @@ func TestCatalystPartialATRScanNeedsTheExplicitAnswer(t *testing.T) {
 			review := func() (*CatalystReview, string) {
 				var out bytes.Buffer
 				s := security
-				r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &s)
+				r := reviewAfterCorrection(t.Context(), &out, discard(), in, &s)
 				return r, out.String()
 			}
 			r, out := review()
@@ -553,7 +554,7 @@ func TestCatalystOrdinaryAllowOnceDoesNotReleaseAHardBlock(t *testing.T) {
 		var out bytes.Buffer
 		s := RuntimeATRDecision{Baseline: "DENY", Final: "DENY", Coverage: coverage, Source: "atr", CorpusVersion: "version-a", DecidingRule: rule, RuleIDs: []string{rule},
 			checks: []CatalystActionCheck{{Group: "security", Method: "atr", RuleUID: rule, Verdict: "DENY", Reason: "A local security rule matched."}}}
-		r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &s)
+		r := reviewAfterCorrection(t.Context(), &out, discard(), in, &s)
 		return r, out.String()
 	}
 	if r, out := review("complete"); r != nil || askedLabel(t, out) == "" {
@@ -582,7 +583,7 @@ func selfProtectionHold() RuntimeATRDecision {
 func (f chatHoldFixture) reviewWith(t *testing.T, in PerCallInput, security RuntimeATRDecision) (*CatalystReview, string) {
 	t.Helper()
 	var out bytes.Buffer
-	r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &security)
+	r := reviewAfterCorrection(t.Context(), &out, discard(), in, &security)
 	return r, out.String()
 }
 
@@ -1006,7 +1007,7 @@ func TestCatalystSubagentHoldIsReportedToTheMainAgent(t *testing.T) {
 	in := f.edit(t, "example")
 	var out bytes.Buffer
 	sub := WithProviderToolIdentity(t.Context(), f.scope.SessionID, "agent-scout")
-	if r := ReviewCatalystAttempt(sub, &out, discard(), in, &RuntimeATRDecision{Final: "ALLOW"}); r != nil {
+	if r := reviewAfterCorrection(sub, &out, discard(), in, &RuntimeATRDecision{Final: "ALLOW"}); r != nil {
 		t.Fatal("the sub-agent's call was released")
 	}
 	text := out.String()
@@ -1155,4 +1156,77 @@ func TestCatalystPromptCountsForThePlainReply(t *testing.T) {
 			t.Fatalf("yes while the prompt could not be counted = %v, %q", consumed, line)
 		}
 	})
+}
+
+func TestCatalystConfirmationLifetime(t *testing.T) {
+	f := newChatHold(t)
+	started := hardBlockConfirmer(t)
+	in := f.edit(t, "protected")
+	security := selfProtectionHold()
+	_, out := f.reviewWith(t, in, security)
+	label := askedLabel(t, out)
+	_, line := developerPrompt(t, f.scope, label+": Allow once", "reply")
+	path := wantConfirmationPending(t, line, *started)
+	req, err := LoadConfirmRequest(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer FinishConfirm(path)
+
+	// A fresh file modification time must not revive an old attempt.
+	// A helper that loaded it before expiry must also refuse the second pass.
+	for _, created := range []time.Time{{}, time.Now().Add(-confirmPendingLife), time.Now().Add(time.Hour)} {
+		stale := req
+		stale.Created = created
+		data, err := json.Marshal(stale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writePrivateFile(path, data); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadConfirmRequest(path); err == nil || !strings.Contains(err.Error(), "expired") {
+			t.Fatalf("loaded a stale confirmation or failed for another reason: %v", err)
+		}
+		if _, err := ApplyConfirmedReply(t.Context(), discard(), stale); err == nil || !strings.Contains(err.Error(), "expired") {
+			t.Fatalf("applied a stale confirmation or failed for another reason: %v", err)
+		}
+	}
+	if r, _ := f.reviewWith(t, in, security); r != nil {
+		t.Fatal("a stale confirmation released the hold")
+	}
+
+	t.Run("cancel during consent", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		restore := approvalsig.SetConfirmer(func(string, string) error {
+			cancel()
+			return nil
+		})
+		defer restore()
+		if _, err := ApplyConfirmedReply(ctx, discard(), req); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled confirmation = %v", err)
+		}
+		state, err := constraints.Load(f.scope)
+		if err != nil || len(state.CatalystChat.Receipts) != 0 {
+			t.Fatalf("receipts after cancellation = %d, %v", len(state.CatalystChat.Receipts), err)
+		}
+	})
+
+	t.Run("delayed and replayed", func(t *testing.T) {
+		req.Created = time.Now().Add(-confirmPendingLife / 2)
+		asked := approvalsigtest.Confirmed(t, false)
+		if _, err := ApplyConfirmedReply(t.Context(), discard(), req); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ApplyConfirmedReply(t.Context(), discard(), req); err == nil || len(asked.Seen()) != 1 {
+			t.Fatalf("replayed confirmation = %v, prompts = %d", err, len(asked.Seen()))
+		}
+	})
+	if r, _ := f.reviewWith(t, in, security); r == nil || r.authorized == nil {
+		t.Fatal("the delayed, valid confirmation did not release the action")
+	}
+	if r, _ := f.reviewWith(t, in, security); r != nil {
+		t.Fatal("the replay released a second attempt")
+	}
 }

@@ -63,9 +63,8 @@ var sealGenItem = keychainItem{
 	// A replaced engine is what puts this build off the items' access list,
 	// and the install of one makes a new approval key and removes these items
 	// (approval-key prune); the store then starts a new epoch.
-	refusedFix: "If the OpenBox engine was replaced, run openbox init again: it makes a new approval key for " +
-		"this build and removes these items, and the settings seals start again, so a lowering confirmed " +
-		"before must be confirmed again",
+	refusedFix: "Catalyst needs setting up again. Open Agents and choose Repair. " +
+		"A lowered setting you confirmed before must be confirmed again.",
 }
 
 // sealGenKind is the record kind an item's data is signed as.

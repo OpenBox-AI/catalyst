@@ -437,3 +437,11 @@ func (e *HookEvent) elicitationContentText() string {
 	}
 	return buf.String()
 }
+
+// SubagentOrigin reports structural evidence for the session browser.
+func (ev *HookEvent) SubagentOrigin(hook string) (string, bool) {
+	if ev == nil || ev.HookEventName != hook {
+		return "", false
+	}
+	return ev.AgentID, false
+}

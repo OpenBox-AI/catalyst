@@ -403,8 +403,7 @@ func ProviderStatuses(ctx context.Context, cfg InferenceConfig) []ProviderStatus
 }
 
 // SetupProviderStatuses previews each provider through the runtime a user
-// action would select, without recording a selection: OpenBox's copy, the
-// selected install, else a verified install of the developer's.
+// action would select, preferring a verified install without saving it.
 func SetupProviderStatuses(ctx context.Context, cfg InferenceConfig) []ProviderStatus {
 	return providerStatuses(ctx, cfg, func(provider string) (devconfig.ProviderRuntime, error) {
 		return devconfig.PreferredProviderRuntime(binaryNames[provider])

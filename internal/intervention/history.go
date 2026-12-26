@@ -45,6 +45,9 @@ type Entry struct {
 	At             time.Time `json:"at"`
 	GoalRevision   int       `json:"goal_revision"`
 	GoalAssessment string    `json:"goal_assessment,omitempty"`
+	// InvocationID is the hook run that blocked the action, which its trace
+	// record carries too.
+	InvocationID string `json:"invocation_id,omitempty"`
 }
 
 var token = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:@-]*$`)
@@ -76,6 +79,7 @@ func (e Entry) valid() bool {
 	if e.At.IsZero() || e.GoalRevision < 0 || len(e.ID) > 160 || !token.MatchString(e.ID) ||
 		len(e.SessionID) > 256 || !token.MatchString(e.SessionID) ||
 		len(e.SessionRef) > 80 || (e.SessionRef != "" && !token.MatchString(e.SessionRef)) ||
+		len(e.InvocationID) > 128 || (e.InvocationID != "" && !token.MatchString(e.InvocationID)) ||
 		len(e.QuestionID) > 64 || (e.QuestionID != "" && !token.MatchString(e.QuestionID)) {
 		return false
 	}

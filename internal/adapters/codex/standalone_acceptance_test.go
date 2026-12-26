@@ -43,8 +43,8 @@ func TestStandaloneDefaultActionReturnsRuleDenialToCurrentAgent(t *testing.T) {
 	runHook(t, "SessionEnd", `{"hook_event_name":"SessionEnd","session_id":"`+oldSID+`","cwd":"`+root+`","reason":"other"}`)
 	runHook(t, "SessionStart", `{"hook_event_name":"SessionStart","session_id":"`+newSID+`","cwd":"`+root+`","source":"clear"}`)
 
-	out, _ := runHook(t, "PreToolUse", standInBackendPatch(newSID, root, "call-default-1"))
-	if !conformance.ToolDenialRequiresRevision(out, "C-2", "C-3") {
+	out := heldHook(t, standInBackendPatch(newSID, root, "call-default-1"))
+	if !conformance.ToolDenialAsksDeveloper(out, "C-2", "C-3") {
 		t.Fatalf("default Catalyst decision did not name the violated rules: %s", out)
 	}
 	if s, _ := constraints.Load(goalScope(t, newSID, root)); len(s.Pending) != 0 {
@@ -95,8 +95,8 @@ func TestStandaloneAcceptanceStandIn(t *testing.T) {
 		goalScope(t, newSID, root)
 
 		for _, call := range []string{"call-p1-1", "call-p1-2"} {
-			out, _ := runHook(t, "PreToolUse", standInBackendPatch(newSID, root, call))
-			if !conformance.ToolDenialRequiresRevision(out, "C-2", "C-3") {
+			out := heldHook(t, standInBackendPatch(newSID, root, call))
+			if !conformance.ToolDenialAsksDeveloper(out, "C-2", "C-3") {
 				t.Fatalf("extracted rules did not hold the edit: %s", out)
 			}
 		}

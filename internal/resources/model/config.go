@@ -45,6 +45,12 @@ type Config struct {
 	OldGenerationHours    int     `json:"old_generation_hours"`     // running this long with no known owner: slower, and always asked first
 	LeftoverMinMB         float64 `json:"leftover_min_mb"`          // a process an exited agent left running is tracked from this size
 
+	// Runaway protection (see docs/architecture.md). It stands apart
+	// from dry_run and auto_stop: on unless turned off here.
+	RunawayStop    bool `json:"runaway_stop"`    // end what one agent command started when it runs away
+	RunProcesses   int  `json:"run_processes"`   // how many processes one command may add
+	TrialProcesses int  `json:"trial_processes"` // the same, for the one run after a fix
+
 	// The queue (see docs/architecture.md "Memory management").
 	QueueMinutes     int `json:"queue_minutes"`      // a queued request keeps its place this long after its session was last heard from
 	GrantHoldMinutes int `json:"grant_hold_minutes"` // a lease granted from the queue is held this long for its session to take up
@@ -83,6 +89,8 @@ func (c *Config) Sanitize(totalMB float64) []string {
 	fix("build_ttl_minutes", c.BuildTTLMinutes < 1, func() { c.BuildTTLMinutes = def.BuildTTLMinutes })
 	fix("headroom_gb", c.HeadroomGB < 0 || (totalMB > 0 && c.HeadroomGB*1024 > totalMB/2), func() { c.HeadroomGB = def.HeadroomGB })
 	fix("max_session_share", c.MaxSessionShare < 0 || c.MaxSessionShare > 1, func() { c.MaxSessionShare = def.MaxSessionShare })
+	fix("run_processes", c.RunProcesses < 20, func() { c.RunProcesses = def.RunProcesses })
+	fix("trial_processes", c.TrialProcesses < 10 || c.TrialProcesses > c.RunProcesses, func() { c.TrialProcesses = min(def.TrialProcesses, c.RunProcesses) })
 	return notes
 }
 
@@ -96,6 +104,7 @@ func DefaultConfig() Config {
 		MaxSessionShare: 0.6, RequireAppApproval: true, AutoThawOnConnect: true, LogLevel: "info",
 		OwnerGoneGraceMinutes: 2, OwnerGonePauseMinutes: 10, OldGenerationHours: 24, LeftoverMinMB: 40,
 		QueueMinutes: 10, GrantHoldMinutes: 3, TraceDays: 14,
+		RunawayStop: true, RunProcesses: 200, TrialProcesses: 50,
 		LearnedTiming: true, MinTimingSamples: 20, RestartWeightGB: 4, Backfill: true, BackfillMaxMinutes: 5,
 		KindMemGB: map[string]float64{
 			KCluster: 3, KCompose: 2, KDockerBuild: 3, KCargoBuild: 2.5, KGradle: 3, KXcodeBuild: 3,

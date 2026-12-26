@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,8 +31,17 @@ func (a *app) restartDesktopLanes(deadline time.Time) error {
 		return err
 	}
 	return readindex.BeforeMigration(storeHome, func() error {
-		return restartInstalledLanes(runtime.GOOS, bin, desktopLaneIdentities(a.homeDir()), deadline)
+		return restartInstalledLanes(runtime.GOOS, bin, a.desktopRestartLanes(), deadline)
 	})
+}
+
+func (a *app) desktopRestartLanes() []laneIdentity {
+	lanes := desktopLaneIdentities(a.homeDir())
+	if a.managedRelay {
+		// Relay now runs only under the administrator-owned system supervisor.
+		lanes = slices.DeleteFunc(lanes, func(id laneIdentity) bool { return id.serviceLabel == laneservice.Transport("", "", false).Label })
+	}
+	return lanes
 }
 
 func desktopLaneIdentities(home string) []laneIdentity {
@@ -65,7 +75,7 @@ func (a *app) desktopLanesNeedReconcile() (bool, error) {
 	}
 	var needed bool
 	var failures error
-	for _, lane := range desktopLaneIdentities(a.homeDir()) {
+	for _, lane := range a.desktopRestartLanes() {
 		var changed bool
 		var err error
 		switch runtime.GOOS {

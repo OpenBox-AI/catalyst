@@ -5,6 +5,8 @@ set -euo pipefail
 goos="${1:?missing target OS}"
 goarch="${2:?missing target architecture}"
 jev_resources="${3:?missing resource directory}"
+source "$(dirname "$0")/jev-target.sh"
+resolve_jev_target "$goos/$goarch"
 ext=""
 [ "$goos" != windows ] || ext=".exe"
 mkdir -p "$jev_resources"
@@ -23,10 +25,11 @@ stage_scorer() {
   esac || { echo "sidecar: Jev scorer does not match $goos/$goarch" >&2; exit 1; }
   cp -p "$scorer" "$jev_resources/"
   scorer="$jev_resources/$1$ext"
+  # Hash standard input: sha256sum escapes a path that holds a backslash.
   if command -v sha256sum >/dev/null; then
-    scorer_hash="$(sha256sum "$scorer" | cut -d' ' -f1)"
+    scorer_hash="$(sha256sum < "$scorer" | cut -d' ' -f1)"
   else
-    scorer_hash="$(shasum -a 256 "$scorer" | cut -d' ' -f1)"
+    scorer_hash="$(shasum -a 256 < "$scorer" | cut -d' ' -f1)"
   fi
   echo "$scorer_hash"
 }
@@ -37,17 +40,10 @@ rm -f "$jev_resources"/openbox-jev{,-gpu}{,.exe}
 shopt -s nullglob dotglob
 remaining=("$jev_resources"/*)
 [ "${#remaining[@]}" -eq 0 ] || { echo "sidecar: unexpected Jev resources" >&2; exit 1; }
-if [ "${OPENBOX_JEV_GPU:-0}" = 1 ]; then
-  case "$goos/$goarch" in
-    darwin/arm64|windows/amd64|windows/arm64) ;;
-    *) echo "sidecar: unsupported Jev GPU target $goos/$goarch" >&2; exit 1 ;;
-  esac
-  : "${OPENBOX_JEV_BUNDLE_DIR:?GPU build requires a Jev bundle}"
+if [ "$goos" != linux ] || [ -n "${OPENBOX_JEV_BUNDLE_DIR:-}" ]; then
+  : "${OPENBOX_JEV_BUNDLE_DIR:?Set the Jev bundle directory or run sidecar.sh to build it}"
   stage_scorer openbox-jev
-  stage_scorer openbox-jev-gpu
-elif [ "${OPENBOX_JEV_GPU:-0}" != 0 ]; then
-  echo "sidecar: OPENBOX_JEV_GPU must be 0 or 1" >&2
-  exit 1
-elif [ -n "${OPENBOX_JEV_BUNDLE_DIR:-}" ]; then
-  stage_scorer openbox-jev
+  if [ "$OPENBOX_JEV_GPU" = 1 ]; then
+    stage_scorer openbox-jev-gpu
+  fi
 fi

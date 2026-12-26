@@ -1,5 +1,5 @@
 // A machine with no history yet: its agents may be protected, but nothing has run, so every read that
-// shows history (decisions, sessions, goal checks, findings, rule activity, FinOps tasks, the day's
+// shows history (decisions, sessions, goal checks, findings, rule activity, Costs tasks, the day's
 // counts) answers empty. The fixture page's `?empty=1` and a simulated Mac set up from scratch both read
 // through it, so a screenshot of either is what a fresh install shows. Rules are not history: a fresh
 // simulated Mac starts with none of its own, so a rule added there shows.
@@ -8,7 +8,7 @@ import { NO_INGEST } from "../cli/index-freshness";
 
 /** The reads that carry history. Status is one: its day's counts and recent findings are history. */
 const HISTORY_READS = /^(status|attention|session list|activity|today|review|trace --list|finops (items|summary))( |$)/;
-/** The lists a history document holds, at its top level (or under a FinOps document's `data`). */
+/** The lists a history document holds, at its top level (or under a Costs document's `data`). */
 const LISTS = ["groups", "sessions", "items", "rules", "blocked", "allowed", "watched", "acknowledged", "recent_findings"];
 /** Its totals. */
 const TOTALS = ["total", "total_groups", "total_items"];

@@ -274,9 +274,10 @@ func (a *app) runSetup(args []string) int {
 	switch op {
 	case "run":
 		combined := slices.Equal(in.Args, []string{adminHooksPlanCommand}) && len(s.Selected) > 0 && slices.Equal(s.Providers, s.Selected)
+		enrollment := slices.Equal(in.Args, []string{adminHooksPlanCommand, "--enrollment"}) && len(s.Selected) > 0 && len(s.Providers) == 0
 		if combined {
 			in.Args = []string{adminHooksPlanCommand, "--providers", strings.Join(s.Selected, ",")}
-		} else if !allowedSetupCommand(in.Args) {
+		} else if !enrollment && !allowedSetupCommand(in.Args) {
 			return fail(errors.New("command is not part of desktop setup"))
 		}
 		if err := setuptransaction.Update(dir, func(s *setuptransaction.State) error {
@@ -287,9 +288,18 @@ func (a *app) runSetup(args []string) int {
 		}); err != nil {
 			return fail(err)
 		}
-		previous := os.Getenv(setuptransaction.Env)
-		_ = os.Setenv(setuptransaction.Env, dir)
-		defer os.Setenv(setuptransaction.Env, previous)
+		previous, wasSet := os.LookupEnv(setuptransaction.Env)
+		if err := os.Setenv(setuptransaction.Env, dir); err != nil {
+			return fail(err)
+		}
+		restoreEnv := func() {
+			if wasSet {
+				_ = os.Setenv(setuptransaction.Env, previous)
+			} else {
+				_ = os.Unsetenv(setuptransaction.Env)
+			}
+		}
+		defer restoreEnv()
 		child := defaultApp()
 		if len(s.Selected) > 0 {
 			child.desktopSetup = &s
@@ -299,7 +309,7 @@ func (a *app) runSetup(args []string) int {
 		child.stdin = bytes.NewReader(in.Input)
 		argv := append(append([]string{}, in.Args...), "--json")
 		code := child.run(argv)
-		_ = os.Setenv(setuptransaction.Env, previous)
+		restoreEnv()
 		// A concurrent Desktop download must be joined before rollback. Its
 		// owner restores on failure, with the watchdog covering owner exit.
 		if code != exitOK && len(s.Selected) == 0 {
@@ -310,7 +320,7 @@ func (a *app) runSetup(args []string) int {
 		if err := setuptransaction.Update(dir, func(s *setuptransaction.State) error {
 			s.WorkerPID = 0
 			if len(s.Selected) > 0 {
-				s.HooksConfirmed = code == exitOK && ((combined && !child.adminPending) || in.Args[0] == "admin-finalize")
+				s.HooksConfirmed = code == exitOK && ((combined && !child.adminPending) || (in.Args[0] == "admin-finalize" && slices.Equal(s.Providers, s.Selected)))
 			}
 			if code == exitOK && len(in.Args) > 0 && in.Args[0] == "init" {
 				for i, arg := range in.Args {

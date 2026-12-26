@@ -21,6 +21,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/providers"
 	"github.com/openbox-ai/openbox-shift-left/internal/finops"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
+	"github.com/openbox-ai/openbox-shift-left/internal/selflaunch"
 )
 
 // A worker owns only a short bounded pass. Pending work is recovered on a later
@@ -38,6 +39,10 @@ const (
 	finopsDispatchBudget   = finopsSettle + finopsCollectAllowance + finopsClassifyPerPass*lms.DefaultDeadline
 )
 
+// startSelf starts a prepared copy of this program. It is a seam: tests count
+// the start instead.
+var startSelf = (*exec.Cmd).Start
+
 func startFinopsWorker() {
 	if lms.InferenceChild() {
 		return
@@ -49,14 +54,14 @@ func startFinopsWorker() {
 	if !finopsWorkerDue(home, time.Now()) {
 		return
 	}
-	executable, err := os.Executable()
-	if err != nil || strings.HasSuffix(executable, ".test") {
+	executable, err := selflaunch.Path()
+	if err != nil {
 		return
 	}
 	cmd := exec.Command(executable, "finops-worker")
 	cmd.Env = os.Environ()
 	detachFinopsWorker(cmd)
-	if cmd.Start() == nil {
+	if startSelf(cmd) == nil {
 		go func() { _ = cmd.Wait() }()
 	}
 }

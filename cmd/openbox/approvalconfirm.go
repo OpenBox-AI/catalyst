@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -19,6 +18,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig"
+	"github.com/openbox-ai/openbox-shift-left/internal/selflaunch"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
 
@@ -124,14 +124,14 @@ func startReplyConfirmation(path string) error {
 	if runtime.GOOS == "darwin" && !outOfBandConfirmCapable() {
 		return errors.New("this openbox has no macOS confirmation helper beside it; use the OpenBox app's openbox, or a release build")
 	}
-	exe, err := os.Executable()
+	exe, err := selflaunch.Path()
 	if err != nil {
 		return err
 	}
 	cmd := exec.Command(exe, "approval-confirm", "--request", path)
 	cmd.Dir = filepath.Dir(path)
 	detachFinopsWorker(cmd) // the same detachment the FinOps worker uses
-	if err := cmd.Start(); err != nil {
+	if err := startSelf(cmd); err != nil {
 		return err
 	}
 	return cmd.Process.Release()

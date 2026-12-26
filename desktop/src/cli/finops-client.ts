@@ -7,7 +7,7 @@ export class FinopsError extends Error {
 async function finopsRun<K extends FinopsKind>(run: RunCli, kind: K, args: string[], input?: Record<string, unknown>): Promise<FinopsData[K]> {
  const result = await run(['finops', kind, ...args], input).done;
  if (result.kind === 'error') throw new FinopsError(result.code, result.message);
- if (result.kind !== 'document' || !isFinops(result.body) || result.body.kind !== kind) throw new FinopsError('upgrade_required', 'Update the OpenBox CLI to use local FinOps.');
+ if (result.kind !== 'document' || !isFinops(result.body) || result.body.kind !== kind) throw new FinopsError('upgrade_required', 'Update Catalyst’s command-line tool to use local cost tracking.');
  return result.body.data as FinopsData[K];
 }
 export async function finopsRequest<K extends Exclude<FinopsKind, 'outcome'>>(run: RunCli, kind: K, input?: Record<string, unknown>): Promise<FinopsData[K]> {

@@ -33,6 +33,7 @@ import (
 func indexSources(home string) readindex.Sources {
 	src := readindex.Sources{
 		FindingsDir:     store.FindingsDir(store.Dir(home)),
+		AuditDir:        store.Dir(home),
 		AlignmentDir:    intervention.Dir(home),
 		EnforcementPath: hookflow.DefaultEnforcementPath(),
 		AdvisoryPath:    hookflow.DefaultAdvisoryPath(),

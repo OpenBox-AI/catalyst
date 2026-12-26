@@ -14,13 +14,13 @@ it("shows one recovery action and mounts the app after retry succeeds", async ()
 
   expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull();
   expect((await screen.findByRole("alert")).textContent).toContain("Could not install the command-line helper.");
-  fireEvent.click(screen.getByRole("button", { name: "Retry Update" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry update" }));
   expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
   expect(bridge.retry).toHaveBeenCalledOnce();
 });
 
-it("tells the user to reopen OpenBox when it was opened from an agent session", async () => {
-  const message = "OpenBox was opened from a coding agent’s session, so it won’t change anything. Quit OpenBox and open it from the Dock or Finder.";
+it("tells the user to reopen Catalyst when it was opened from an agent session", async () => {
+  const message = "Catalyst was opened from a coding agent’s session, so it won’t change anything. Quit Catalyst and open it from the Dock or Finder.";
   const bridge: StartupUpgradeBridge = {
     status: vi.fn<StartupUpgradeBridge["status"]>(async () => ({ phase: "blocked", message, reason: "governed_session" })),
     retry: vi.fn(),
@@ -30,8 +30,8 @@ it("tells the user to reopen OpenBox when it was opened from an agent session", 
 
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain(message);
-  expect(screen.getByRole("heading", { name: "Reopen OpenBox Outside the Agent" })).toBeTruthy();
-  expect(screen.queryByText("OpenBox Couldn’t Finish Updating")).toBeNull();
+  expect(screen.getByRole("heading", { name: "Reopen Catalyst yourself" })).toBeTruthy();
+  expect(screen.queryByText("Catalyst Couldn’t Finish Updating")).toBeNull();
   expect(screen.queryByText(/backup recovery/)).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
   expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull();
@@ -70,7 +70,7 @@ it("opens after the retry returns ready even if progress arrived first", async (
     }),
   };
   render(<StartupUpgrade bridge={bridge}><h1>Overview</h1></StartupUpgrade>);
-  fireEvent.click(await screen.findByRole("button", { name: "Retry Update" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry update" }));
   act(() => publish({ phase: "upgrading", message: "Getting protection ready…" }));
   await act(async () => finishRetry({ phase: "ready", message: "" }));
   expect(screen.getByRole("heading", { name: "Overview" })).toBeTruthy();
@@ -81,7 +81,7 @@ it("keeps Overview unmounted while launch-time protection is settling", async ()
   const bridge: StartupUpgradeBridge = {
     status: vi.fn(async (): Promise<StartupUpgradeState> => ({
       phase: "preparing_protection",
-      message: "Checking OpenBox protection…",
+      message: "Checking Catalyst protection…",
     })),
     retry: vi.fn(),
     subscribe: vi.fn(async (listener) => {
@@ -96,7 +96,7 @@ it("keeps Overview unmounted while launch-time protection is settling", async ()
   }
   render(<StartupUpgrade bridge={bridge}><Overview /></StartupUpgrade>);
 
-  expect(await screen.findByText("Checking OpenBox protection…")).toBeTruthy();
+  expect(await screen.findByText("Checking Catalyst protection…")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(loadOverview).not.toHaveBeenCalled();
 
@@ -108,7 +108,7 @@ it("keeps showing progress while slower protection checks finish without a retry
   vi.useFakeTimers();
   let publish!: (state: StartupUpgradeState) => void;
   const bridge: StartupUpgradeBridge = {
-    status: vi.fn<StartupUpgradeBridge["status"]>(async () => ({ phase: "checking", message: "Checking your OpenBox setup…" })),
+    status: vi.fn<StartupUpgradeBridge["status"]>(async () => ({ phase: "checking", message: "Checking your Catalyst setup…" })),
     retry: vi.fn(),
     subscribe: vi.fn(async (listener) => {
       publish = listener;
@@ -152,7 +152,7 @@ it("stops loading at 60 seconds and waits until retry is safe", async () => {
     expect(screen.getByRole("status")).toBeTruthy();
     expect(view.container.querySelector("svg.animate-spin")).toBeTruthy();
     act(() => vi.advanceTimersByTime(1));
-    expect(screen.getByRole("alert").textContent).toContain("OpenBox Needs More Time");
+    expect(screen.getByRole("alert").textContent).toContain("Catalyst needs more time");
     expect(view.container.querySelector("svg.animate-spin")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Overview" })).toBeNull();
     act(() => publish({ phase: "preparing_protection", message: "Verifying protection…" }));
@@ -161,11 +161,11 @@ it("stops loading at 60 seconds and waits until retry is safe", async () => {
     const timedOut: StartupUpgradeState = {
       phase: "blocked",
       reason: "startup_timeout",
-      message: "OpenBox is finishing its current check.",
+      message: "Catalyst is finishing its current check.",
       retry_pending: true,
     };
     act(() => publish(timedOut));
-    const retry = screen.getByRole<HTMLButtonElement>("button", { name: "Try Again" });
+    const retry = screen.getByRole<HTMLButtonElement>("button", { name: "Try again" });
     expect(retry.disabled).toBe(true);
     fireEvent.click(retry);
     expect(bridge.retry).not.toHaveBeenCalled();

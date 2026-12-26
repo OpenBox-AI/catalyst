@@ -1,0 +1,34 @@
+# First matching row per finding. Earlier rows break equal-action ties.
+- {id: invalid, source: evaluation_failed, class: invalid, enforce: deny, monitor: deny, off: deny}
+- {id: self-protection, source: self, enforce: deny, monitor: warn, off: allow}
+- {id: organization, source: organization, enforce: deny, monitor: warn, off: allow}
+- {id: gate-unavailable, source: evaluation_failed, class: gate, enforce: deny, monitor: warn, off: deny}
+- {id: policy-unavailable, source: evaluation_failed, class: policy, enforce: deny, monitor: deny, off: deny}
+- {id: atr-unavailable, source: evaluation_failed, class: atr, enforce: deny, monitor: warn, off: allow}
+- {id: proof-unavailable, source: evaluation_failed, class: proof, enforce: deny, monitor: warn, off: allow}
+- {id: incomplete-review, source: evaluation_failed, class: review, enforce: deny, monitor: warn, off: allow}
+- {id: incomplete-scan, source: evaluation_failed, class: coverage, enforce: allow, monitor: warn, off: allow}
+- {id: partial-match, source: atr, class: blocking, final: true, enforce: deny, monitor: warn, off: allow}
+- {id: hook-review, source: atr, class: blocking, lane: catalyst, enforce: hold, monitor: warn, off: allow}
+- {id: block-match, source: atr, class: blocking, enforce: deny, monitor: warn, off: allow}
+- {id: transfer, source: transfer, enforce: hold, monitor: warn, off: allow}
+- {id: shell-syntax, source: atr, class: syntax, lane: catalyst, enforce: ask_jev, monitor: ask_jev, off: allow}
+- {id: hook-uncertain, source: atr, class: uncertain, lane: catalyst, enforce: ask_jev, monitor: ask_jev, off: allow, inconclusive: warn}
+- {id: ask-checker, source: atr, class: uncertain, enforce: ask_jev, monitor: warn, off: allow}
+- {id: checker-allowed, source: checker, class: cleared, enforce: allow, monitor: warn, off: allow}
+- {id: checker-denied, source: checker, class: flagged, enforce: deny, monitor: warn, off: allow}
+- {id: checker-failed, source: evaluation_failed, class: checker, enforce: deny, monitor: warn, off: allow}
+- {id: atr-observed, source: atr, class: observed, enforce: record, monitor: record, off: allow}
+- {id: private-evidence, source: privacy, enforce: record, monitor: record, off: record}
+- {id: result-inferred, source: result, class: secret, certainty: maybe, enforce: record, monitor: record, off: allow}
+- {id: result-secret, source: result, class: secret, enforce: deny, monitor: warn, off: allow}
+- {id: result-threat, source: result, class: threat, enforce: deny, monitor: warn, off: allow}
+- {id: result-gap, source: evaluation_failed, class: result, enforce: record, monitor: record, off: allow}
+- {id: browser-advisory, source: browser, enforce: record, monitor: record, off: record}
+- {id: proxy-disabled, source: proxy, class: disabled, enforce: allow, monitor: allow, off: allow}
+- {id: proxy-interrupted, source: evaluation_failed, class: inspection, enforce: record, monitor: record, off: allow}
+- {id: proxy-secret, source: proxy, class: secret, enforce: hold, monitor: record, off: allow}
+- {id: proxy-watched, source: proxy, class: watched, enforce: record, monitor: record, off: record}
+- {id: scanner-unavailable, source: scanner, class: unavailable, enforce: record, monitor: record, off: record}
+- {id: scanner-finding, source: scanner, class: finding, enforce: record, monitor: record, off: record}
+- {id: clean, source: clean, enforce: allow, monitor: allow, off: allow}

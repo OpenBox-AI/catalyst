@@ -89,7 +89,7 @@ func cacheFor(dir, pin, keyID string) (bundleCache, error) {
 	}
 	base := devconfig.ResolveBackendURL()
 	if base == "" {
-		base = devconfig.DefaultBackendURL
+		return bundleCache{}, errors.New("cannot verify the safety bundle backend")
 	}
 	u, err := url.Parse(base)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
@@ -152,6 +152,9 @@ func loadBundle(ctx context.Context, logger *log.Logger, dir, pin, keyID string)
 			return *cached, nil
 		}
 		creds, err := devconfig.ResolveCredentials()
+		if err == nil && creds.BackendURL != u.String() {
+			err = devconfig.ErrEnrollment
+		}
 		if err == nil {
 			var raw []byte
 			raw, err = fetchBundle(ctx, u, creds.APIKey)

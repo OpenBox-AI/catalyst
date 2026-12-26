@@ -1,6 +1,8 @@
 package proxy
 
 import (
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/builtin"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/decision"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -48,6 +50,7 @@ type RequestContext struct {
 // watched findings, once per (session_ref, rule, fingerprint), scanning each
 // message once.
 type SecretCheck struct {
+	journalDir  string
 	Sessions    *Store
 	Detect      func(text string) []secrets.Hit
 	Fingerprint func(kind, match string) (fp, keyID string, err error)
@@ -70,6 +73,17 @@ func (c *SecretCheck) Check(ref string, d Delta, rc RequestContext) ([]store.Rec
 	sw := rc.Switches
 	var recs []store.Record
 	var dec Decision
+	// The hold switch is independent of the prompt and result scan switches.
+	mode := "monitor"
+	if sw.SecretEnforce {
+		mode = "enforce"
+	}
+	in := decision.Input{Lane: "proxy", Modes: map[string]decision.Mode{
+		builtin.CheckProxySecretHold: {Mode: mode},
+		CheckSecretInPrompt:          {Mode: sw.Mode(CheckSecretInPrompt)},
+		CheckSecretInToolResult:      {Mode: sw.Mode(CheckSecretInToolResult)},
+	}}
+	var reason string
 	c.Sessions.with(ref, func(ss *session) {
 		for _, m := range d.New {
 			for _, h := range c.scanMessage(ss, m, sw) {
@@ -79,7 +93,8 @@ func (c *SecretCheck) Check(ref string, d Delta, rc RequestContext) ([]store.Rec
 				}
 				ss.reported[key] = true
 				recs = append(recs, c.record(ref, rc, h))
-				if sw.SecretEnforce && h.rule == CheckSecretInPrompt && secrets.Grade(h.category) == check.GradeProven {
+				in.Findings = append(in.Findings, decision.Finding{Source: "proxy", Class: "watched", Check: h.rule, RuleID: h.rule, Severity: secretSeverity})
+				if h.rule == CheckSecretInPrompt && secrets.Grade(h.category) == check.GradeProven {
 					if _, ok := ss.held[m.Digest]; !ok {
 						ss.held[m.Digest] = h.category
 						ss.heldOrder = append(ss.heldOrder, m.Digest)
@@ -87,18 +102,25 @@ func (c *SecretCheck) Check(ref string, d Delta, rc RequestContext) ([]store.Rec
 				}
 			}
 		}
+		// A retry retains the original finding only while enforcement stays enabled.
 		if !sw.SecretEnforce {
-			// Turning the switch off releases every hold.
-			ss.held, ss.heldOrder = map[string]string{}, nil
-			return
+			defer func() { ss.held, ss.heldOrder = map[string]string{}, nil }()
 		}
 		for _, dg := range d.Digests {
 			if cat, ok := ss.held[dg]; ok {
-				dec = Decision{Hold: true, Reason: fmtReason(cat)}
-				return
+				reason = cat
+				in.Findings = append(in.Findings, decision.Finding{Source: "proxy", Class: "secret", Check: builtin.CheckProxySecretHold, RuleID: builtin.CheckProxySecretHold, Certainty: "known", Severity: secretSeverity})
+				break
 			}
 		}
 	})
+	v := decision.Evaluate(in)
+	if c.journalDir != "" {
+		_ = decision.Write(c.journalDir, in, v)
+	}
+	if v.Action == decision.Hold {
+		dec = Decision{Hold: true, Reason: fmtReason(reason)}
+	}
 	return recs, dec
 }
 

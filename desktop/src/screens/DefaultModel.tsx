@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { useCli, useDevice, useDocument } from "../app-context";
+import { useCli, useDocument } from "../app-context";
 import { isConfigGet, signInOf, type CheckerOption, type ConfigGetDoc } from "../cli/types";
 import { PopUp, type PopUpItem } from "../ui/controls";
 import { SettingRow } from "../ui/layout";
@@ -22,7 +22,7 @@ function savedDefault(doc: ConfigGetDoc | null): string {
 
 /**
  * Setup's Default Model step: the models the agents chosen in setup offer, each read from that agent's
- * own CLI on this Mac. An agent whose CLI is signed out offers none, so it gets a row with Sign In…;
+ * own CLI on this Mac. An agent whose CLI is signed out offers none, so it gets a row with Sign in…;
  * signing in, or the window coming back to the front, reads the models again, as `rescan` does. `save`
  * checks the model works before it is kept (`config set` with `verify_inference`), at the agent's own
  * default effort. Nothing is read until the step is `shown`.
@@ -37,7 +37,6 @@ export function useDefaultModelStep(agents: readonly string[], onSaved: () => vo
 } {
   const options = useDocument(shown ? CHECKER_OPTIONS_ARGS : null, isConfigGet);
   const cli = useCli();
-  const device = useDevice();
   const [choice, setChoice] = useState<string | null>(null);
 
   const offered = (options.doc?.checker_options ?? []).filter((o) => o.available && agents.includes(o.provider) && o.models.length > 0);
@@ -66,12 +65,12 @@ export function useDefaultModelStep(agents: readonly string[], onSaved: () => vo
 
   const picker = (
     <>
-      <ErrorNote title={`Couldn't list this ${device}'s models`} message={options.error} />
+      <ErrorNote title="Couldn’t load the list of models" message={options.error} />
       <Card>
         <SettingRow
           className="items-center"
           title="Model"
-          description="Extracts goals and rules from prompts, classifies new rules, and handles FinOps and Work Receipts."
+          description="Catalyst uses this model to work out what you’re asking for and to name tasks. It runs on your own Claude or ChatGPT plan."
           control={
             scanning && !options.doc ? (
               <Spinner />
@@ -79,7 +78,7 @@ export function useDefaultModelStep(agents: readonly string[], onSaved: () => vo
               <PopUp
                 label="Default model"
                 value={value || UNCHOSEN}
-                items={value ? items : [{ value: UNCHOSEN, label: items.length > 0 ? "Choose a Model" : "No Models Found", disabled: true }, ...items]}
+                items={value ? items : [{ value: UNCHOSEN, label: items.length > 0 ? "Choose a model" : "No models yet. Sign in to an agent above to see its models.", disabled: true }, ...items]}
                 disabled={cli.busy || items.length === 0}
                 onChange={(v) => {
                   cli.setError(null);
@@ -130,8 +129,8 @@ export function modelName(id: string): string {
   return words.join(" ");
 }
 
-/** "xhigh" -> "XHigh", "high" -> "High", "default" -> "Default". */
-export const effortLabel = (effort: string) => (effort === "xhigh" ? "XHigh" : effort.charAt(0).toUpperCase() + effort.slice(1));
+/** "xhigh" -> "Extra high", "high" -> "High", "default" -> "Default". */
+export const effortLabel = (effort: string) => (effort === "xhigh" ? "Extra high" : effort.charAt(0).toUpperCase() + effort.slice(1));
 
 /** A model's pop-up value; providers never contain a colon. */
 export const choiceOf = (provider: string, model: string) => `${provider}:${model}`;
@@ -149,11 +148,14 @@ const itemLabel = (provider: string, model: string, available = true) => `${mode
  * listed only while one of them is `chosen`, so nothing switches silently; a chosen model no longer
  * offered stays listed, but cannot be picked again.
  */
-export function modelItems(options: readonly CheckerOption[], { first, chosen = "" }: { first?: string; chosen?: string }): PopUpItem[] {
+export function modelItems(options: readonly CheckerOption[], { first, chosen = "", recommend = false }: { first?: string; chosen?: string; recommend?: boolean }): PopUpItem[] {
   const ordered = first ? [...options.filter((o) => o.provider === first), ...options.filter((o) => o.provider !== first)] : options;
   const items: PopUpItem[] = ordered
     .filter((o) => o.available || chosen.startsWith(`${o.provider}:`))
     .flatMap((o) => o.models.map((m) => ({ value: choiceOf(o.provider, m.model), label: itemLabel(o.provider, m.model, o.available) })));
+  // `recommend` labels the first available model, `first`'s own default, as the one to pick.
+  const top = recommend ? items.find((i) => !i.disabled && !i.label.endsWith("(signed out)")) : undefined;
+  if (top) top.label = `${top.label} (recommended)`;
   const split = splitChoice(chosen);
   if (split && !items.some((i) => i.value === chosen)) items.push({ value: chosen, label: itemLabel(split[0], split[1]), disabled: true });
   return items;

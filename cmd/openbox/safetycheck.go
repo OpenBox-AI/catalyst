@@ -8,18 +8,28 @@ import (
 	"io"
 	"os"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/atr"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/store"
 )
 
 func init() { RegisterVerb("safetycheck", runSafetyCheck) }
 
 // runSafetyCheck evaluates a local ATR example.
 func runSafetyCheck(args []string) int {
-	return safetyCheck(args, os.Stdout, os.Stderr)
+	dir := ""
+	if home, err := devconfig.Home(); err == nil {
+		dir = store.Dir(home)
+	}
+	return safetyCheckIn(args, os.Stdout, os.Stderr, dir)
 }
 
 func safetyCheck(args []string, stdout, stderr io.Writer) int {
+	return safetyCheckIn(args, stdout, stderr, "")
+}
+
+func safetyCheckIn(args []string, stdout, stderr io.Writer, dir string) int {
 	var f struct {
 		tool, input, prompt string
 		asJSON              bool
@@ -56,7 +66,7 @@ func safetyCheck(args []string, stdout, stderr io.Writer) int {
 		return usage("--input is not valid JSON")
 	}
 
-	decision := hookflow.EvaluateATRExample(context.Background(), f.tool, json.RawMessage(f.input), f.prompt)
+	decision := hookflow.EvaluateATRExampleWithJournal(context.Background(), f.tool, json.RawMessage(f.input), f.prompt, dir)
 	result := struct {
 		Baseline atr.Verdict `json:"baseline"`
 		Final    atr.Verdict `json:"final"`

@@ -10,6 +10,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/conformance"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/rulefile"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/rulelock"
@@ -116,7 +117,21 @@ func TestLegacyRuleActionProducesAnAuditableCatalystVerdict(t *testing.T) {
 			cwd := ruleActionCheckout(t, action)
 			sid := "rule-" + action
 			out := preToolUseWrite(t, cwd, sid)
-			if !conformance.ToolDenialRequiresRevision(out, "no-secrets") {
+			if action == "warn" {
+				requireExactWarnProceeds(t, out, dir, sid)
+				return
+			}
+			// An asking rule holds the action for the developer by default;
+			// an explicit block asks for a revised action.
+			denied := conformance.ToolDenialRequiresRevision(out, "no-secrets")
+			if action == "acknowledge" {
+				if !strings.Contains(out, hookflowtest.OnlyCorrected) {
+					t.Fatalf("the first hold is not a correction: %s", out)
+				}
+				out = preToolUseWrite(t, cwd, sid)
+				denied = conformance.ToolDenialAsksDeveloper(out, "no-secrets")
+			}
+			if !denied {
 				t.Fatalf("matched rule did not reach the current agent: %s", out)
 			}
 			rows, _, err := trace.Read(dir, nil)
@@ -215,4 +230,41 @@ func TestJudgedBlockRuleDoesNotRefuseOtherWrites(t *testing.T) {
 	if decision, _ := hookDecision(t, stdout); decision == "deny" || decision == "ask" {
 		t.Fatalf("PreToolUse = %q; a judged rule must not refuse a write outside its scope", stdout)
 	}
+}
+
+// requireExactWarnProceeds checks that a matched exact warn rule lets the
+// call go on, tells the current agent which rule matched, and is recorded as
+// an advisory check rather than a hold.
+func requireExactWarnProceeds(t *testing.T, out, dir, sid string) {
+	t.Helper()
+	decision, note := hookDecision(t, out)
+	if decision == "deny" || !strings.Contains(note, "Rule no-secrets (warn)") || !strings.Contains(note, "The action proceeds with this warning") {
+		t.Fatalf("a matched warn rule must let the call go on with a warning: %s", out)
+	}
+	rows, _, err := trace.Read(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Stage != trace.StagePerCall || r.Outcome != "catalyst" || r.SessionID != sid {
+			continue
+		}
+		if r.Detail["verdict"] != "ALLOW" {
+			t.Fatalf("a warn rule held the action: %v", r.Detail)
+		}
+		raw, err := json.Marshal(r.Detail["checks"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var checks []hookflow.CatalystActionCheck
+		if err := json.Unmarshal(raw, &checks); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range checks {
+			if c.Group == "repo" && c.Method == "cel" && c.Advisory && c.Verdict == "ALLOW" {
+				return
+			}
+		}
+	}
+	t.Fatal("no advisory exact check was recorded for the warn rule")
 }

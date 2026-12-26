@@ -134,7 +134,7 @@ func splitRuleArgs(args []string) (positional, flags []string) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
-		case slices.Contains([]string{"repo", "when", "command", "expected-text-hash"}, strings.TrimLeft(arg, "-")) && strings.HasPrefix(arg, "-"):
+		case slices.Contains([]string{"repo", "when", "command", "expected-text-hash", "about", "accept"}, strings.TrimLeft(arg, "-")) && strings.HasPrefix(arg, "-"):
 			flags = append(flags, arg)
 			if i+1 < len(args) {
 				i++

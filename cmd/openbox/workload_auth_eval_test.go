@@ -230,6 +230,10 @@ func TestCached401InvalidatesThenRetriesColdButStillDenies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
+		t.Fatal("CI hook touched enrolled cache")
+	}
+	cachePath += devconfig.CICacheSuffix
 	if _, err := os.Stat(cachePath); err != nil {
 		t.Fatalf("no token cache file after the warm-up hook: %v", err)
 	}

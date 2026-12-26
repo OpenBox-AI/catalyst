@@ -519,7 +519,7 @@ pub(crate) async fn inspect_startup_until(
     let _action = if let Some(deadline) = deadline {
         tokio::time::timeout_at(deadline, lock)
             .await
-            .map_err(|_| "OpenBox could not finish checking backup recovery.")?
+            .map_err(|_| "Catalyst could not finish checking backup recovery.")?
     } else {
         lock.await
     };
@@ -613,7 +613,7 @@ pub async fn choose_backup(window: WebviewWindow) -> Result<Outcome, Error> {
     state.check()?;
     state.clear();
     let epoch = state.epoch.load(Ordering::SeqCst);
-    let Some(source) = choose_file(&window, "Choose OpenBox backup", None).await? else {
+    let Some(source) = choose_file(&window, "Choose Catalyst backup", None).await? else {
         return Ok(Outcome::Cancelled);
     };
     if !source.is_absolute()
@@ -657,7 +657,7 @@ pub async fn export_backup(
     let epoch = state.epoch.load(Ordering::SeqCst);
     let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
     let Some(path) =
-        choose_file(&window, "Export OpenBox backup", Some(suggested_name(now))).await?
+        choose_file(&window, "Export Catalyst backup", Some(suggested_name(now))).await?
     else {
         return Ok(Outcome::Cancelled);
     };
@@ -895,7 +895,7 @@ mod tests {
 
     #[test]
     fn a_governed_session_refusal_is_named_and_keeps_recovery_unverified() {
-        let refusal = br#"{"error":"governed_session","message":"`openbox desktop-transfer`: this cannot run inside a governed agent session (CLAUDECODE is set); only you can run it, from the OpenBox app or your own terminal"}"#;
+        let refusal = br#"{"error":"governed_session","message":"`openbox desktop-transfer`: this cannot run inside a governed agent session (CLAUDECODE is set); only you can run it, from the Catalyst app or your own terminal"}"#;
         assert_eq!(
             parse::<Recovered>(false, refusal).err(),
             Some(Error::GovernedSession)

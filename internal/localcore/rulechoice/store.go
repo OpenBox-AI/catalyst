@@ -56,6 +56,10 @@ type Setting struct {
 	Moment   string   `json:"moment,omitempty"`
 	Scope    string   `json:"scope,omitempty"`
 	Commands []string `json:"commands,omitempty"`
+	// Subject narrows an enforced rule to what the developer confirmed it is
+	// about. An engine that does not know the field cannot verify the record,
+	// so it keeps every check.
+	Subject *Subject `json:"subject,omitempty"`
 }
 type Choice struct {
 	Source   string    `json:"source"`
@@ -86,8 +90,12 @@ func ProposalFromClass(class string, triggers []string) Setting {
 func Valid(s Setting) bool {
 	switch s.Mode {
 	case "reminder":
-		return (s.Moment == "every_prompt" || s.Moment == "first_change") && s.Scope == "" && len(s.Commands) == 0
+		return (s.Moment == "every_prompt" || s.Moment == "first_change") && s.Scope == "" && len(s.Commands) == 0 && s.Subject == nil
 	case "enforcement":
+		// A subject says all of what the rule is about, commands included.
+		if s.Subject != nil && (!validSubject(s.Subject) || s.Scope != "all" || len(s.Commands) > 0) {
+			return false
+		}
 		normal, ok := ruleclass.NormalTriggers(s.Commands)
 		return (s.Scope == "all" || s.Scope == "changes") && s.Moment == "" && ok && slices.Equal(normal, s.Commands)
 	}
@@ -95,6 +103,7 @@ func Valid(s Setting) bool {
 }
 
 func proposalSetting(s Setting) Effective {
+	s.Subject = nil // never from a suggestion
 	if Valid(s) {
 		return Effective{Setting: s, From: "proposal"}
 	}
@@ -117,8 +126,11 @@ func Resolve(choice *Choice, textHash string, proposal Setting) Effective {
 	return fallback(*choice, proposal)
 }
 
+// SameSetting reports whether two settings cover the same actions.
+func SameSetting(a, b Setting) bool { return sameSetting(a, b) }
+
 func sameSetting(a, b Setting) bool {
-	return a.Mode == b.Mode && a.Scope == b.Scope && a.Moment == b.Moment && slices.Equal(a.Commands, b.Commands)
+	return a.Mode == b.Mode && a.Scope == b.Scope && a.Moment == b.Moment && slices.Equal(a.Commands, b.Commands) && sameSubject(a.Subject, b.Subject)
 }
 
 func covers(proposal, previous Setting) bool {
@@ -200,6 +212,9 @@ func describe(raw []byte) (string, error) {
 	if len(f.Setting.Commands) > 0 {
 		mode += " for commands " + approvalsig.Quote(strings.Join(f.Setting.Commands, ", "), 0)
 	}
+	if f.Setting.Subject != nil {
+		mode += " only for actions that may: " + approvalsig.Quote(strings.Join(f.Setting.Subject.Lines(), "; "), 0)
+	}
 	if f.Suggested {
 		mode = "use the suggestion (" + mode + ")"
 	}
@@ -209,6 +224,10 @@ func describe(raw []byte) (string, error) {
 func validChoice(c Choice, suggested bool) bool {
 	hash, err := hex.DecodeString(c.TextHash)
 	validSetting := Valid(c.Setting) || (suggested && sameSetting(c.Setting, Setting{}))
+	// A suggestion never narrows by subject: only a confirmation does.
+	if suggested && c.Setting.Subject != nil {
+		return false
+	}
 	return c.Rule != "" && c.Source != "" && !strings.ContainsRune(c.Source+c.Rule, 0) && err == nil && len(hash) == sha256.Size && validSetting
 }
 func key(source, rule string) string {

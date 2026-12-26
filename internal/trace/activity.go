@@ -78,6 +78,45 @@ type ActivityEvidence struct {
 	// metadata (a settings file path, a compaction trigger), keyed by the Label*
 	// names below. Never free text: that is capture-gated content.
 	Labels map[string]string `json:"labels,omitempty"`
+	// Hold says how a refusal of this action was handled. An action that
+	// Catalyst let through has only its Action and Acts.
+	Hold *HoldEvidence `json:"hold,omitempty"`
+}
+
+// Who a held action's question was put to (HoldEvidence.Asked).
+const (
+	AskedDeveloper = "developer"
+	// AskedAgent is a question that the acting agent may settle itself.
+	AskedAgent = "agent"
+	// AskedMainAgent is a sub-agent's hold, which only the main agent can put
+	// to the developer.
+	AskedMainAgent = "main_agent"
+)
+
+// HoldEvidence is the content-free part of a refusal: what the summary of a
+// session counts. Action and Problems are digests keyed by the session's
+// secret salt, so they only tell repeats apart.
+type HoldEvidence struct {
+	// Action is the held action without the parts of its input that only
+	// describe it.
+	Action string `json:"action,omitempty"`
+	Asked  string `json:"asked,omitempty"`
+	// Question is the number of the question in chat ("Action 2").
+	Question uint64 `json:"question,omitempty"`
+	// Acts is set when the action changes something or runs a program, or when
+	// OpenBox does not recognize it as reading. Planning and asking are not
+	// acts.
+	Acts bool `json:"acts,omitempty"`
+	// Guided is set when the refusal could carry a correction, so that no
+	// correction means that none was given.
+	Guided bool `json:"guided,omitempty"`
+	// Corrected is set when the refusal gave the agent a safe way to continue.
+	// The correction was about the first of Problems.
+	Corrected bool     `json:"corrected,omitempty"`
+	Problems  []string `json:"problems,omitempty"`
+	Private   bool     `json:"private,omitempty"`
+	// Reply marks a refused answer to a hold, which is not an action.
+	Reply bool `json:"reply,omitempty"`
 }
 
 // Structural label keys an activity may carry. The timeline reads only these.

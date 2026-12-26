@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
 
@@ -187,7 +188,7 @@ rules:
     check:
       kind: path_scope
       deny: ["src/**"]
-    on_violation: warn
+    on_violation: acknowledge
     on_timeout: allow
     reason_policy: optional
     owner: developer
@@ -225,10 +226,17 @@ rules:
 
 	hook("SessionStart", map[string]any{"source": "startup"})
 	// This action exercises the authored repository rule without a pending prompt revision.
-	out := hook("PreToolUse", map[string]any{
-		"tool_name": "apply_patch", "tool_use_id": "proposed-source-edit",
-		"tool_input": map[string]string{"command": "*** Begin Patch\n*** Add File: src/owner.txt\n+unexpected owner\n*** End Patch"},
-	})
+	propose := func(id string) string {
+		return hook("PreToolUse", map[string]any{
+			"tool_name": "apply_patch", "tool_use_id": id,
+			"tool_input": map[string]string{"command": "*** Begin Patch\n*** Add File: src/owner.txt\n+unexpected owner\n*** End Patch"},
+		})
+	}
+	// The first hold only gives a correction. The next one needs a decision.
+	if out := propose("corrected-source-edit"); !strings.Contains(out, hookflowtest.OnlyCorrected) {
+		t.Fatalf("the first hold is not a correction: %s", out)
+	}
+	out := propose("proposed-source-edit")
 	var denied struct {
 		Hook struct {
 			Decision string `json:"permissionDecision"`

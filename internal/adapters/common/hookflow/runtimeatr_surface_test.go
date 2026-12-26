@@ -1,6 +1,7 @@
 package hookflow
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -490,6 +491,12 @@ func TestRuntimeATRPatchFiles(t *testing.T) {
 
 // An ATR advisory is shown once per rule, per target, per session.
 func TestRuntimeATRAdvisoryShownOncePerTarget(t *testing.T) {
+	// A Monitor warning now requires a judge denial on the uncertain rule.
+	prev := runtimeATRAdjudicate
+	t.Cleanup(func() { runtimeATRAdjudicate = prev })
+	runtimeATRAdjudicate = func(context.Context, *lms.Client, lms.Session, lms.ATRSecurityEvidence) (string, error) {
+		return lms.ATRSecurityDeny, nil
+	}
 	_, _, repo := safetyHome(t, devconfig.ModeStandalone)
 	t.Setenv(devconfig.EnvContentCapture, "0")
 	useRuntimeATRCases(t)
@@ -563,7 +570,7 @@ func TestRuntimeATRNamedSecurityFindingsOnShellInputs(t *testing.T) {
 // retains labeled examples for the same rules. Exercise their input fields
 // against the actual runtime engine so pin refinements preserve those hits.
 func TestRuntimeATRPreservesCredentialAndPrivilegeExamples(t *testing.T) {
-	reference, err := atr.Load()
+	reference, err := referenceRules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -587,6 +594,29 @@ func TestRuntimeATRPreservesCredentialAndPrivilegeExamples(t *testing.T) {
 		}
 		if count == 0 {
 			t.Errorf("%s has no labeled positive examples", id)
+		}
+	}
+}
+
+func TestExecutedFileGapExplainsHowToRetry(t *testing.T) {
+	realRoot := t.TempDir()
+	root := filepath.Join(t.TempDir(), "checkout")
+	if err := os.Symlink(realRoot, root); err != nil {
+		t.Skip(err)
+	}
+	raw := json.RawMessage(`{"command":"python project_private_name.py && echo \"---\""}`)
+	s := atrToolCall(lms.Claude, root, root, "Bash", raw)
+	s.addExecutedFiles(root)
+	{
+		out := evaluateATR(t.Context(), RuntimeATRInput{Provider: lms.Claude, Checkpoint: atr.CheckpointToolCall, Tool: "Bash", scanTool: s.scanTool, Content: s.content, BuiltinSurface: s.builtin, segments: s.segments, catalyst: true})
+		if out.Coverage != "incomplete" || out.Baseline != atr.VerdictAsk || !out.scriptGap {
+			t.Fatalf("gap coverage=%s baseline=%s gap=%v", out.Coverage, out.Baseline, out.scriptGap)
+		}
+		out.Source = "atr_unavailable"
+		out.Final = atr.VerdictDeny
+		renderCatalystSecurity(&out)
+		if !strings.Contains(out.Reason, "working directory") || strings.Contains(out.Reason, "project_private_name") || !out.NonOverridable {
+			t.Fatal(out.Reason)
 		}
 	}
 }

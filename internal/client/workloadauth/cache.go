@@ -43,6 +43,7 @@ const negativeCacheTTL = 60 * time.Second
 // (bootstrap-unavailable) entry, never both. A negative entry carries no
 // token.
 type Entry struct {
+	Binding           string    `json:"binding,omitempty"`
 	AccessToken       string    `json:"access_token,omitempty"`
 	ExpiresAt         time.Time `json:"expires_at,omitempty"`
 	ClientID          string    `json:"client_id,omitempty"`

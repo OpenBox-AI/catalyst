@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { windowsStrings } from "../platform/windows/strings";
@@ -7,9 +7,9 @@ import { STATUS, doc, ev, fail, fakeCli, fakePlatform, ok, renderWith } from "..
 import { Button } from "../ui/controls";
 import BrowserChats, { useBrowserChats } from "./Relay";
 
-const SWITCH = "Watch Claude and ChatGPT in browsers and desktop apps";
+const SWITCH = "Check Claude and ChatGPT chats in your browser and desktop apps";
 const plan = "/Users/dev/.openbox/admin/relay.json";
-const withRelay = (consent: string, active: boolean) => ({ lines: [doc({ ...STATUS, relay: { consent, available: true, active, providers: active ? ["claude-code"] : [] } })] });
+const withRelay = (consent: string, active: boolean) => ({ lines: [doc({ ...STATUS, relay: { consent, available: true, active, pending: consent === "granted" && !active, providers: active ? ["claude-code"] : [] } })] });
 const needsAdmin = (verb: string) => ({ lines: [ev("step", { name: "system PAC", status: "needs_admin", plan }), ev("result", { ok: true, pending_admin: true, verb })] });
 
 /** Settings' part, cut down: the switch is held until Save, which makes the change. */
@@ -40,6 +40,56 @@ async function ready() {
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
 describe("Browser Chats", () => {
+  const vpnStatus = (consent: "granted" | "declined") => ({
+    lines: [doc({ ...STATUS, relay: { consent, available: true, active: false, vpn_active: true, providers: ["codex"] } })],
+  });
+
+  it("explains a VPN block before requesting approval or writing consent", async () => {
+    const cli = fakeCli({ status: vpnStatus("declined") });
+    renderWith(<Harness />, cli);
+    expect(await screen.findByText(/Turn off your VPN to use browser chats/)).toBeTruthy();
+    const toggle = screen.getByRole("switch", { name: SWITCH }) as HTMLButtonElement;
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Repair" })).toBeNull();
+    expect(cli.argsOf()).not.toContain("relay enable");
+  });
+
+  it("blocks a pending confirmation when the VPN connects after Save", async () => {
+    const cli = fakeCli({ status: [withRelay("declined", false), vpnStatus("declined")] });
+    let changed!: () => void;
+    const platform = fakePlatform(cli, { onRelayVpnChanged: async (listener) => { changed = listener; return () => undefined; } });
+    renderWith(<Harness />, cli, platform);
+    fireEvent.click(await ready());
+    save();
+    const dialog = within(await screen.findByRole("dialog"));
+    act(() => changed());
+    expect(await dialog.findByText("Turn off your VPN to use browser chats.")).toBeTruthy();
+    const confirm = dialog.getByRole("button", { name: "Continue" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.click(confirm);
+    expect(cli.argsOf()).not.toContain("relay enable");
+  });
+
+  it("keeps disable available during a VPN interruption and verifies recovery automatically", async () => {
+    const cli = fakeCli({ status: [withRelay("granted", true), vpnStatus("granted"), withRelay("granted", true)] });
+    let changed!: () => void;
+    const stop = vi.fn();
+    const platform = fakePlatform(cli, { onRelayVpnChanged: async (listener) => { changed = listener; return stop; } });
+    const view = renderWith(<Harness />, cli, platform);
+    const toggle = await ready();
+    expect(await screen.findByText("On")).toBeTruthy();
+    act(() => changed());
+    expect(await screen.findByText(/Browser chats stopped/)).toBeTruthy();
+    expect((toggle as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByRole("button", { name: "Repair" })).toBeNull();
+    act(() => changed());
+    expect(await screen.findByText("On")).toBeTruthy();
+    expect(cli.argsOf()).not.toContain("relay enable");
+    view.unmount();
+    await waitFor(() => expect(stop).toHaveBeenCalledOnce());
+  });
+
   it("only holds the switch until Save, then asks and turns watching on through the administrator step", async () => {
     const cli = fakeCli({
       status: [withRelay("declined", false), withRelay("granted", true)],
@@ -53,13 +103,13 @@ describe("Browser Chats", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     // One card, no title repeating the tab and no On/Off badge.
     expect(screen.queryByRole("heading", { name: "Relay" })).toBeNull();
-    expect(screen.queryByText("Off")).toBeNull();
+    expect(document.querySelector('[data-slot="badge"]')).toBeNull();
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(cli.argsOf()).toEqual(["status --summary"]);
     save();
-    const dialog = await screen.findByRole("dialog", { name: "Watch Browser Chats?" });
+    const dialog = await screen.findByRole("dialog", { name: "Turn on browser chats?" });
     expect(cli.argsOf()).toEqual(["status --summary"]);
     expect(within(dialog).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Continue"]);
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
@@ -75,7 +125,7 @@ describe("Browser Chats", () => {
     renderWith(<Harness onSaved={onSaved} />, cli);
     fireEvent.click(await ready());
     save();
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "Watch Browser Chats?" })).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Turn on browser chats?" })).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(false));
     expect(cli.argsOf()).toEqual(["status --summary"]);
@@ -94,7 +144,7 @@ describe("Browser Chats", () => {
     await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
     fireEvent.click(toggle);
     save();
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "Stop Watching Browser Chats?" })).getByRole("button", { name: "Continue" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Turn off browser chats?" })).getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(cli.argsOf().filter((a) => a === "relay disable")).toHaveLength(2));
     const order = cli.argsOf();
     expect(order.indexOf(`admin-finalize --plan ${plan}`)).toBeLessThan(order.lastIndexOf("relay disable"));
@@ -109,26 +159,26 @@ describe("Browser Chats", () => {
     const { platform } = renderWith(<Harness />, cli);
     fireEvent.click(await ready());
     save();
-    const dialog = await screen.findByRole("dialog", { name: "Watch Browser Chats?" });
+    const dialog = await screen.findByRole("dialog", { name: "Turn on browser chats?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
     expect(await within(dialog).findByText(platform.strings.adminCancelled)).toBeTruthy();
     expect(within(dialog).getByText(/networksetup/)).toBeTruthy();
-    // Check Again is a third answer, so it sits on the leading edge.
-    expect(within(dialog).getAllByRole("button").map((b) => b.textContent)).toEqual(["Check Again", "Cancel", "Continue"]);
+    // Check again is a third answer, so it sits on the leading edge.
+    expect(within(dialog).getAllByRole("button").map((b) => b.textContent)).toEqual(["Check again", "Cancel", "Continue"]);
   });
 
   it("offers no switch in a build that cannot change the system proxy", async () => {
     const cli = fakeCli({ status: withRelay("not_asked", false) });
     const platform = fakePlatform(cli, { adminReadiness: vi.fn(async () => ({ ready: false, reason: "no signing team" })) });
     renderWith(<Harness />, cli, platform);
-    expect(await screen.findByText("This copy of OpenBox can't watch browser chats. Agent protection keeps working.")).toBeTruthy();
+    expect(await screen.findByText("This copy of Catalyst can’t see browser chats. Agent checks keep working.")).toBeTruthy();
     expect(screen.queryByRole("switch", { name: SWITCH })).toBeNull();
   });
 
   it("explains browser chat availability on Windows", async () => {
     const cli = fakeCli({ status: withRelay("not_asked", false) });
     renderWith(<Harness />, cli, fakePlatform(cli, { strings: windowsStrings, adminReadiness: async () => ({ ready: false, reason: null }) }));
-    expect(await screen.findByText("Browser Chats isn’t available on Windows. Agent protection keeps working.")).toBeTruthy();
+    expect(await screen.findByText("Browser chats aren’t available on Windows yet. Agent checks keep working.")).toBeTruthy();
     expect(screen.queryByRole("switch", { name: SWITCH })).toBeNull();
   });
 
@@ -136,13 +186,40 @@ describe("Browser Chats", () => {
     const { platform } = renderWith(<Harness />, fakeCli({ status: withRelay("granted", false) }));
     expect(await screen.findByText("Waiting for administrator approval")).toBeTruthy();
     expect(screen.queryByText(platform.strings.relayHowItWorks)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "How It Works" }));
-    expect(screen.getByText(platform.strings.relayHowItWorks)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "How does it work?" }));
+    expect(within(screen.getByRole("dialog", { name: "How does it work?" })).getByText(platform.strings.relayHowItWorks)).toBeTruthy();
   });
 
   it("names the agents it watches, not their provider keys", async () => {
     renderWith(<Harness />, fakeCli({ status: withRelay("granted", true) }));
     expect(await screen.findByText("Watching Claude Code")).toBeTruthy();
     expect(screen.queryByText(/claude-code/)).toBeNull();
+  });
+
+  it("offers confirmed repair for a failed relay and refreshes capture evidence", async () => {
+    const state = (extra: object) => ({ lines: [doc({ ...STATUS, relay: { consent: "granted", available: true, active: false, providers: ["codex"], ...extra } })] });
+    const cli = fakeCli({status: [state({problem: "Proxy disabled."}), state({active:true,last_source:"chatgpt-browser",last_capture:"2026-12-16T15:00:00Z"})], "relay enable":ok()});
+    renderWith(<Harness />,cli);
+    expect(await screen.findByText("Failed. Proxy disabled.")).toBeTruthy();
+    expect(screen.queryByText(/Watching Codex/)).toBeNull();
+    fireEvent.click(screen.getByRole("button",{name:"Repair"}));
+    expect(cli.argsOf()).not.toContain("relay enable");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button",{name:"Continue"}));
+    expect(await screen.findByText(/Last chat seen.*ChatGPT in browser/)).toBeTruthy();
+    expect(screen.getByText("On")).toBeTruthy();
+  });
+
+  it("does not confirm a saved change if the live proxy failed", async () => {
+    const cli = fakeCli({
+      status: [withRelay("declined", false), { lines: [doc({ ...STATUS, relay: { consent: "granted", available: true, active: false, providers: [], problem: "Relay stopped." } })] }],
+      "relay enable": ok(),
+    });
+    const onSaved = vi.fn();
+    renderWith(<Harness onSaved={onSaved} />, cli);
+    fireEvent.click(await ready());
+    save();
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("Failed. Relay stopped.")).toBeTruthy();
+    expect(onSaved).toHaveBeenCalledWith(false);
   });
 });

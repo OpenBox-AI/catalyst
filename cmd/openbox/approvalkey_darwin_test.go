@@ -131,8 +131,8 @@ func TestKeychainErrorsSayWhatToDo(t *testing.T) {
 		t.Fatalf("the approval key's remedy: %q", msg)
 	}
 	gen := itemError(sealGenItem, "read", errSecAuthFailed, false).Error()
-	if !strings.Contains(gen, "access list of the settings seal generations") || !strings.Contains(gen, "removes these items") ||
-		!strings.Contains(gen, "confirmed again") || !strings.Contains(gen, "If the OpenBox engine was replaced") {
+	if !strings.Contains(gen, "access list of the settings seal generations") ||
+		!strings.Contains(gen, "confirmed again") || !strings.Contains(gen, "Catalyst needs setting up again") {
 		t.Fatalf("the settings seal generations' remedy: %q", gen)
 	}
 	// A call that could show a prompt keeps "declined" for a prompt refused.

@@ -256,6 +256,9 @@ func (m *Manager) renew(c api.Caller, r api.Req) (any, []Effect, error) {
 			}
 		}
 	}
+	if r.Via == "hook" && r.Cmd != "" && !r.RunInBackground {
+		m.commandDone(c.Session, r.Cmd, now)
+	}
 	return &api.CountResp{N: n}, nil, nil
 }
 

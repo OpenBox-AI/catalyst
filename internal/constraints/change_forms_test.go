@@ -47,6 +47,8 @@ func TestNormaliseOtherForms(t *testing.T) {
 			[]want{{abs("fe/b.ts"), OpEdit, CoverageFull, 0, 1}}},
 		{"codex argv bash -lc", "Bash", in(map[string]any{"command": []any{"bash", "-lc", "echo hi > fe/c.ts"}}),
 			[]want{{abs("fe/c.ts"), OpWrite, CoverageFull, 0, 1}}},
+		{"codex workdir", "exec_command", in(map[string]any{"cmd": "rm b.ts", "workdir": "fe"}),
+			[]want{{abs("fe/b.ts"), OpDelete, CoverageFull, 1, 0}}},
 		{"unknown program output redirect", "Bash", in(map[string]any{"command": "npm run gen > fe/gen.ts"}),
 			[]want{{abs("fe/gen.ts"), OpWrite, CoveragePathOnly, 0, 0}}},
 		{"cd to a variable", "Bash", in(map[string]any{"command": "cd $DIR && touch a.ts"}),

@@ -18,11 +18,11 @@ const MAX_MESSAGE = 5000;
 export const MAX_IMAGES = 5;
 /** The kinds of feedback, as the chips name them. */
 const KINDS: { value: FeedbackKind; label: string }[] = [
-  { value: "broke", label: "Something Broke" }, { value: "confusing", label: "Confusing" }, { value: "idea", label: "Idea" }, { value: "other", label: "Other" },
+  { value: "broke", label: "Something broke" }, { value: "confusing", label: "Confusing" }, { value: "idea", label: "Idea" }, { value: "other", label: "Other" },
 ];
 
 /**
- * Send Feedback, from Help or from ⇧⌘F anywhere. ⇧⌘F opens it with the area the developer selected
+ * Send feedback, from Help or from ⇧⌘F anywhere. ⇧⌘F opens it with the area the developer selected
  * (macOS's own screenshot), shown on top with Retake; from Help, Capture an Area… takes one. Without a
  * capture, a screenshot of this window goes instead (on unless turned off). Then: what kind of feedback
  * it is, the message, images from a file, a paste or a drop (each shown before sending and removable; up
@@ -83,7 +83,7 @@ export default function Feedback({ mode, request = 0, onClose }: { mode?: string
       try {
         added.push(await r());
       } catch {
-        setError("OpenBox couldn't read one of the images.");
+        setError("Catalyst couldn’t read one of the images.");
       }
     }
     setImages((current) => [...current, ...added].slice(0, MAX_IMAGES));
@@ -120,7 +120,7 @@ export default function Feedback({ mode, request = 0, onClose }: { mode?: string
         try {
           all = [...images, await captureApp()];
         } catch {
-          setError("OpenBox couldn't take a screenshot of this window. Turn off the screenshot to send without one.");
+          setError("Catalyst couldn’t take a screenshot of this window. Turn off the screenshot to send without one.");
           return;
         }
       }
@@ -145,11 +145,11 @@ export default function Feedback({ mode, request = 0, onClose }: { mode?: string
 
   if (sent) {
     return (
-      <Modal label="Feedback Sent" title="Feedback Sent" actions={<>
-        <Button variant="secondary" onClick={another}>Send Another</Button>
+      <Modal label="Send feedback" title="Send feedback" actions={<>
+        <Button variant="secondary" onClick={another}>Send another</Button>
         <Button variant="primary" onClick={onClose} autoFocus>Done</Button>
       </>}>
-        <Note className="text-sm">Thank you. The OpenBox team reads every message.</Note>
+        <p role="status" className="rounded-lg border border-badge-success-border bg-badge-success-bg px-4 py-3 text-sm text-foreground">Thanks. We read every piece of feedback.</p>
         {copy.captureShortcut && <Note className="text-sm">{copy.captureShortcut}</Note>}
       </Modal>
     );
@@ -157,8 +157,8 @@ export default function Feedback({ mode, request = 0, onClose }: { mode?: string
 
   return (
     <Modal
-      label="Send Feedback"
-      title={<span className="flex items-center gap-2">Send Feedback{isBetaBuild() && <Badge tone="brand">BETA</Badge>}</span>}
+      label="Send feedback"
+      title={<span className="flex items-center gap-2">Send feedback{isBetaBuild() && <Badge tone="brand">BETA</Badge>}</span>}
       actions={
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>
@@ -189,10 +189,9 @@ export default function Feedback({ mode, request = 0, onClose }: { mode?: string
             <Button size="sm" variant="tertiary" onClick={() => { setCapture(null); setScreenshot(false); }} disabled={busy || capturing}>Remove</Button>
           </figcaption>
         </figure>}
-        <SegmentedControl label="Kind of feedback" value={kind} onChange={setKind} options={KINDS} />
         <Textarea
           aria-label="Feedback"
-          placeholder="What happened? Or what would you like to change?"
+          placeholder="What happened, and what did you expect?"
           rows={5}
           value={message}
           maxLength={MAX_MESSAGE}
@@ -202,12 +201,14 @@ export default function Feedback({ mode, request = 0, onClose }: { mode?: string
           autoFocus
           className={cn("resize-none", dragging && "border-dashed border-ring bg-secondary")}
         />
+        <Note className="text-sm">It goes straight to the team. Never include passwords or project contents.</Note>
+        <SegmentedControl label="Kind of feedback" value={kind} onChange={setKind} options={KINDS} />
         {!capture && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <label className="flex items-center gap-2 text-sm text-foreground">
             <Checkbox checked={screenshot && room > 0} onCheckedChange={(on) => setScreenshot(on === true)} disabled={busy || room <= 0} />
             Include a screenshot of this window
           </label>
-          {copy.captureShortcut && canCapture && <Button size="sm" variant="tertiary" onClick={() => void captureArea()} disabled={busy || capturing || room <= 0}>{capturing && <Spinner />}Capture an Area…</Button>}
+          {copy.captureShortcut && canCapture && <Button size="sm" variant="tertiary" onClick={() => void captureArea()} disabled={busy || capturing || room <= 0}>{capturing && <Spinner />}Capture an area…</Button>}
         </div>}
         {!canCapture && copy.capturePermission && <Note>{copy.capturePermission}</Note>}
         <div className="flex flex-col gap-2">
@@ -233,7 +234,7 @@ export default function Feedback({ mode, request = 0, onClose }: { mode?: string
           )}
           <div>
             <Button size="sm" variant="secondary" onClick={() => picker.current?.click()} disabled={busy || room <= 0}>
-              Attach Image…
+              Attach image…
             </Button>
           </div>
         </div>

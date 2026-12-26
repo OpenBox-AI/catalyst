@@ -52,7 +52,7 @@ func (c Credentials) Identity() Identity { return Identity{DeveloperDID: c.DID} 
 // NewClient builds the v3 workload-authenticated transport from the resolved
 // credentials.
 func (c Credentials) NewClient(logger client.Logger) (*client.Client, error) {
-	return client.New(client.Config{
+	cfg := client.Config{
 		BaseURL:            c.BaseURL,
 		APIKey:             c.APIKey,
 		WorkloadPrivateKey: c.WorkloadPrivateKey,
@@ -68,7 +68,11 @@ func (c Credentials) NewClient(logger client.Logger) (*client.Client, error) {
 		// DrainSession's own single-attempt accounting. The git action's
 		// client is unrelated and keeps the library default.
 		MaxRetries: &zeroRetries,
-	})
+	}
+	if tool := devconfig.BoundProvider(); tool != "" {
+		BindQueue(&cfg, tool, c.DID)
+	}
+	return client.New(cfg)
 }
 
 // zeroRetries makes MaxRetries: 0 addressable; client.Config.MaxRetries is a
@@ -276,3 +280,26 @@ func NewEvaluator(ceiling provider.HookCeiling) Evaluator {
 // HasDeveloperDID reports whether the identity carries a did:aip DID, the only
 // shape an event may be emitted under.
 func (id Identity) HasDeveloperDID() bool { return strings.HasPrefix(id.DeveloperDID, "did:aip:") }
+
+// BindQueue pins a sending client to its enrollment. Capture only needs the
+// non-secret fingerprint. Delivery also verifies the actual credentials.
+func BindQueue(cfg *client.Config, tool, did string) {
+	binding, _ := devconfig.DeliveryBindingFor(tool)
+	cfg.QueueBinding = binding
+	base, api, key := cfg.BaseURL, cfg.APIKey, cfg.WorkloadPrivateKey
+	cfg.QueueCurrent = func(eventDID string) bool {
+		if did == "" || eventDID != did {
+			return false
+		}
+		mode, err := devconfig.ResolveModeFor(tool)
+		if err != nil || mode != devconfig.ModeCloud {
+			return false
+		}
+		current, err := devconfig.DeliveryBindingFor(tool)
+		if err != nil || current != binding {
+			return false
+		}
+		now, err := devconfig.ResolveCredentialsFor(tool)
+		return err == nil && now.DID == did && now.BaseURL == base && now.APIKey == api && now.WorkloadPrivateKey == key
+	}
+}

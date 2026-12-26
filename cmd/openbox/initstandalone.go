@@ -147,7 +147,11 @@ func prepareInitSafetyDir(openboxHome string) error {
 func (a *app) setupScanner(openboxHome string) error {
 	dir := store.Dir(openboxHome)
 	socket := store.SocketPath(dir)
-	summary, err := a.installScanner(laneservice.Scanner(socket, dir, false), socket)
+	spec := laneservice.Scanner(socket, dir, false)
+	if runtime.GOOS == "windows" {
+		spec = spec.WithEnv(map[string]string{devconfig.EnvHome: openboxHome})
+	}
+	summary, err := a.installScanner(spec, socket)
 	if err != nil {
 		a.row("scanner", "NOT RUNNING: %v; the threat rules that only watch are not checked until it runs. "+
 			"Re-run init, or run `openbox scanner` in a terminal", err)

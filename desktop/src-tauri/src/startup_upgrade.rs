@@ -21,17 +21,17 @@ const PREPARING_PROTECTION: &str = "preparing_protection";
 const STARTUP_LIMIT: Duration = Duration::from_secs(60);
 const STARTUP_TIMEOUT: &str = "startup_timeout";
 const USE_NEWER_APP: &str =
-    "The installed OpenBox helper or store needs a matching or newer OpenBox app.";
+    "The installed Catalyst helper or store needs a matching or newer Catalyst app.";
 
 /// Why startup is blocked, when the screen should say something other than
 /// a failed update.
 const GOVERNED_SESSION: &str = "governed_session";
 #[cfg(target_os = "macos")]
-const OPENED_FROM_AGENT: &str = "OpenBox was opened from a coding agent’s session, so it won’t change anything. Quit OpenBox and open it from the Dock or Finder.";
+const OPENED_FROM_AGENT: &str = "Catalyst was opened from a coding agent’s session, so it won’t change anything. Quit Catalyst and open it from the Dock or Finder.";
 #[cfg(windows)]
-const OPENED_FROM_AGENT: &str = "OpenBox was opened from a coding agent’s session, so it won’t change anything. Quit OpenBox and open it from the Start menu.";
+const OPENED_FROM_AGENT: &str = "Catalyst was opened from a coding agent’s session, so it won’t change anything. Quit Catalyst and open it from the Start menu.";
 #[cfg(not(any(target_os = "macos", windows)))]
-const OPENED_FROM_AGENT: &str = "OpenBox was opened from a coding agent’s session, so it won’t change anything. Quit OpenBox and open it from your applications menu.";
+const OPENED_FROM_AGENT: &str = "Catalyst was opened from a coding agent’s session, so it won’t change anything. Quit Catalyst and open it from your applications menu.";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Status {
@@ -45,7 +45,7 @@ pub struct Status {
 
 impl Default for Status {
     fn default() -> Self {
-        Self::new("checking", "Checking your OpenBox setup…")
+        Self::new("checking", "Checking your Catalyst setup…")
     }
 }
 
@@ -66,9 +66,9 @@ impl Status {
             ..Self::new(
                 "blocked",
                 if retry_pending {
-                    "OpenBox needs more time to finish its current work."
+                    "Catalyst needs more time to finish its current work."
                 } else {
-                    "OpenBox could not finish checking protection. Try again."
+                    "Catalyst could not finish checking protection. Try again."
                 },
             )
         }
@@ -141,10 +141,10 @@ pub async fn reconcile_managed_engine(
     let _serial = state
         .serial
         .try_lock()
-        .map_err(|_| "Another OpenBox operation is in progress")?;
+        .map_err(|_| "Another Catalyst operation is in progress")?;
     let _operation = setup::wait_interactive_exclusive_operation(&app).await?;
     if state.closing.load(Ordering::SeqCst) || setup::recovery_pending(&app) {
-        return Err("Finish the current OpenBox operation before updating protection.".into());
+        return Err("Finish the current Catalyst operation before updating protection.".into());
     }
     let mut status = inspect_managed_engine(&app)
         .await
@@ -163,7 +163,7 @@ pub async fn reconcile_managed_engine(
             Ok(Some(message)) => status.message = message,
             Ok(None) => {
                 status.state = "recovery".into();
-                status.message = "OpenBox could not confirm the managed protection update. Check again or retry the update.".into();
+                status.message = "Catalyst could not confirm the managed protection update. Check again or retry the update.".into();
             }
             Err(message) => {
                 if matches!(status.state.as_str(), "current" | "available" | "recovery") {
@@ -430,7 +430,7 @@ async fn inspect(
         Err(error) => (
             Status::new(
                 "blocked",
-                format!("Could not check installed OpenBox protection. {error}"),
+                format!("Could not check installed Catalyst protection. {error}"),
             ),
             None,
         ),
@@ -482,18 +482,18 @@ fn probe(path: &Path) -> Result<Option<Helper>, String> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(_) => {
-            return Err("Could not inspect the OpenBox helper. Check access and retry.".into())
+            return Err("Could not inspect the Catalyst helper. Check access and retry.".into())
         }
         Ok(_) => {}
     }
     let raw = install::probe_version_document(path).map_err(|_| {
-        "Could not read the OpenBox helper version. Check the installation and retry."
+        "Could not read the Catalyst helper version. Check the installation and retry."
     })?;
     let version = install::parse_version(&raw)
         .zip(install::protection_version(&raw))
         .map(|(version, protection)| install::Probed::Version(version, protection))
         .ok_or(
-            "The OpenBox helper reported an unsupported version. Use a matching or newer app.",
+            "The Catalyst helper reported an unsupported version. Use a matching or newer app.",
         )?;
     let doc: Value = serde_json::from_str(raw.trim()).map_err(|e| e.to_string())?;
     let store = doc
@@ -525,7 +525,7 @@ struct Store {
 }
 
 fn inspect_store(path: &Path) -> Result<Option<Store>, String> {
-    const ERROR: &str = "Could not read the local OpenBox store schema. Check access and retry.";
+    const ERROR: &str = "Could not read the local Catalyst store schema. Check access and retry.";
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(ERROR.into()),
@@ -588,7 +588,7 @@ fn select_action(
         .store
         .as_ref()
         .filter(|caps| caps.read_contract == store::READ_CONTRACT)
-        .ok_or("The bundled OpenBox helper cannot verify this app’s store compatibility.")?;
+        .ok_or("The bundled Catalyst helper cannot verify this app’s store compatibility.")?;
     let (bundle_version, bundle_protection) = match &bundled.version {
         install::Probed::Version(version, protection) => (version, protection),
         _ => unreachable!("helper probes always have a version"),
@@ -677,13 +677,13 @@ fn action_with_binary_identity(
 ) -> Result<Action, String> {
     select_action(bundled, installed, store, || {
         install::same_binary(bundled_path, stable_path)
-            .map_err(|error| format!("Could not compare the OpenBox helper with this app: {error}"))
+            .map_err(|error| format!("Could not compare the Catalyst helper with this app: {error}"))
     })
 }
 
 fn app_home(paths: &install::Paths) -> Result<PathBuf, String> {
     install::openbox_home(std::env::var("OPENBOX_HOME").ok(), Some(paths.home.clone()))
-        .ok_or_else(|| "Could not locate the OpenBox home.".into())
+        .ok_or_else(|| "Could not locate the Catalyst home.".into())
 }
 
 /// Explicit settings replacements also preserve the store schema floor.
@@ -695,7 +695,7 @@ pub(crate) async fn check_replacement(app: &AppHandle) -> Result<(), String> {
         install::recover_binaries(&paths).map_err(|error| error.to_string())?;
         let bundled = probe(&paths.bundled_cli)?
             .and_then(|helper| helper.store)
-            .ok_or("The bundled OpenBox helper cannot verify store compatibility.")?;
+            .ok_or("The bundled Catalyst helper cannot verify store compatibility.")?;
         let stable = install::stable_dir(&paths.home).join(install::CLI_NAME);
         let installed = probe(&stable)?.and_then(|helper| helper.store);
         let on_disk = inspect_store(&store::store_path(&app_home(&paths)?))?;
@@ -717,10 +717,10 @@ pub(crate) async fn check_replacement(app: &AppHandle) -> Result<(), String> {
 fn pending(home: &Path) -> Result<bool, String> {
     match fs::read(home.join(PENDING)) {
         Ok(body) if serde_json::from_slice::<u64>(&body).ok() == Some(1) => Ok(true),
-        Ok(_) => Err("The pending OpenBox upgrade could not be read.".into()),
+        Ok(_) => Err("The pending Catalyst upgrade could not be read.".into()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
         Err(error) => Err(format!(
-            "Could not read the pending OpenBox upgrade: {error}"
+            "Could not read the pending Catalyst upgrade: {error}"
         )),
     }
 }
@@ -749,7 +749,7 @@ async fn reconcile(app: &AppHandle, doc: &Value, attempt: &StartupAttempt) -> Re
             tauri::async_runtime::spawn_blocking(move || {
                 let store = inspect_store(&store_path)?;
                 let bundled =
-                    probe(&paths.bundled_cli)?.ok_or("This app has no bundled OpenBox helper.")?;
+                    probe(&paths.bundled_cli)?.ok_or("This app has no bundled Catalyst helper.")?;
                 let installed = probe(&stable)?;
                 let action = action_with_binary_identity(
                     &bundled,
@@ -814,7 +814,7 @@ async fn reconcile(app: &AppHandle, doc: &Value, attempt: &StartupAttempt) -> Re
     publish_status(app, Status::new("upgrading", "Getting protection ready…"));
     if !pending {
         crate::notify::write_state(&home, PENDING, &1)
-            .map_err(|e| format!("Could not record the pending OpenBox upgrade: {e}"))?;
+            .map_err(|e| format!("Could not record the pending Catalyst upgrade: {e}"))?;
     }
     app.state::<Arc<store::StoreReader>>().close_connection();
     let paths = if binaries_need_repair {
@@ -849,7 +849,7 @@ async fn reconcile(app: &AppHandle, doc: &Value, attempt: &StartupAttempt) -> Re
                 if !install::same_binary(&paths.bundled_cli, &checked_stable)
                     .map_err(|e| e.to_string())?
                 {
-                    return Err("The OpenBox helper changed during this update. Try again.".into());
+                    return Err("The Catalyst helper changed during this update. Try again.".into());
                 }
                 install::repair_companions(&paths, keep_backup).map_err(|e| e.to_string())?;
             }
@@ -894,13 +894,13 @@ async fn reconcile(app: &AppHandle, doc: &Value, attempt: &StartupAttempt) -> Re
             .and_then(|result| result);
             if let Err(rollback) = restored {
                 return Err(format!(
-                    "{error}\nCould not restore the previous OpenBox binaries: {rollback}"
+                    "{error}\nCould not restore the previous Catalyst binaries: {rollback}"
                 ));
             }
             if stable.is_file() {
                 if let Err(rollback) = install::repair_lanes(app, &runner, &stable).await {
                     return Err(format!(
-                        "{error}\nCould not restart the previous OpenBox services: {rollback}"
+                        "{error}\nCould not restart the previous Catalyst services: {rollback}"
                     ));
                 }
             }
@@ -926,7 +926,7 @@ async fn reconcile(app: &AppHandle, doc: &Value, attempt: &StartupAttempt) -> Re
         let (_, code, stderr) = install::run_quiet(&runner, &stable, &args).await?;
         if code != Some(0) {
             return Err(format!(
-                "The OpenBox helper could not open the local store. {}",
+                "The Catalyst helper could not open the local store. {}",
                 stderr.trim()
             ));
         }
@@ -955,12 +955,12 @@ async fn reconcile(app: &AppHandle, doc: &Value, attempt: &StartupAttempt) -> Re
         .await?;
     if !verified {
         return Err(
-            "Could not verify the installed OpenBox helper and store after updating. Try again."
+            "Could not verify the installed Catalyst helper and store after updating. Try again."
                 .into(),
         );
     }
     fs::remove_file(home.join(PENDING))
-        .map_err(|error| format!("Could not finish the local OpenBox upgrade: {error}"))?;
+        .map_err(|error| format!("Could not finish the local Catalyst upgrade: {error}"))?;
     ensure_resources.await
 }
 
@@ -1216,7 +1216,7 @@ mod tests {
         assert!(!blocked.helper_ready());
         assert!(blocked
             .message
-            .starts_with("OpenBox was opened from a coding agent’s session"));
+            .starts_with("Catalyst was opened from a coding agent’s session"));
         let shown = serde_json::to_value(&blocked).unwrap();
         assert_eq!(shown["reason"], "governed_session");
 

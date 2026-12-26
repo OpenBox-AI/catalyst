@@ -17,7 +17,7 @@
       "items": {
         "type": "string"
       },
-      "description": "IDs of previously extracted rules explicitly and fully lifted by this message. Empty otherwise."
+      "description": "IDs of previously extracted rules explicitly and fully lifted by this message, or written for one step this message says is finished. Empty otherwise."
     },
     "review": {
       "type": "array",

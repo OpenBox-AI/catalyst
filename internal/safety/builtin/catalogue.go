@@ -89,6 +89,10 @@ const (
 	CheckProxySecretHold      = "proxy_secret_hold"
 )
 
+// Optional names the checks that no preset turns on. Each one selects a pack
+// of rules for an environment that holds production systems.
+var Optional = []string{"cloud_production", "database_destruction", "infrastructure_destruction", "kubernetes_production"}
+
 // Presets a catalogue default is defined for.
 var presets = []string{"relaxed", "recommended", "lockdown"}
 

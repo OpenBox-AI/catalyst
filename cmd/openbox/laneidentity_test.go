@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"testing"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 	"github.com/openbox-ai/openbox-shift-left/internal/client"
 	"github.com/openbox-ai/openbox-shift-left/internal/client/fakecore"
 	"github.com/openbox-ai/openbox-shift-left/internal/client/memhttptest"
@@ -189,9 +192,8 @@ func seedIdentityWithCapture(t *testing.T, tool string, fake *fakecore.Server, c
 // emitModelCall sends one relayed-call-shaped DevEvent (the opening half,
 // which is what carries activity_input) through c, failing the test on
 // delivery error.
-func emitModelCall(t *testing.T, c *client.Client, tool, did string) {
-	t.Helper()
-	ev := client.DevEvent{
+func laneModelEvent(tool, did string) client.DevEvent {
+	return client.DevEvent{
 		SchemaVersion:  client.SchemaVersion,
 		EventID:        "ev-" + tool,
 		EventType:      client.EventTurnStarted,
@@ -210,6 +212,10 @@ func emitModelCall(t *testing.T, c *client.Client, tool, did string) {
 			RequestBody:  `{"prompt":"a prompt that must never egress with content_capture off"}`,
 		},
 	}
+}
+func emitModelCall(t *testing.T, c *client.Client, tool, did string) {
+	t.Helper()
+	ev := laneModelEvent(tool, did)
 	if _, err := c.Emit(context.Background(), ev); err != nil {
 		t.Fatalf("%s: Emit: %v", tool, err)
 	}
@@ -335,11 +341,8 @@ func TestLaneContentCaptureAppliesWithoutRestart(t *testing.T) {
 	}
 }
 
-// TestLaneContentCaptureResolverErrorSendsNoBody: when the lane cannot
-// resolve the setting at all, the event goes out without bodies, even though
-// the tool's own dev.json says capture is on. A relative OPENBOX_HOME is a
-// real resolver error on every platform.
-func TestLaneContentCaptureResolverErrorSendsNoBody(t *testing.T) {
+// A broken identity path must stop the whole send, even metadata.
+func TestLaneContentCaptureResolverErrorStopsDelivery(t *testing.T) {
 	memhttptest.RequireBind(t)
 	isolateHomeOnly(t)
 	clearContentCaptureEnv(t)
@@ -359,12 +362,8 @@ func TestLaneContentCaptureResolverErrorSendsNoBody(t *testing.T) {
 		t.Error("a resolver error answered capture on; it must answer off")
 	}
 
-	raws := emitRelayedCall(t, cc.Client, fake, cc.DID, "resolver-error")
-	for j, raw := range raws {
-		t.Logf("resolver error, record %d outbound bytes: %s", j, raw)
-		if bytes.Contains(raw, []byte(laneRequestMarker)) || bytes.Contains(raw, []byte(laneResponseMarker)) {
-			t.Errorf("record %d carries a body although the setting could not be resolved: %s", j, raw)
-		}
+	if _, err := cc.Client.Emit(t.Context(), laneModelEvent("claude-code", cc.DID)); err == nil || fake.BootstrapHits() != 0 || len(fake.Inbox()) != 0 {
+		t.Fatal("unreadable configuration permitted a send")
 	}
 }
 
@@ -513,5 +512,102 @@ func TestResolveProviderIdentitiesPassesWarnAsTheClientsLogger(t *testing.T) {
 	})
 	if len(warnings) <= before {
 		t.Error("the client built by resolveProviderIdentities never used the warn closure as its Logger")
+	}
+}
+
+func TestLaneQueueHoldsAcrossEnrollmentChange(t *testing.T) {
+	memhttptest.RequireBind(t)
+	for _, tool := range []string{"claude-code", "codex", "muse"} {
+		t.Run(tool, func(t *testing.T) {
+			isolateHomeOnly(t)
+			clearAgentEnv(t)
+			root := t.TempDir()
+			t.Setenv(devconfig.EnvSpoolDir, root)
+			approved := fakecore.New(t, fakecore.Script{})
+			other := fakecore.New(t, fakecore.Script{})
+			seedIdentityWithCapture(t, tool, approved, nil)
+			creds, err := devconfig.ResolveCredentialsFor(tool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			warmer, err := newTokenWarmer(tool, creds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := func() (*hookflow.LaneQueue, providerIdentity) {
+				ids := resolveProviderIdentities(nil)
+				q := laneQueues(ids, log.New(io.Discard, "", 0))[tool]
+				if q == nil {
+					t.Fatal("missing lane queue")
+				}
+				return q, ids[tool]
+			}
+			q, id := start()
+			emitModelCall(t, id.Client, tool, id.DID)
+			ev := laneModelEvent(tool, id.DID)
+			ev.EventID = "held-event"
+			if err := q.Engine.Spool.Append(ev); err != nil {
+				t.Fatal(err)
+			}
+			hold := func(q *hookflow.LaneQueue) {
+				t.Helper()
+				n, err := q.Engine.Flush(t.Context(), ev.SessionID, q.Client)
+				if err == nil || n != 0 || q.Dropped() != 0 || q.Engine.Spool.PendingCount(ev.SessionID) != 1 {
+					t.Fatalf("queue not held: delivered=%d dropped=%d err=%v", n, q.Dropped(), err)
+				}
+			}
+			envPath, err := devconfig.EnvFilePathFor(tool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{devconfig.EnvAPIKeyDirect, devconfig.EnvWorkloadPrivateKey} {
+				if err := devconfig.WriteEnvFile(envPath, map[string]string{key: "rotated-fixture"}); err != nil {
+					t.Fatal(err)
+				}
+				hold(q)
+				if _, err := id.Client.Emit(t.Context(), ev); err == nil {
+					t.Errorf("stale client sent after %s rotation", key)
+				}
+				seedIdentityWithCapture(t, tool, approved, nil)
+			}
+			cfgPath, err := devconfig.DevConfigPathFor(tool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := devconfig.WriteConfig(cfgPath, devconfig.Update{AgentID: "0195c7e4-1111-7000-8000-000000000001"}); err != nil {
+				t.Fatal(err)
+			}
+			hold(q)
+			if _, err := id.Client.Emit(t.Context(), ev); err == nil {
+				t.Error("stale client sent after agent rotation")
+			}
+			seedIdentityWithCapture(t, tool, other, nil)
+			if _, err := id.Client.Emit(t.Context(), ev); err == nil {
+				t.Error("warm client accepted stale identity")
+			}
+			if err := warmer.Warm(t.Context()); err == nil {
+				t.Error("warmer bootstrapped stale identity")
+			}
+			hold(q)
+			restarted, _ := start()
+			hold(restarted)
+			if approved.BootstrapHits() != 1 || len(approved.Inbox()) != 1 || other.BootstrapHits() != 0 || len(other.Inbox()) != 0 {
+				t.Fatal("delivery crossed enrollment boundary")
+			}
+			seedIdentityWithCapture(t, tool, approved, nil)
+			restored, _ := start()
+			n, err := restored.Engine.Flush(t.Context(), ev.SessionID, restored.Client)
+			if err != nil || n != 1 || len(approved.Inbox()) != 2 {
+				t.Fatalf("restored delivery failed: n=%d err=%v", n, err)
+			}
+			legacy := hookflow.Spool{Dir: root}
+			if err := legacy.Append(ev); err != nil {
+				t.Fatal(err)
+			}
+			hold(restored)
+			if bytes.Contains(approved.Inbox()[1].Raw, []byte("_openbox_delivery_binding")) {
+				t.Error("local binding reached core")
+			}
+		})
 	}
 }

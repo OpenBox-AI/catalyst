@@ -12,11 +12,12 @@ import (
 
 // Route is what the proxy needs to forward one request for a grant.
 type Route struct {
-	Upstream *url.URL // scheme and host of the real API
-	Header   string   // where the key goes
-	Prefix   string   // before the key in it
-	Key      string
-	ReadOnly bool // GET, HEAD and OPTIONS only
+	Transport http.RoundTripper // nil uses the default HTTPS transport
+	Upstream  *url.URL          // scheme and host of the real API
+	Header    string            // where the key goes
+	Prefix    string            // before the key in it
+	Key       string
+	ReadOnly  bool // GET, HEAD and OPTIONS only
 	// Ended is closed when the grant ends; a request still being served (a long stream) is cut
 	// then, not left to finish. nil: never.
 	Ended <-chan struct{}
@@ -40,6 +41,10 @@ func NewProxy(lookup Lookup) http.Handler {
 		route, why, ok := lookup(tok)
 		if !ok {
 			proxyError(w, http.StatusUnauthorized, "OpenBox vault: "+why)
+			return
+		}
+		if !validAPIURL(route.Upstream) {
+			proxyError(w, http.StatusBadGateway, "OpenBox vault: correct the API address in Vault")
 			return
 		}
 		if route.ReadOnly && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
@@ -84,6 +89,14 @@ func NewProxy(lookup Lookup) http.Handler {
 			r = r.WithContext(ctx)
 		}
 		rp := &httputil.ReverseProxy{
+			Transport: route.Transport,
+			ModifyResponse: func(resp *http.Response) error {
+				// The caller may follow Location with its proxy token in a custom header.
+				if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+					resp.Header.Del("Location")
+				}
+				return nil
+			},
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.Out.URL.Scheme, pr.Out.URL.Host = route.Upstream.Scheme, route.Upstream.Host
 				pr.Out.Host = route.Upstream.Host

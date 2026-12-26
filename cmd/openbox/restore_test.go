@@ -231,6 +231,8 @@ func TestRestoreJSONGoldens(t *testing.T) {
 		args []string
 	}{
 		{"dry-run", []string{snap.ID, "--dry-run", "--json"}},
+		{"diff", []string{snap.ID, "--diff", "a.txt", "--json"}},
+		{"diff-restored-file", []string{snap.ID, "--diff", "b.txt", "--json"}},
 		{"restored", []string{snap.ID, "--json"}},
 		{"overwritten", []string{snap.ID, "--overwrite-changed", "--conflicts-digest", previewDigest(t, snap.ID), "--json"}},
 		{"nothing-to-restore", []string{snap.ID, "--dry-run", "--json"}},
@@ -253,5 +255,27 @@ func TestRestoreUnknownSnapshotAndUsage(t *testing.T) {
 	}
 	if code, _, _ := runRestore(t); code != exitUsage {
 		t.Fatalf("no arguments: %d", code)
+	}
+}
+
+// --diff reads one file of the plan, even inside an agent session (it writes nothing), and refuses a
+// path the restore would not change or a flag that writes.
+func TestRestoreDiffOnlyReadsPlannedFiles(t *testing.T) {
+	work, _, snap := restoreFixture(t)
+	if err := os.WriteFile(filepath.Join(work, "a.txt"), []byte("newer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDECODE", "1")
+	if code, out, errOut := runRestore(t, snap.ID, "--diff", "a.txt"); code != exitOK || !strings.Contains(out, "-newer\n") {
+		t.Fatalf("diff: %d %q %q", code, out, errOut)
+	}
+	if got, err := os.ReadFile(filepath.Join(work, "a.txt")); err != nil || string(got) != "newer\n" {
+		t.Fatalf("a diff changed the file: %q %v", got, err)
+	}
+	if code, _, errOut := runRestore(t, snap.ID, "--diff", "not-in-plan.txt", "--json"); code != exitUsage || !strings.Contains(errOut, "does not change") {
+		t.Fatalf("unplanned path: %d %q", code, errOut)
+	}
+	if code, _, _ := runRestore(t, snap.ID, "--diff", "a.txt", "--overwrite-changed"); code != exitUsage {
+		t.Fatalf("--diff with --overwrite-changed: %d", code)
 	}
 }

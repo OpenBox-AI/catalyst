@@ -111,9 +111,8 @@ func (a *app) runProtectionAttempt() int {
 	}
 }
 
-// protectionRuntime is the pinned runtime a coding session opens: OpenBox's
-// verified copy, else the developer's verified install. Opening a session is
-// a user action, so it may select that install (record it for workers).
+// Opening a session records the verified local install for workers. Subsequent
+// checks revalidate that selection without searching the caller's PATH.
 func protectionRuntime(tool string, selectInstall bool) (devconfig.ProviderRuntime, error) {
 	name := tool
 	if provider.Name(tool) == provider.ClaudeCode {

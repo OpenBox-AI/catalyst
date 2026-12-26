@@ -36,6 +36,7 @@ func TestMain(m *testing.M) {
 		return
 	}
 	scrubAmbientSessionEnv()
+	relayVPNState = func() *bool { return new(false) }
 	// The Windows scheduler belongs to the login account, independently of HOME.
 	listUninstallTasks = nil
 	listEarlierSetupTasks = nil

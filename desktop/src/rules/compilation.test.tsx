@@ -48,13 +48,13 @@ describe("rule compilation recovery", () => {
     expect(cli.run).toHaveBeenCalledTimes(1);
     expect(cli.run.mock.calls[0]?.[0]).toEqual(["rules", "compile", "--all", "--repo", "/r"]);
     expect(screen.getByText("Model: selected-model")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel compilation" }));
-    expect(await screen.findByText("1 compiled · 2 still unchecked · Cancelled")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop checking rules" }));
+    expect(await screen.findByText("1 checked · 2 rules still to check · Cancelled")).toBeTruthy();
     expect(cli.isCancelled()).toBe(true);
     expect(screen.getByText("1 cancelled. Completed checks were kept.")).toBeTruthy();
     expect(screen.getByText(recoveredFile.failed[0] as string)).toBeTruthy();
     expect(screen.getByTestId("revision").textContent).toBe("1");
-    expect(screen.queryByRole("button", { name: "Cancel compilation" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop checking rules" })).toBeNull();
   });
 
   it("keeps an operation alive across navigation and restores its completed result", async () => {
@@ -63,11 +63,11 @@ describe("rule compilation recovery", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start recovery" }));
     await screen.findByText(/second-rule/);
     fireEvent.click(screen.getByRole("button", { name: "Navigate" }));
-    expect(screen.queryByText("Rule recovery")).toBeNull();
+    expect(screen.queryByText("Restoring rules")).toBeNull();
     expect(cli.isCancelled()).toBe(false);
     await act(async () => { cli.finish(); });
     fireEvent.click(screen.getByRole("button", { name: "Navigate" }));
-    expect(await screen.findByText("1 compiled · 2 still unchecked")).toBeTruthy();
+    expect(await screen.findByText("1 checked · 2 rules still to check")).toBeTruthy();
     expect(screen.getByText(recoveredFile.failed[0] as string)).toBeTruthy();
     expect(cli.run).toHaveBeenCalledTimes(1);
   });
@@ -85,7 +85,7 @@ describe("rule compilation recovery", () => {
     const cli = fakeCli({ "rules compile --all --repo /r": { lines: [ev("result", { ok: true })] } });
     renderWith(<Panel />, cli);
     fireEvent.click(screen.getByRole("button", { name: "Start recovery" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("Update the OpenBox CLI to use rule recovery.");
+    expect((await screen.findByRole("alert")).textContent).toBe("Update Catalyst to restore rules.");
   });
 
   it("shows the actual compilation error and allows a new attempt", async () => {
@@ -97,7 +97,7 @@ describe("rule compilation recovery", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start recovery" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Select a default model in Settings before retrying.");
     fireEvent.click(screen.getByRole("button", { name: "Start recovery" }));
-    await screen.findByText("1 compiled · 0 still unchecked");
+    await screen.findByText("1 checked · 0 rules still to check");
     expect(screen.queryByRole("alert")).toBeNull();
     await waitFor(() => expect(screen.getByTestId("revision").textContent).toBe("2"));
   });

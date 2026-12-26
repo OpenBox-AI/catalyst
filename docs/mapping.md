@@ -1,4 +1,4 @@
-# Mapping: normalized dev event → the data plane wire payload
+# Mapping: normalized dev event → organization wire payload
 
 Use this reference to integrate a provider or inspect a captured Organization request. Start with the [normalized schema and changelog](../api/dev-event.schema.json). The [payload builder](../internal/client/payload.go) and [byte-exact examples](../internal/client/testdata/golden/) own the wire shape.
 
@@ -45,7 +45,7 @@ back to the invocation id and can never hold an approval
 
 ### Model turns
 
-Hook turns and model-call lanes use separate activity-ID namespaces. The elected usage producer avoids double counting. Muse supplies a response ID on telemetry. Codex telemetry derives an ID from the observed record. If a shared relay host has ambiguous provider carriers, OpenBox skips attribution. [Model-call coverage](coverage.md#1b-model-call-coverage-matrix) · [Relay attribution](../internal/cli/sessionkey/proxy.go)
+Hook turns and model-call lanes use separate activity-ID namespaces. The elected usage producer avoids double counting. Muse supplies a response ID on telemetry. Codex telemetry derives an ID from the observed record. If a shared relay host has ambiguous provider carriers, Catalyst skips attribution. [Model-call coverage](coverage.md#1b-model-call-coverage-matrix) · [Relay attribution](../internal/cli/sessionkey/proxy.go)
 
 ### Model-call gate
 

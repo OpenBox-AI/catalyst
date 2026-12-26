@@ -1,14 +1,13 @@
 # Contributor invariants
 
 These constraints preserve deliberate safety and compatibility decisions.
-The development repository owns agent behavior and approval requirements;
 [Contributing](contributing.md) owns setup and verification. Read the relevant
 source and its tests before modifying an area below. Source pointers locate the
 contract; they do not authorize changing its intent.
 
 ## Governance and configuration
 
-- Reuse OpenBox's existing governance pipeline rather than creating a parallel
+- Reuse Catalyst's existing governance pipeline rather than creating a parallel
   backend. Organization-mode platform policy is decided through `/evaluate`;
   apply `ApplyFailurePolicy` only after evaluation so a synthetic denial cannot
   suppress the request. Preserve the separate Personal-mode local verdict path
@@ -193,7 +192,7 @@ The owners are [`internal/transport`](../internal/transport),
   every prior value with a pending marker before the first privileged write,
   so an interrupted run can reconcile safely. Preserve user opt-in and the
   rollback path.
-- Install OpenBox's hooks only in each tool's administrator-owned managed
+- Install Catalyst's hooks only in each tool's administrator-owned managed
   file. [`managedpaths.go`](../internal/adapters/common/devconfig/managedpaths.go)
   is the one owner of those locations and never takes them from the
   environment, which an elevated process can inherit from the developer. Do
@@ -213,7 +212,7 @@ The owners are [`internal/transport`](../internal/transport),
   ([`elevation_signature.go`](../cmd/openbox/elevation_signature.go)).
 - Never write `allowManagedHooksOnly`, `allow_managed_hooks_only` or Muse's
   `extensions.hooks.allowed_sources: ["managed"]`: the developer's own hooks
-  keep running beside OpenBox's. Keep `--managed` on every managed hook
+  keep running beside Catalyst's. Keep `--managed` on every managed hook
   command, so a leftover user-level entry stands down instead of checking a
   call twice.
 - Clear proxy environment variables in the transport constructor before

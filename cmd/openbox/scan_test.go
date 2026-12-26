@@ -229,8 +229,11 @@ var scanTimestamp = regexp.MustCompile(`"scanned_at":"[^"]+"`)
 
 func normalizeScanDocument(line string) string {
 	line = regexp.MustCompile(`"path":"[^"]*/\.codex/`).ReplaceAllString(line, `"path":"/scan-fixture/.codex/`)
+	line = scanRun.ReplaceAllString(line, `"run":1795000000000000,`)
 	return scanTimestamp.ReplaceAllString(line, `"scanned_at":"2026-11-11T00:00:00Z"`)
 }
+
+var scanRun = regexp.MustCompile(`"run":[0-9]+,`)
 
 func TestScanCommand(t *testing.T) {
 	for _, tc := range scanArgCases {
@@ -894,5 +897,43 @@ func TestScanGoldenContractManifest(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A scan on an operating system it has no artifact list for fails with its own code and a fixed
+// reason, not the generic scan_failed.
+func TestScanUnsupportedPlatform(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		if !scanPlatformSupported(goos) {
+			t.Fatalf("%s is not supported", goos)
+		}
+	}
+	if scanPlatformSupported("freebsd") {
+		t.Fatal("freebsd is supported")
+	}
+	var stdout, stderr bytes.Buffer
+	code := scanMain([]string{"--json"}, &stdout, &stderr, func() (systemscan.Sources, error) {
+		return systemscan.Sources{}, errScanUnsupportedPlatform
+	})
+	if code != exitError || stderr.Len() != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
+	}
+	docs := requireMachineLines(t, stdout.String())
+	if len(docs) != 1 || docs[0]["event"] != "error" || docs[0]["code"] != "unsupported_platform" ||
+		docs[0]["message"] != "Security Check isn't available on this operating system." {
+		t.Fatalf("events = %v", docs)
+	}
+}
+
+// Each run carries the instant it started, so a later run always orders after an earlier one even
+// when both report the same scanned_at.
+func TestScanRunOrdersByStart(t *testing.T) {
+	src := systemscan.Sources{Descriptors: func(provider.Name, []string) ([]systemscan.ArtifactDescriptor, []string, error) { return nil, nil, nil }}
+	_, first, _ := runScanFixture(src, "--json")
+	_, second, _ := runScanFixture(src, "--json")
+	_, a := requireScanDocument(t, first)
+	_, b := requireScanDocument(t, second)
+	if a.Run == 0 || b.Run <= a.Run {
+		t.Fatalf("runs = %d then %d", a.Run, b.Run)
 	}
 }

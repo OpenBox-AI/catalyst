@@ -1,0 +1,267 @@
+package assemble
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/builtin"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/decision"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/pack"
+)
+
+func packScan(t *testing.T, command string, packs ...string) (findings []decision.Finding, evaluated []string) {
+	t.Helper()
+	input, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), receiptKey{}, func(digest string) { evaluated = append(evaluated, digest) })
+	findings, err = Scan(ctx, Call{Tool: "Bash", Input: input, Command: command, CWD: "/work/app", Home: "/home/dev", Offline: true, Tier: "default", Packs: packs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return findings, evaluated
+}
+
+func composedDigest(t *testing.T, packs ...string) string {
+	t.Helper()
+	base, err := pack.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	composed, err := pack.Compose(base, pack.Protection, pack.Customization{Protections: packs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return composed.Summary().Digest
+}
+
+// The commands each pack is for, and close commands that it must leave alone.
+func TestOptionalPacks(t *testing.T) {
+	for name, cases := range map[string]struct{ found, clean []string }{
+		"cloud_production": {
+			found: []string{"aws s3 rm s3://records --recursive", "aws --profile ops s3api delete-objects --bucket records --delete file://objects.json",
+				"aws rds delete-db-instance --db-instance-identifier orders", "gcloud storage rm -r gs://records/2025", "gcloud projects delete orders --quiet",
+				"az storage blob delete-batch --account-name records --source old", "az group delete --name orders --yes", "sudo az aks delete --name orders",
+				"cd infra && aws eks delete-cluster --name orders", "bash -c 'aws dynamodb delete-table --table-name orders'", "aws cloudtrail delete-trail --name audit --region us-east-1",
+				"AWS_PROFILE=prod aws rds delete-db-instance --db-instance-identifier orders", "env AWS_PROFILE=prod aws eks delete-cluster --name orders",
+				"/usr/local/bin/aws ec2 terminate-instances --instance-ids i-1", "bash -lc 'gcloud projects delete orders --quiet'", "gcloud --project ops beta sql instances delete orders",
+				"az --subscription ops vm delete --name web --yes", "aws cloudtrail stop-logging --name audit", "aws guardduty delete-detector --detector-id 1",
+				"aws ec2 delete-flow-logs --flow-log-ids fl-1 fl-2", "gcloud logging sinks delete audit", "az monitor diagnostic-settings delete --name audit --resource x",
+				`aws rds delete-db-instance --db-instance-identifier orders --region "$AWS_REGION"`, "gsutil rm -rf gs://records", "gsutil -m -h x:y rm -r gs://records", "sudo -u ops env A=b aws eks delete-cluster --name orders"},
+			clean: []string{"aws s3 rm s3://records/old.log", "aws s3 rm s3://records --recursive --dryrun", "aws rds delete-db-instance help", "aws rds describe-db-instances",
+				`aws s3 rm "$TARGET" --recursive`, "echo 'gcloud projects delete orders'", "gcloud projects create orders", "gcloud projects delete --help", "terraform destroy",
+				"git commit -m 'az group delete'", "aws rds delete-db-instance --db-instance-identifier orders --generate-cli-skeleton",
+				"az ad group delete --group old", "az deployment group delete --name old", "gcloud logging read projects delete", "aws ec2 describe-instances --query terminate-instances",
+				"aws --profile rds delete-db-instance help", "FOO=bar", "aws"},
+		},
+		"database_destruction": {
+			found: []string{"psql -c 'DELETE FROM orders;'", "mysql -e 'UPDATE orders SET paid = 0' app", "sqlcmd -Q 'DROP DATABASE orders'",
+				"snowsql -q 'TRUNCATE TABLE orders'", "psql -c 'DROP SCHEMA orders CASCADE'", "psql -c 'BEGIN; DELETE FROM orders; COMMIT;'",
+				"psql postgres://db.internal/orders -c 'DELETE FROM orders'", "psql -tAc 'TRUNCATE orders'", "psql -v ON_ERROR_STOP=1 -c 'DELETE FROM orders'",
+				"mysql -u root -p app -e 'DELETE FROM orders'", "PGHOST=db psql -c 'DROP DATABASE orders'", "echo 'DELETE FROM orders;' | psql", "psql -c 'DELETE FROM orders -- WHERE id = 7'",
+				`psql "$DATABASE_URL" -c 'DROP DATABASE orders'`, `mysql -uroot -e"DROP DATABASE orders"`, "psql -c'DELETE FROM orders'", "echo 'DROP DATABASE orders' | sudo -u postgres psql",
+				"printf 'DELETE FROM orders;\\n' | psql", "printf '%s' 'DELETE FROM orders' | psql", "cat <<E | psql\nDELETE FROM orders;\nE", "psql <<'E'\nDELETE FROM orders;\nE", "psql <<E\nDELETE FROM orders;\nE",
+				"psql -c 'SELECT 1' -c 'DELETE FROM orders'", "mysql -uservice -e 'DROP DATABASE orders'", "mysql -uroot -psynthetic -e 'DROP DATABASE orders'", "psql -Upublic -c 'DROP DATABASE orders'",
+				"psql -hdb.src -dsrc -c 'DELETE FROM orders'", `mysql -uroot -hcache -e"DROP DATABASE orders"`, `psql -h db -c '\timing' -c 'DROP DATABASE orders'`, `psql -c '\c orders' -c 'DELETE FROM users'`,
+				`psql -c "$SETUP" -c 'DROP DATABASE orders'`, "psql -qtAXc 'TRUNCATE orders'", "mysql -Nse 'DROP DATABASE orders'"},
+			clean: []string{"psql -c 'DELETE FROM orders WHERE id = 7;'", `psql -c "SELECT 'DELETE FROM orders';"`, "psql -c 'EXPLAIN DELETE FROM orders;'",
+				"psql -c 'BEGIN; DELETE FROM orders; ROLLBACK;'", "psql -c 'DROP TABLE old_orders;'", "psql --file change.sql", "psql --file change.sql -c 'DELETE FROM orders;'", "echo 'DROP DATABASE orders'",
+				"psql postgres://db.internal/orders -c 'DELETE FROM orders WHERE id = 7'", "echo 'SELECT 1;' | psql", "echo 'DROP DATABASE orders' | cat", "psql -U command -d orders",
+				"psql -c BEGIN -c 'DELETE FROM orders' -c ROLLBACK", "psql -h db -c 'BEGIN;' -c 'DELETE FROM orders;' -c 'ROLLBACK;'", `psql -c "DELETE FROM $TABLE"`, `psql -c "$SQL"`, "psql <<E\nDELETE FROM $T;\nE"},
+		},
+		"infrastructure_destruction": {
+			found: []string{"terraform destroy -auto-approve", "tofu apply -destroy", "terraform -chdir=prod destroy", "pulumi destroy --yes --stack prod", "cd prod && terraform destroy",
+				"TF_WORKSPACE=prod terraform destroy", "pulumi --stack prod destroy --yes", "pulumi -C infra down -y", "terragrunt destroy", "bash -lc 'terraform destroy -auto-approve'",
+				"bash -l -c 'terraform destroy'", "sudo bash -lc 'terraform destroy'", `terraform destroy -auto-approve -var "region=$REGION"`, `terraform -chdir="$PWD/prod" destroy -auto-approve`,
+				"pulumi --logtostderr destroy --yes", "terragrunt run-all destroy", "terragrunt run --all destroy", "terragrunt --terragrunt-working-dir prod destroy"},
+			clean: []string{"terraform plan -destroy", "terraform destroy -target=aws_instance.old", "terraform destroy -target aws_instance.old", "terraform destroy -help", "pulumi destroy --preview-only",
+				"pulumi preview", "terraform apply saved.tfplan", "echo 'terraform destroy'", "terraform state rm aws_instance.destroy",
+				"pulumi --stack destroy preview", "pulumi destroy --target urn:x", "bash -c 'echo terraform destroy'", "command -v terraform destroy", "sudo -l terraform destroy", "sudo -nl terraform destroy", "bash build.sh -c 'terraform destroy'", "terragrunt run-all plan"},
+		},
+		"kubernetes_production": {
+			found: []string{"kubectl delete namespace orders", "kubectl delete ns/orders", "oc -n orders delete all --all", "kubectl delete pods,services --all -n orders",
+				"kubectl delete deploy --all --all-namespaces", "kubectl --context prod delete ns orders staging", "kubectl delete ns orders --dry-run=none",
+				"kubectl get secret orders-db -o yaml", "KUBECONFIG=prod.yaml kubectl delete ns orders", "kubectl delete ns -l team=orders", "sudo kubectl delete ns orders",
+				`kubectl delete ns orders --context "$CTX"`, "oc delete project orders", "/usr/local/bin/kubectl get secret orders-db -o yaml", "bash -lc 'kubectl get secret orders-db -o yaml'",
+				"env KUBECONFIG=p kubectl get secret orders-db -o yaml"},
+			clean: []string{"kubectl delete pod api-7", "kubectl delete -f old.yaml", "kubectl delete ns orders --dry-run=server", "kubectl delete ns orders --dry-run", "kubectl delete --help",
+				`kubectl delete namespace "$TARGET"`, "kubectl get namespaces", "kubectl delete configmap --all", "kubectl -n delete get pods --all-namespaces", "echo 'kubectl delete ns orders'",
+				"/usr/local/bin/kubectl get secret orders-db -o jsonpath={.type}", "env A=b kubectl get secrets"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			owned := func(findings []decision.Finding) (rules []string) {
+				for _, f := range findings {
+					if f.Check == name {
+						rules = append(rules, f.RuleID+" "+f.Class+" "+f.Severity)
+					} else if f.Check != builtin.CheckThreatInToolCall {
+						t.Errorf("%s belongs to %s", f.RuleID, f.Check)
+					}
+				}
+				return rules
+			}
+			for _, command := range cases.found {
+				findings, _ := packScan(t, command, name)
+				if got := owned(findings); len(got) != 1 || !strings.HasSuffix(got[0], "critical") {
+					t.Errorf("%q: %v, want one critical finding", command, got)
+				}
+				findings, _ = packScan(t, command)
+				if got := owned(findings); len(got) != 0 {
+					t.Errorf("%q: %v with the pack off", command, got)
+				}
+			}
+			for _, command := range cases.clean {
+				findings, _ := packScan(t, command, name)
+				if got := owned(findings); len(got) != 0 {
+					t.Errorf("%q: %v, want no finding", command, got)
+				}
+			}
+		})
+	}
+}
+
+// A pack only adds findings. What the default rules find stays the same.
+func TestOptionalPacksKeepDefaultFindings(t *testing.T) {
+	for _, command := range []string{"psql -c 'DROP DATABASE orders'", "aws s3 rm s3://records --recursive", "aws cloudtrail delete-trail --name audit --region us-east-1",
+		"kubectl get secret orders-db -o yaml", "cat ~/.ssh/id_rsa", "ls"} {
+		plain, _ := packScan(t, command)
+		with, _ := packScan(t, command, builtin.Optional...)
+		with = slices.DeleteFunc(with, func(f decision.Finding) bool { return slices.Contains(builtin.Optional, f.Check) })
+		a, _ := json.Marshal(plain)
+		b, _ := json.Marshal(with)
+		if string(a) != string(b) {
+			t.Errorf("%q: the packs changed the default findings\n%s\n%s", command, a, b)
+		}
+	}
+}
+
+// Each scan uses exactly the rules of its own selection, in any order of
+// calls. Without a selection it uses the default rules.
+func TestOptionalPackIdentity(t *testing.T) {
+	base, err := pack.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := base.Summary().Digest
+	want := map[string]string{"": before}
+	selections := [][]string{nil}
+	for _, name := range builtin.Optional {
+		selections = append(selections, []string{name})
+		want[name] = composedDigest(t, name)
+	}
+	selections = append(selections, builtin.Optional)
+	want[strings.Join(builtin.Optional, ",")] = composedDigest(t, builtin.Optional...)
+	distinct := make(map[string]bool)
+	for _, digest := range want {
+		distinct[digest] = true
+	}
+	if len(distinct) != len(selections) {
+		t.Fatalf("%d identities for %d selections", len(distinct), len(selections))
+	}
+	var group sync.WaitGroup
+	for range 4 {
+		for _, s := range selections {
+			group.Go(func() {
+				var evaluated []string
+				ctx := context.WithValue(t.Context(), receiptKey{}, func(digest string) { evaluated = append(evaluated, digest) })
+				_, err := Scan(ctx, Call{Tool: "Bash", Command: "terraform destroy", Offline: true, Tier: "default", Packs: s})
+				if err != nil || !slices.Equal(evaluated, []string{want[strings.Join(s, ",")]}) {
+					t.Errorf("%v evaluated %v: %v", s, evaluated, err)
+				}
+			})
+		}
+	}
+	group.Wait()
+	// The order of a selection and a repeated name change nothing.
+	if _, got := packScan(t, "ls", "kubernetes_production", "cloud_production", "kubernetes_production"); !slices.Equal(got, []string{composedDigest(t, "cloud_production", "kubernetes_production")}) {
+		t.Errorf("repeated selection evaluated %v", got)
+	}
+	if base.Summary().Digest != before {
+		t.Error("a selection changed the default rules")
+	}
+	for _, unknown := range []string{"", "production", "../rules/commands"} {
+		if _, err := Scan(t.Context(), Call{Tool: "Bash", Command: "ls", Offline: true, Packs: []string{unknown}}); err == nil {
+			t.Errorf("unknown pack %q used the default rules", unknown)
+		}
+	}
+}
+
+func TestOptionalPackRulesHaveReaders(t *testing.T) {
+	bound := make(map[string]bool)
+	for _, name := range builtin.Optional {
+		set, err := loadRules([]string{name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(set.owner) == 0 {
+			t.Errorf("%s has no rules", name)
+		}
+		for id, owner := range set.owner {
+			bound[id] = true
+			if packRules[id] == nil || owner != name || !decision.ValidRuleID(id) {
+				t.Errorf("%s of %s: owner %q, reader %v", id, name, owner, packRules[id] != nil)
+			}
+		}
+	}
+	if len(bound) != len(packRules) {
+		t.Errorf("%d readers for %d rules", len(packRules), len(bound))
+	}
+}
+
+// A command that the parser gives up on leaves an open question when it has
+// the words of a pack. It never passes in silence.
+func TestOptionalPackAsksAboutUnreadCommands(t *testing.T) {
+	for _, tc := range []struct{ command, pack, rule string }{
+		{strings.Repeat(": ; ", 200) + "terraform destroy -auto-approve", "infrastructure_destruction", "proof.cmd/impact-iac_full_destroy"},
+		{"terraform destroy -auto-approve # " + strings.Repeat("x", 70_000), "infrastructure_destruction", "proof.cmd/impact-iac_full_destroy"},
+		{"psql <<< 'DROP DATABASE orders'", "database_destruction", ""},
+		{"arr=(1 2); sudo -n terraform destroy", "infrastructure_destruction", ""},
+		{"arr=(1 2); kubectl delete ns orders", "kubernetes_production", ""},
+		{"arr=(1 2); aws rds delete-db-instance --db-instance-identifier a", "cloud_production", ""},
+		{`arr=(1 2); for i in "${arr[@]}"; do kubectl delete ns "$i-x"; done`, "kubernetes_production", ""},
+		{"arr=(1 2); if true; then terraform destroy; fi", "infrastructure_destruction", ""},
+		{"arr=(1 2); { terraform destroy; }", "infrastructure_destruction", ""},
+		{"arr=(1 2); ! time terraform destroy", "infrastructure_destruction", ""},
+		{"arr=(1 2); env A=b terraform destroy", "infrastructure_destruction", ""},
+		{"arr=(1 2); bash -lc 'terraform destroy'", "infrastructure_destruction", ""},
+		{"arr=(1 2); oc delete project x", "kubernetes_production", ""},
+		{"arr=(1 2); kubectl get -o json secrets -A", "kubernetes_production", ""},
+		{"arr=(1 2); psql -h db <<'E'\nDROP DATABASE orders;\nE", "database_destruction", ""},
+		{"terraform destroy<<<yes", "infrastructure_destruction", ""},
+		{"arr=(1 2); terraform destroy>/tmp/log", "infrastructure_destruction", ""},
+		{"arr=(1 2); kubectl get configmap,secret -o yaml", "kubernetes_production", ""},
+		{"arr=(1 2); kubectl get \"secret\" db -o yaml", "kubernetes_production", ""},
+		{"arr=(1 2); terraform workspace select destroy-me", "infrastructure_destruction", "none"},
+		{"arr=(1 2); echo do not run terraform destroy", "infrastructure_destruction", "none"},
+		{"arr=(1 2); kubectl get secrets", "kubernetes_production", "none"},
+		{"diff <(kubectl get secret a -o name) <(kubectl get secret b -o name)", "kubernetes_production", "none"},
+		{"arr=(1 2); az vm list; echo 'nothing to delete'", "cloud_production", "none"},
+		{"cat <<< 'aws docs: delete-bucket'", "cloud_production", "none"},
+		{"terraform plan <<< yes; docker compose down", "infrastructure_destruction", "none"},
+		{"psql -h db -c 'UPDATE orders SET x = 1 WHERE id = 3' <<< ''", "database_destruction", "none"},
+		{"psql -h db -c 'DELETE FROM orders WHERE id = 3' <<< ''", "database_destruction", "none"},
+		{strings.Repeat(": ; ", 200) + "terraform plan", "infrastructure_destruction", "none"},
+	} {
+		found, _ := packScan(t, tc.command, tc.pack)
+		var got []decision.Finding
+		for _, f := range found {
+			if f.Check == tc.pack {
+				got = append(got, f)
+			}
+		}
+		if tc.rule == "none" && len(got) == 0 {
+			continue
+		}
+		if len(got) != 1 || got[0].Class != "uncertain-effect" || tc.rule != "" && got[0].RuleID != tc.rule {
+			t.Errorf("%s: %v, want one open question", tc.pack, got)
+		}
+		if plain, _ := packScan(t, tc.command); slices.ContainsFunc(plain, func(f decision.Finding) bool { return f.Check == tc.pack }) {
+			t.Errorf("%s: a finding with the pack off", tc.pack)
+		}
+	}
+}

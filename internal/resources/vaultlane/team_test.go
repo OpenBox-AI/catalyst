@@ -97,7 +97,7 @@ func (h *harness) answerTeam(a *model.Approval) (*api.ApprovalResp, error) {
 func TestTeamAPIKeyIsListedAndServedThroughTheProxy(t *testing.T) {
 	var mu sync.Mutex
 	var gotKey string
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		gotKey = r.Header.Get("Authorization")
 		mu.Unlock()
@@ -107,15 +107,13 @@ func TestTeamAPIKeyIsListedAndServedThroughTheProxy(t *testing.T) {
 	team := &fakeTeam{approved: true, material: map[string]string{"key": "sk-team-secret"},
 		accounts: []model.VaultAccount{{Name: "team.openai", Kind: model.VaultAPIKey, APIURL: up.URL + "/v1",
 			KeyEnv: "OPENAI_API_KEY", BaseEnv: "OPENAI_BASE_URL", Team: &model.VaultTeam{ID: "acc-1"}}}}
-	// An https address is required of a team account; the fake upstream is plain http.
-	team.accounts[0].APIURL = strings.Replace(team.accounts[0].APIURL, "http://", "https://", 1)
 	h := newTeamHarness(t, team)
 	h.k.mu.Lock()
 	if len(h.k.teamAccts) != 1 {
 		h.k.mu.Unlock()
 		t.Fatalf("team accounts: %v", h.k.teamAccts)
 	}
-	h.k.teamAccts["team.openai"].APIURL = up.URL + "/v1" // reach the test server
+	h.k.client = up.Client()
 	h.k.mu.Unlock()
 	out, err := h.do(agent("s1"), "/vault/list", api.Req{})
 	if err != nil || len(out.(*api.VaultListResp).Accounts) != 1 {

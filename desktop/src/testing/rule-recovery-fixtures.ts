@@ -9,7 +9,7 @@ const candidate = { id: "legacy-files", expected_revision: "fixture-revision", r
 export function ruleRecoveryTransport(fallback: CliTransport, scenario: string | null): CliTransport {
   if (!scenario) return fallback;
   const instructionHash = "7110cb5663b5e7db52d9888e1fa3865d35414bcf22dffdc86976a0a114565a79";
-  const suggested = { mode: "enforcement", moment: "", scope: "all", commands: [] as string[], chosen_by: "suggested", reconfirm: false, states_prohibition: true, text_hash: instructionHash };
+  const suggested = { mode: "enforcement", moment: "", scope: "all", commands: [] as string[], chosen_by: "suggested", reconfirm: false, states_prohibition: true, text_hash: instructionHash, scope_review: true, about: [] as string[], suggested_about: ["change src/legacy/**", "read src/legacy/**"] };
   let mode = suggested;
   let recovered = false;
   let applied = false;
@@ -33,6 +33,17 @@ export function ruleRecoveryTransport(fallback: CliTransport, scenario: string |
         } else if (values[0] === "enforcement") {
           mode = { ...suggested, scope: values.includes("--changes-only") ? "changes" : "all", chosen_by: "developer" };
         } else return { code: 2, stderr: "Choose a rule mode." };
+        onLine(line({ id: "legacy-files", ...mode }));
+        return { code: 0, stderr: "" };
+      }
+      if (key.startsWith("rules scope legacy-files ") && !applied) {
+        const about = args.flatMap((arg, i) => (args[i - 1] === "--about" ? [arg] : []));
+        if (!about.length) return { code: 2, stderr: "Say what the rule is about." };
+        if (args.includes("--preview")) {
+          onLine(line({ rule: "repo:legacy-files", about, preview: { checked: "Change src/legacy/example", skipped: "Change README.md", unmatched: [] } }));
+          return { code: 0, stderr: "" };
+        }
+        mode = { ...suggested, chosen_by: "developer", about };
         onLine(line({ id: "legacy-files", ...mode }));
         return { code: 0, stderr: "" };
       }

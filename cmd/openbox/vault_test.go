@@ -45,6 +45,11 @@ var (
 
 func startVaultLane(t *testing.T, team ...vaultlane.TeamSource) *vaultLane {
 	t.Helper()
+	return startVaultLaneWithClient(t, nil, team...)
+}
+
+func startVaultLaneWithClient(t *testing.T, client *http.Client, team ...vaultlane.TeamSource) *vaultLane {
+	t.Helper()
 	// A unix socket path must be short: t.TempDir() can be too long on macOS.
 	dir, err := os.MkdirTemp("/tmp", "obv")
 	if err != nil {
@@ -52,7 +57,7 @@ func startVaultLane(t *testing.T, team ...vaultlane.TeamSource) *vaultLane {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	v := &vaultLane{dir: dir, keychain: map[string][]byte{}}
-	v.k = vaultlane.New(vaultlane.Options{Dir: dir,
+	v.k = vaultlane.New(vaultlane.Options{Dir: dir, Client: client,
 		Identify: func(_ context.Context, path string, _ int, _ api.Req) api.Caller {
 			if c, _ := v.fixed.Load().(api.Caller); c.Agent != "" {
 				return c
@@ -151,14 +156,14 @@ func TestVaultRunThroughTheProxyWithoutTheKey(t *testing.T) {
 	const key = "sk-test-0123456789abcdef-real-key"
 	var mu sync.Mutex
 	var seen []string
-	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	echo := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		seen = append(seen, r.Header.Get("Authorization"))
 		mu.Unlock()
 		_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
 	}))
 	defer echo.Close()
-	v := startVaultLane(t)
+	v := startVaultLaneWithClient(t, echo.Client())
 
 	// The app saves the account: the secret goes to the Keychain helper, the settings to the lane.
 	acct := model.VaultAccount{Name: "openai", Kind: model.VaultAPIKey, APIURL: echo.URL + "/v1",

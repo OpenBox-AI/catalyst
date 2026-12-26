@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/decision"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/scanner"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/secrets"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/store"
@@ -139,7 +140,7 @@ func New(dir string, deps Deps) *Inspector {
 	if in.switches == nil {
 		in.switches = func() (Switches, error) { return Switches{}, nil }
 	}
-	in.secrets = &SecretCheck{Sessions: in.sessions, Detect: deps.Detect, Fingerprint: deps.Fingerprint, Now: func() time.Time { return in.now() }}
+	in.secrets = &SecretCheck{journalDir: dir, Sessions: in.sessions, Detect: deps.Detect, Fingerprint: deps.Fingerprint, Now: func() time.Time { return in.now() }}
 	if in.secrets.Detect == nil {
 		in.secrets.Detect = secrets.Detect
 	}
@@ -167,12 +168,32 @@ func (in *Inspector) logOnce(key, format string, args ...any) {
 	in.logf(format, args...)
 }
 
-// resolve asks the resolver; an error or a panic-free failure is off.
+// inspectionOutcome runs on the inspector, never in the relay. These
+// observations cannot withdraw a request that was already forwarded.
+func (in *Inspector) inspectionOutcome(class string) {
+	if in.dir == "" {
+		return
+	}
+	source, mode := "evaluation_failed", "monitor"
+	if class == "disabled" {
+		source, mode = "proxy", "off"
+	}
+	evidence := decision.Input{Lane: "proxy", Modes: map[string]decision.Mode{"inspection": {Mode: mode}}, Findings: []decision.Finding{{Source: source, Check: "inspection", Class: class}}}
+	if err := decision.Write(in.dir, evidence, decision.Evaluate(evidence)); err != nil {
+		in.logOnce("journal", "openbox transport: safety: cannot write inspection decision")
+	}
+}
+
+// resolve asks the resolver. A failure keeps inspection off.
 func (in *Inspector) resolve() Switches {
 	sw, err := in.switches()
 	if err != nil {
+		in.inspectionOutcome("inspection")
 		in.logOnce("switches", "openbox transport: safety: settings unresolvable, treating safety as off: %v", err)
 		return Switches{}
+	}
+	if !sw.Enabled {
+		in.inspectionOutcome("disabled")
 	}
 	return sw
 }
@@ -199,6 +220,7 @@ func (in *Inspector) Request(ctx context.Context, r Request) Decision {
 	defer in.maybeFlushLocked(now)
 	if r.Undecodable {
 		ps.Undecodable++
+		in.inspectionOutcome("inspection")
 		return Decision{}
 	}
 	p := Parse(r)
@@ -210,6 +232,7 @@ func (in *Inspector) Request(ctx context.Context, r Request) Decision {
 	}
 	ref, hookless := SessionRef(r.Provider, r.SessionID, p)
 	if ref == "" {
+		in.inspectionOutcome("inspection")
 		in.logOnce("noref", "openbox transport: safety: no device key, hookless requests are not inspected")
 		return Decision{}
 	}
@@ -358,7 +381,8 @@ func (in *Inspector) Run(ctx context.Context) {
 func (in *Inspector) runJob(ctx context.Context, j job) {
 	defer func() {
 		if r := recover(); r != nil {
-			in.logf("openbox transport: safety: inspection panicked (the call was forwarded unchanged): %v", r)
+			in.inspectionOutcome("inspection")
+			in.logf("openbox transport: safety: inspection panicked (the call was forwarded unchanged)")
 		}
 	}()
 	switch {

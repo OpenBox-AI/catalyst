@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/client/memhttptest"
@@ -137,5 +138,21 @@ func TestParseEvaluation_ReadsTheConstraintDecision(t *testing.T) {
 	}
 	if parseEvaluation([]byte(`{"verdict":"require_approval"}`)).SelfApproval() {
 		t.Fatal("no route means the existing admin hold")
+	}
+}
+
+func TestCoreRedirectNeverReplaysWorkloadHeaders(t *testing.T) {
+	var hits, attempts atomic.Int32
+	target := memhttptest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	source := constraintServer(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		attempts.Add(1)
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	})
+	c, _ := newTestClient(t, source.URL, false)
+	if _, err := c.Emit(t.Context(), sampleEvent()); err == nil {
+		t.Error("accepted redirect")
+	}
+	if attempts.Load() != 1 || hits.Load() != 0 {
+		t.Fatalf("source %d target %d", attempts.Load(), hits.Load())
 	}
 }

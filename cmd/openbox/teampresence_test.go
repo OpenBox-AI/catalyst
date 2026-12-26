@@ -54,7 +54,7 @@ func TestStoredLoginTokensRefreshOnceAndSaveTheRotatedLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	s := &storedLoginTokens{backendURL: "https://b", refresh: func(_ context.Context, _, org, rt string) (*devicelogin.Result, error) {
+	s := &storedLoginTokens{backendURL: devconfig.DefaultBackendURL, refresh: func(_ context.Context, _, org, rt string) (*devicelogin.Result, error) {
 		calls++
 		if org != "acme" || rt != "r1" {
 			t.Fatalf("refresh with %q %q", org, rt)

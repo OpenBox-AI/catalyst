@@ -38,7 +38,7 @@ func parseTimelineArgs(args []string) (timelineRequest, error) {
 	r := timelineRequest{mode: "list", page: 1}
 	values := map[string]string{}
 	switches := map[string]bool{"json": true, "bodies": true, "query-stdin": true, "raw": true, "raw-fresh": true, "turns-stdin": true, "attention": true, "from-end": true, "no-ingest": true}
-	stringsAllowed := map[string]bool{"session-ref": true, "snapshot": true, "cursor": true, "activity-id": true, "evidence-id": true, "check-snapshot": true, "kind": true, "verdict": true, "result": true, "evidence-state": true, "source": true, "page": true}
+	stringsAllowed := map[string]bool{"session-ref": true, "snapshot": true, "cursor": true, "activity-id": true, "evidence-id": true, "check-snapshot": true, "kind": true, "verdict": true, "result": true, "evidence-state": true, "source": true, "outcome": true, "page": true}
 	bad := func() (timelineRequest, error) { return r, &timeline.Error{Code: "invalid_query"} }
 	for i := 0; i < len(args); i++ {
 		if !strings.HasPrefix(args[i], "--") {
@@ -77,7 +77,7 @@ func parseTimelineArgs(args []string) (timelineRequest, error) {
 	r.activity, r.evidence = values["activity-id"], values["evidence-id"]
 	r.bodies, r.queryStdin, r.fromEnd = values["bodies"] != "", values["query-stdin"] != "", values["from-end"] != ""
 	r.noIngest = values["no-ingest"] != ""
-	r.filters = timeline.Filters{Kind: values["kind"], Verdict: values["verdict"], Result: values["result"], EvidenceState: values["evidence-state"], Source: values["source"], Attention: values["attention"] != ""}
+	r.filters = timeline.Filters{Kind: values["kind"], Verdict: values["verdict"], Result: values["result"], EvidenceState: values["evidence-state"], Source: values["source"], Outcome: values["outcome"], Attention: values["attention"] != ""}
 	if _, err := r.filters.Normalize(); err != nil {
 		return bad()
 	}
@@ -91,7 +91,7 @@ func parseTimelineArgs(args []string) (timelineRequest, error) {
 		r.mode = pair[1]
 	}
 	if r.mode != "list" {
-		for _, name := range []string{"kind", "verdict", "result", "evidence-state", "source", "query-stdin", "attention"} {
+		for _, name := range []string{"kind", "verdict", "result", "evidence-state", "source", "outcome", "query-stdin", "attention"} {
 			if values[name] != "" {
 				return bad()
 			}

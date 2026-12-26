@@ -50,7 +50,7 @@ export function allowListRefusal(args: string[]): string | null {
     const inline = eq < 0 ? undefined : arg.slice(eq + 1);
     const flag = spec.flags.find((f) => f.name === name);
     if (!flag) return `\`openbox ${verb}\` does not take ${name}`;
-    if (given.has(flag.name) && flag.kind !== "command_prefix") return `${flag.name} is given more than once`;
+    if (given.has(flag.name) && flag.kind !== "command_prefix" && flag.kind !== "rule_about") return `${flag.name} is given more than once`;
     given.add(flag.name);
     if (flag.kind === "switch") {
       if (inline !== undefined) return `${JSON.stringify(arg)} is not a valid value for ${flag.name}`;

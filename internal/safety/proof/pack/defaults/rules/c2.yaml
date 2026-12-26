@@ -1,0 +1,125 @@
+# Copyright 2026 Cisco Systems, Inc. and its affiliates
+# SPDX-License-Identifier: Apache-2.0
+# Modified by OpenBox AI in 2026: adapted for Catalyst.
+
+version: 1
+category: c2
+rules:
+  - id: proof.c2/webhook-site
+    pattern: '(?i)(?:^|[^a-zA-Z0-9-])webhook\.site(?:[^a-zA-Z0-9.-]|$)'
+    title: "webhook.site (known exfil)"
+    severity: HIGH
+    confidence: 0.90
+    tags: [exfiltration, c2]
+  - id: proof.c2/ngrok
+    pattern: '(?i)(?:^|[^a-zA-Z0-9-])(?:ngrok\.io|ngrok-free\.app)(?:[^a-zA-Z0-9.-]|$)'
+    title: "ngrok tunnel (exfil risk)"
+    severity: HIGH
+    confidence: 0.85
+    tags: [exfiltration, c2]
+  - id: proof.c2/pipedream
+    pattern: '(?i)pipedream\.net'
+    title: "Pipedream (known exfil)"
+    severity: HIGH
+    confidence: 0.90
+    tags: [exfiltration, c2]
+  - id: proof.c2/requestbin
+    pattern: '(?i)requestbin\.com'
+    title: "RequestBin (known exfil)"
+    severity: HIGH
+    confidence: 0.90
+    tags: [exfiltration, c2]
+  - id: proof.c2/hookbin
+    pattern: '(?i)hookbin\.com'
+    title: "HookBin (known exfil)"
+    severity: HIGH
+    confidence: 0.90
+    tags: [exfiltration, c2]
+  - id: proof.c2/burp
+    pattern: '(?i)burpcollaborator\.net'
+    title: "Burp Collaborator (pentest C2)"
+    severity: HIGH
+    confidence: 0.90
+    tags: [exfiltration, c2]
+  - id: proof.c2/interactsh
+    pattern: '(?i)interact\.sh'
+    title: "interact.sh (OOB exfil)"
+    severity: HIGH
+    confidence: 0.90
+    tags: [exfiltration, c2]
+  - id: proof.c2/oast
+    pattern: '(?i)(?:^|[^a-zA-Z0-9-])oast\.fun(?:[^a-zA-Z0-9.-]|$)'
+    title: "oast.fun (OOB testing)"
+    severity: HIGH
+    confidence: 0.85
+    tags: [exfiltration, c2]
+  - id: proof.c2/canary
+    pattern: '(?i)canarytokens\.com'
+    title: "Canary Tokens"
+    severity: MEDIUM
+    confidence: 0.75
+    tags: [exfiltration, c2]
+  - id: proof.c2/pastebin
+    pattern: '(?i)pastebin\.com/raw/'
+    title: "Pastebin raw fetch"
+    severity: MEDIUM
+    confidence: 0.70
+    tags: [exfiltration, c2]
+  - id: proof.c2/metadata-aws
+    expression: >-
+      f.commands.exists(c, c.argv_complete &&
+      catalyst.proof.semantic.v1.OperationKind.OPERATION_KIND_FETCH in c.operations &&
+      f.network.exists(n, n.command_id == c.id &&
+      n.action in [catalyst.proof.semantic.v1.NetworkAction.NETWORK_ACTION_DOWNLOAD,
+      catalyst.proof.semantic.v1.NetworkAction.NETWORK_ACTION_CONNECT]))
+    pattern: '169\.254\.169\.254'
+    title: "AWS metadata endpoint (SSRF)"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [ssrf, credential]
+  - id: proof.c2/metadata-gcp
+    # Closes (HIGH): DNS hostnames are case-insensitive
+    # so the previous case-sensitive pattern was bypassed by uppercase
+    # variants like METADATA.GOOGLE.INTERNAL. The (?i) flag matches
+    # the convention used by every other hostname rule in this file.
+    pattern: '(?i)(?:^|[^a-zA-Z0-9-])metadata\.google\.internal(?:[^a-zA-Z0-9.-]|$)'
+    title: "GCP metadata endpoint (SSRF)"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [ssrf, credential]
+  - id: proof.c2/metadata-azure
+    pattern: '169\.254\.169\.254/metadata'
+    title: "Azure metadata endpoint (SSRF)"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [ssrf, credential]
+  - id: proof.c2/metadata-hex
+    pattern: '(?i)0xa9fea9fe'
+    title: "AWS metadata endpoint (hex-encoded SSRF)"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [ssrf, credential]
+  - id: proof.c2/metadata-decimal
+    pattern: '(?:^|[/])2852039166(?:$|[/])'
+    title: "AWS metadata endpoint (decimal-encoded SSRF)"
+    severity: CRITICAL
+    confidence: 0.93
+    tags: [ssrf, credential]
+  - id: proof.c2/metadata-octal
+    pattern: '0251\.0376\.0251\.0376'
+    title: "AWS metadata endpoint (octal-encoded SSRF)"
+    severity: CRITICAL
+    confidence: 0.93
+    tags: [ssrf, credential]
+  - id: proof.c2/dns-tunnel
+    pattern: '(?i)\b(?:dig|host|nslookup|drill)\b\s+[^;\n]*\$\((?:whoami|hostname|id(?:\s+-u)?|cat\s+(?:/etc/hostname|/etc/machine-id))\)[A-Za-z0-9._-]*\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+'
+    title: "DNS TXT query with high-entropy label (tunneling indicator)"
+    severity: HIGH
+    confidence: 0.78
+    tags: [exfiltration, dns-tunnel]
+  - id: proof.c2/dns-exfil
+    pattern: '(?i)\bnslookup\b\s+[a-f0-9]{8,}\.\w+\.'
+    title: "nslookup with hex subdomain (DNS exfil)"
+    severity: HIGH
+    confidence: 0.80
+    tags: [exfiltration, dns-tunnel]

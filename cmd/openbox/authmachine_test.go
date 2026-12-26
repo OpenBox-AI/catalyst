@@ -146,3 +146,24 @@ func TestAuthTerminalModeOutputUnchanged(t *testing.T) {
 		t.Fatalf("terminal output changed: %s", out)
 	}
 }
+
+// The app is told the save has started before anything is written, so it can stop offering
+// Cancel there; the saved_login event still follows.
+func TestAuthMachineSaysWhenSavingStarts(t *testing.T) {
+	isolateHome(t)
+	a, out, errb := testApp(nil)
+	a.newPrompt = a.machinePrompt
+	a.stdin = strings.NewReader(`{"backend_url":"","core_url":"","organization":"` + testOrgAlias + `"}`)
+	if code := a.run([]string{"auth", "--json"}); code != exitOK {
+		t.Fatalf("exit = %d; stderr=%s", code, errb)
+	}
+	var order []string
+	for _, d := range requireMachineLines(t, out.String()) {
+		if e, _ := d["event"].(string); e == "saving_login" || e == "saved_login" {
+			order = append(order, e)
+		}
+	}
+	if strings.Join(order, ",") != "saving_login,saved_login" {
+		t.Fatalf("events = %v", order)
+	}
+}

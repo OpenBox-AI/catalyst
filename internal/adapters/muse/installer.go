@@ -89,7 +89,7 @@ func (Installer) Name() providerspi.Name { return providerspi.Muse }
 // muse that is not on PATH (the hooks may precede it) or is newer than the
 // tested range installs and returns a warning instead; doctor repeats it.
 func (i Installer) Preflight() (warning string, err error) {
-	c := CheckVersion(i.Runner)
+	c := checkVersion(i.Runner, devconfig.CheckInstalledProvider)
 	switch c.State {
 	case VersionTooOld:
 		return "", fmt.Errorf("%s. Upgrade muse to %s or newer and run `openbox init --provider muse` again; "+

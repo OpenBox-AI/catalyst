@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"log"
-	"net/http"
+
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
@@ -61,8 +61,8 @@ type tokenWarmer interface {
 
 // newTokenWarmer builds a tool's warmer on the hook's file cache. A var so a
 // test can see which tools a daemon would renew without dialling anything.
-var newTokenWarmer = func(_ string, creds devconfig.Credentials) (tokenWarmer, error) {
-	return workloadauth.NewAuthenticator(creds.APIKey, creds.WorkloadPrivateKey, creds.TokenCachePath, creds.BaseURL, &http.Client{Timeout: 30 * time.Second})
+var newTokenWarmer = func(tool string, creds devconfig.Credentials) (tokenWarmer, error) {
+	return workloadauth.NewAuthenticator(creds.APIKey, creds.WorkloadPrivateKey, creds.TokenCachePath, creds.BaseURL, laneHTTP(tool, creds))
 }
 
 // toolStandalone reports whether tool resolves to standalone. An unreadable

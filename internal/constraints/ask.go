@@ -42,7 +42,10 @@ type AskRecord struct {
 	Answer          string    `json:"answer,omitempty"`
 	AnsweredAt      time.Time `json:"answered_at,omitzero"`
 	ReservedBy      string    `json:"reserved_by,omitempty"`
-	Superseded      bool      `json:"superseded,omitempty"`
+	// AnsweredVia is where the answer was given (AnsweredInChat, AnsweredInApp), when known. It is a
+	// label for the developer, not part of the signed answer.
+	AnsweredVia string `json:"answered_via,omitempty"`
+	Superseded  bool   `json:"superseded,omitempty"`
 	// AnswerSig signs a continue answer for its session when OpenBox
 	// accepted it (grantsig.go); a continue answer whose signature does
 	// not check is no answer.
@@ -88,6 +91,39 @@ func OpenAsk(s *State, a AskRecord, now time.Time) AskRecord {
 // and nothing is recorded. A continue answer that does not check (written
 // by anything but OpenBox) is no answer, so the question can be answered.
 func AnswerAsk(s *State, id, answer string, now time.Time, rationale ...DecisionRationale) (AskRecord, error) {
+	return AnswerAskVia(s, id, answer, "", now, rationale...)
+}
+
+// Where an answer was given.
+const (
+	// AnsweredInChat is a reply in the agent's own chat.
+	AnsweredInChat = "agent_chat"
+	// AnsweredInApp is `openbox session answer`: the desktop app or a terminal.
+	AnsweredInApp = "app"
+)
+
+// AlreadyResolvedError is an answer to a question that is no longer open: it was answered already,
+// or a newer goal replaced it. Answer is the answer it has ("superseded" for a replaced goal
+// question), At and Via when and where it was given, where known.
+type AlreadyResolvedError struct {
+	ID     string
+	Answer string
+	At     time.Time
+	Via    string
+}
+
+func (e *AlreadyResolvedError) Error() string {
+	if e.Answer == AnswerSuperseded {
+		return fmt.Sprintf("%s is no longer an active goal question", e.ID)
+	}
+	return fmt.Sprintf("%s was already answered: %s", e.ID, e.Answer)
+}
+
+// AnswerSuperseded is AlreadyResolvedError's answer for a goal question a newer goal replaced.
+const AnswerSuperseded = "superseded"
+
+// AnswerAskVia is AnswerAsk, recording where the answer was given (AnsweredInChat, AnsweredInApp).
+func AnswerAskVia(s *State, id, answer, via string, now time.Time, rationale ...DecisionRationale) (AskRecord, error) {
 	id = strings.ToUpper(strings.TrimSpace(id))
 	if answer != AskContinue && answer != AskStop && answer != AskKeepAsking {
 		return AskRecord{}, fmt.Errorf("answer must be %s, %s or %s", AskContinue, AskStop, AskKeepAsking)
@@ -98,7 +134,7 @@ func AnswerAsk(s *State, id, answer string, now time.Time, rationale ...Decision
 			continue
 		}
 		if r.Method == MethodAlignmentGoal && (r.Superseded || r.RuleRevisionUID != strconv.Itoa(s.EffectiveGoal().Revision)) {
-			return AskRecord{}, fmt.Errorf("%s is no longer an active goal question", id)
+			return AskRecord{}, &AlreadyResolvedError{ID: id, Answer: AnswerSuperseded}
 		}
 		if answer == AskKeepAsking {
 			if r.RuleUID != "" && !slices.Contains(s.Asks.KeepAsking, r.RuleUID) {
@@ -107,13 +143,13 @@ func AnswerAsk(s *State, id, answer string, now time.Time, rationale ...Decision
 			return *r, nil
 		}
 		if prior := askAnswer(*s, *r); prior != "" {
-			return AskRecord{}, fmt.Errorf("%s was already answered: %s", id, prior)
+			return AskRecord{}, &AlreadyResolvedError{ID: id, Answer: prior, At: r.AnsweredAt, Via: r.AnsweredVia}
 		}
 		answered := *r
 		if len(rationale) == 1 {
 			answered.DecisionRationale = rationale[0]
 		}
-		answered.Answer, answered.AnsweredAt, answered.AnswerSig = answer, now.UTC().Round(0), ""
+		answered.Answer, answered.AnsweredAt, answered.AnswerSig, answered.AnsweredVia = answer, now.UTC().Round(0), "", via
 		if answer == AskContinue {
 			var seal answerSeal
 			seal.add(sigAskAnswer, answered.answerFields(*s), func(sig string) { answered.AnswerSig = sig })

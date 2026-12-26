@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button as ShadButton } from "@/components/ui/button";
 import { useCli, useDocument } from "../app-context";
+import HandOff from "./HandOff";
 import { isSession, timelineFilterChoices, timelineFilterNames, type SessionListEntry, type TimelineFilterName, type TimelineFilterValue, type TimelineFilters } from "../cli/types";
 import { Button, Field, PopUp, RowMenu, SearchField, type PopUpItem } from "../ui/controls";
 import { Icon } from "../ui/icons";
@@ -22,11 +23,11 @@ const ANY = "any";
  * CLI accepts (typed against `timelineFilterChoices`, so a value the CLI adds needs a word here).
  */
 const FILTERS: { [K in TimelineFilterName]: { label: string; any: string; words: Record<TimelineFilterValue<K>, string> } } = {
-  kind: { label: "Kind", any: "All Kinds", words: { prompt: "Prompt", tool: "Tool", model: "Model call", goal: "Goal", review: "Review", lifecycle: "Session event", observation: "Observation" } },
-  verdict: { label: "OpenBox decision", any: "All Decisions", words: { allow: "Allowed", warn: "Warned", block: "Blocked", hold: "Held for a decision", halt: "Halted", unknown: "Unknown" } },
-  result: { label: "Result", any: "All Results", words: { succeeded: "Succeeded", failed: "Failed", cancelled: "Cancelled", unreported: "Not reported", not_observed: "Not observed", prevented: "Prevented" } },
-  "evidence-state": { label: "Evidence", any: "All Evidence", words: { complete: "Complete", partial: "Partial", unknown: "Unknown" } },
-  source: { label: "Source", any: "All Sources", words: { hook: "Hook", model: "Model", inference: "Inference", openbox: "OpenBox" } },
+  kind: { label: "Kind", any: "All kinds", words: { prompt: "Prompt", tool: "Tool", model: "Model call", goal: "Goal", review: "Review", lifecycle: "Chat event", observation: "Observation" } },
+  verdict: { label: "Catalyst decision", any: "All decisions", words: { allow: "Allowed", warn: "Warned", block: "Blocked", hold: "Waiting for you", halt: "Halted", unknown: "Unknown" } },
+  result: { label: "Result", any: "All results", words: { succeeded: "Succeeded", failed: "Failed", cancelled: "Cancelled", unreported: "Unknown", not_observed: "Didn’t see the result", prevented: "Didn’t run" } },
+  "evidence-state": { label: "Record", any: "All records", words: { complete: "Full", partial: "Partial", unknown: "Unknown" } },
+  source: { label: "Seen by", any: "Everyone", words: { hook: "Agent", model: "AI check", inference: "Catalyst’s guess", openbox: "Catalyst" } },
 };
 const NO_FILTERS: TimelineFilters = {};
 
@@ -59,6 +60,7 @@ export default function Session({ sessionRef, entry, initialTab = "goal", initia
   const [activity, setActivity] = useState(initialActivity);
   const [dialog, setDialog] = useState<GoalDialog | null>(null);
   const [releasing, setReleasing] = useState(false);
+  const [handingOff, setHandingOff] = useState(false);
   const [show, setShow] = useState<TimelineView>("all");
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<TimelineFilters>(NO_FILTERS);
@@ -98,7 +100,7 @@ export default function Session({ sessionRef, entry, initialTab = "goal", initia
     }
   }
 
-  const title = firstLine(goal?.text ?? "") || project || "Session";
+  const title = firstLine(goal?.text ?? "") || project || "Chat";
   // The conversation's filters and search sit with Show; the raw trace takes neither.
   const conversation = tab === "timeline" && (show === "all" || show === "attention");
   const activeFilters = timelineFilterNames.filter((name) => filters[name]).length;
@@ -119,7 +121,7 @@ export default function Session({ sessionRef, entry, initialTab = "goal", initia
               {lastActivity && ` · ${released ? "Released" : "Last activity"} ${when(lastActivity)}`}
             </>
           )}
-          views={{ label: "Session view", current: tab, onChange: setTab, tabs: [["goal", "Goal & Rules"], ["timeline", "Timeline"], ...(!archived ? [["receipts", "Work Receipts"] as [SessionTab, string]] : [])], tour: "session-tabs" }}
+          views={{ label: "Chat view", current: tab, onChange: setTab, tabs: [["goal", "Goal & rules"], ["timeline", "Timeline"], ...(!archived ? [["receipts", "Changes made"] as [SessionTab, string]] : [])], tour: "session-tabs" }}
         >
           {conversation && (
             <ShadButton variant="outline" size="sm" aria-label={activeFilters ? `Filters, ${activeFilters} on` : "Filters"} onClick={() => setFiltering(true)}>
@@ -127,17 +129,18 @@ export default function Session({ sessionRef, entry, initialTab = "goal", initia
               <Icon name="sliders" size={16} /><span className="@max-window-narrow:sr-only">Filters</span>{activeFilters > 0 && <Badge tone="brand">{activeFilters}</Badge>}
             </ShadButton>
           )}
-          {conversation && <SearchField fold label="Search This Session" value={search} onChange={setSearch} />}
+          {conversation && <SearchField fold label="Search this chat" value={search} onChange={setSearch} />}
           {archived ? <Badge>Restored</Badge> : released && <Badge>Released</Badge>}
           {!archived && doc && <RowMenu
             outline
-            label="Session Actions"
+            label="Chat actions"
             items={[
-              { label: "Edit Goal…", onSelect: () => openOnGoal({ kind: "goal" }) },
-              { label: "Add Rule…", onSelect: () => openOnGoal({ kind: "rule" }) },
-              { label: "Protect Files…", disabled: !room.canAdd, onSelect: () => openOnGoal({ kind: "protect" }) },
+              { label: "Edit goal…", onSelect: () => openOnGoal({ kind: "goal" }) },
+              { label: "Add rule…", onSelect: () => openOnGoal({ kind: "rule" }) },
+              { label: "Protect files…", disabled: !room.canAdd, onSelect: () => openOnGoal({ kind: "protect" }) },
               "-",
-              { label: "Release…", disabled: released || !sessionId, onSelect: () => setReleasing(true) },
+              { label: "Hand over this task…", disabled: !sessionId, onSelect: () => setHandingOff(true) },
+              { label: "Stop checking the goal…", disabled: released || !sessionId, onSelect: () => setReleasing(true) },
             ]}
           />}
         </Toolbar>
@@ -166,9 +169,10 @@ export default function Session({ sessionRef, entry, initialTab = "goal", initia
         </Drawer>
       )}
       {tab === "receipts" && !archived && <SessionWorkReceipts key={sessionRef} sessionRef={sessionRef} onOpenTimeline={() => setTab("timeline")} />}
+      {handingOff && !archived && doc && <HandOff session={doc} onClose={() => setHandingOff(false)} onDone={() => { detail.reload(); onChange?.(); }} />}
       {releasing && !archived && (
-        <ConfirmDialog title="Release this session?" confirmLabel="Release" busy={release.busy} onConfirm={() => void confirmRelease()} onCancel={() => setReleasing(false)}>
-          <p>Its goal and rules stop being checked until the next prompt states a task.</p>
+        <ConfirmDialog title="Stop checking this chat’s goal?" confirmLabel="Stop checking" busy={release.busy} onConfirm={() => void confirmRelease()} onCancel={() => setReleasing(false)}>
+          <p>Catalyst stops checking its goal and rules until you give it a new task.</p>
           <ErrorNote message={release.error} />
         </ConfirmDialog>
       )}

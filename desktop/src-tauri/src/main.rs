@@ -32,6 +32,7 @@ mod tray;
 mod update;
 #[cfg(windows)]
 mod uninstaller;
+mod workspace;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -112,6 +113,7 @@ fn main() {
         .manage(install::InstallState::default())
         .manage(setup::Setup::default())
         .manage(runtime_job::Jobs::default())
+        .manage(workspace::Host::default())
         .manage(startup_upgrade::StartupUpgrade::default())
         .manage(admin::AdminPlans::default())
         .manage(approval::ApprovalService::default())
@@ -134,12 +136,15 @@ fn main() {
             startup_upgrade::retry_startup_upgrade,
             setup::finish_onboarding,
             setup::cancel_setup,
+            setup::answer_admin_access,
             setup::retry_setup_recovery,
             setup::remove_setup_admin_hooks,
             provider_session::launch_bundled_agent,
             provider_session::bundled_protection_status,
             provider_session::restart_bundled_protection,
             provider_session::cancel_bundled_protection,
+            workspace::workspace_session,
+            workspace::workspace_agent_support,
             store::read_store_doc,
             store::store_read_diagnostics,
             backup::backup_status,
@@ -165,6 +170,7 @@ fn main() {
             notify::notifications_enabled,
             notify::set_notifications_enabled,
             notify::open_notification_settings,
+            app_menu::quit_app,
             update::update_phase,
             update::update_choose,
             update::update_close,
@@ -275,7 +281,7 @@ fn main() {
         let finishing = if backup::busy(handle) {
             Some("Finishing backup operation…")
         } else if startup_upgrade::busy(handle) {
-            Some("Finishing local OpenBox upgrade…")
+            Some("Finishing local Catalyst upgrade…")
         } else if runner.changing() {
             Some("Finishing setup…")
         } else {
@@ -289,6 +295,7 @@ fn main() {
         }
         let (handle, runner, quit_ready) = (handle.clone(), runner.clone(), quit_ready.clone());
         tauri::async_runtime::spawn(async move {
+            workspace::shutdown(&handle).await;
             protection::shutdown(&handle).await;
             startup_upgrade::shutdown(&handle).await;
             backup::shutdown(&handle).await;
@@ -345,7 +352,7 @@ mod tests {
     #[test]
     fn a_plain_launch_opens_the_window() {
         assert!(!launched_in_background(args(&[
-            "/Applications/OpenBox.app/Contents/MacOS/openbox-desktop"
+            "/Applications/Catalyst.app/Contents/MacOS/openbox-desktop"
         ])));
         // Finder used to pass a process serial number; it is not a background start.
         assert!(!launched_in_background(args(&[

@@ -63,6 +63,28 @@ func BackupExcluded(ctx context.Context, run Runner, path string) (bool, error) 
 	}
 }
 
+// CheckStorageBackupPath refuses redirected storage leaves and parents during
+// setup, doctor and rollback. Missing components may still be created by init.
+func CheckStorageBackupPath(path string) error {
+	parent := filepath.Dir(path)
+	if filepath.Base(parent) != "storage" || (filepath.Base(path) != "trash" && filepath.Base(path) != "cache") {
+		return nil
+	}
+	for _, dir := range []string{filepath.Dir(parent), parent, path} {
+		info, err := os.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("refusing backup change through a link or non-directory %s", dir)
+		}
+	}
+	return nil
+}
+
 // ExcludeFromBackups keeps path out of Time Machine with a sticky exclusion,
 // recording the prior state first. A rerun keeps the first recorded prior
 // state, because by then the live one is OpenBox's own, and re-adds the
@@ -75,6 +97,9 @@ func ExcludeFromBackups(ctx context.Context, run Runner, homeDir, path string) (
 		return BackupExclusion{}, fmt.Errorf("activation: %q is not an absolute path", path)
 	}
 	path = filepath.Clean(path)
+	if err := CheckStorageBackupPath(path); err != nil {
+		return BackupExclusion{}, err
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return BackupExclusion{}, fmt.Errorf("activation: cannot exclude %s from backups: %w", path, err)
@@ -139,6 +164,9 @@ func LoadBackupExclusions(homeDir string) ([]BackupExclusion, error) {
 // no record, so a caller that holds the entries can restore them after the
 // record file is gone; SaveBackupExclusions writes back what is still owed.
 func RestoreBackupFolder(ctx context.Context, run Runner, entry BackupExclusion) (BackupRestore, error) {
+	if err := CheckStorageBackupPath(entry.Path); err != nil {
+		return "", err
+	}
 	switch _, statErr := os.Lstat(entry.Path); {
 	case errors.Is(statErr, os.ErrNotExist):
 		return BackupFolderGone, nil

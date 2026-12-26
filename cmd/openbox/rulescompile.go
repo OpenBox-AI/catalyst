@@ -240,6 +240,7 @@ func compileRuleContext(ctx context.Context, a *app, root string, req compileReq
 	out, err := celcheck.CompileText(ctx, rulesCompiler(a, root), celcheck.Request{
 		Text: req.Text, Scope: scope, Feedback: req.Feedback, Corrected: req.Corrected, Round: req.Round,
 	})
+	out.ClassifierModel = a.ruleClient.Selection.Identity()
 	out.Model = rulesModelID(a)
 	return out, err
 }

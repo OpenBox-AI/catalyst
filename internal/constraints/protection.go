@@ -462,13 +462,30 @@ func traceProtectionChanges(scope Scope, previous map[string]string, s State) {
 		}
 		paths, _ := json.Marshal(p.Paths)
 		trace.Emit(trace.Record{Provider: scope.Provider, SessionID: scope.SessionID, SessionRef: "sref1_" + scope.Key(), Stage: "session.protection", Outcome: p.Status,
-			Summary: "Session file protection " + p.Status, Detail: map[string]any{"id": p.ID, "revision": s.Protection.Revision, "origin": p.Origin, "lifetime": p.Lifetime, "paths": trace.Body(string(paths)), "created_at": p.CreatedAt, "ended_at": p.EndedAt}})
+			Summary: "Protected files: " + protectionStatusWord(p.Status), Detail: map[string]any{"id": p.ID, "revision": s.Protection.Revision, "origin": p.Origin, "lifetime": p.Lifetime, "paths": trace.Body(string(paths)), "created_at": p.CreatedAt, "ended_at": p.EndedAt}})
 	}
 }
 
 // EndProtection expires only typed presets while legacy goal memory is off.
 // It leaves legacy seal and adoption fields unchanged, including nil presets.
 func EndProtection(scope Scope) error {
-	_, err := Update(scope, func(s *State) error { expireProtection(s, nowFn().UTC()); return nil })
+	_, err := Update(scope, func(s *State) error {
+		s.clearActions()
+		expireProtection(s, nowFn().UTC())
+		return nil
+	})
 	return err
+}
+
+// protectionStatusWord is a preset's status as a person reads it.
+func protectionStatusWord(status string) string {
+	switch status {
+	case "active":
+		return "on"
+	case "released":
+		return "turned off"
+	case "expired":
+		return "expired"
+	}
+	return status
 }

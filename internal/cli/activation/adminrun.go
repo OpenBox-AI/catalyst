@@ -5,10 +5,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 )
 
 // NeedsAdmin is the outcome of a run that could not ask for elevation itself
@@ -24,14 +27,15 @@ const CACommonName = caCommonName
 // record is on disk before the plan file is created.
 var writeAdminPlanFn = WriteAdminPlan
 
-// AdminCA is the transport CA as root re-derived it: read from the plan
-// owner's home, checked, and copied to a root-owned file, which is the one
-// root trusts. Zero when the owner has no CA file (a deactivation after it
-// was already deleted).
+// AdminCA names the administrator-controlled public certificate. Managed
+// activation uses the protected relay directory, legacy activation a checked
+// copy. Deactivation may have no certificate left.
 type AdminCA struct {
 	PEM  []byte
 	Path string
 	SHA1 string
+	// VerifyTLS verifies the managed listener after SSL trust and before PAC writes.
+	VerifyTLS func() error
 }
 
 // AdminOpResult is one operation's outcome, for the event stream.
@@ -41,11 +45,10 @@ type AdminOpResult struct {
 	Detail string
 }
 
-// planSystemPACActivationDarwin is activation without a terminal: the same
-// reads and the same pending record as activateSystemPACDarwin, then an admin
-// plan in place of the privileged writes. Nothing here runs sudo.
+// planSystemPACActivationDarwin records pending activation for a separate
+// administrator step. Nothing here runs sudo.
 func planSystemPACActivationDarwin(ctx context.Context, run Runner, plan Plan) (Outcome, error) {
-	if want := filepath.Join(plan.HomeDir, ".openbox"); filepath.Dir(filepath.Clean(plan.CAPath)) != want {
+	if want := filepath.Join(plan.HomeDir, ".openbox"); !plan.ManagedRelay && filepath.Dir(filepath.Clean(plan.CAPath)) != want {
 		return recordPreflightOutcome(plan, Failed, fmt.Sprintf("the transport CA is at %s; the administrator step "+
 			"from the OpenBox app trusts only the CA under %s, so unset OPENBOX_HOME or run `openbox init` in a terminal",
 			plan.CAPath, want))
@@ -67,32 +70,40 @@ func planSystemPACActivationDarwin(ctx context.Context, run Runner, plan Plan) (
 	if err != nil {
 		return Outcome{}, err
 	}
-	sha1, err := sha1Fingerprint(plan.CAPEM)
-	if err != nil {
-		return Outcome{}, err
-	}
 	id, err := NewAdminPlanID()
 	if err != nil {
 		return Outcome{}, err
 	}
 	scopes := reconcileScopes(existing, services, live, plan.PACURL)
 	entry := &SystemEntry{
-		Schema:    systemEntrySchema,
-		Pending:   true,
-		AdminPlan: id,
-		PACURL:    plan.PACURL,
-		Providers: plan.Providers,
-		Scopes:    scopes,
-		CATrust:   &CATrustState{SHA1: sha1, CAPath: plan.CAPath, Keychain: systemKeychainPath},
+		Schema:       systemEntrySchema,
+		Pending:      true,
+		AdminPlan:    id,
+		PACURL:       plan.PACURL,
+		Providers:    plan.Providers,
+		Scopes:       scopes,
+		ManagedRelay: plan.ManagedRelay,
 	}
 	var ops []AdminOp
-	if existing != nil && existing.CATrust != nil && existing.CATrust.SHA1 != "" && existing.CATrust.SHA1 != sha1 {
-		ops = append(ops, AdminOp{Kind: AdminOpDeleteCA, Args: map[string]string{"sha1": existing.CATrust.SHA1}})
+	if plan.ManagedRelay {
+		// Preserve the prior identity until the user verifies the replacement.
+		if existing != nil {
+			entry.CATrust = existing.CATrust
+		}
+		if len(scopes) == 0 {
+			return Outcome{}, errors.New("activation: no enabled services for the managed relay")
+		}
+	} else {
+		sha1, err := sha1Fingerprint(plan.CAPEM)
+		if err != nil {
+			return Outcome{}, err
+		}
+		entry.CATrust = &CATrustState{SHA1: sha1, CAPath: plan.CAPath, Keychain: systemKeychainPath}
+		if existing != nil && existing.CATrust != nil && existing.CATrust.SHA1 != "" && existing.CATrust.SHA1 != sha1 {
+			ops = append(ops, AdminOp{Kind: AdminOpDeleteCA, Args: map[string]string{"sha1": existing.CATrust.SHA1}})
+		}
 	}
-	ops = append(ops, AdminOp{Kind: AdminOpTrustCA})
-	for _, sc := range scopes {
-		ops = append(ops, AdminOp{Kind: AdminOpSetScope, Args: map[string]string{"service": sc.Service, "pac_url": plan.PACURL}})
-	}
+	ops = append(ops, activationOps(*entry)...)
 	// Record before write, as in the terminal flow: the pending record names
 	// this plan before the plan exists, so an interrupted run always leaves a
 	// trail a later run can reconcile from.
@@ -103,7 +114,7 @@ func planSystemPACActivationDarwin(ctx context.Context, run Runner, plan Plan) (
 	if err != nil {
 		return Outcome{}, err
 	}
-	return Outcome{Class: NeedsAdmin, Reason: "needs administrator approval", Manual: manualCommandsDarwin(plan),
+	return Outcome{Class: NeedsAdmin, Reason: "needs administrator approval", Manual: manualCommandsDarwin(),
 		Entry: entry, AdminPlan: written.Path}, nil
 }
 
@@ -133,6 +144,10 @@ func PlanSystemPACDeactivation(homeDir string, entry SystemEntry) (Report, error
 	if entry.CATrust != nil && entry.CATrust.SHA1 != "" {
 		ops = append(ops, AdminOp{Kind: AdminOpUntrustCA, Args: map[string]string{"sha1": entry.CATrust.SHA1}})
 	}
+	if entry.ManagedRelay && len(ops) == 0 {
+		entry.Schema = systemEntrySchema
+		ops = append(ops, AdminOp{Kind: AdminOpRetireRelay})
+	}
 	manual := manualDeactivateCommandsDarwin(entry)
 	if len(ops) == 0 {
 		return Report{}, nil
@@ -156,25 +171,20 @@ func PendingSystemPACPlan(homeDir string, entry SystemEntry, purpose string, now
 	}
 	path := filepath.Join(AdminDir(homeDir), "plan-"+entry.AdminPlan+".json")
 	if plan, err := LoadOwnAdminPlan(path, homeDir); err == nil &&
-		plan.ID == entry.AdminPlan && plan.Purpose == purpose && plan.CheckFresh(now) == nil {
+		plan.ID == entry.AdminPlan && plan.Purpose == purpose && plan.CheckFresh(now) == nil &&
+		(!entry.ManagedRelay || purpose != AdminPurposeActivate || ValidateManagedActivation(entry, plan) == nil) {
 		return path, nil
 	}
 	if purpose == AdminPurposeDeactivate {
 		report, err := PlanSystemPACDeactivation(homeDir, entry)
 		return report.AdminPlan, err
 	}
-	if purpose != AdminPurposeActivate || !entry.Pending || entry.CATrust == nil ||
+	if purpose != AdminPurposeActivate || !entry.Pending || (!entry.ManagedRelay && entry.CATrust == nil) ||
 		ValidateLoopbackPACURL(entry.PACURL) != nil || len(entry.Scopes) == 0 {
 		return "", errors.New("activation: cannot renew this administrator plan")
 	}
-	// A lifecycle resume re-trusts the same retained CA, so there is no
-	// superseded certificate to delete. Keep the exact original PAC states.
-	ops := []AdminOp{{Kind: AdminOpTrustCA}}
-	for _, scope := range entry.Scopes {
-		ops = append(ops, AdminOp{Kind: AdminOpSetScope, Args: map[string]string{
-			"service": scope.Service, "pac_url": entry.PACURL,
-		}})
-	}
+	// Keep the exact original PAC states while renewing the request.
+	ops := activationOps(entry)
 	plan, err := writeAdminPlanFn(homeDir, AdminPlan{Purpose: purpose, Ops: ops})
 	if err != nil {
 		return "", err
@@ -184,6 +194,51 @@ func PendingSystemPACPlan(homeDir string, entry SystemEntry, purpose string, now
 		return "", err
 	}
 	return plan.Path, nil
+}
+
+func activationOps(entry SystemEntry) []AdminOp {
+	ops := []AdminOp{{Kind: AdminOpTrustCA}}
+	for _, scope := range entry.Scopes {
+		ops = append(ops, AdminOp{Kind: AdminOpSetScope, Args: map[string]string{
+			"service": scope.Service, "pac_url": entry.PACURL,
+		}})
+	}
+	return ops
+}
+
+func managedRelayCAPath() string {
+	return filepath.Join(filepath.Dir(devconfig.AdminEnginePath()), "relay", "root.pem")
+}
+
+// BindManagedRelay records the administrator-provisioned identity in memory.
+// Only successful user-side finalization may persist it.
+func BindManagedRelay(entry *SystemEntry, ca AdminCA) error {
+	if entry == nil || !entry.ManagedRelay || !entry.Pending || ca.Path != managedRelayCAPath() {
+		return errors.New("activation: invalid managed relay CA binding")
+	}
+	sha1, err := sha1Fingerprint(ca.PEM)
+	if err != nil || (ca.SHA1 != "" && ca.SHA1 != sha1) {
+		return errors.New("activation: invalid managed relay CA fingerprint")
+	}
+	entry.CATrust = &CATrustState{SHA1: sha1, CAPath: ca.Path, Keychain: systemKeychainPath}
+	return nil
+}
+
+// ValidateManagedActivation checks the requested operation order before
+// provisioning or retiring a CA. The caller independently checks ownership,
+// freshness, policy and live routing before making privileged changes.
+func ValidateManagedActivation(entry SystemEntry, ap AdminPlan) error {
+	if err := ValidateLoopbackPACURL(entry.PACURL); err != nil {
+		return err
+	}
+	if !entry.ManagedRelay || !entry.Pending || entry.AdminPlan == "" || entry.AdminPlan != ap.ID ||
+		ap.Purpose != AdminPurposeActivate || len(entry.Scopes) == 0 ||
+		!slices.EqualFunc(ap.Ops, activationOps(entry), func(a, b AdminOp) bool {
+			return a.Kind == b.Kind && maps.Equal(a.Args, b.Args)
+		}) {
+		return errors.New("activation: managed relay requires SSL trust followed by all recorded PAC scopes")
+	}
+	return nil
 }
 
 // CancelPendingPACDeactivation invalidates a confirmed-unused plan without
@@ -247,6 +302,17 @@ func ApplyAdminPlan(ctx context.Context, run Runner, ap AdminPlan, entry *System
 	if err := ValidateLoopbackPACURL(entry.PACURL); err != nil {
 		return err
 	}
+	if entry.ManagedRelay {
+		if err := ValidateManagedActivation(*entry, ap); err != nil {
+			return err
+		}
+		if ca.VerifyTLS == nil || ca.SHA1 == "" {
+			return errors.New("activation: managed relay requires a CA fingerprint and TLS verification")
+		}
+		if err := BindManagedRelay(entry, ca); err != nil {
+			return err
+		}
+	}
 	if entry.CATrust == nil || ca.SHA1 == "" || ca.SHA1 != entry.CATrust.SHA1 {
 		return fmt.Errorf("activation: the transport CA changed since this plan was written; run the step again from OpenBox")
 	}
@@ -296,13 +362,21 @@ func ApplyAdminPlan(ctx context.Context, run Runner, ap AdminPlan, entry *System
 			if err := validateArgvSafe(ca.Path); err != nil {
 				return fail(op, err)
 			}
-			if _, err := runWrite(ctx, run, "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", systemKeychainPath, ca.Path); err != nil {
+			if _, err := runWrite(ctx, run, "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-p", "ssl", "-k", systemKeychainPath, ca.Path); err != nil {
 				return fail(op, err)
 			}
 			trusted = true
-			out, err := run(ctx, "security", "find-certificate", "-a", "-Z", "-c", caCommonName, systemKeychainPath)
-			if err != nil || !findCertificateHasSHA1(out, ca.SHA1) {
-				return fail(op, fmt.Errorf("trust did not verify: SHA-1 %s not found in the System keychain", ca.SHA1))
+			verified, err := sslTrustVerifiedDarwin(ctx, run, ca.SHA1)
+			if err != nil {
+				return fail(op, err)
+			}
+			if !verified {
+				return fail(op, fmt.Errorf("trust did not verify: expected SSL-only administrator trust for %s", ca.SHA1))
+			}
+			if entry.ManagedRelay {
+				if err := ca.VerifyTLS(); err != nil {
+					return fail(op, fmt.Errorf("managed relay TLS verification: %w", err))
+				}
 			}
 			report(AdminOpResult{Op: op, Status: "applied"})
 		case AdminOpSetScope:
@@ -387,12 +461,31 @@ func applyDeactivation(ctx context.Context, run Runner, ap AdminPlan, entry *Sys
 // record and plan so the developer can retry approval or finish manually.
 // Only a confirmed plan is deleted.
 func FinalizeAdminPlan(ctx context.Context, run Runner, ap AdminPlan, homeDir string) ([]AdminOpResult, bool, error) {
+	return FinalizeAdminPlanWithCleanup(ctx, run, ap, homeDir, nil)
+}
+
+// FinalizeAdminPlanWithCleanup retains the pending plan until the caller has
+// verified machine-owned Relay state and removed obsolete account files.
+func FinalizeAdminPlanWithCleanup(ctx context.Context, run Runner, ap AdminPlan, homeDir string, cleanup func() error) ([]AdminOpResult, bool, error) {
 	entry, err := LoadSystemEntry(homeDir)
 	if err != nil {
 		return nil, false, err
 	}
 	if entry == nil || entry.AdminPlan != ap.ID {
 		return nil, false, fmt.Errorf("activation: no activation record names this plan")
+	}
+	if entry.ManagedRelay && ap.Purpose != AdminPurposeDeactivate {
+		if err := ValidateManagedActivation(*entry, ap); err != nil {
+			return nil, false, err
+		}
+		path := managedRelayCAPath()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil, false, err
+		}
+		if err := BindManagedRelay(entry, AdminCA{PEM: raw, Path: path}); err != nil {
+			return nil, false, err
+		}
 	}
 	live := map[string]ScopeState{}
 	if states, err := liveSystemPACDarwin(ctx, run); err == nil {
@@ -409,6 +502,8 @@ func FinalizeAdminPlan(ctx context.Context, run Runner, ap AdminPlan, homeDir st
 	for _, op := range ap.Ops {
 		ok := false
 		switch op.Kind {
+		case AdminOpRetireRelay:
+			ok = entry.ManagedRelay && ap.Purpose == AdminPurposeDeactivate && cleanup != nil
 		case AdminOpSetScope:
 			s, exists := live[op.Args["service"]]
 			ok = exists && s.URLPresent && s.URL == entry.PACURL && s.Enabled
@@ -440,6 +535,11 @@ func FinalizeAdminPlan(ctx context.Context, run Runner, ap AdminPlan, homeDir st
 		return results, false, nil
 	}
 
+	if cleanup != nil {
+		if err = cleanup(); err != nil {
+			return results, false, err
+		}
+	}
 	entry.AdminPlan = ""
 	switch {
 	case ap.Purpose == AdminPurposeDeactivate:

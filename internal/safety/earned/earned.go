@@ -172,13 +172,13 @@ type Change struct {
 func (c Change) Summary() string {
 	switch c.Kind {
 	case Lift:
-		return fmt.Sprintf("%s is enforced again: %d of %d interruptions marked wrong in %d days, under the bar", c.Check, c.Wrong, c.Answers, WindowDays)
+		return fmt.Sprintf("%s is now active: %d of %d interruptions marked wrong in %d days, under the bar", c.Check, c.Wrong, c.Answers, WindowDays)
 	case Withdrawal:
 		return fmt.Sprintf("%s is back at its own mode: measurement no longer raises a check", c.Check)
 	case LiftPending:
 		return fmt.Sprintf("%s: its step-back has ended, but the seal generation store would not record that, so an earlier copy of earned.json is not yet refused; this is retried (see openbox doctor)", c.Check)
 	}
-	return fmt.Sprintf("%s steps back to monitor: %d of %d interruptions marked wrong in %d days", c.Check, c.Wrong, c.Answers, WindowDays)
+	return fmt.Sprintf("%s went back to testing: %d of %d interruptions marked wrong in %d days", c.Check, c.Wrong, c.Answers, WindowDays)
 }
 
 // State is earned.json.

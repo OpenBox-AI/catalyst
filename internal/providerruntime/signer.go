@@ -76,9 +76,20 @@ func machOFor(path, target string) bool {
 	return false
 }
 
+// ChatGPTCodexPath is the only app-bundle CLI eligible for installed discovery.
+const ChatGPTCodexPath = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+
+func signingRequirement(path, team string) string {
+	requirement := fmt.Sprintf("anchor apple generic and certificate leaf[subject.OU] = %q", team)
+	if path == ChatGPTCodexPath {
+		requirement += ` and identifier "codex"`
+	}
+	return requirement
+}
+
 // codesign checks a strict signature by an Apple Developer ID team.
 func codesign(ctx context.Context, path, team string) error {
-	requirement := fmt.Sprintf("anchor apple generic and certificate leaf[subject.OU] = %q", team)
+	requirement := signingRequirement(path, team)
 	return exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--strict", "-R="+requirement, path).Run()
 }
 

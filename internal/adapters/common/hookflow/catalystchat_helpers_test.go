@@ -2,8 +2,12 @@ package hookflow
 
 import (
 	"bytes"
+	"context"
+	"io"
+	"log"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -93,4 +97,20 @@ func confirmInSystemPrompt(t *testing.T, path string, declined bool) (line strin
 	})
 	FinishConfirm(path)
 	return line, shown, err
+}
+
+// reviewAfterCorrection reviews an attempt. The first hold for a finding only
+// gives a correction, so the same attempt is made again after one, and the
+// answer is the one that names who decides.
+func reviewAfterCorrection(ctx context.Context, w io.Writer, logger *log.Logger, in PerCallInput, security *RuntimeATRDecision) *CatalystReview {
+	var out bytes.Buffer
+	r := ReviewCatalystAttempt(ctx, &out, logger, in, security)
+	if r == nil && strings.Contains(out.String(), strings.TrimSpace(catalystRevise)) {
+		out.Reset()
+		r = ReviewCatalystAttempt(ctx, &out, logger, in, security)
+	}
+	if out.Len() > 0 {
+		_, _ = w.Write(out.Bytes())
+	}
+	return r
 }

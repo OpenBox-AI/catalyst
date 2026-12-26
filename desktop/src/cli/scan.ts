@@ -38,6 +38,8 @@ export interface ScanLocation {
 }
 
 export interface ScanProvider extends Record<typeof PROVIDER_COUNTS[number], number> {
+  /** This agent's items read only in part; absent from an older CLI, which counts them only in total. */
+  truncated?: number;
   name: ScanProviderName;
   installed: boolean;
   governed: boolean;
@@ -71,6 +73,8 @@ export interface ScanSkip extends ScanLocation {
 }
 
 export interface ScanDoc extends Versioned {
+  /** Orders this device's scans by when they started; absent from an older CLI. */
+  run?: number;
   outcome: "complete" | "partial";
   scanned_at: string;
   corpus: { version: string; rule_count: number; skill_version?: string; skill_rule_count?: number; structural_rules?: { security_audit_sha256: string; secrets_sha256: string } };
@@ -136,7 +140,8 @@ function location(value: unknown, knownRoots: number): value is ScanLocation {
 function provider(value: unknown): value is ScanProvider {
   return object(value) && isScanProviderName(value.name) &&
     typeof value.installed === "boolean" && typeof value.governed === "boolean" &&
-    typeof value.evidence_unknown === "boolean" && counts(value, PROVIDER_COUNTS) && value.scanned <= value.discovered;
+    typeof value.evidence_unknown === "boolean" && counts(value, PROVIDER_COUNTS) && value.scanned <= value.discovered &&
+    (value.truncated === undefined || (count(value.truncated) && value.truncated <= value.discovered));
 }
 
 function evidence(value: unknown): value is ScanEvidence {
@@ -169,6 +174,7 @@ function timestamp(value: unknown): boolean {
 
 export function isScan(value: unknown): value is ScanDoc {
   if (!object(value) || value.schema_version !== SCHEMA_MAJOR || !timestamp(value.scanned_at)) return false;
+  if (value.run !== undefined && !count(value.run)) return false;
   const { corpus, scope, summary, providers, findings, skips, outcome } = value;
   if (!object(corpus) || !boundedText(corpus.version, 128) || !count(corpus.rule_count) || corpus.rule_count === 0) return false;
   if (corpus.structural_rules !== undefined) {

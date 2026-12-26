@@ -6,6 +6,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/setuptransaction"
+	"github.com/openbox-ai/openbox-shift-left/internal/selflaunch"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +18,7 @@ func setupSameProcess(pid int, identity string) bool {
 	return setupProcessAlive(pid) && (identity == "" || setupProcessIdentity(pid) == identity)
 }
 func startSetupWatchdog(id string) error {
-	exe, err := os.Executable()
+	exe, err := selflaunch.Path()
 	if err != nil {
 		return err
 	}
@@ -26,7 +27,7 @@ func startSetupWatchdog(id string) error {
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
-	if err := cmd.Start(); err != nil {
+	if err := startSelf(cmd); err != nil {
 		return err
 	}
 	_ = cmd.Process.Release()

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig/devconfigtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/settings/settingstest"
 )
@@ -710,13 +711,27 @@ func TestEnforcementConformance(t *testing.T) {
 		assertNoEgress(t)
 	})
 
+	t.Run("environment cannot disable the privacy check", func(t *testing.T) {
+		secretCheckOff(t)
+		serveVerdict(t, `{"verdict":"allow"}`)
+		t.Setenv(envEnforce, "1")
+		t.Setenv(envFailClosed, "0")
+		t.Setenv(envContentCapture, "0")
+		t.Setenv(envSecretDetection, "0")
+		out := run(t, secretWrite)
+		if !strings.Contains(out, "updatedInput") || !strings.Contains(out, "OPENBOX_REDACTED") || strings.Contains(out, privacySecret) {
+			t.Fatalf("expected redacted write, got %q", out)
+		}
+		assertNoEgress(t)
+	})
+
 	t.Run("C11 secret detection OFF → no redaction (opt-out)", func(t *testing.T) {
 		secretCheckOff(t)
 		serveVerdict(t, `{"verdict":"allow"}`)
 		t.Setenv(envEnforce, "1")
 		t.Setenv(envFailClosed, "0")
 		t.Setenv(envContentCapture, "0")
-		t.Setenv(envSecretDetection, "0") // explicit opt-out
+		devconfigtest.ConfirmSecretDetectionOff(t) // explicit opt-out
 		if out := run(t, secretWrite); !conformance.ContextOnlyToolAllow(out) {
 			t.Errorf("with detection off + content-capture off the proceed path must carry only the ALLOW reason; got %q", out)
 		}

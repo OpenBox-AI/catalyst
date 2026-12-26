@@ -28,7 +28,7 @@ export function tourConfig(steps: DriveStep[]): Config {
     nextBtnText: "Next",
     prevBtnText: "Back",
     doneBtnText: "Done",
-    closeBtnLabel: "Close Tour",
+    closeBtnLabel: "Close tour",
     popoverClass: "openbox-tour",
     // The dimmed window is the app's own scrim, which already carries its opacity in each appearance.
     overlayColor: "var(--scrim)",
@@ -48,12 +48,12 @@ export function tourConfig(steps: DriveStep[]): Config {
       style(popover.previousButton, buttonVariants({ variant: "secondary", size: "sm" }));
       style(popover.closeButton, buttonVariants({ variant: "ghost", size: "icon-xs" }));
       // Skip ends the tour from any step but the last, where Done does: the same as Close (and Esc), so the
-      // page counts as toured and the tour does not come back on its own.
+      // tour is over however it ends.
       if (!opts.driver.isLastStep()) {
         const skip = document.createElement("button");
         skip.type = "button";
         skip.className = `openbox-tour-skip ${buttonVariants({ variant: "ghost", size: "sm" })}`;
-        skip.textContent = "Skip Tour";
+        skip.textContent = "Skip tour";
         skip.addEventListener("click", () => popover.closeButton.click());
         popover.footerButtons.prepend(skip);
       }

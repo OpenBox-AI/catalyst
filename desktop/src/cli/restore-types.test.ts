@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createBridge, type CliTransport } from "./bridge";
-import { isRestore } from "./types";
+import { isRestore, isRestoreDiff } from "./types";
 
 const golden = (name: string) => JSON.parse(readFileSync(join(__dirname, "__fixtures__", `restore__${name}.json.golden`), "utf8"));
 /** The CLI prints a `--json` document on one line. */
@@ -11,6 +11,20 @@ const oneLine = (value: unknown): CliTransport => ({
     onLine(JSON.stringify(value));
     return { code: 0, stderr: "" };
   },
+});
+
+describe("restore diff documents", () => {
+  it("reads what restoring would change in one file, and is not taken for a restore document", () => {
+    for (const name of ["diff", "diff-restored-file"]) {
+      const body = golden(name);
+      expect(isRestoreDiff(body), name).toBe(true);
+      expect(isRestore(body), name).toBe(false);
+    }
+    const conflict = golden("diff");
+    expect(conflict).toMatchObject({ path: "a.txt", action: "conflict", added: 1, removed: 1 });
+    expect(conflict.diff).toContain("-newer\n+one edited\n");
+    expect(isRestoreDiff(golden("dry-run"))).toBe(false);
+  });
 });
 
 describe("restore documents", () => {

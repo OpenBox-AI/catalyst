@@ -145,12 +145,22 @@ func museManagedFree(ctx context.Context, exe string, env []string, dir string) 
 // bundledMusePointer accepts the observed native OAuth pointer shape only.
 // A storage label alone does not prove the rest of auth.json is secret-free.
 func bundledMusePointer() ([]byte, error) {
-	raw, account, err := museSignIn()
-	if err != nil {
+	if _, err := museOAuthSubscription(); err != nil {
 		return nil, err
 	}
+	// Emit only the validated constants. Never forward native account metadata.
+	return []byte(`{"providers":{"meta":{"api_base_url":"https://api.meta.ai/v1","mechanism":"oauth","storage":"keychain"}}}`), nil
+}
+
+// A supported OAuth pointer suffices for Connect. Workspace additionally
+// requires an explicit active subscription from the native device flow.
+func museOAuthSubscription() (bool, error) {
+	raw, account, err := museSignIn()
+	if err != nil {
+		return false, err
+	}
 	if raw == nil {
-		return nil, errMuseSignedOut
+		return false, errMuseSignedOut
 	}
 	var pointer struct {
 		SchemaVersion json.RawMessage `json:"schema_version"`
@@ -171,10 +181,50 @@ func bundledMusePointer() ([]byte, error) {
 	if d.Decode(&pointer) != nil || (pointer.SchemaVersion != nil && string(pointer.SchemaVersion) != "2") ||
 		pointer.Providers.Meta.Mechanism != "oauth" ||
 		account.Providers.Meta.Storage != "keychain" || account.Providers.Meta.BaseURL != "https://api.meta.ai/v1" {
-		return nil, errors.New("Muse did not report a supported native OAuth credential pointer")
+		return false, errors.New("Muse did not report a supported native OAuth credential pointer")
 	}
-	// Emit only the validated constants. Never forward native account metadata.
-	return []byte(`{"providers":{"meta":{"api_base_url":"https://api.meta.ai/v1","mechanism":"oauth","storage":"keychain"}}}`), nil
+	meta := pointer.Providers.Meta
+	return string(pointer.SchemaVersion) == "2" && meta.ObtainedVia == "device_code" && meta.SubsActive, nil
+}
+
+func museWorkspaceAccount() (string, string) {
+	if !filepath.IsAbs(nativeProfile(Muse)) {
+		return "", AuthUnknown
+	}
+	for _, name := range []string{"META_API_KEY", "META_API_BASE_URL", "META_BASE_URL", "MUSE_PROVIDER", "MUSE_API_BASE_URL", "MUSE_AUTH_PATH"} {
+		if os.Getenv(name) != "" {
+			return "", AuthUnknown
+		}
+	}
+	active, err := museOAuthSubscription()
+	if errors.Is(err, errMuseSignedOut) {
+		return SignedOut, AuthUnknown
+	}
+	if err != nil || !active {
+		return "", AuthUnknown
+	}
+	settings, err := readOptional(museConfigFile("settings.json"), 2<<20)
+	if err != nil {
+		return "", AuthUnknown
+	}
+	if settings != nil {
+		var cfg map[string]json.RawMessage
+		if json.Unmarshal(settings, &cfg) != nil || cfg == nil {
+			return "", AuthUnknown
+		}
+		for key, value := range cfg {
+			switch strings.ToLower(key) {
+			case "provider":
+				var provider string
+				if json.Unmarshal(value, &provider) != nil || provider != museProvider {
+					return "", AuthUnknown
+				}
+			case "api_base_url", "base_url", "api_key", "providers", "env":
+				return "", AuthUnknown
+			}
+		}
+	}
+	return SignedIn, AuthSubscription
 }
 
 func museCommand(ctx context.Context, exe string, s Selection, b *Operation, dir string, bundled bool) (*exec.Cmd, error) {

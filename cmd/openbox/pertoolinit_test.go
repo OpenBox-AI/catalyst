@@ -896,11 +896,7 @@ func TestAdoptReplacingLegacyDiscardsItsSpool(t *testing.T) {
 	}
 }
 
-// TestTheRegistrarTargetsTheEnvironmentBackend an exported backend URL
-// outranks the org config at runtime, so it has to here too. Minting the agent
-// in one deployment while events post to another surfaces later as a 401, with
-// nothing anywhere naming a URL.
-func TestTheRegistrarTargetsTheEnvironmentBackend(t *testing.T) {
+func TestRegistrarKeepsStoredBackend(t *testing.T) {
 	home := isolateHomeUnbound(t)
 	requireUnbound(t)
 	clearAgentEnv(t)
@@ -921,8 +917,8 @@ func TestTheRegistrarTargetsTheEnvironmentBackend(t *testing.T) {
 	if code := a.run([]string{"init", "--provider", "claude-code"}); code != exitOK {
 		t.Fatalf("init exit = %d; stderr=%q", code, errb.String())
 	}
-	if target != "https://api.internal.example" {
-		t.Errorf("the registrar targeted %q, want the exported backend URL", target)
+	if target != "https://api.from-the-org-file" {
+		t.Errorf("the registrar targeted %q, want the stored backend URL", target)
 	}
 }
 
@@ -1064,6 +1060,13 @@ func TestInitThenHookReachesV3(t *testing.T) {
 	seedStoredLogin(t)
 
 	fake := fakecore.New(t, fakecore.Script{})
+	path, err := devconfig.DevConfigPathFor("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := devconfig.WriteConfig(path, devconfig.Update{BaseURL: fake.URL()}); err != nil {
+		t.Fatal(err)
+	}
 	key, err := workloadauth.ParsePrivateKey(fakecore.WorkloadPrivateKey())
 	if err != nil {
 		t.Fatal(err)
@@ -1087,7 +1090,7 @@ func TestInitThenHookReachesV3(t *testing.T) {
 		t.Fatalf("Create called %d times, want 1", reg.create)
 	}
 
-	t.Setenv(devconfig.EnvBaseURL, fake.URL())
+	t.Setenv(devconfig.EnvBaseURL, "https://ignored.invalid")
 	b, out, berrb := testApp(nil)
 	b.stdin = strings.NewReader(`{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/r","prompt":"hi"}`)
 	if code := b.run([]string{"hook", "claude-code", managedHookArg, "UserPromptSubmit"}); code != exitOK {

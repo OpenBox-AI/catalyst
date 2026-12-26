@@ -274,8 +274,9 @@ func load() (DevConfig, error) { return Load(DefaultConfigPath()) }
 // only in process memory on the flush path and must never be logged or
 // persisted.
 type Credentials struct {
-	BaseURL string
-	APIKey  string
+	BackendURL string
+	BaseURL    string
+	APIKey     string
 	// DID is the in-memory attribution label: derived from AgentID via
 	// AttributionDIDFor, never itself stored or read from a store. Never
 	// empty on a successful resolve.
@@ -361,8 +362,11 @@ func ResolveDIDOrEmpty() string {
 // the DID half to "", same as ResolveDIDOrEmpty.
 func ResolveCoordinates() (baseURL, did string) {
 	cfg, _ := load()
-	baseURL = FirstNonEmpty(os.Getenv(EnvBaseURL), cfg.BaseURL, DefaultBaseURL)
-	return baseURL, ResolveDIDOrEmpty()
+	dest, err := runtimeEndpoints(cfg)
+	if err != nil {
+		return "", ""
+	}
+	return dest.Core, ResolveDIDOrEmpty()
 }
 
 // SpoolDir is where hot-path events are spooled before flush:
@@ -499,14 +503,7 @@ func ResolveOrgConstraints() bool {
 // ResolveOrgConstraintsWithSource is ResolveOrgConstraints plus where the
 // value came from, for doctor.
 func ResolveOrgConstraintsWithSource() (bool, Source) {
-	v, src := resolveBoolWithSource("org_constraints", func(c DevConfig) *bool { return c.OrgConstraints }, true, "")
-	if src == SourceManaged {
-		return v, src
-	}
-	if e, ok := os.LookupEnv(EnvOrgConstraints); ok && IsTruthy(e) {
-		return true, SourceEnv
-	}
-	return v, src
+	return resolveBoolWithSource(KeyOrgConstraints, func(c DevConfig) *bool { return c.OrgConstraints }, true, EnvOrgConstraints)
 }
 
 // ResolveLocalConstraintsFor is ResolveLocalConstraints scoped to one named
@@ -742,11 +739,33 @@ func ResolveAgentIDFor(tool string) string {
 	return FirstNonEmpty(os.Getenv(EnvAgentID), cfg.AgentID)
 }
 
-// ResolveBackendURL resolves the example-backend control-plane base URL: env
-// first, then the dev config.
+// ResolveBackendURL returns no destination when deployment policy is invalid.
 func ResolveBackendURL() string {
-	cfg, _ := load()
-	return FirstNonEmpty(os.Getenv(EnvBackendURL), cfg.BackendURL)
+	if RequireEnrollment && !explicitWorkload() {
+		d, err := CurrentDeployment()
+		if err != nil {
+			return ""
+		}
+		return d.Backend
+	}
+	cfg, err := load()
+	if err != nil {
+		return ""
+	}
+	source := storedIdentity
+	if explicitWorkload() {
+		source = explicitIdentity
+	} else if cfg.BackendURL == "" && cfg.Organization == "" && cfg.AgentID == "" {
+		source = explicitIdentity
+		if os.Getenv(EnvBackendURL) == "" && cachedManaged().cfg.BackendURL == "" {
+			return ""
+		}
+	}
+	dest, err := resolveEndpoints(cfg, source)
+	if err != nil {
+		return ""
+	}
+	return dest.Backend
 }
 
 // hostedPlanUpgradeURL is the hosted dashboard's billing page, where an
@@ -786,6 +805,9 @@ func TeamPlanAdvice(backendURL string) string {
 // installing, and that tool's own dev.json has no organization to give.
 func ResolveOrganizationWithSource() (alias, source string, err error) {
 	raw := strings.TrimSpace(os.Getenv(EnvOrganization))
+	if RequireEnrollment {
+		raw = ""
+	}
 	source = "the " + EnvOrganization + " environment variable"
 	if raw == "" {
 		path := orgConfigPath()
@@ -867,6 +889,10 @@ func LockLogin(ctx context.Context) (release func(), err error) {
 // resolve it: OPENBOX_CONFIG when set, else ~/.openbox/dev.json with the
 // legacy read fallback. It is where `auth` wrote the org's coordinates.
 func orgConfigPath() string {
+	if RequireEnrollment {
+		p, _ := DevConfigPathFor("")
+		return p
+	}
 	if p := os.Getenv(EnvConfigPath); p != "" {
 		return p
 	}
@@ -955,8 +981,12 @@ func resolveCredentialsFrom(tool, cfgPath, envPath string) (Credentials, error) 
 		return Credentials{}, legacyStoreError(tool, ls)
 	}
 
+	dest, err := runtimeEndpoints(cfg)
+	if err != nil {
+		return Credentials{}, err
+	}
 	c := Credentials{
-		BaseURL: FirstNonEmpty(os.Getenv(EnvBaseURL), cfg.BaseURL, DefaultBaseURL),
+		BaseURL: dest.Core, BackendURL: dest.Backend,
 		// Resolved from cfgPath -- THIS tool's own dev.json for
 		// ResolveCredentialsFor, the ambient bound tool's for ResolveCredentials
 		// -- through the same default -> managed (a locked key wins outright) ->
@@ -969,6 +999,9 @@ func resolveCredentialsFrom(tool, cfgPath, envPath string) (Credentials, error) 
 		ContentCaptureEnabled: resolveBoolAt("content_capture", func(c DevConfig) *bool { return c.ContentCapture }, true, EnvContentCapture, cfgPath),
 	}
 
+	if !explicitWorkload() && cfg.AgentID != "" && (os.Getenv(EnvAPIKeyDirect) != "" || os.Getenv(EnvWorkloadPrivateKey) != "") {
+		return Credentials{}, errors.New("partial environment identity cannot use a stored agent; supply the API key, workload key and agent ID together")
+	}
 	c.APIKey = FirstNonEmpty(os.Getenv(EnvAPIKeyDirect), secrets[EnvAPIKeyDirect])
 	if c.APIKey == "" {
 		return Credentials{}, missingCredentialError(tool, "obx_ API key", EnvAPIKeyDirect, envPath)
@@ -993,8 +1026,21 @@ func resolveCredentialsFrom(tool, cfgPath, envPath string) (Credentials, error) 
 	c.AgentID = agentID
 	c.DID = did
 
+	if RequireEnrollment && !explicitWorkload() {
+		d, err := CurrentDeployment()
+		if err != nil {
+			return Credentials{}, err
+		}
+		i, err := d.workload(cfgPath, tool, cfg, c)
+		if err != nil || !verified(i) {
+			return Credentials{}, ErrEnrollment
+		}
+	}
 	if p, err := WorkloadTokenCachePathFor(tool); err == nil {
 		c.TokenCachePath = p
+		if explicitWorkload() {
+			c.TokenCachePath += CICacheSuffix
+		}
 	}
 
 	return c, nil

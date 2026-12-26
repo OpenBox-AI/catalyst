@@ -4,6 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 import { STATUS, doc, ev, fail, fakeCli, fakePlatform, mismatch, ok, renderWith } from "../testing/harness";
 import { macosStrings } from "../platform/macos/strings";
 import Tools, { useProtectAgents } from "./Tools";
+import { MOVE_HOOKS_LABEL, MOVE_HOOKS_NOTE, hooksNote } from "../ui/sections";
+
+const LOCKED_NOTE = hooksNote({ provider: "codex", governed: true, hooks_state: "managed" }, "Mac")!;
 
 const status = { lines: [doc(STATUS)] };
 const governedAll = { lines: [doc({ ...STATUS, tools: STATUS.tools.map((t) => ({ ...t, selected: true, governed: true })) })] };
@@ -14,7 +17,7 @@ const codexToMove = {
   tools: [{ provider: "codex", installed: true, selected: true, governed: true, hooks_state: "needs_migration" }],
   health: "warn",
   health_reasons: [{ code: "provider.codex.hooks_needs_admin_install", severity: "attention", subject: "codex",
-    summary: "codex's OpenBox hooks are still in your own settings; move them to the administrator-owned file (one administrator prompt)",
+    summary: "codex's Catalyst hooks are still in your own settings; move them to the administrator-owned file (one administrator prompt)",
     action: { type: "cli", argv: ["init", "--json", "--provider", "codex"] } }],
 };
 
@@ -31,7 +34,7 @@ describe("Tools", () => {
     const tools = [{ provider: "muse", installed: true, selected: false, governed: false }];
     renderWith(<Tools standalone={false} embedded />, fakeCli({ status: { lines: [doc({ ...STATUS, tools })] } }));
     const muse = await screen.findByRole("region", { name: "Muse Code" });
-    expect(screen.getByRole("heading", { name: "Available to protect" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Ready to set up" })).toBeTruthy();
     expect(muse.textContent).toContain("Found on this Mac");
     expect(screen.getByRole("button", { name: "Protect Muse Code" })).toBeTruthy();
     expect(muse.textContent).not.toContain("Needs attention");
@@ -41,10 +44,10 @@ describe("Tools", () => {
     const tools = [{ provider: "codex", installed: true, selected: true, governed: false }];
     renderWith(<Tools standalone={false} embedded />, fakeCli({ status: { lines: [doc({ ...STATUS, tools })] } }));
     const codex = await screen.findByRole("region", { name: "Codex" });
-    expect(screen.getByRole("heading", { name: "Protected agents" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Checked agents" })).toBeTruthy();
     expect(codex.textContent).toContain("Needs attention");
-    expect(codex.textContent).toContain("Protection is interrupted");
-    expect(screen.getByRole("button", { name: "Repair Codex protection" })).toBeTruthy();
+    expect(codex.textContent).toContain("Catalyst has stopped checking this agent");
+    expect(screen.getByRole("button", { name: "Repair Codex" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Protect Codex" })).toBeNull();
   });
 
@@ -59,7 +62,7 @@ describe("Tools", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Protect Claude Code" }));
     expect(await screen.findByText("hooks")).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole("button", { name: "Protect Claude Code" })).toBeNull());
-    expect(screen.getAllByText("Protected")).toHaveLength(2);
+    expect(screen.getAllByText("Checked")).toHaveLength(2);
   });
 
   it("runs the administrator step, then confirms it", async () => {
@@ -97,7 +100,7 @@ describe("Tools", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Protect Claude Code" }));
     const dialog = await screen.findByRole("dialog", { name: platform.strings.adminUnavailableTitle });
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
-    expect(dialog.textContent).toContain("Agent protection keeps working");
+    expect(dialog.textContent).toContain("Agent checks keep working. Nothing was changed.");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(cli.argsOf().some((a) => a.startsWith("admin-apply"))).toBe(false);
@@ -113,13 +116,13 @@ describe("Tools", () => {
     fireEvent.click(within(claude).getByRole("button", { name: "Technical details" }));
     expect(within(claude).getByText("Up")).toBeTruthy();
     // The relay is named as the app names it everywhere else.
-    expect(within(claude).getByText("Browser Chats")).toBeTruthy();
+    expect(within(claude).getByText("Browser chats")).toBeTruthy();
     expect(within(claude).queryByText("Relay")).toBeNull();
-    expect(within(claude).getByText("On, no traffic seen yet")).toBeTruthy();
+    expect(within(claude).getByText("On, nothing seen yet")).toBeTruthy();
     const codex = screen.getByRole("region", { name: "Codex" });
     fireEvent.click(within(codex).getByRole("button", { name: "Technical details" }));
     expect(within(codex).getByText("On")).toBeTruthy();
-    expect(codex.textContent).not.toContain("no traffic seen yet");
+    expect(codex.textContent).not.toContain("nothing seen yet");
   });
 
   it("says the relay is off when the developer has not turned it on", async () => {
@@ -131,28 +134,28 @@ describe("Tools", () => {
   });
 
   it.each([
-    ["managed", "codex", "Protected", "OpenBox checks this agent's actions. Its hooks are in settings only an administrator can change."],
-    ["user_level", "muse", "Protected", "Muse Code has no administrator-owned settings on this Mac, so its hooks are in your own settings."],
-    ["needs_migration", "codex", "Needs attention", "takes one administrator prompt; the current hooks keep working until then."],
+    ["managed", "codex", "Checked", LOCKED_NOTE],
+    ["user_level", "muse", "Checked", "Muse Code has no administrator-owned settings on this Mac, so its hooks are in your own settings."],
+    ["needs_migration", "codex", "Needs attention", MOVE_HOOKS_NOTE],
   ] as const)("says where an agent's hooks are when they are %s", async (hooksState, provider, badge, detail) => {
     const tool = { provider, installed: true, selected: true, governed: true, hooks_state: hooksState };
     renderWith(<Tools standalone={false} />, fakeCli({ status: { lines: [doc({ ...STATUS, tools: [tool] })] } }));
     const card = await screen.findByRole("region", { name: provider === "muse" ? "Muse Code" : "Codex" });
     expect(card.textContent).toContain(badge);
     expect(card.textContent).toContain(detail);
-    expect(Boolean(within(card).queryByRole("button", { name: "Move to Administrator Install" }))).toBe(hooksState === "needs_migration");
+    expect(Boolean(within(card).queryByRole("button", { name: MOVE_HOOKS_LABEL }))).toBe(hooksState === "needs_migration");
   });
 
   it.each(["ok", "needs-review", "not-loaded", "not-firing", "unknown", undefined])(
-    "shows an older CLI's Codex hook state %s as plain Protected, with nothing about trusting hooks",
+    "shows an older CLI's Codex hook state %s as plain Checked, with nothing about trusting hooks",
     async (hooks_state) => {
       const tool = { provider: "codex", installed: true, selected: true, governed: true, hooks_state };
       renderWith(<Tools standalone={false} />, fakeCli({ status: { lines: [doc({ ...STATUS, tools: [tool] })] } }));
       const codex = await screen.findByRole("region", { name: "Codex" });
-      expect(codex.textContent).toContain("Protected");
-      expect(codex.textContent).toContain("OpenBox checks this agent's actions.");
+      expect(codex.textContent).toContain("Checked");
+      expect(codex.textContent).toContain("Catalyst checks this agent's actions.");
       expect(codex.textContent).not.toMatch(/Needs|verified|administrator/);
-      expect(document.body.textContent).not.toMatch(/\/hooks|Trust OpenBox|Check Again/);
+      expect(document.body.textContent).not.toMatch(/\/hooks|Trust OpenBox|Check again/);
     },
   );
 
@@ -164,14 +167,14 @@ describe("Tools", () => {
       "init --provider codex": {
         lines: [
           ev("step", { name: "managed_hooks", status: "needs_admin", detail: "needs administrator approval", plan, tools: ["codex"] }),
-          ev("result", { ok: true, pending_admin: true, follow_up: [{ kind: "admin", message: "approve the install of OpenBox's hooks in the administrator-owned settings", plan }] }),
+          ev("result", { ok: true, pending_admin: true, follow_up: [{ kind: "admin", message: "approve the install of Catalyst's hooks in the administrator-owned settings", plan }] }),
         ],
       },
       [`admin-apply --plan ${plan}`]: ok(),
       [`admin-finalize --plan ${plan}`]: ok({ confirmed: true }),
     });
     renderWith(<Tools standalone />, cli);
-    fireEvent.click(await screen.findByRole("button", { name: "Move to Administrator Install" }));
+    fireEvent.click(await screen.findByRole("button", { name: MOVE_HOOKS_LABEL }));
     const dialog = await screen.findByRole("dialog", { name: macosStrings.adminTitle });
     expect(dialog.textContent).toContain(macosStrings.hooksAdmin.explain);
     expect(dialog.textContent).not.toMatch(/system proxy|keychain|certificate/i);
@@ -181,8 +184,8 @@ describe("Tools", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(cli.argsOf().filter((a) => !a.startsWith("status"))).toEqual(["init --provider codex", `admin-apply --plan ${plan}`, `admin-finalize --plan ${plan}`]);
-    expect(await screen.findByText(/Its hooks are in settings only an administrator can change/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Move to Administrator Install" })).toBeNull();
+    expect(await screen.findByText(LOCKED_NOTE, { exact: false })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: MOVE_HOOKS_LABEL })).toBeNull();
   });
 
   it("says the hooks install needs an administrator, with what to ask IT for, instead of an error", async () => {
@@ -190,13 +193,13 @@ describe("Tools", () => {
     renderWith(<Tools standalone={false} />, cli);
     fireEvent.click(await screen.findByRole("button", { name: "Protect Claude Code" }));
     const note = await screen.findByRole("alert");
-    expect(within(note).getByText("Installing OpenBox's hooks needs an administrator")).toBeTruthy();
-    expect(note.textContent).toContain("OpenBox's hooks for Claude Code go in settings only an administrator can change");
+    expect(within(note).getByText("Setting up Catalyst needs an administrator")).toBeTruthy();
+    expect(note.textContent).toContain("Catalyst puts its checks for Claude Code where only an administrator can change them");
     expect(note.textContent).toContain("Nothing was changed.");
-    expect(within(note).getByText("Ask IT for one of these:")).toBeTruthy();
+    expect(within(note).getByText("Ask whoever manages this Mac for one of these:")).toBeTruthy();
     expect(within(note).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "An administrator enters their name and password at the OpenBox app's install prompt (or runs the setup with you in this terminal).",
-      "IT deploys OpenBox's managed hook files with your device-management tool (deployments/managed in the OpenBox release).",
+      "An administrator enters their name and password at the Catalyst app’s install prompt (or runs the setup with you in this terminal).",
+      "IT deploys Catalyst’s managed hook files with your device-management tool (deployments/managed in the Catalyst release).",
     ]);
     expect(note.textContent).not.toContain("installing OpenBox's hooks for claude-code");
   });
@@ -207,7 +210,7 @@ describe("Tools", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Protect Claude Code" }));
     const note = await screen.findByRole("alert");
     expect(within(note).getByText("The administrator step was declined")).toBeTruthy();
-    expect(note.textContent).toContain("OpenBox's hooks weren't installed for Claude Code. Nothing was changed, and anything installed before keeps working.");
+    expect(note.textContent).toContain("Catalyst’s checks weren’t installed for Claude Code. Nothing was changed.");
     fireEvent.click(screen.getByRole("button", { name: "Protect Claude Code" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
@@ -221,7 +224,7 @@ describe("Tools", () => {
 
   it("explains a schema mismatch", async () => {
     renderWith(<Tools standalone={false} />, fakeCli({ status: mismatch }));
-    expect((await screen.findByRole("alert")).textContent).toContain("installed CLI reports 2");
+    expect((await screen.findByRole("alert")).textContent).toContain("Parts of Catalyst are out of step. Update Catalyst, then reopen it.");
   });
 
   it("shows the setup running and offers no other Protect meanwhile", async () => {
@@ -346,7 +349,7 @@ describe("useProtectAgents", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: "Protect Claude Code" }));
     fireEvent.click(next());
     expect(await screen.findByText("LINK-1234")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Open Browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
     expect(platform.openUrl).toHaveBeenCalledWith("https://id.openbox.ai/device");
     approve();
     await waitFor(() => expect(onDone).toHaveBeenCalledOnce());

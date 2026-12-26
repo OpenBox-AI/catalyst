@@ -45,15 +45,16 @@ func split(text string) (rest string, reminders []string) {
 	}
 }
 
-// agentMessageHeaders are the exact first lines Claude Code puts on another
-// session's message delivered to this one.
+// agentMessageHeaders are the exact first lines Claude Code's saved
+// transcript puts on another session's message. The UserPromptSubmit hook
+// receives the same message without one, starting at its opening tag.
 var agentMessageHeaders = []string{
 	"Another Claude session sent a message:",
 	"Another Claude session sent a message while you were working:",
 }
 
-// agentFrame is the opening line of another session's message after its
-// header: a subagent's report or a peer session's message.
+// agentFrame is the opening tag of another session's message, first in the
+// prompt or after its header: a subagent's report or a peer session's message.
 var agentFrame = regexp.MustCompile(`^<(?:agent-message|cross-session-message)\s+from="`)
 
 // Classify reports the kind of tool-delivered prompt text is, or "" when it
@@ -62,8 +63,8 @@ var agentFrame = regexp.MustCompile(`^<(?:agent-message|cross-session-message)\s
 // a task notification or another session's message makes the prompt that
 // kind, and reminders with nothing after them are SystemReminder. The rest
 // is a task notification or side-session event only as a whole frame, and
-// another session's message by its exact header followed by its opening
-// tag: a prompt that merely quotes one mid-text stays typed.
+// another session's message by its opening tag, with or without the header in
+// front of it: a prompt that merely quotes one mid-text stays typed.
 func Classify(text string) string {
 	rest, reminders := split(text)
 	for _, r := range reminders {
@@ -97,7 +98,7 @@ func frame(p string, whole bool) string {
 	}
 	if !whole {
 		// Inside a reminder, another session's message may follow the
-		// reminder's own text.
+		// reminder's own text; there only its header marks where it starts.
 		for _, h := range agentMessageHeaders {
 			if i := strings.Index(p, h+"\n"); i >= 0 && agentMessageHead(p[i:]) {
 				return AgentMessage
@@ -107,12 +108,11 @@ func frame(p string, whole bool) string {
 	return ""
 }
 
-// agentMessageHead reports p opening with another session's message: an
-// exact header line, then the frame's opening tag.
+// agentMessageHead reports p opening with another session's message: the
+// frame's opening tag, after an exact header line when there is one.
 func agentMessageHead(p string) bool {
-	header, rest, ok := strings.Cut(p, "\n")
-	if !ok || !slices.Contains(agentMessageHeaders, strings.TrimSpace(header)) {
-		return false
+	if header, rest, ok := strings.Cut(p, "\n"); ok && slices.Contains(agentMessageHeaders, strings.TrimSpace(header)) {
+		p = strings.TrimSpace(rest)
 	}
-	return agentFrame.MatchString(strings.TrimSpace(rest))
+	return agentFrame.MatchString(p)
 }

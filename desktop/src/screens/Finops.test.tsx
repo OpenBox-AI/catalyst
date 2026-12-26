@@ -56,15 +56,24 @@ function choose(label: string, option: string) {
  press(screen.getByRole('combobox', { name: label }));
  fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: option }));
 }
-const metricCard = (label: string) => screen.getAllByText(label).find(el => el.tagName === 'SPAN' && el.parentElement?.querySelector(':scope > b, :scope > div > b'))!.parentElement!;
-const metric = (label: string) => metricCard(label).querySelector('b')!.textContent;
+/** Chooses `option` in the segmented switch named `label` (Period, Group by). */
+function pick(label: string, option: string) {
+ fireEvent.click(within(screen.getByRole('radiogroup', { name: label })).getByRole('radio', { name: option }));
+}
+const chosen = (label: string) => within(screen.getByRole('radiogroup', { name: label })).getAllByRole('radio').find(r => r.getAttribute('aria-checked') === 'true')?.textContent;
+/** The period's three tiles, each as "value label". */
+const tiles = () => [...document.querySelectorAll('[data-tour="finops-metrics"] > div')].map(t => `${t.querySelector('b')!.textContent} ${t.querySelector('span:last-child')!.textContent}`);
+const figure = () => document.querySelector('[data-tour="finops-metrics"] b')!.textContent;
+/** The Tasks list's rows, by task name. */
+const taskRow = (name: string) => screen.getByText(name).closest('[data-slot="setting-row"]') as HTMLElement;
+const breakdown = () => screen.getByRole('region', { name: /^Cost by / });
 
-describe('FinOps', () => {
+describe('Costs', () => {
  it('has the section’s title in the toolbar and no page subtitle', async () => {
   setup();
   await screen.findByText('Invoice export');
   const toolbar = screen.getByRole('banner');
-  expect(within(toolbar).getByRole('heading', { name: 'FinOps' })).toBeTruthy();
+  expect(within(toolbar).getByRole('heading', { name: 'Costs' })).toBeTruthy();
   expect(toolbar.querySelector('[data-slot="toolbar-subtitle"]')).toBeNull();
   expect(document.body.textContent).not.toMatch(/Records stay on this Mac|Times in|Weeks start/);
  });
@@ -72,7 +81,8 @@ describe('FinOps', () => {
  it('loads This Week by default, every filter the CLI accepts, and the tasks by cost', async () => {
   const { calls } = setup();
   await screen.findByText('Invoice export');
-  expect(screen.getByRole('combobox', { name: 'Period' }).textContent).toBe('This Week');
+  expect(within(screen.getByRole('radiogroup', { name: 'Period' })).getAllByRole('radio').map(r => r.textContent)).toEqual(['Today', 'This week', 'This month', 'Custom…']);
+  expect(chosen('Period')).toBe('This week');
   const [first] = summaries(calls);
   expect(Object.keys(first!)).toEqual(['start', 'end', 'timezone', 'provider', 'work_type', 'project', 'model', 'group_by', 'sort']);
   const start = new Date(first!.start as string);
@@ -81,20 +91,23 @@ describe('FinOps', () => {
   expect(calls.find(c => c.args[1] === 'items')?.input).toMatchObject({ sort: 'cost', limit: 10, offset: 0, snapshot_sequence: 4 });
  });
 
- it('shows the estimated cost, tasks and commits, and charts that add up to the cost', async () => {
-  setup();
+ it('shows the estimated cost, commits and tasks as three tiles, the cost by project, and the footnote', async () => {
+  const { calls } = setup((kind, doc, input) => { if (kind === 'summary' && input.group_by === 'project') doc.data.groups = [{ key: 'test-project', totals: priced(doc.data, 10 * B) }]; });
   await screen.findByText('Invoice export');
-  expect(metric('Estimated cost')).toBe('$10.00');
-  expect(metric('Tasks')).toBe('1');
-  await waitFor(() => expect(metric('Commits')).toBe('0'));
-  const byType = screen.getByRole('figure', { name: 'Cost by Work Type' });
-  expect(within(byType).getByText('Feature')).toBeTruthy();
-  expect(within(byType).getByText('$6.00')).toBeTruthy();
-  expect(within(byType).getByText('$4.00')).toBeTruthy();
-  const effort = await screen.findByRole('figure', { name: 'Where the Effort Went' });
-  expect(within(effort).getAllByRole('listitem').map(li => li.textContent)).toEqual(['Building$7.0070%', 'Unlabeled$3.0030%']);
-  // Side by side 3:2, stacked in a window narrower than 1100px.
-  expect(byType.parentElement!.className.split(/\s+/)).toEqual(expect.arrayContaining(['grid-cols-[minmax(0,3fr)_minmax(0,2fr)]', '@max-window-medium:grid-cols-1']));
+  await waitFor(() => expect(tiles()).toEqual(['$10.00 Estimated cost', '0 Commits', '1 Tasks']));
+  expect(screen.getByText('If you pay for a monthly plan with your agent, this isn’t an extra bill.')).toBeTruthy();
+  expect(chosen('Group by')).toBe('Project');
+  expect(within(screen.getByRole('radiogroup', { name: 'Group by' })).getAllByRole('radio').map(r => r.textContent)).toEqual(['Project', 'Agent', 'Work type', 'Model']);
+  expect(within(breakdown()).getByRole('heading', { name: 'Cost by project' })).toBeTruthy();
+  expect(await within(breakdown()).findByText('$10.00')).toBeTruthy();
+  expect(summaries(calls).some(s => s.group_by === 'project' && s.snapshot_sequence === 4)).toBe(true);
+  expect(screen.getByText('Estimates use recorded usage and available model rates. Your provider’s bill may differ.')).toBeTruthy();
+  // Each task: what was asked, "project · agent · type", its cost and Details.
+  const row = taskRow('Invoice export');
+  expect(within(row).getByRole('button', { name: 'Details for Invoice export' })).toBeTruthy();
+  expect(row.textContent).toMatch(/ · Feature/);
+  // The period's effort bar is not on the page; a task's own panel shows where its effort went.
+  expect(screen.queryByText(/Where the effort went/i)).toBeNull();
  });
 
  it('says when a partly recorded period’s records start, in one muted line', async () => {
@@ -105,33 +118,45 @@ describe('FinOps', () => {
   expect(screen.queryByText(/only partly recorded/)).toBeNull();
  });
 
+ it('shows a gap instead of a whole: the priced part, and that some usage is not priced yet', async () => {
+  setup((kind, doc) => { if (kind === 'summary') Object.assign(doc.data, { coding: { ...priced(doc.data as never, 1_800_000_000), units: 3, unpriced_units: 2 } }); });
+  await waitFor(() => expect(figure()).toBe('$1.80'));
+  expect(tiles()[0]).toBe('$1.80 Estimated cost · priced so far');
+  expect(screen.getByText('Priced so far · some usage isn’t priced yet.')).toBeTruthy();
+ });
+
  it('says nothing about records when the period is fully recorded', async () => {
   setup((kind, doc) => { if (kind === 'summary') Object.assign(doc.data, { partial: false, earliest_available: '2026-11-18T18:29:00' }); });
   await screen.findByText('Invoice export');
   expect(screen.queryByText(/Records start/)).toBeNull();
  });
 
- it('draws Filters and Columns with the app’s icons', async () => {
-  setup();
+ it('draws Filters with the app’s icon, and has no Columns', async () => {
+  const { menu } = setup();
   await screen.findByText('Invoice export');
   const toolbar = screen.getByRole('banner');
   expect(within(toolbar).getByRole('button', { name: 'Filters' }).querySelector('svg.lucide-sliders-horizontal')).toBeTruthy();
-  expect(within(toolbar).getByRole('button', { name: 'Columns' }).querySelector('svg.lucide-columns-3')).toBeTruthy();
+  expect(within(toolbar).queryByRole('button', { name: 'Columns' })).toBeNull();
+  expect(menu.some(part => part.finopsColumns !== undefined)).toBe(false);
  });
 
  it('groups the cost by the dimension chosen in Group by', async () => {
   const { calls } = setup();
-  await screen.findByRole('figure', { name: 'Cost by Work Type' });
-  choose('Group by', 'Agent');
-  const chart = await screen.findByRole('figure', { name: 'Cost by Agent' });
-  expect(await within(chart).findByText('Codex')).toBeTruthy();
+  await screen.findByRole('heading', { name: 'Cost by project' });
+  pick('Group by', 'Agent');
+  expect(await screen.findByRole('heading', { name: 'Cost by agent' })).toBeTruthy();
+  expect(await within(breakdown()).findByText('Codex')).toBeTruthy();
+  pick('Group by', 'Work type');
+  expect(within(breakdown()).getByText('Feature')).toBeTruthy();
+  expect(within(breakdown()).getByText('$6.00')).toBeTruthy();
   expect(summaries(calls).some(s => s.group_by === 'provider' && s.snapshot_sequence === 4)).toBe(true);
  });
 
- it('hides the charts when the period has no tasks', async () => {
+ it('says no usage is recorded yet when the period has no tasks, and shows no Tasks list', async () => {
   setup((kind, doc) => { if (kind === 'items') { doc.data.items = []; doc.data.total = 0; } });
-  expect(await screen.findByText('No tasks in this period')).toBeTruthy();
-  expect(screen.queryByRole('figure')).toBeNull();
+  expect(await screen.findByText('No usage recorded yet.')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Tasks' })).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Cost breakdown' })).toBeNull();
  });
 
  it('filters by agent, work type, project and model in the Filters drawer, and counts the filters', async () => {
@@ -164,96 +189,72 @@ describe('FinOps', () => {
   expect(await screen.findByRole('dialog', { name: 'Filters' })).toBeTruthy();
  });
 
- it('asks for a custom range in a modal and shows it in the Period pop-up', async () => {
+ it('asks for a custom range in a modal and shows it in the Period switch', async () => {
   const { calls } = setup();
   await screen.findByText('Invoice export');
-  press(screen.getByRole('combobox', { name: 'Period' }));
-  fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Custom Range…' }));
-  const dialog = await screen.findByRole('dialog', { name: 'Custom Range' });
+  pick('Period', 'Custom…');
+  const dialog = await screen.findByRole('dialog', { name: 'Custom range' });
   fireEvent.change(within(dialog).getByLabelText('From'), { target: { value: '2026-11-05' } });
   fireEvent.change(within(dialog).getByLabelText('To'), { target: { value: '2026-11-01' } });
   expect((within(dialog).getByRole('button', { name: 'Apply' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(within(dialog).getByLabelText('To'), { target: { value: '2026-11-07' } });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
-  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Period' }).textContent).toBe('Nov 5 – Nov 7'));
+  await waitFor(() => expect(chosen('Period')).toBe('Nov 5 – Nov 7'));
   await waitFor(() => expect(summaries(calls).some(s => new Date(s.start as string).getDate() === 5 && new Date(s.end as string).getDate() === 8)).toBe(true));
  });
 
- it('narrows the table as you search, leaving the period’s figures alone', async () => {
+ it('narrows the list as you search, leaving the period’s figures alone', async () => {
   setup();
   await screen.findByText('Invoice export');
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'zzz' } });
   expect(await screen.findByText('No tasks match “zzz”')).toBeTruthy();
-  expect(metric('Tasks')).toBe('1');
-  expect(metric('Estimated cost')).toBe('$10.00');
+  expect(tiles()[2]).toBe('1 Tasks');
+  expect(figure()).toBe('$10.00');
  });
 
- it('shows the columns chosen in Columns, remembers them, and tells the View menu', async () => {
-  const { hub, menu } = setup();
-  await screen.findByText('Invoice export');
-  const header = () => within(screen.getByRole('table')).getAllByRole('columnheader').map(h => h.textContent);
-  expect(header()).toEqual(['Task', 'Estimated Cost', 'Commits', 'vs. Typical', 'Actions']);
-  expect(menu.at(-1)?.finopsColumns).toEqual([{ name: 'Commits', checked: true }, { name: 'vs. Typical', checked: true }, { name: 'Tokens', checked: false }, { name: 'Re-reading', checked: false }, { name: 'Rework', checked: false }, { name: 'Agents', checked: false }]);
-  press(screen.getByRole('button', { name: 'Columns' }));
-  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitemcheckbox', { name: 'Tokens' }));
-  expect(header()).toContain('Tokens');
-  act(() => hub.dispatch('finops-column:Commits'));
-  expect(header()).toEqual(['Task', 'Estimated Cost', 'vs. Typical', 'Tokens', 'Actions']);
-  expect(JSON.parse(localStorage.getItem('openbox.finops.columns')!)).toEqual(['vs. Typical', 'Tokens']);
-  expect(menu.at(-1)?.finopsColumns?.find(c => c.name === 'Commits')?.checked).toBe(false);
-  act(() => hub.dispatch('finops-column:Bogus'));
-  expect(header()).toEqual(['Task', 'Estimated Cost', 'vs. Typical', 'Tokens', 'Actions']);
- });
-
- it('names each task’s agents in the optional Agents column, and who named the task', async () => {
+ it('names each task’s agents and project in its row', async () => {
   setup((kind, doc) => { if (kind === 'items') doc.data.items[0].providers = ['claude-code', 'codex']; });
   await screen.findByText('Invoice export');
-  expect(screen.getByText('Feature · Named by you')).toBeTruthy();
-  press(screen.getByRole('button', { name: 'Columns' }));
-  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitemcheckbox', { name: 'Agents' }));
-  const table = screen.getByRole('table');
-  expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toContain('Agents');
-  expect(within(table).getByText('Claude Code, Codex')).toBeTruthy();
+  expect(taskRow('Invoice export').textContent).toContain('Claude Code, Codex · Feature');
  });
 
  it('offers Try Again on a failed load, reading the period again as View → Refresh does', async () => {
   let failing = true;
   const { calls } = setup((kind, doc) => { if (kind === 'summary' && failing) { doc.kind = 'nope'; } });
-  const retry = await screen.findByRole('button', { name: 'Try Again' });
+  const retry = await screen.findByRole('button', { name: 'Try again' });
   expect(screen.queryByText('Invoice export')).toBeNull();
   const before = summaries(calls).length;
   failing = false;
   fireEvent.click(retry);
   expect(await screen.findByText('Invoice export')).toBeTruthy();
   expect(summaries(calls).length).toBeGreaterThan(before);
-  expect(screen.queryByRole('button', { name: 'Try Again' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
  });
 
- it('starts with the remembered columns, ignoring any it does not know', async () => {
-  localStorage.setItem('openbox.finops.columns', JSON.stringify(['Rework', 'Nope']));
-  setup();
-  await screen.findByText('Invoice export');
-  expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Task', 'Estimated Cost', 'Rework', 'Actions']);
- });
-
- it('opens a task’s receipt page from its row, and comes back to FinOps', async () => {
+ it('opens a task’s panel from Details, above the list, and closes it', async () => {
   platform.track.mockClear();
   const { calls } = setup();
-  fireEvent.click((await screen.findByText('Invoice export')).closest('tr')!);
-  const toolbar = await screen.findByRole('banner');
-  expect(await within(toolbar).findByRole('heading', { name: 'Invoice export' })).toBeTruthy();
+  fireEvent.click(within(taskRow(await screen.findByText('Invoice export').then(() => 'Invoice export'))).getByRole('button', { name: 'Details for Invoice export' }));
+  const panel = await screen.findByRole('region', { name: 'Task' });
+  expect(within(panel).getByText('Task')).toBeTruthy();
+  expect(await within(panel).findByRole('heading', { name: 'Invoice export' })).toBeTruthy();
+  expect(await within(panel).findByText('What it cost')).toBeTruthy();
+  for (const title of ['What it produced', 'How efficient', 'Compared with your typical']) expect(within(panel).getByText(title)).toBeTruthy();
   expect(platform.track).toHaveBeenCalledExactlyOnceWith('finops_receipt_opened');
   await waitFor(() => expect(calls.some(c => c.args[1] === 'receipt' && c.input.work_item_id === 'work-99170048d1df1c6ac629a26c')).toBe(true));
-  fireEvent.click(within(toolbar).getByRole('button', { name: 'Back' }));
-  expect(await screen.findByRole('heading', { name: 'FinOps' })).toBeTruthy();
+  // The page stays Costs: the panel sits between the breakdown and the tasks.
+  expect(screen.getByRole('heading', { name: 'Costs' })).toBeTruthy();
+  expect(panel.compareDocumentPosition(screen.getByRole('region', { name: 'Tasks' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Task' })).toBeNull());
  });
 
  it('changes a task’s status from its row menu, then reads the list again', async () => {
   const { calls } = setup((kind, doc) => { if (kind === 'mutate') Object.assign(doc, { schema_version: 1, finops_version: 1, kind: 'mutate', data: { epoch: 1, revision: 2, work_item_id: 'w', duplicate: false } }); });
   await screen.findByText('Invoice export');
   const before = calls.filter(c => c.args[1] === 'items').length;
-  press(screen.getByRole('button', { name: 'Task Actions' }));
-  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Mark Completed' }));
+  press(screen.getByRole('button', { name: 'Task actions' }));
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Mark completed' }));
   await waitFor(() => expect(calls.find(c => c.args[1] === 'mutate')?.input).toMatchObject({ action: 'update', status: 'completed' }));
   await waitFor(() => expect(calls.filter(c => c.args[1] === 'items').length).toBeGreaterThan(before));
  });
@@ -281,7 +282,7 @@ describe('FinOps', () => {
    const outcomes = () => of('outcome').map(c => c.args.at(-1));
    return { ...cli, of, outcomes };
   }
-  const rows = () => within(screen.getByRole('table')).getAllByRole('row').slice(1).map(r => r.querySelector('[data-user-content]')?.textContent);
+  const rows = () => [...within(screen.getByRole('region', { name: 'Tasks' })).getAllByRole('button', { name: /^Details for / })].map(b => b.getAttribute('aria-label')!.replace('Details for ', ''));
   const ten = (from: number) => Array.from({ length: 10 }, (_, n) => `Task ${from + n}`);
   const pager = () => screen.getByRole('navigation', { name: 'Pages' });
 
@@ -289,15 +290,14 @@ describe('FinOps', () => {
    const { of, outcomes } = many();
    await screen.findByText('Task 0');
    expect(of('items').map(c => c.input)).toEqual([expect.objectContaining({ limit: 10, offset: 0, snapshot_sequence: 4 })]);
-   expect(metric('Tasks')).toBe('120');
+   expect(tiles()[2]).toBe('120 Tasks');
    expect(rows()).toEqual(ten(0));
    await waitFor(() => expect(outcomes()).toHaveLength(10));
    expect(new Set(outcomes())).toEqual(new Set(Array.from({ length: 10 }, (_, n) => `work-${n}`)));
    // Commits are counted per task, so the period's total is not known from one page of it, and the
-   // card says so in visible text rather than a hover title.
-   expect(metric('Commits')).toBe('—');
-   expect(within(metricCard('Commits')).getByText('Counted per task')).toBeTruthy();
-   expect(metricCard('Commits').querySelector('[title]')).toBeNull();
+   // page says so in visible text rather than a hover title.
+   expect(tiles()[1]).toBe('— Commits');
+   expect(screen.getByText('Commit totals show when all the period’s tasks fit on one page.')).toBeTruthy();
   });
 
   it('reads the next page from the CLI, at the same snapshot, and only its commits', async () => {
@@ -322,10 +322,10 @@ describe('FinOps', () => {
    await waitFor(() => expect(outcomes()).toHaveLength(20));
    const summaries = of('summary').length;
    const items = of('items').length;
-   const row = screen.getByText('Task 21').closest('tr')!;
-   press(within(row).getByRole('button', { name: 'Task Actions' }));
-   fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Mark Completed' }));
-   await waitFor(() => expect(within(screen.getByText('Task 21').closest('tr')!).getByText('Done')).toBeTruthy());
+   const row = taskRow('Task 21');
+   press(within(row).getByRole('button', { name: 'Task actions' }));
+   fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Mark completed' }));
+   await waitFor(() => expect(within(taskRow('Task 21')).getByText('Done')).toBeTruthy());
    expect(of('items').length).toBe(items + 1);
    // Read at the newest snapshot, so the new status shows; the page and its place are kept.
    expect(of('items').at(-1)?.input).toMatchObject({ limit: 10, offset: 20 });
@@ -340,16 +340,16 @@ describe('FinOps', () => {
    expect(of('items').at(-1)?.input).toMatchObject({ offset: 30, snapshot_sequence: 5 });
   });
 
-  it('comes back from a receipt to the page it was opened from', async () => {
+  it('keeps the page a task panel was opened from, and closing it stays there', async () => {
    many();
    await screen.findByText('Task 0');
    fireEvent.click(within(pager()).getByRole('button', { name: '2' }));
    await waitFor(() => expect(rows()).toEqual(ten(10)));
-   fireEvent.click(screen.getByText('Task 12').closest('tr')!);
-   const toolbar = await screen.findByRole('banner');
-   fireEvent.click(await within(toolbar).findByRole('button', { name: 'Back' }));
-   await screen.findByRole('heading', { name: 'FinOps' });
-   await waitFor(() => expect(rows()).toEqual(ten(10)));
+   fireEvent.click(taskRow('Task 12'));
+   const panel = await screen.findByRole('region', { name: 'Task' });
+   fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+   await waitFor(() => expect(screen.queryByRole('region', { name: 'Task' })).toBeNull());
+   expect(rows()).toEqual(ten(10));
    expect(within(pager()).getByRole('button', { name: '2' }).getAttribute('aria-current')).toBe('page');
   });
 
@@ -363,7 +363,7 @@ describe('FinOps', () => {
    const reads = of('items').slice(before);
    expect(reads).toHaveLength(1);
    expect(reads[0]!.input).toMatchObject({ text: 'task 115', limit: 10, offset: 0, snapshot_sequence: 4 });
-   expect(metric('Tasks')).toBe('120');
+   expect(tiles()[2]).toBe('120 Tasks');
   });
 
   it('pages through the matches the CLI found', async () => {
@@ -382,7 +382,7 @@ describe('FinOps', () => {
    await screen.findByText('Task 0');
    fireEvent.click(within(pager()).getByRole('button', { name: '2' }));
    await waitFor(() => expect(rows()).toEqual(ten(10)));
-   choose('Period', 'This Month');
+   pick('Period', 'This month');
    await waitFor(() => expect(of('items').at(-1)?.input).toMatchObject({ offset: 0 }));
    await waitFor(() => expect(rows()).toEqual(ten(0)));
   });
@@ -392,8 +392,7 @@ describe('FinOps', () => {
   const commit = (n: number) => ({ sha: String(n).repeat(40), subject: `Commit ${n}`, author_time: '2026-11-18T10:00:00Z', checkout: '/r/api', lines_added: 1, lines_removed: 0 });
   setup((kind, doc) => { if (kind === 'outcome') Object.assign(doc.data, { commits: [1, 2, 3].map(commit), linked: 3 }); });
   await screen.findByText('Invoice export');
-  await waitFor(() => expect(metric('Commits')).toBe('3'));
-  expect(within(metricCard('Commits')).queryByText('Counted per task')).toBeNull();
+  await waitFor(() => expect(tiles()[1]).toBe('3 Commits'));
  });
 
  it('reads the period again on View → Refresh, keeping the page’s place', async () => {
@@ -419,7 +418,7 @@ describe('FinOps', () => {
   services = checkedBridge({ run });
   render(<Finops/>);
   await screen.findByText('Invoice export');
-  choose('Period', 'This Month');
+  pick('Period', 'This month');
   await waitFor(() => expect(release).toBeDefined());
   fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
   choose('Agent', 'Codex');

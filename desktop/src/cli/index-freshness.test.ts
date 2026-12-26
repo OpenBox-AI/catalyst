@@ -8,6 +8,7 @@ const document = (body: Record<string, unknown>): CliOutcome => ({ kind: "docume
 
 describe("reads that pass --no-ingest", () => {
   it.each([
+    [["checks", "review"]],
     [["attention"]],
     [["attention", "--provider", "codex"]],
     [["attention", "notifications", "--after", "abc"]],
@@ -30,6 +31,7 @@ describe("reads that pass --no-ingest", () => {
 
   it.each([
     [["index", "refresh"]],
+    [["checks", "wrong", "abc"]],
     [["doctor"]],
     [["scan"]],
     [["version"]],

@@ -61,15 +61,15 @@ pub struct StatusLine {
 /// restart. A pending restart is the most specific thing to say, so it leads.
 pub fn status_line(health: &str, restart: &[String]) -> StatusLine {
     let (text, dot, actionable) = match (restart, health) {
-        ([one], _) => (format!("{one} Needs a Restart"), Dot::Yellow, true),
+        ([one], _) => (format!("{one} needs a restart"), Dot::Yellow, true),
         ([_, _, ..], _) => (
-            format!("{} Agents Need a Restart", restart.len()),
+            format!("{} agents need a restart", restart.len()),
             Dot::Yellow,
             true,
         ),
-        ([], "ok") => ("Protection On".to_string(), Dot::Green, false),
-        ([], "warn") => ("Protection Needs Attention".to_string(), Dot::Yellow, true),
-        ([], _) => ("Protection Off".to_string(), Dot::Red, true),
+        ([], "ok") => ("Checks on".to_string(), Dot::Green, false),
+        ([], "warn") => ("Catalyst needs attention".to_string(), Dot::Yellow, true),
+        ([], _) => ("Checks off".to_string(), Dot::Red, true),
     };
     StatusLine {
         text,
@@ -78,13 +78,13 @@ pub fn status_line(health: &str, restart: &[String]) -> StatusLine {
     }
 }
 
-/// "1 Decision Waiting" or "N Decisions Waiting"; nothing when none are, or
+/// "1 decision waiting" or "N Decisions Waiting"; nothing when none are, or
 /// when the count could not be read.
 pub fn decisions_line(waiting: Option<u64>) -> Option<String> {
     match waiting? {
         0 => None,
-        1 => Some("1 Decision Waiting".to_string()),
-        n => Some(format!("{n} Decisions Waiting")),
+        1 => Some("1 decision waiting".to_string()),
+        n => Some(format!("{n} decisions waiting")),
     }
 }
 
@@ -130,13 +130,13 @@ pub fn create(app: &AppHandle, updates: bool) -> tauri::Result<()> {
     let status = IconMenuItem::with_id(
         app,
         STATUS_ID,
-        "Checking OpenBox…",
+        "Checking Catalyst…",
         false,
         None,
         None::<&str>,
     )?;
     let decisions = MenuItem::with_id(app, DECISIONS_ID, "", true, None::<&str>)?;
-    let open = MenuItem::with_id(app, "open", "Open OpenBox", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open Catalyst", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let check = MenuItem::with_id(
         app,
@@ -148,11 +148,11 @@ pub fn create(app: &AppHandle, updates: bool) -> tauri::Result<()> {
     let protection = MenuItem::with_id(
         app,
         crate::protection::MENU_ID,
-        "Pause OpenBox…",
+        "Pause Catalyst…",
         false,
         None::<&str>,
     )?;
-    let quit = MenuItem::with_id(app, "quit", "Quit OpenBox", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Catalyst", true, None::<&str>)?;
     let (sep1, sep2) = (
         PredefinedMenuItem::separator(app)?,
         PredefinedMenuItem::separator(app)?,
@@ -171,7 +171,7 @@ pub fn create(app: &AppHandle, updates: bool) -> tauri::Result<()> {
             "../icons/tray-template.png"
         ))?)
         .icon_as_template(true)
-        .tooltip("OpenBox")
+        .tooltip("Catalyst")
         .menu(&menu)
         .show_menu_on_left_click(true)
         .build(app)?;
@@ -197,7 +197,7 @@ pub fn open_main_window(app: &AppHandle) {
         return;
     }
     let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
-        .title("OpenBox")
+        .title("Catalyst")
         .inner_size(960.0, 680.0)
         .min_inner_size(720.0, 480.0)
         // The page takes dropped files itself (images onto Send Feedback).
@@ -318,13 +318,13 @@ pub fn set_protection_lifecycle(app: &AppHandle, state: &crate::protection::Stat
     } else if state.pending_admin {
         set_status(app, "Administrator approval needed");
     } else if state.phase == "paused" {
-        set_status(app, "OpenBox paused");
+        set_status(app, "Catalyst paused");
     } else if state.phase == "checking" {
-        set_status(app, "Checking OpenBox…");
+        set_status(app, "Checking Catalyst…");
     } else if state.phase == "active" {
-        set_status(app, "Checking OpenBox protection…");
+        set_status(app, "Checking your agents…");
     } else {
-        set_status(app, "OpenBox protection needs attention");
+        set_status(app, "Catalyst needs attention");
     }
 }
 
@@ -342,7 +342,7 @@ mod tests {
         assert_eq!(
             status_line("ok", &[]),
             StatusLine {
-                text: "Protection On".into(),
+                text: "Checks on".into(),
                 dot: Dot::Green,
                 actionable: false
             }
@@ -354,14 +354,14 @@ mod tests {
         assert_eq!(
             status_line("ok", &names(&["Codex"])),
             StatusLine {
-                text: "Codex Needs a Restart".into(),
+                text: "Codex needs a restart".into(),
                 dot: Dot::Yellow,
                 actionable: true
             }
         );
         assert_eq!(
             status_line("warn", &names(&["Codex", "Claude Code"])).text,
-            "2 Agents Need a Restart"
+            "2 agents need a restart"
         );
     }
 
@@ -369,13 +369,13 @@ mod tests {
     fn degraded_protection_is_never_reported_as_on() {
         let warn = status_line("warn", &[]);
         assert_eq!((warn.dot, warn.actionable), (Dot::Yellow, true));
-        assert_ne!(warn.text, "Protection On");
+        assert_ne!(warn.text, "Checks on");
         for health in ["error", "", "unknown"] {
             let line = status_line(health, &[]);
             assert_eq!(
                 line,
                 StatusLine {
-                    text: "Protection Off".into(),
+                    text: "Checks off".into(),
                     dot: Dot::Red,
                     actionable: true
                 },
@@ -390,11 +390,11 @@ mod tests {
         assert_eq!(decisions_line(Some(0)), None);
         assert_eq!(
             decisions_line(Some(1)).as_deref(),
-            Some("1 Decision Waiting")
+            Some("1 decision waiting")
         );
         assert_eq!(
             decisions_line(Some(4)).as_deref(),
-            Some("4 Decisions Waiting")
+            Some("4 decisions waiting")
         );
     }
 

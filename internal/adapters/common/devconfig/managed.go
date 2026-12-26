@@ -249,6 +249,17 @@ func brokenManagedLock(managed managedState, fieldName string) (value, locked bo
 	return v, ok
 }
 
+// A process environment cannot substitute for confirmation of a weaker
+// protection setting. Ignore such overrides so the effective source survives.
+func boolOverride(name string) (bool, bool) {
+	raw, set := os.LookupEnv(name)
+	on := IsTruthy(raw)
+	if !on && (name == EnvSecretDetection || name == EnvOrgConstraints) {
+		return false, false
+	}
+	return on, set
+}
+
 func resolveBoolWithSource(fieldName string, field func(DevConfig) *bool, def bool, envKey string) (bool, Source) {
 	value, source := def, SourceDefault
 
@@ -269,8 +280,8 @@ func resolveBoolWithSource(fieldName string, field func(DevConfig) *bool, def bo
 			value, source = *v, SourceUser
 		}
 	}
-	if v, ok := os.LookupEnv(envKey); ok {
-		value, source = IsTruthy(v), SourceEnv
+	if v, ok := boolOverride(envKey); ok {
+		value, source = v, SourceEnv
 	}
 	return value, source
 }
@@ -323,8 +334,8 @@ func resolveBoolAt(fieldName string, field func(DevConfig) *bool, def bool, envK
 		}
 	}
 
-	if v, ok := os.LookupEnv(envKey); ok {
-		value = IsTruthy(v)
+	if v, ok := boolOverride(envKey); ok {
+		value = v
 	}
 	return value
 }
@@ -462,7 +473,7 @@ func configBoolField(key string) (postureField, bool) {
 	}
 	switch key {
 	case "org_constraints":
-		return postureField{name: key, field: func(c DevConfig) *bool { return c.OrgConstraints }, def: true}, true
+		return postureField{name: key, field: func(c DevConfig) *bool { return c.OrgConstraints }, def: true, env: EnvOrgConstraints}, true
 	case "multiplayer":
 		return postureField{name: key, field: func(c DevConfig) *bool { return c.Multiplayer }, def: true, env: EnvMultiplayer}, true
 	}
@@ -498,15 +509,8 @@ func ResolveBoolAtWithSource(path, key string) (value bool, source Source, ok bo
 			}
 		}
 	}
-	if key == "org_constraints" {
-		// OPENBOX_ORG_CONSTRAINTS can only turn it on.
-		if e, set := os.LookupEnv(EnvOrgConstraints); set && IsTruthy(e) {
-			return true, SourceEnv, true
-		}
-		return value, source, true
-	}
-	if v, set := os.LookupEnv(f.env); set && f.env != "" {
-		value, source = IsTruthy(v), SourceEnv
+	if v, set := boolOverride(f.env); set {
+		value, source = v, SourceEnv
 	}
 	return value, source, true
 }

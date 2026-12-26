@@ -111,6 +111,32 @@ func TestSessionListHidesConfirmedSuggestions(t *testing.T) {
 			t.Fatalf("read %d: sessions %v, page total %d, want %v", read, got, result.Page.Total, want)
 		}
 	}
+
+	// The old suggestion filter only changed presentation. Workspace must
+	// retain all nine records without constructing rows from recording pins.
+	store, err := sessionstate.StoreFor("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PinRecording("excluded", sessionstate.ExcludeSession); err != nil {
+		t.Fatal(err)
+	}
+	a, out, errb := testApp(map[string]string{"OPENBOX_TRACE_DIR": dir})
+	if code := a.run([]string{"session", "list", "--json", "--all", "--workspace-view", "all"}); code != exitOK {
+		t.Fatal(errb)
+	}
+	var result struct{ Sessions []sessionListEntry }
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, entry := range result.Sessions {
+		ids = append(ids, entry.SessionID)
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, []string{"extracted", "manual", "mixed", "no-trace", "ordinary", "pending", "saved-fork", "startup", "unqueued"}) {
+		t.Fatalf("retained sessions = %v", ids)
+	}
 }
 
 func TestCodexHomeModelRecording(t *testing.T) {

@@ -1,4 +1,4 @@
-# OpenBox CLI
+# OpenBox Catalyst CLI
 
 Start with [installation and setup](../../docs/getting-started.md). For CLI development, run these from the repository root:
 

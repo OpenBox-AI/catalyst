@@ -56,7 +56,7 @@ func TestLMSDetachedClassificationWaitsInSharedQueueAndPersists(t *testing.T) {
 set -eu
 case "$(cat)" in
   "Rule: Keep the examples.")
-    printf '%s\n' '{"type":"result","subtype":"success","structured_output":{"cannotExpress":true,"nodes":[],"examples":[],"explanation":"Judge each action.","applicability":"unclear","commandTriggers":[]}}'
+    printf '%s\n' '{"type":"result","subtype":"success","structured_output":{"cannotExpress":true,"nodes":[],"examples":[],"explanation":"Judge each action.","applicability":"unclear","subject":"unspecified","commandTriggers":[]}}'
     ;;
   *"Hold the inference slot."*)
     while [ ! -f "$CLAUDE_CONFIG_DIR/release" ]; do sleep 0.02; done

@@ -15,8 +15,9 @@ func marshalSpoolEvent(ev client.DevEvent) ([]byte, error) {
 	}
 	return json.Marshal(struct {
 		client.DevEvent
-		Origin *client.EventProvenance `json:"_openbox_local_provenance,omitempty"`
-	}{ev, origin})
+		Binding string                  `json:"_openbox_delivery_binding,omitempty"`
+		Origin  *client.EventProvenance `json:"_openbox_local_provenance,omitempty"`
+	}{ev, ev.QueueBinding, origin})
 }
 
 func unmarshalSpoolEvent(data []byte, ev *client.DevEvent) error {
@@ -25,9 +26,15 @@ func unmarshalSpoolEvent(data []byte, ev *client.DevEvent) error {
 	}
 	ev.LocalProvenance = nil
 	var envelope struct {
-		Origin json.RawMessage `json:"_openbox_local_provenance"`
+		Binding string          `json:"_openbox_delivery_binding"`
+		Origin  json.RawMessage `json:"_openbox_local_provenance"`
 	}
-	if json.Unmarshal(data, &envelope) != nil || len(envelope.Origin) == 0 {
+	ev.QueueBinding = ""
+	if json.Unmarshal(data, &envelope) != nil {
+		return nil
+	}
+	ev.QueueBinding = envelope.Binding
+	if len(envelope.Origin) == 0 {
 		return nil
 	}
 	var origin client.EventProvenance

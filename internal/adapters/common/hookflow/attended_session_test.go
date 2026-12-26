@@ -70,6 +70,37 @@ func TestUnattendedPromptReason(t *testing.T) {
 	}
 }
 
+// A reply typed into a Claude Code background session may answer a held
+// action. Its prompt still states no intent, and a CLI started from an agent's
+// tool shell, which inherits the session's folder variable, answers nothing.
+func TestUntrustedReplyReasonAcceptsABackgroundSession(t *testing.T) {
+	background := map[string]string{claudeAttended: "0", claudeJobDir: "/Users/dev/.claude/jobs/1a2b"}
+	for _, tc := range []struct {
+		name, provider string
+		env            map[string]string
+		ancestors      []string
+		refused        string
+	}{
+		{name: "background session", provider: "claude-code", env: background, ancestors: []string{"sh", nativeClaude, nativeClaude}},
+		{name: "attended session", provider: "claude-code", env: map[string]string{claudeAttended: "1"}, ancestors: []string{"sh", "claude", "zsh"}},
+		{name: "claude -p", provider: "claude-code", env: map[string]string{claudeAttended: "0"}, ancestors: []string{"sh", "claude", "zsh"}, refused: "unattended"},
+		{name: "no attendance flag", provider: "claude-code", env: map[string]string{claudeJobDir: "/jobs/1"}, ancestors: []string{"sh", "claude"}, refused: "did not report"},
+		{name: "claude -p from a background session's shell", provider: "claude-code", env: background, ancestors: []string{"sh", nativeClaude, "zsh", nativeClaude}, refused: "another coding agent (claude)"},
+		{name: "codex exec from a background session's shell", provider: "codex", env: map[string]string{"CLAUDECODE": "1", claudeJobDir: "/jobs/1"}, refused: "CLAUDECODE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer SetSessionProbeForTest(tc.env, tc.ancestors...)()
+			got := untrustedReplyReason(tc.provider)
+			if tc.refused == "" && got != "" || tc.refused != "" && !strings.Contains(got, tc.refused) {
+				t.Fatalf("untrustedReplyReason = %q, want %q", got, tc.refused)
+			}
+			if tc.env[claudeAttended] == "0" && unattendedPromptReason(tc.provider) == "" {
+				t.Fatal("an unattended session may state intent")
+			}
+		})
+	}
+}
+
 // A provider whose name is not recognised is nested under an agent above it
 // when it runs that agent's executable (a link, or a copy of the same bytes),
 // and not when it runs another program, such as a test binary started from
@@ -119,7 +150,7 @@ func TestUnattendedPromptReasonComparesAnUnnamedProvidersExecutable(t *testing.T
 func TestUnattendedPromptReasonRefusesAnUnreadableProcessTable(t *testing.T) {
 	p := attendedSessionProbe{getenv: func(string) string { return "" }, self: 10,
 		process: func(pid int) (int, string, bool) { return pid + 1, "zsh", pid < 12 }}
-	if got := p.unattended("codex"); !strings.Contains(got, "could not be read") {
+	if got := p.unattended("codex", false); !strings.Contains(got, "could not be read") {
 		t.Fatalf("unreadable ancestry = %q", got)
 	}
 }
@@ -188,7 +219,7 @@ func TestAttendedSessionProbeHelper(t *testing.T) {
 	if len(steps) == 0 {
 		root, _ := strconv.Atoi(os.Getenv(probeRootEnv))
 		p := attendedSessionProbe{getenv: func(string) string { return "" }, process: osProcess, executable: osExecutable, self: os.Getpid(), root: root}
-		fmt.Printf("probe-result=%q\n", p.unattended("codex"))
+		fmt.Printf("probe-result=%q\n", p.unattended("codex", false))
 		return
 	}
 	var cmd *exec.Cmd

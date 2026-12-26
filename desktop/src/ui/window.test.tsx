@@ -88,8 +88,8 @@ describe("Window", () => {
   it("offers Show Sidebar at the toolbar's leading edge, after the window controls, only while the sidebar is hidden", () => {
     const api = shell({ sidebarHidden: true });
     const { container, rerender } = renderWith(<ShellContext.Provider value={api}><Window toolbar={<Toolbar title="Rules" />}>x</Window></ShellContext.Provider>, fakeCli({}));
-    const show = screen.getByRole("button", { name: "Show Sidebar" });
-    expect(show.title).toBe("Show Sidebar (⌃⌘S)");
+    const show = screen.getByRole("button", { name: "Show sidebar" });
+    expect(show.title).toBe("Show sidebar (⌃⌘S)");
     const lead = show.parentElement!;
     // Room for the traffic lights the system draws over the window's corner.
     expect(classes(lead)).toContain("pl-20");
@@ -98,11 +98,11 @@ describe("Window", () => {
     fireEvent.click(show);
     expect(api.toggleSidebar).toHaveBeenCalledOnce();
     rerender(<ShellContext.Provider value={shell()}><Window toolbar={<Toolbar title="Rules" />}>x</Window></ShellContext.Provider>);
-    expect(screen.queryByRole("button", { name: "Show Sidebar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show sidebar" })).toBeNull();
   });
 
   it("works outside the app window, as a screen's own test renders it", () => {
     render(<Window toolbar={<Toolbar title="Rules" />}>x</Window>);
-    expect(screen.queryByRole("button", { name: "Show Sidebar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show sidebar" })).toBeNull();
   });
 });

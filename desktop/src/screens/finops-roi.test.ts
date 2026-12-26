@@ -40,7 +40,7 @@ describe('efficiency', () => {
  it('gives one tip only when a driver dominates', () => {
   const rr = (bp: number) => ({ nanos: 1, bp, partial: false });
   const rw = (bp: number, unlabelledBp = 0) => ({ nanos: 1, bp, unlabelledBp });
-  expect(tip(rr(5100), rw(3000))).toBe('Start a fresh session when you switch tasks.');
+  expect(tip(rr(5100), rw(3000))).toBe('Start a new chat when you switch tasks.');
   expect(tip(rr(4000), rw(2600))).toBe('A lot of this went to redoing work; a clearer first prompt or plan usually helps.');
   expect(tip(rr(5000), rw(2500))).toBeUndefined();
   expect(tip(undefined, undefined)).toBeUndefined();
@@ -51,12 +51,12 @@ describe('efficiency', () => {
 
 describe('comparison', () => {
  it('compares the whole task with the typical task of its type', () => {
-  expect(comparison(54_850_000_000, { work_type: 'bugfix', median_usd_nanos: 30_470_000_000, tasks: 12 })).toEqual({ ratio: '1.8×', text: '1.8× your typical bug fix', detail: 'your typical bug fix: $30.47, the middle of 12 similar tasks' });
+  expect(comparison(54_850_000_000, { work_type: 'bugfix', median_usd_nanos: 30_470_000_000, tasks: 12 })).toEqual({ ratio: '1.8×', text: '1.8× your typical bug fix', detail: 'your typical bug fix: $30.47 (the median of 12 similar tasks)' });
   expect(comparison(4_000_000_000, { work_type: 'feature', median_usd_nanos: 10_000_000_000, tasks: 5 })?.text).toBe('0.4× your typical feature');
   expect(comparison(1, undefined)).toBeUndefined();
   // A task with no priced cost has nothing to compare; a partly priced one says so.
   expect(comparison(0, { work_type: 'feature', median_usd_nanos: 10, tasks: 5 }, { priced: false, partial: false })).toBeUndefined();
-  expect(comparison(20, { work_type: 'feature', median_usd_nanos: 10, tasks: 5 }, { priced: true, partial: true })?.text).toBe('2× your typical feature (partial)');
+  expect(comparison(20, { work_type: 'feature', median_usd_nanos: 10, tasks: 5 }, { priced: true, partial: true })?.text).toBe('2× your typical feature · priced so far');
   const typical = (work_type: string) => comparison(2, { work_type, median_usd_nanos: 1, tasks: 5 })?.text;
   expect(['other', 'unknown', 'docs', 'style', 'refactor', 'test'].map(typical)).toEqual(['2× your typical task', '2× your typical task', '2× your typical docs task', '2× your typical style change', '2× your typical refactor', '2× your typical test task']);
  });

@@ -522,14 +522,15 @@ func (s *atrSurface) addExecutedFiles(projectRoot string) {
 			// link target's parent, as the shell resolves it.
 			path = r.cwd + string(filepath.Separator) + path
 		}
-		if clean := filepath.Clean(path); !seen[clean] {
-			seen[clean] = true
-			s.addExecutedFile(dir, root, path)
+		// A parent step through a symlink may change the resolved file.
+		if !seen[path] {
+			seen[path] = true
+			s.addExecutedFile(dir, root, projectRoot, path)
 		}
 	}
 }
 
-func (s *atrSurface) addExecutedFile(dir *os.Root, root, path string) {
+func (s *atrSurface) addExecutedFile(dir *os.Root, root, projectRoot, path string) {
 	clean := filepath.Clean(path)
 	written := false
 	for _, sink := range s.sinks {
@@ -543,7 +544,7 @@ func (s *atrSurface) addExecutedFile(dir *os.Root, root, path string) {
 	case err != nil:
 		// A missing file may be created earlier in the same command, by a
 		// download or a patch: its content is unknown.
-		if !(written && errors.Is(err, fs.ErrNotExist)) && insideDir(root, clean) {
+		if !(written && errors.Is(err, fs.ErrNotExist)) && (insideDir(root, clean) || insideDir(projectRoot, clean)) {
 			s.segments = append(s.segments, atrSegment{gap: true})
 		}
 		return

@@ -12,8 +12,8 @@ describe("the CLI's answers when installing hooks stops at the administrator ste
       kind: "needs_admin",
       tools: ["claude-code", "codex"],
       options: [
-        "An administrator enters their name and password at the OpenBox app's install prompt (or runs the setup with you in this terminal).",
-        "IT deploys OpenBox's managed hook files with your device-management tool (deployments/managed in the OpenBox release).",
+        "An administrator enters their name and password at the OpenBox app’s install prompt (or runs the setup with you in this terminal).",
+        "IT deploys OpenBox’s managed hook files with your device-management tool (deployments/managed in the OpenBox release).",
       ],
     });
   });

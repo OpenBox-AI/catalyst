@@ -13,7 +13,7 @@ func TestCatalystChatWrongLabel_Codex(t *testing.T) {
 	s := newCodexReviewSession(t, "thr-chat-wrong")
 	prompts := autonomousOff(t)
 	patch := func(id string) string { return s.backendPatch("", id, "organization") }
-	out, _ := runHook(t, "PreToolUse", patch("call-held"))
+	out := heldHook(t, patch("call-held"))
 	_, reason, _ := parsePreToolUse(t, []byte(out))
 	m := catalystChatLabel.FindStringSubmatch(reason)
 	if m == nil || !strings.Contains(reason, m[1]+": Wrong") || !strings.Contains(reason, "releases nothing") {

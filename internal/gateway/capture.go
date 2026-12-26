@@ -189,6 +189,7 @@ func capRunes(s string) string {
 
 // Captured is the evidence one relayed model call produces.
 type Captured struct {
+	ConversationKey string
 	RequestHeaders  map[string]string
 	ResponseHeaders map[string]string
 	RequestBody     string
@@ -230,6 +231,7 @@ func (c Captured) Elapsed() time.Duration {
 
 // RequestCapture is the request half of the evidence, done before forwarding.
 type RequestCapture struct {
+	ConversationKey string
 	// Fingerprint is taken from the live headers, before Headers below was
 	// redacted.
 	Fingerprint string
@@ -267,6 +269,7 @@ func CaptureRequest(method, url string, reqHeaders http.Header, reqBody string, 
 // headers: a streamed completion runs for seconds afterwards.
 func (r RequestCapture) Complete(status int, respHeaders http.Header, respBody string, at time.Time) Captured {
 	return Captured{
+		ConversationKey:       r.ConversationKey,
 		CredentialFingerprint: r.Fingerprint,
 		RequestHeaders:        r.Headers,
 		ResponseHeaders:       redactHeaders(respHeaders),
@@ -294,6 +297,7 @@ func (r RequestCapture) Complete(status int, respHeaders http.Header, respBody s
 // verdict today.
 func (r RequestCapture) ForGate() Captured {
 	return Captured{
+		ConversationKey:       r.ConversationKey,
 		CredentialFingerprint: r.Fingerprint,
 		RequestHeaders:        r.Headers,
 		RequestBody:           r.Body,
@@ -314,6 +318,10 @@ func (r RequestCapture) ForGate() Captured {
 // Captured value -- this package still redacts every body it hands to an
 // Emitter; RawCapture is an ADDITIONAL, earlier view, not a replacement.
 type RawCapture struct {
+	// CaptureFailure is a fixed reason when transport prevented normalization.
+	// It never contains a provider error, URL, or body.
+	CaptureFailure  string
+	ConversationKey string
 	Method          string
 	URL             string
 	Status          int

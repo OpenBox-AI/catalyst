@@ -33,42 +33,42 @@ const rows = (view: ReturnType<typeof within>): HTMLElement[] => view.getAllByRo
 describe("quality card", () => {
   it("counts the window, names the checks that moved, and lists the rows behind the counts", async () => {
     renderWith(<ReviewWeek since="7d" />, fakeCli({ [reviewKey("7d")]: withQuality(quality) }));
-    const view = await card("This week's quality");
-    const stats = view.getByText("Calls checked").closest('[data-slot="quality-stats"]') as HTMLElement;
+    const view = await card("How well checks did this week");
+    const stats = view.getByText("Actions checked").closest('[data-slot="quality-stats"]') as HTMLElement;
     const figure = (label: string) => within(stats).getByText(label).parentElement?.querySelector("b")?.textContent;
-    expect([figure("Calls checked"), figure("Stopped"), figure("Asked"), figure("Noted"), figure("Marked wrong"), figure("Restored")]).toEqual(["1,284", "1", "1", "1", "1", "1"]);
-    expect(view.getByText("1 check promoted")).toBeTruthy();
-    expect(view.getByText("1 check demoted")).toBeTruthy();
+    expect([figure("Actions checked"), figure("Stopped"), figure("Asked"), figure("Warned"), figure("Marked wrong"), figure("Restored")]).toEqual(["1,284", "1", "1", "1", "1", "1"]);
+    expect(view.getByText("1 check made stricter")).toBeTruthy();
+    expect(view.getByText("1 check made looser")).toBeTruthy();
     expect(rows(view)).toHaveLength(items.length);
     // A change says what happened to the check, in the CLI's own sentence.
     expect(view.getByText("dangerous_commands steps back to monitor: 5 of 12 answers marked wrong in 30 days")).toBeTruthy();
     // The rule's title as the rest of the app words it.
     expect(within(rows(view)[1]!).getByText("Dangerous commands rm rf")).toBeTruthy();
-    // It sits above the rules list.
-    const quality7 = screen.getByRole("region", { name: "This week's quality" });
-    expect(quality7.compareDocumentPosition(screen.getAllByText("Rule block")[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // It follows the rules list, which leads the page.
+    const quality7 = screen.getByRole("region", { name: "How well checks did this week" });
+    expect(quality7.compareDocumentPosition(screen.getAllByText("Blocked by a rule")[0]!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 
   it("titles a 30 day window as one, and leaves out a count of notes and changes when there were none", async () => {
     const none = { ...quality, noted: 0, promoted: 0, demoted: 0, items: items.filter((i) => !["noted", "promoted", "demoted"].includes(i.kind)) };
     renderWith(<ReviewWeek since="30d" />, fakeCli({ [reviewKey("30d")]: withQuality(none) }));
-    const view = await card("Quality over the last 30 days");
-    expect(view.queryByText("Noted", { selector: "span" })).toBeNull();
-    expect(view.queryByText(/check promoted|check demoted/)).toBeNull();
+    const view = await card("How well checks did over the last 30 days");
+    expect(view.queryByText("Warned", { selector: "span" })).toBeNull();
+    expect(view.queryByText(/check made stricter|check made looser/)).toBeNull();
   });
 
   it("filters the rows by kind, Changes being checks promoted or demoted", async () => {
     renderWith(<ReviewWeek since="7d" />, fakeCli({ [reviewKey("7d")]: withQuality(quality) }));
-    const view = await card("This week's quality");
+    const view = await card("How well checks did this week");
     const filter = view.getByRole("radiogroup", { name: "Show rows" });
     const kinds = () => rows(view).map((row) => within(row).getAllByRole("cell")[1]!.textContent);
-    expect(kinds()).toEqual(["Demoted", "Stopped", "Marked wrong", "Asked", "Restored", "Promoted", "Noted"]);
+    expect(kinds()).toEqual(["Made looser", "Stopped", "Marked wrong", "Asked", "Restored", "Made stricter", "Warned"]);
     fireEvent.click(within(filter).getByRole("radio", { name: "Stopped" }));
     expect(kinds()).toEqual(["Stopped"]);
-    fireEvent.click(within(filter).getByRole("radio", { name: "Marked Wrong" }));
+    fireEvent.click(within(filter).getByRole("radio", { name: "Marked wrong" }));
     expect(kinds()).toEqual(["Marked wrong"]);
     fireEvent.click(within(filter).getByRole("radio", { name: "Changes" }));
-    expect(kinds()).toEqual(["Demoted", "Promoted"]);
+    expect(kinds()).toEqual(["Made looser", "Made stricter"]);
     fireEvent.click(within(filter).getByRole("radio", { name: "Restored" }));
     expect(kinds()).toEqual(["Restored"]);
     fireEvent.click(within(filter).getByRole("radio", { name: "All" }));
@@ -78,7 +78,7 @@ describe("quality card", () => {
   it("says so when a filter has no rows", async () => {
     const quiet = { ...quality, items: items.filter((i) => i.kind !== "asked") };
     renderWith(<ReviewWeek since="7d" />, fakeCli({ [reviewKey("7d")]: withQuality(quiet) }));
-    const view = await card("This week's quality");
+    const view = await card("How well checks did this week");
     fireEvent.click(view.getByRole("radio", { name: "Asked" }));
     expect(view.getByText("Nothing here for this filter")).toBeTruthy();
   });
@@ -86,9 +86,9 @@ describe("quality card", () => {
   it("opens the session a row came from, and offers none for a row without one", async () => {
     const shell = fakeShell();
     renderWith(inShell(<ReviewWeek since="7d" />, shell), fakeCli({ [reviewKey("7d")]: withQuality(quality) }));
-    const view = await card("This week's quality");
-    expect(view.getAllByRole("button", { name: /^View session/ })).toHaveLength(3);
-    fireEvent.click(within(rows(view)[1]!).getByRole("button", { name: /^View session/ }));
+    const view = await card("How well checks did this week");
+    expect(view.getAllByRole("button", { name: /^View chat/ })).toHaveLength(3);
+    fireEvent.click(within(rows(view)[1]!).getByRole("button", { name: /^View chat/ }));
     expect(shell.openSession).toHaveBeenCalledWith(SESSION, "timeline");
     expect(within(rows(view)[0]!).queryByRole("button")).toBeNull();
   });
@@ -96,11 +96,11 @@ describe("quality card", () => {
   it("shows ten rows at a time", async () => {
     const many = Array.from({ length: 25 }, (_, i): QualityItem => ({ kind: "stopped", at: at(i), check: "safety", rule: `rule.${i}` }));
     renderWith(<ReviewWeek since="7d" />, fakeCli({ [reviewKey("7d")]: withQuality({ ...quality, stopped: 25, items: many }) }));
-    const view = await card("This week's quality");
+    const view = await card("How well checks did this week");
     expect(rows(view)).toHaveLength(10);
-    fireEvent.click(view.getByRole("button", { name: "Show More (15 left)" }));
+    fireEvent.click(view.getByRole("button", { name: "Show more (15 left)" }));
     expect(rows(view)).toHaveLength(20);
-    fireEvent.click(view.getByRole("button", { name: "Show More (5 left)" }));
+    fireEvent.click(view.getByRole("button", { name: "Show more (5 left)" }));
     expect(rows(view)).toHaveLength(25);
     expect(view.queryByRole("button", { name: /Show More/ })).toBeNull();
   });
@@ -130,19 +130,19 @@ describe("quality card", () => {
   it("shows the number of unfinished checks by source", async () => {
     renderWith(<ReviewWeek since="7d" />, fakeCli({ [reviewKey("7d")]: withQuality({ ...quality, activity }) }));
     const figures = await screen.findByRole("list", { name: "Checks that could not finish" });
-    expect(within(figures).getByText("Worktree observation")).toBeTruthy();
+    expect(within(figures).getByText("File changes")).toBeTruthy();
     expect(within(figures).getByText("1")).toBeTruthy();
   });
 
   it("shows the calls by check group with the days they cover, and the hints apart from the wrong marks", async () => {
     renderWith(<ReviewWeek since="7d" />, fakeCli({ [reviewKey("7d")]: withQuality({ ...quality, activity }) }));
-    const view = await card("This week's quality");
-    const section = within(view.getByText("Calls by check group").closest('[data-slot="quality-activity"]') as HTMLElement);
+    const view = await card("How well checks did this week");
+    const section = within(view.getByText("Actions by check group").closest('[data-slot="quality-activity"]') as HTMLElement);
     expect(section.getByText("Covers 7 days since 2026-11-03.")).toBeTruthy();
-    const groupRows = within(section.getByRole("table", { name: "Calls by check group" })).getAllByRole("row").slice(1)
+    const groupRows = within(section.getByRole("table", { name: "Actions by check group" })).getAllByRole("row").slice(1)
       .map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent));
     expect(groupRows).toEqual([
-      ["All calls", "8", "2 (25%)", "2 (25%)", "4 (50%)"],
+      ["All actions", "8", "2 (25%)", "2 (25%)", "4 (50%)"],
       ["Rules", "5", "1 (20%)", "2 (40%)", "2 (40%)"],
       ["Goal", "1", "1 (100%)", "0 (0%)", "0 (0%)"],
       ["Security", "8", "7 (88%)", "0 (0%)", "1 (13%)"],
@@ -161,18 +161,18 @@ describe("quality card", () => {
   it("says when the window is longer than the trace keeps", async () => {
     const short = { ...activity, window: { ...activity.window, from: "2026-11-03T00:00:00Z", days: 7, requested_days: 30, retained_days: 7, short: true }, rules: [] };
     renderWith(<ReviewWeek since="30d" />, fakeCli({ [reviewKey("30d")]: withQuality({ ...quality, activity: short }) }));
-    const view = await card("Quality over the last 30 days");
-    expect(view.getByText("Covers 7 days since 2026-11-03. The trace keeps 7 days, so this covers 7 days of the 30 in this window. Earlier days are not counted.")).toBeTruthy();
+    const view = await card("How well checks did over the last 30 days");
+    expect(view.getByText("Covers 7 days since 2026-11-03. Catalyst keeps 7 days of history, so this shows 7 of the 30 days you picked.")).toBeTruthy();
     expect(view.queryByText("Hints")).toBeNull();
   });
 
   it("is calm when the window has no quality section", async () => {
     const cli = fakeCli({ [reviewKey("7d")]: withQuality() });
     renderWith(<ReviewWeek since="7d" />, cli);
-    const view = await card("This week's quality");
+    const view = await card("How well checks did this week");
     expect(view.getByText("Nothing was checked or stopped in this window")).toBeTruthy();
     // The rules below it still load, from the same one read.
-    await waitFor(() => expect(screen.getAllByText("Rule block").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText("Blocked by a rule").length).toBeGreaterThan(0));
     expect(cli.argsOf()).toEqual([reviewKey("7d")]);
   });
 });

@@ -3,10 +3,13 @@ package gateway
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 
 	"net/textproto"
 	"sort"
@@ -744,5 +747,136 @@ func TestResponseTruncatedIsTrueWhenTheClientDisconnectsMidStream(t *testing.T) 
 	if !responseTruncated(sink, sink.String(), streamErr) {
 		t.Error("responseTruncated = false for a stream that stopped because the client disconnected; " +
 			"streamErr is nil here by design, so sink.Incomplete() must be what reports this cut")
+	}
+}
+
+func TestCaptureNormalizer(t *testing.T) {
+	for _, tc := range []struct {
+		name                              string
+		status                            int
+		match, keep, accept, called, emit bool
+	}{
+		{"success", 200, true, true, true, true, true},
+		{"rejected", 200, true, true, false, true, false},
+		{"failure", 500, true, true, true, false, false},
+		{"no bodies", 200, true, false, true, false, false},
+		{"ordinary", 200, false, true, false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got recorded
+			const reply = "response"
+			upstream := upstreamRecorder(t, &got, func(w http.ResponseWriter) { w.WriteHeader(tc.status); _, _ = io.WriteString(w, reply) })
+			u, _ := url.Parse(upstream.URL)
+			em := &recordingEmitter{}
+			g := wire(t, upstream.URL, em, nil, nil)
+			var observed, called bool
+			g.WithRawObserver(func(c RawCapture) { observed = true })
+			g.WithBodyCapture(func(*http.Request) bool { return tc.keep })
+			g.WithCaptureNormalizer(func(host, path string) bool {
+				if host != u.Hostname() || path != "/rpc" {
+					t.Fatalf("unexpected match input %q %q", host, path)
+				}
+				return tc.match
+			}, func(c Captured, req, resp string) (Captured, bool) {
+				called = true
+				if req != fixtureBody || resp != reply || c.ResponseBytesSeen != len(reply) {
+					t.Fatal("missing decoded bodies or completion metadata")
+				}
+				c.RequestBody = "normalized"
+				c.ResponseBody = ""
+				return c, tc.accept
+			})
+			var body bytes.Buffer
+			z := gzip.NewWriter(&body)
+			_, _ = io.WriteString(z, fixtureBody)
+			_ = z.Close()
+			r := httptest.NewRequest("POST", "/rpc?ignored", bytes.NewReader(body.Bytes()))
+			r.Host = "untrusted.invalid"
+			r.Header.Set("Content-Encoding", "gzip")
+			w := httptest.NewRecorder()
+			g.ServeHTTP(w, r)
+			if !bytes.Equal(got.body, body.Bytes()) || w.Code != tc.status || w.Body.String() != reply {
+				t.Fatal("forwarded exchange changed")
+			}
+			events := em.all()
+			if !observed || called != tc.called || len(events) > 1 || (len(events) == 1) != tc.emit {
+				t.Fatalf("observer=%t normalizer=%t events=%d", observed, called, len(events))
+			}
+			if tc.emit && tc.match && (events[0].RequestBody != "normalized" || events[0].ResponseBody != "") {
+				t.Fatal("emitted original bodies")
+			}
+		})
+	}
+}
+
+func TestCaptureNormalizerSkipsAbortedExchange(t *testing.T) {
+	upstream := upstreamRecorder(t, &recorded{}, func(w http.ResponseWriter) { _, _ = io.WriteString(w, "partial") })
+	em := &recordingEmitter{}
+	g := wire(t, upstream.URL, em, nil, nil)
+	g.WithCaptureNormalizer(func(string, string) bool { return true }, func(Captured, string, string) (Captured, bool) {
+		t.Fatal("normalized aborted exchange")
+		return Captured{}, false
+	})
+	var failure string
+	g.WithRawObserver(func(c RawCapture) { failure = c.CaptureFailure })
+	w := &abortingResponseWriter{}
+	g.ServeHTTP(w, httptest.NewRequest("POST", "/rpc", strings.NewReader(fixtureBody)))
+	if failure != "response_incomplete" {
+		t.Fatalf("failure=%q", failure)
+	}
+	if w.writes == 0 || len(em.all()) != 0 {
+		t.Fatalf("writes=%d emitted=%d", w.writes, len(em.all()))
+	}
+}
+
+func TestCaptureNormalizerReportsCancelledRequest(t *testing.T) {
+	upstream := upstreamRecorder(t, &recorded{}, nil)
+	em := &recordingEmitter{}
+	g := wire(t, upstream.URL, em, nil, nil)
+	g.WithCaptureNormalizer(func(string, string) bool { return true }, func(Captured, string, string) (Captured, bool) {
+		t.Fatal("normalized cancelled request")
+		return Captured{}, false
+	})
+	var failure string
+	g.WithRawObserver(func(c RawCapture) { failure = c.CaptureFailure })
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	g.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "POST", "/rpc", strings.NewReader(fixtureBody)))
+	if failure != "context_cancelled" || len(em.all()) != 0 {
+		t.Fatalf("failure=%q emitted=%d", failure, len(em.all()))
+	}
+}
+
+func TestCaptureNormalizerKeepsCompleteResponseOnLateCancellation(t *testing.T) {
+	// A Connect JSON message followed by a successful end-of-stream envelope.
+	const message = "\x00\x00\x00\x00\x02{}"
+	const reply = message + "\x02\x00\x00\x00\x02{}"
+	upstream := upstreamRecorder(t, &recorded{}, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/connect+json")
+		_, _ = io.WriteString(w, reply)
+	})
+	em := &recordingEmitter{}
+	g := wire(t, upstream.URL, em, nil, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w := httptest.NewRecorder()
+	g.WithRawObserver(func(c RawCapture) {
+		if c.CaptureFailure != "" || w.Body.String() != reply {
+			t.Fatalf("unexpected response at cancellation: failure=%q bytes=%d", c.CaptureFailure, w.Body.Len())
+		}
+		cancel()
+	})
+	g.WithCaptureNormalizer(func(string, string) bool { return true }, func(c Captured, req, resp string) (Captured, bool) {
+		if ctx.Err() == nil || req != message || resp != reply {
+			t.Fatal("expected complete exchange after cancellation")
+		}
+		c.RequestBody, c.ResponseBody = "request", "response"
+		return c, true
+	})
+	r := httptest.NewRequestWithContext(ctx, "POST", "/rpc", strings.NewReader(message))
+	r.Header.Set("Content-Type", "application/connect+json")
+	g.ServeHTTP(w, r)
+	if events := em.all(); len(events) != 1 || events[0].ResponseBody != "response" {
+		t.Fatalf("expected one normalized capture, got %d events", len(events))
 	}
 }

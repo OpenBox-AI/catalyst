@@ -163,9 +163,17 @@ func AgentAncestor(procs map[int]*Proc, pid int) (int, string) {
 // as a person. Apps are recognised by their real executable path (Path), never by argv.
 func GUIAncestor(procs map[int]*Proc, pid int) (found bool, app string, viaApp bool) {
 	if _, app := guiAbove(procs, pid); app != "" {
-		return true, app, app == "OpenBox.app"
+		return true, app, IsAppBundleName(app)
 	}
 	return false, "", false
+}
+
+// AppBundleName is the app's bundle; it was OpenBox.app before the app was named Catalyst.
+const AppBundleName = "Catalyst.app"
+
+// IsAppBundleName reports whether a bundle's name is the app's, under its name now or before.
+func IsAppBundleName(name string) bool {
+	return name == AppBundleName || name == "OpenBox.app"
 }
 
 // guiAbove walks up from pid (included) to the nearest GUI app, by real executable path.
@@ -203,7 +211,7 @@ func CallerGUI(procs map[int]*Proc, pid int) GUICaller {
 		return GUICaller{}
 	}
 	if AppCaller(procs, pid) {
-		return GUICaller{Found: true, App: "OpenBox.app", AppPID: p.PPID, ViaApp: true}
+		return GUICaller{Found: true, App: AppBundleName, AppPID: p.PPID, ViaApp: true}
 	}
 	if p.PPID <= 1 {
 		return GUICaller{}

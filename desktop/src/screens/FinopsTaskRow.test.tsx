@@ -12,7 +12,7 @@ const item = (over: Partial<ItemSummary> = {}): ItemSummary => ({ id: 'w', proje
 const outcome = { linked: 6, totals: { lines_added: 412, lines_removed: 88 } };
 
 it('answers the ROI question on one row', () => {
- expect(roiFacts(item(), outcome, 'whole')).toEqual({ cost: '$54.85', sessions: '3 sessions', tokens: '1.2M in · 84K out · 31M cache', produced: '6 commits · +412 −88', rereading: '81%', rework: '13%', compared: '1.8× your typical bug fix' });
+ expect(roiFacts(item(), outcome, 'whole')).toEqual({ cost: '$54.85', sessions: '3 chats', tokens: '1.2M in · 84K out · 31M cache', produced: '6 commits · +412 −88', rereading: '81%', rework: '13%', compared: '1.8× your typical bug fix' });
 });
 
 it('keeps the period cost in the list, and the whole task for efficiency and comparison', () => {
@@ -32,7 +32,7 @@ it('shows nothing weak: no comparison below five tasks, no shares without data',
 
 it('compares nothing for a task with no priced cost', () => {
  const facts = roiFacts(item({ whole_item_totals: totals(0, { priced_units: 0, unpriced_units: 3, split_recorded_usd_nanos: 0, estimated_cache_read_usd_nanos: 0 }) }), outcome, 'whole');
- expect(facts.cost).toBe('Not priced');
+ expect(facts.cost).toBe('Not priced: no rate for this model yet');
  expect(facts.compared).toBe('—');
 });
 
@@ -44,11 +44,11 @@ function table(items: ItemSummary[], over: Partial<Parameters<typeof TaskTable>[
 }
 
 it('shows the task, its cost, commits and comparison by default, with the rest behind Columns', () => {
- expect(OPTIONAL_COLUMNS).toEqual(['Commits', 'vs. Typical', 'Tokens', 'Re-reading', 'Rework', 'Agents']);
- expect(DEFAULT_COLUMNS).toEqual(['Commits', 'vs. Typical']);
+ expect(OPTIONAL_COLUMNS).toEqual(['Commits', 'vs typical', 'Tokens', 'Re-reading', 'Rework', 'Agents']);
+ expect(DEFAULT_COLUMNS).toEqual(['Commits', 'vs typical']);
  table([item(), item({ id: 'v', title: 'Add export', status: 'in_progress' })]);
  const rows = within(screen.getByRole('table')).getAllByRole('row');
- expect(cells(rows[0]!)).toEqual(['Task', 'Estimated Cost', 'Commits', 'vs. Typical', 'Actions']);
+ expect(cells(rows[0]!)).toEqual(['Task', 'Estimated Cost', 'Commits', 'vs typical', 'Actions']);
  expect(cells(rows[1]!).slice(0, 4)).toEqual(['Fix session timeline readsDoneBug fix · Automatic', '$12.40', '6', '1.8×']);
  // A task in progress is the default, so it carries no badge; commits still being read show a spinner.
  expect(cells(rows[2]!).slice(0, 3)).toEqual(['Add exportBug fix · Automatic', '$12.40', 'Checking commits…']);
@@ -75,11 +75,11 @@ it('says in the Commits cell whether there are commits, none, a read in progress
 it('adds the optional columns chosen, each header explaining its term', () => {
  table([item()], { columns: OPTIONAL_COLUMNS });
  const head = within(screen.getByRole('table')).getAllByRole('row')[0]!;
- expect(cells(head)).toEqual(['Task', 'Estimated Cost', 'Commits', 'vs. Typical', 'Tokens', 'Re-reading', 'Rework', 'Agents', 'Actions']);
- for (const name of ['Estimated Cost', 'Commits', 'vs. Typical', 'Tokens', 'Re-reading', 'Rework', 'Agents']) {
+ expect(cells(head)).toEqual(['Task', 'Estimated Cost', 'Commits', 'vs typical', 'Tokens', 'Re-reading', 'Rework', 'Agents', 'Actions']);
+ for (const name of ['Estimated Cost', 'Commits', 'vs typical', 'Tokens', 'Re-reading', 'Rework', 'Agents']) {
   expect(within(head).getByText(name).closest('th')!.getAttribute('title')).toBeTruthy();
  }
- expect(within(head).getByText('Estimated Cost').closest('th')!.getAttribute('title')).toBe('An API-equivalent estimate, not a subscription bill.');
+ expect(within(head).getByText('Estimated Cost').closest('th')!.getAttribute('title')).toBe('What this would cost at pay-as-you-go prices. Not your bill.');
  const row = within(screen.getByRole('table')).getAllByRole('row')[1]!;
  expect(cells(row).slice(4, 8)).toEqual(['1.2M in · 84K out · 31M cache', '81%', '13%', 'Claude Code']);
 });
@@ -92,7 +92,7 @@ it('names every agent that worked on a task in the Agents column, and a dash whe
  expect(cells(rows[2]!)[2]).toBe('—');
 });
 
-it('says whether OpenBox or the developer named each task', () => {
+it('says whether Catalyst or the developer named each task', () => {
  expect(provenanceLabel({ provenance: 'provisional', title_source: 'model' })).toBe('Automatic');
  // Named before sources were recorded: still OpenBox's name.
  expect(provenanceLabel({ provenance: 'provisional' })).toBe('Automatic');
@@ -133,11 +133,11 @@ it('opens a task’s receipt from its row, by a click or Return', () => {
  expect(h.onOpen.mock.calls).toEqual([['w'], ['w']]);
 });
 
-it('holds Open Receipt, the statuses the CLI accepts and Rename in each row’s menu', async () => {
+it('holds Open details, the statuses the CLI accepts and Rename in each row’s menu', async () => {
  const h = table([item()]);
- fireEvent.pointerDown(screen.getByRole('button', { name: 'Task Actions' }), { button: 0, pointerType: 'mouse' });
+ fireEvent.pointerDown(screen.getByRole('button', { name: 'Task actions' }), { button: 0, pointerType: 'mouse' });
  const menu = await screen.findByRole('menu');
- expect(within(menu).getAllByRole('menuitem').map(i => i.textContent)).toEqual(['Open Receipt↩', 'Mark In Progress', 'Mark Abandoned', 'Reopen', 'Rename…']);
+ expect(within(menu).getAllByRole('menuitem').map(i => i.textContent)).toEqual(['Open details↩', 'Mark in progress', 'Mark abandoned', 'Reopen', 'Rename…']);
  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Reopen' }));
  expect(h.onStatus).toHaveBeenCalledWith(expect.objectContaining({ id: 'w' }), 'reopened');
  expect(h.onOpen).not.toHaveBeenCalled();
@@ -155,7 +155,7 @@ it('says why the table is empty', () => {
 });
 
 it('renames a task to a name the CLI accepts, and keeps the dialog open on a failure', async () => {
- const rename = vi.fn<(title: string) => Promise<void>>().mockRejectedValueOnce(new Error('FinOps records changed while you chose.')).mockResolvedValue(undefined);
+ const rename = vi.fn<(title: string) => Promise<void>>().mockRejectedValueOnce(new Error('Usage records changed while you chose.')).mockResolvedValue(undefined);
  const close = vi.fn();
  render(<RenameTask title="Invoice export" onRename={rename} onClose={close}/>);
  const field = screen.getByRole('textbox', { name: 'Task name' });
@@ -164,7 +164,7 @@ it('renames a task to a name the CLI accepts, and keeps the dialog open on a fai
  expect(save.disabled).toBe(true);
  fireEvent.change(field, { target: { value: ' Invoice export v2 ' } });
  fireEvent.click(save);
- expect(await screen.findByText('FinOps records changed while you chose.')).toBeTruthy();
+ expect(await screen.findByText('Usage records changed while you chose.')).toBeTruthy();
  expect(close).not.toHaveBeenCalled();
  fireEvent.click(save);
  await waitFor(() => expect(close).toHaveBeenCalled());

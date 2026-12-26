@@ -123,9 +123,9 @@ func ReplayRule(rule orgconstraints.Rule, c ReplayCall, setting RuleSetting) (Re
 		return res, nil
 	}
 	if res.Judged {
-		class := catalystClass{class: setting.Class, scope: setting.Scope, triggers: setting.Commands}
-		classes := catalystClasses{in: in}
-		if class.skip(in, frame, inspection, classes.runStateWrite) != "" || addedLineOutsideScope(in, frame, inspection, nativeShellCommand(in), readPaths, active.Text) {
+		class := catalystClass{class: setting.Class, scope: setting.Scope, triggers: setting.Commands, about: setting.Subject}
+		classes := catalystClasses{in: in, scopes: currentRuleScopes()}
+		if classes.skip(active, class, frame, inspection) != "" || addedLineOutsideScope(in, frame, inspection, nativeShellCommand(in), readPaths, active.Text) {
 			return res, nil
 		}
 	}

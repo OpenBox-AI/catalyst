@@ -84,3 +84,17 @@ func TestParseNetworkServiceDevice(t *testing.T) {
 		t.Fatalf("parseNetworkServiceDevice = %q, %v, %v; want en8, true, nil", device, found, err)
 	}
 }
+
+func TestSCUtilServiceIDAllowsDottedNamesOnlyWithinOnePathComponent(t *testing.T) {
+	const prefix = "/Sets/CURRENT/Network/Service"
+	for _, id := range []string{"ch.protonvpn.mac", "ABC-123", "", ".", "..", ".vpn", "vpn.", "a..b", "a/b", "../vpn", "vpn get", "vpn;quit", "vpn\nquit"} {
+		want := id == "ch.protonvpn.mac" || id == "ABC-123"
+		paths, err := parseSCUtilPathList([]byte("path [0] = "+prefix+"/"+id), prefix)
+		if (err == nil) != want || (want && !reflect.DeepEqual(paths, []string{prefix + "/" + id})) {
+			t.Errorf("list %q = %v, %v", id, paths, err)
+		}
+		if err := validateProxyPreferencesPath("/NetworkServices/" + id + "/Proxies"); (err == nil) != want {
+			t.Errorf("proxy path %q: %v", id, err)
+		}
+	}
+}

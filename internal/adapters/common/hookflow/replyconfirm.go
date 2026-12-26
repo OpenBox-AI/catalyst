@@ -148,6 +148,11 @@ func (r ConfirmRequest) validate() error {
 			}
 		}
 	case ConfirmCatalyst:
+		// File cleanup alone cannot expire a request the detached helper
+		// already loaded. Validate again on every confirmation pass.
+		if age := time.Since(r.Created); age < 0 || age >= confirmPendingLife {
+			return errors.New("the Catalyst confirmation has expired or has an invalid creation time")
+		}
 		if len(r.Catalyst) == 0 || len(r.Catalyst) > 16 {
 			return errors.New("a Catalyst confirmation names no answer")
 		}
@@ -572,7 +577,7 @@ func ApplyConfirmedReply(ctx context.Context, logger *log.Logger, req ConfirmReq
 		if !ok {
 			return "", errors.New("the confirmed reply is not an answer")
 		}
-		return AnswerQuestion(scope, id, answer, time.Now())
+		return AnswerQuestionVia(scope, id, answer, constraints.AnsweredInChat, time.Now())
 	case ConfirmReuse:
 		kind, text, ok := constraints.ParseReuseAck(req.Prompt)
 		if !ok {
@@ -615,6 +620,10 @@ func ApplyConfirmedReply(ctx context.Context, logger *log.Logger, req ConfirmReq
 		ack := localcore.OpenAckStore(home, devconfig.RetentionWindow())
 		return submitOrgAck(ctx, logger, st, scope, req.RunID, ack, reply, true, time.Now())
 	case ConfirmCatalyst:
+		// A native signer may wait for consent inside the transaction.
+		// The session store checks the deadline again before committing.
+		ctx, cancel := context.WithDeadline(ctx, req.Created.Add(confirmPendingLife))
+		defer cancel()
 		requests := make([]catalystReplyRequest, 0, len(req.Catalyst))
 		for _, a := range req.Catalyst {
 			requests = append(requests, catalystReplyRequest{id: a.QuestionID, form: a.Form, explicit: true})

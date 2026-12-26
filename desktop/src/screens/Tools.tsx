@@ -64,7 +64,7 @@ export default function Tools({ standalone, embedded = false }: ToolsProps) {
       return (
         <Row wrap justify="end">
           <Badge tone="warn" dot>Needs attention</Badge>
-          <Button variant="secondary" size="sm" aria-label={`Repair ${toolName(t.provider)} protection`} onClick={() => void govern(t.provider)} disabled={busy}>
+          <Button variant="secondary" size="sm" aria-label={`Repair ${toolName(t.provider)}`} onClick={() => void govern(t.provider)} disabled={busy}>
             Repair
           </Button>
         </Row>
@@ -109,10 +109,10 @@ export default function Tools({ standalone, embedded = false }: ToolsProps) {
   const body = (
     <BrowserSignIn cli={cli}>
       <Page>
-        {embedded && <Note>Turn on OpenBox for each coding agent on this {device}.</Note>}
+        {embedded && <Note>Turn on Catalyst for each coding agent on this {device}.</Note>}
         <ErrorNote message={status.error} />
-        {toolGroup("Protected agents", tools.filter((tool) => tool.selected))}
-        {toolGroup("Available to protect", tools.filter((tool) => tool.installed && !tool.selected))}
+        {toolGroup("Checked agents", tools.filter((tool) => tool.selected))}
+        {toolGroup("Ready to set up", tools.filter((tool) => tool.installed && !tool.selected))}
         {toolGroup("Not detected", tools.filter((tool) => !tool.installed && !tool.selected))}
         <AdminCard flow={admin} />
       </Page>
@@ -131,7 +131,7 @@ const initArgs = (provider: string, standalone: boolean) => ["init", "--provider
  * protected (and, with `link`, registered) stays checked and is not set up again. With `everyAgent`
  * every agent OpenBox supports is listed, one not installed on this Mac shown but not checkable, and
  * `rescan` reads the Mac again; `chosen` is the checked agents. With `signIn` (first-run setup) each
- * checked agent also shows whether its own CLI is signed in, with Sign In… when it is not, and the step
+ * checked agent also shows whether its own CLI is signed in, with Sign in… when it is not, and the step
  * cannot continue while a checked agent is signed out; an unchecked agent is never held to it. The
  * status this reads is one the app re-reads whenever the window comes to the front.
  */
@@ -197,7 +197,7 @@ export function useProtectAgents({ standalone, link, onDone, everyAgent = false,
     <Stack gap="sm" className="items-start">
       <BrowserWait prompt={prompt} />
       <Button variant="secondary" onClick={() => openBrowser(prompt)} disabled={!prompt.url}>
-        Open Browser
+        Open browser
       </Button>
     </Stack>
   ) : (
@@ -237,7 +237,7 @@ export function useProtectAgents({ standalone, link, onDone, everyAgent = false,
 
 /**
  * One agent in the protect step: its checkbox, and with `signIn` its own CLI's sign-in state and
- * Sign In… (the browser wait shows under its name while that runs).
+ * Sign in… (the browser wait shows under its name while that runs).
  */
 function ProtectRow({ tool, signIn, onSignedIn, description, checkbox }: { tool: StatusTool; signIn: boolean; onSignedIn: () => void; description?: string; checkbox: ReactNode }) {
   const account = useAgentSignIn({ provider: tool.provider, state: signInOf(tool.sign_in), onSignedIn });
@@ -263,20 +263,20 @@ function ProtectRow({ tool, signIn, onSignedIn, description, checkbox }: { tool:
 
 /** A protected agent's status in one word or two, the same on every setup screen. */
 export function AgentStatus({ tool }: { tool: StatusTool }) {
-  if (!tool.governed) return <Badge>Not turned on</Badge>;
+  if (!tool.governed) return <Badge>Not set up</Badge>;
   if (hooksStateOf(tool) === "needs_migration") return <Badge tone="warn" dot>Needs attention</Badge>;
-  return <Badge tone="ok" dot>Protected</Badge>;
+  return <Badge tone="ok" dot>Checked</Badge>;
 }
 
 function toolStatusLine(tool: StatusTool, device: string): string {
   if (tool.selected && !tool.installed) return `This selected agent is no longer installed on this ${device}.`;
-  if (tool.selected && !tool.governed) return "Protection is interrupted because the OpenBox hook is missing.";
+  if (tool.selected && !tool.governed) return "Catalyst has stopped checking this agent. Choose Repair to fix it.";
   // Where its hooks are: administrator-owned, still to move there, or the agent's own settings.
   const where = hooksNote(tool, device);
-  if (where) return hooksStateOf(tool) === "managed" ? `OpenBox checks this agent's actions. ${where}` : where;
-  if (tool.selected && tool.governed) return "OpenBox checks this agent's actions.";
-  if (tool.installed) return `Found on this ${device} and available to protect.`;
-  return `Install ${toolName(tool.provider)}, then come back here`;
+  if (where) return hooksStateOf(tool) === "managed" ? `Catalyst checks this agent's actions. ${where}` : where;
+  if (tool.selected && tool.governed) return "Catalyst checks this agent's actions.";
+  if (tool.installed) return `Found on this ${device}. Set it up to have Catalyst check it.`;
+  return `Install ${toolName(tool.provider)}, then come back here.`;
 }
 
 /**
@@ -289,11 +289,11 @@ function recordingItems(provider: string, doc: StatusDoc): KeyValueItem[] {
   const relay = doc.relay;
   let relayText = "Off";
   if (relay?.consent === "granted" && relay.providers.includes(provider)) {
-    relayText = relay.seen?.includes(provider) ? "On" : "On, no traffic seen yet";
+    relayText = relay.seen?.includes(provider) ? "On" : "On, nothing seen yet";
   }
   return [
-    { label: "Agent events", value: "Recorded" },
-    { label: "Telemetry", value: telemetry ? "Up" : "Down" },
-    { label: "Browser Chats", value: relayText },
+    { label: "Agent actions", value: "Recorded" },
+    { label: "Usage data", value: telemetry ? "Up" : "Down" },
+    { label: "Browser chats", value: relayText },
   ];
 }

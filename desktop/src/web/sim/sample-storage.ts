@@ -31,6 +31,8 @@ function seed(): { items: StorageItem[]; sessions: StorageSession[] } {
     ended("3f9a0c1e7b24", "claude-code", "sim-claude-billing", 5),
     ended("a71c5e0d93b8", "codex", "sim-codex-portal", 30),
     {
+      activity: "recent", reviewable: true,
+      operations: [{ id: id(1), state: "closed", bytes: 64_000_000, updated_at: ago(0.1) }],
       key: "c40e8b2a6f17", provider: "claude-code", session_id: "sim-claude-openbox", started_at: ago(0.5), last_seen: ago(0.05),
       scratch_dir: `${TMP}/openbox-scratch-501/c40e8b2a6f17`, scratch_bytes: 21_500_000, asked: false,
       tracked: [
@@ -47,15 +49,22 @@ export function sampleStorage(history: boolean) {
   const start = history ? seed() : { items: [], sessions: [] };
   let items = start.items;
   const sessions = start.sessions;
-  const config = { cleanup: true, retention_days: 7, session_tmpdir: true };
+  let pending = "";
+  let issued = 0;
+  let sequence = 0;
+  const config = { session_gib: 5, total_gib: 10, critical_gib: 25, free_percent: 10, cleanup: true, retention_days: 7, session_tmpdir: true };
   const withPurge = (it: StorageItem): StorageItem => ({ ...it, purge_at: new Date(Date.parse(it.trashed_at) + config.retention_days * 24 * HOUR).toISOString().replace(/\.\d{3}Z$/, "Z") });
   const line = (doc: object) => JSON.stringify({ schema_version: 1, ...doc });
 
   function status(): string {
     const trash = items.map(withPurge).sort((a, b) => a.trashed_at.localeCompare(b.trashed_at) || a.original_path.localeCompare(b.original_path));
     const live = sessions.reduce((sum, s) => sum + s.scratch_bytes + s.tracked.filter((t) => t.exists).reduce((n, t) => n + t.bytes, 0), 0);
+    const pendingBytes = sessions.flatMap(s => s.operations ?? []).filter(op => op.state === "closed").reduce((sum, op) => sum + op.bytes, 0);
     const doc: Omit<StorageStatusDoc, "schema_version"> = {
-      supported: true, config: { ...config }, trash_bytes: trash.reduce((n, it) => n + it.bytes, 0), live_bytes: live, trash, sessions,
+      inventory_version: 1, scanned_at: STORY_AS_OF, incomplete: false, disk_free_percent: 22,
+      pending_bytes: pendingBytes, protected_bytes: live, failed_bytes: 0, unknown_count: 0, unknown_bytes: 0,
+      warnings: config.free_percent > 22 ? ["disk"] : [],
+      supported: true, config: { ...config }, trash_bytes: trash.reduce((n, it) => n + it.bytes, 0), live_bytes: live + pendingBytes, trash, sessions,
       ...(history ? { last_purge: { at: ago(0.6), removed: 0, bytes: 0 } } : {}),
     };
     return line(doc);
@@ -76,6 +85,42 @@ export function sampleStorage(history: boolean) {
     switch (args[1]) {
       case "status":
         return ok(status());
+      case "preview":
+      case "apply": {
+        const [action, key, token] = rest;
+        const session = sessions.find(s => s.key === key && s.reviewable);
+        const item = items.find(it => it.id === key);
+        const op = session?.operations?.find(o => o.state === (action === "retry" ? "retry" : "closed"));
+        const move = action === "release" || action === "retry";
+        const fail = { lines: [line({ error: "Preview expired" })], code: 1, stderr: "Storage preview changed or expired. Review again." };
+        if (!action || !key || (action === "restore" || action === "empty" ? !item : !session) ||
+            (move && (!op || session?.keep || !config.cleanup))) return fail;
+        const path = item?.original_path ?? (move && op ? TMP + "/openbox-scratch-501/operations/" + op.id : "");
+        const result = line({ action, key, token: args[1] === "preview" ? (++sequence).toString(16).padStart(64, "0") : token,
+          paths: path ? [path] : [], excluded: session ? [session.scratch_dir, ...session.tracked.map(t => t.path)] : [],
+          bytes: item?.bytes ?? (move ? op?.bytes : 0) });
+        if (args[1] === "preview") {
+          pending = result;
+          issued = Date.now();
+          return ok(result);
+        }
+        if (pending !== result || Date.now() - issued >= 300_000) return fail;
+        pending = "";
+        if (item) {
+          items = items.filter(it => it !== item);
+          const original = sessions.find(s => s.key === item.session_key);
+          if (action === "restore" && original) original.tracked.push({ path, kind: item.kind, via: item.via, at: STORY_AS_OF, exists: true, bytes: item.bytes, movable: false, left: "Restored" });
+        } else if (session) {
+          if (action === "keep") session.keep = true;
+          if (action === "finish") session.finished = true;
+          if (move && op) {
+            items.push({ id: op.id, original_path: path, kind: "dir", via: "producer", provider: session.provider,
+              session_id: session.session_id, session_key: session.key, trashed_at: STORY_AS_OF, bytes: op.bytes });
+            session.operations = session.operations?.filter(o => o !== op);
+          }
+        }
+        return ok(result);
+      }
       case "restore": {
         const chosen = picked();
         items = items.filter((it) => !chosen.includes(it));
@@ -87,6 +132,10 @@ export function sampleStorage(history: boolean) {
         return ok(line({ removed: chosen.map((it) => it.id), bytes: chosen.reduce((n, it) => n + it.bytes, 0), at: STORY_AS_OF }));
       }
       case "config": {
+        for (const field of ["session_gib", "total_gib", "critical_gib", "free_percent"] as const) {
+          const value = flag("--" + field.replace("_", "-"));
+          if (value) config[field] = Number(value);
+        }
         const days = flag("--retention-days");
         const cleanup = flag("--cleanup");
         if (days) config.retention_days = Number(days);

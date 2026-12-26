@@ -2,7 +2,6 @@ package lms
 
 import (
 	"context"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,60 +9,207 @@ import (
 )
 
 const (
-	jevWarmTimeout = 45 * time.Second
-	jevRetryDelay  = 10 * time.Minute
-	jevWarmRequest = `{"state":"Proposed action: Read README.md","question":"Does the action read README.md?","options":["compliant","violating","insufficient"]}`
+	jevDipGrace         = 5 * time.Second
+	jevSafeDuration     = 3 * time.Second
+	jevPressureCooldown = 4 * time.Second
+	jevWarmTimeout      = 45 * time.Second
+	jevRetryDelay       = 10 * time.Minute
+	jevWarmRequest      = `{"state":"Proposed action: Read README.md","question":"Does the action read README.md?","options":["compliant","violating","insufficient"]}`
 )
 
 // Only the worker owner starts a candidate. Its lifetime is independent of
 // the first caller and the shorter deadline for the synthetic frame.
 type jevGPU struct {
-	ready   <-chan *jevNativeSession
-	cancel  context.CancelFunc
-	healthy func() bool
-	marker  string
+	ready                              <-chan *jevNativeSession
+	cancel                             context.CancelFunc
+	path                               string
+	original                           os.FileInfo
+	memory                             func() (uint64, uint64)
+	residentMemory                     func() (uint64, uint64)
+	warm                               func(context.Context, string, time.Duration) *jevNativeSession
+	marker                             string
+	now                                func() time.Time
+	overflowSafe                       func() bool
+	lowSince, healthySince, retryAfter time.Time
+	observe                            func(jevResult)
+	overflowDisabled                   bool
 }
 
 // JevGPUEligible checks the signed build, installed model and current memory
 // budget. The worker repeats this check after acquiring ownership.
 func JevGPUEligible(large bool) bool {
-	return large && len(JevGPUScorerSHA256) == 64 && jevGPUTarget(runtime.GOOS, runtime.GOARCH) && jevGPUHeadroom(jevMemory())
+	return jevGPUSupported(large) && jevGPUHeadroom(jevGPUMemory())
+}
+
+func jevGPUSupported(large bool) bool {
+	return large && len(JevGPUScorerSHA256) == 64 && jevGPUTarget(runtime.GOOS, runtime.GOARCH)
 }
 
 func startJevGPU(dir, cpu string, large bool) *jevGPU {
-	g := &jevGPU{}
-	if !JevGPUEligible(large) {
-		return g
+	if !jevGPUSupported(large) {
+		return &jevGPU{}
 	}
-	g.marker = filepath.Join(dir, "gpu-failed")
-	if !g.canTry() {
-		return g
-	}
+	g := newJevGPU(dir, cpu, jevGPUMemory, warmJevGPU, jevOverflowSafe)
+	g.residentMemory = jevResidentMemory
+	return g
+}
+
+func newJevGPU(dir, cpu string, memory func() (uint64, uint64), warm func(context.Context, string, time.Duration) *jevNativeSession, safe func() bool) *jevGPU {
 	path := filepath.Join(filepath.Dir(cpu), JevGPUExecutableName())
 	original, err := os.Lstat(path)
 	if err != nil || !original.Mode().IsRegular() {
-		return g
+		return &jevGPU{}
 	}
+	g := &jevGPU{now: time.Now, overflowSafe: safe, path: path, original: original, memory: memory, warm: warm, marker: filepath.Join(dir, "gpu-failed")}
+	g.tryStart()
+	return g
+}
+
+func (g *jevGPU) unchanged() bool {
+	current, err := os.Lstat(g.path)
+	return err == nil && os.SameFile(g.original, current)
+}
+
+func (g *jevGPU) canOverflow(mapped bool) bool {
+	if g.overflowDisabled || g.cancel == nil || g.ready != nil {
+		return false
+	}
+	total, available := g.memory()
+	// The startup reserve covers allocation. Keep 1 GiB above the primary
+	// floor for a mapped Metal peer or warm CPU, still requiring normal OS and thermal signals.
+	if mapped && runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		return jevHasHeadroom(total, available) && available >= 5<<30 && g.overflowSafe()
+	}
+	return jevGPUHeadroom(total, available) && g.overflowSafe()
+}
+
+func (g *jevGPU) cooldown() {
+	g.stop()
+	g.retryAfter = g.now().Add(jevPressureCooldown)
+	g.healthySince = time.Time{}
+}
+
+func (g *jevGPU) recordFailure() {
+	g.stop()
+	g.failed()
+	// Also enforce the delay in memory if marker creation fails.
+	g.retryAfter = g.now().Add(jevRetryDelay)
+	g.healthySince = time.Time{}
+}
+
+func (g *jevGPU) tryStart() {
+	if g.path == "" || g.ready != nil || g.cancel != nil {
+		return
+	}
+	now := g.now()
+	if !jevGPUHeadroom(g.memory()) {
+		g.healthySince = time.Time{}
+		if g.retryAfter.IsZero() {
+			g.retryAfter = now
+		}
+		return
+	}
+	// Healthy cold starts are immediate. After pressure, require separate
+	// healthy observations before committing to another model allocation.
+	if !g.retryAfter.IsZero() {
+		if g.healthySince.IsZero() {
+			g.healthySince = now
+		}
+		if now.Before(g.retryAfter) || now.Sub(g.healthySince) < jevSafeDuration {
+			return
+		}
+	}
+	if !g.unchanged() || !g.canTry() {
+		return
+	}
+	g.retryAfter, g.healthySince = time.Time{}, time.Time{}
 	ctx, cancel := context.WithCancel(context.Background())
 	g.cancel = cancel
-	g.healthy = func() bool {
-		current, err := os.Lstat(path)
-		return ctx.Err() == nil && err == nil && os.SameFile(original, current) && jevHasHeadroom(jevMemory())
-	}
 	ready := make(chan *jevNativeSession, 1)
 	g.ready = ready
 	go func() {
-		candidate := warmJevGPU(ctx, path, jevWarmTimeout)
-		if candidate != nil && !g.healthy() {
-			candidate.close()
-			candidate = nil
-		}
-		if candidate == nil && ctx.Err() == nil {
-			g.failed()
-		}
-		ready <- candidate
+		ready <- g.warm(ctx, g.path, jevWarmTimeout)
 	}()
-	return g
+}
+
+// Cancellation leaves an outstanding warm-up in place until its result is
+// drained. The next attempt must neither overlap it nor promote its result.
+func (g *jevGPU) stop() {
+	g.lowSince = time.Time{}
+	if g.cancel != nil {
+		g.cancel()
+		g.cancel = nil
+	}
+}
+
+func (g *jevGPU) promote(candidate *jevNativeSession, session **jevNativeSession) {
+	g.ready = nil
+	if candidate == nil {
+		if g.cancel != nil {
+			g.recordFailure()
+		}
+		return
+	}
+	if g.cancel == nil || !g.unchanged() {
+		candidate.close()
+		g.stop()
+		return
+	}
+	if !jevHasHeadroom(g.memory()) {
+		candidate.close()
+		g.cooldown()
+		return
+	}
+	if *session != nil {
+		(*session).close()
+	}
+	*session = candidate
+}
+
+// A busy listener may win the accept race even when warm-up has finished.
+// Always drain a completed attempt before choosing the next scorer.
+func (g *jevGPU) prepare(session **jevNativeSession) {
+	select {
+	case candidate := <-g.ready:
+		g.promote(candidate, session)
+	default:
+	}
+	if g.cancel == nil {
+		g.tryStart()
+		return
+	}
+	if !g.unchanged() || !g.canRetain() {
+		g.cooldown()
+		if *session != nil && (*session).executable == g.path {
+			(*session).close()
+			*session = nil
+		}
+	}
+}
+
+// Only an already resident GPU gets grace for a brief dip. Never
+// extend it to an in-progress allocation or an OS pressure indication.
+func (g *jevGPU) canRetain() bool {
+	read := g.memory
+	if g.ready == nil && g.residentMemory != nil {
+		read = g.residentMemory
+	}
+	total, available := read()
+	if total < 15<<30 || available <= 3<<30 {
+		return false
+	}
+	if jevHasHeadroom(total, available) {
+		g.lowSince = time.Time{}
+		return true
+	}
+	if g.ready != nil {
+		return false
+	}
+	now := g.now()
+	if g.lowSince.IsZero() {
+		g.lowSince = now
+	}
+	return now.Sub(g.lowSince) < jevDipGrace
 }
 
 func jevGPUTarget(system, arch string) bool {
@@ -91,40 +237,8 @@ func warmJevGPU(lifetime context.Context, path string, timeout time.Duration) *j
 	return candidate
 }
 
-// Promote only between requests. Neither compilation nor a slow client
-// can prevent the other from completing, or extend the idle deadline.
-func (g *jevGPU) accept(l net.Listener, session **jevNativeSession) (net.Conn, error) {
-	if g.ready == nil {
-		return l.Accept()
-	}
-	var conn net.Conn
-	var err error
-	accepted := make(chan struct{})
-	go func() { conn, err = l.Accept(); close(accepted) }()
-	select {
-	case candidate := <-g.ready:
-		g.ready = nil
-		if candidate != nil && !g.healthy() {
-			candidate.close()
-			candidate = nil
-		}
-		if candidate != nil {
-			if *session != nil {
-				(*session).close()
-			}
-			*session = candidate
-		}
-		<-accepted
-	case <-accepted:
-	}
-	return conn, err
-}
-
 func (g *jevGPU) close() {
-	if g.cancel == nil {
-		return
-	}
-	g.cancel()
+	g.stop()
 	if g.ready != nil {
 		if candidate := <-g.ready; candidate != nil {
 			candidate.close()

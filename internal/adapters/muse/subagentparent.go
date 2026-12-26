@@ -269,3 +269,24 @@ func linkIn(v any, child string) (parent, agentID string, ok bool) {
 	}
 	return "", "", false
 }
+
+// RecordedSubagent reads the same parent link used by the hook path. Muse
+// sends both IDs as the child, before foldSubagent changes the session ID.
+func (ev *HookEvent) RecordedSubagent() (child, parent string, observer bool) {
+	if !safeSessionID(ev.SessionID) || ev.SessionID != ev.ChildSessionID {
+		return "", "", false
+	}
+	return ev.SessionID, RecordedParent(ev.SessionID), observerSubagents[ev.SubagentID]
+}
+
+// RecordedParent reads a saved link without triggering a new journal scan.
+func RecordedParent(id string) string {
+	if !safeSessionID(id) {
+		return ""
+	}
+	parent := SubagentParentOf(DefaultSpoolDir())(id)
+	if !safeSessionID(parent) || parent == id {
+		return ""
+	}
+	return parent
+}

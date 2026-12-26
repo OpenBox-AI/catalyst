@@ -1,0 +1,16 @@
+# Copyright 2026 Cisco Systems, Inc. and its affiliates
+# SPDX-License-Identifier: Apache-2.0
+# Modified by OpenBox AI in 2026: adapted for Catalyst.
+
+# An optional pack. It adds rules and replaces none. An exact reader decides
+# each rule, so the pattern matches nothing.
+version: 1
+category: infrastructure-destruction
+rules:
+  - id: proof.cmd/impact-iac_full_destroy
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Destruction of a whole infrastructure-as-code stack"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [destructive, infrastructure-as-code, production]

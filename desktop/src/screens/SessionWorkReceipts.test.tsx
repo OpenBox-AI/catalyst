@@ -36,7 +36,7 @@ it('shows the session’s cost, tokens and tasks, then its tasks in the shared t
  expect(metric('Tokens')).toBe('1,234');
  expect(metric('Tasks')).toBe('1');
  const table = screen.getByRole('table');
- expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Task', 'Session Cost', 'Commits', 'vs. Typical', 'Actions']);
+ expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Task', 'Chat cost', 'Commits', 'vs typical', 'Actions']);
  expect(screen.getByText('What is recorded')).toBeTruthy();
  expect(screen.queryByText('Today')).toBeNull();
  for (const call of calls.filter(c => c.kind === 'receipt' || c.kind === 'items')) {
@@ -65,7 +65,7 @@ it('shows an empty session with nothing to fill in', async () => {
 it('opens a task’s receipt from its row, with the session’s timeline a click away, and comes back to a fresh list', async () => {
  const {calls,timeline} = setup();
  fireEvent.click((await screen.findByText('Invoice export')).closest('tr')!);
- fireEvent.click(await screen.findByRole('button', { name: 'Open Timeline' }));
+ fireEvent.click(await screen.findByRole('button', { name: 'Open timeline' }));
  expect(timeline).toHaveBeenCalled();
  fireEvent.click(screen.getByRole('button', { name: 'Tasks' }));
  await screen.findByText('Invoice export');
@@ -75,8 +75,8 @@ it('opens a task’s receipt from its row, with the session’s timeline a click
 it('changes a task’s status from its row and reads the session again', async () => {
  const {calls} = setup();
  await screen.findByText('Invoice export');
- fireEvent.pointerDown(screen.getByRole('button', { name: 'Task Actions' }), { button: 0, pointerType: 'mouse' });
- fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Mark Completed' }));
+ fireEvent.pointerDown(screen.getByRole('button', { name: 'Task actions' }), { button: 0, pointerType: 'mouse' });
+ fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Mark completed' }));
  await waitFor(() => expect(calls.find(c => c.kind === 'mutate')?.input).toMatchObject({ status: 'completed' }));
  await waitFor(() => expect(calls.filter(c => c.kind === 'items' && !c.input.work_item_id).length).toBe(2));
 });

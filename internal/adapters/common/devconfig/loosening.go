@@ -61,10 +61,21 @@ func LooseningSources() []string {
 			out = append(out, EnvMode+"=standalone selects standalone mode")
 		}
 	}
+	if strings.TrimSpace(os.Getenv(EnvRuleScopePaths)) != "" {
+		switch {
+		case !DevBuild():
+			out = append(out, EnvRuleScopePaths+" is set and ignored (release build)")
+		case RuleScopePaths() == ScopePathsOn:
+			out = append(out, EnvRuleScopePaths+"=on skips a rule for commands proven to stay clear of its paths (honoured: development build)")
+		}
+	}
 	for _, name := range []string{EnvLocalConstraints, EnvOrgConstraints} {
 		if v, ok := os.LookupEnv(name); ok && !IsTruthy(v) {
 			out = append(out, name+"="+v+" is ignored: the environment can only turn checks on")
 		}
+	}
+	if v, ok := os.LookupEnv(EnvSecretDetection); ok && !IsTruthy(v) {
+		out = append(out, EnvSecretDetection+" is ignored: the environment can only turn secret detection on")
 	}
 	if p, err := ResolveLocalConstraintsPolicy(); err == nil && !p.Enabled {
 		out = append(out, "local_constraints.enabled is false: local goal and constraint checks are off")

@@ -68,16 +68,16 @@ export default function SessionProtection({ value, sessionRef, onChange, adding,
 
   return (
     <Card
-      title="Protected Files"
-      label="Protected Files"
+      title="Protected files"
+      label="Protected files"
       right={available && (
         <Button size="sm" variant="secondary" disabled={left <= 0 || !idle} onClick={() => onAdding(true)}>
           <Icon name="plus" size={16} />
-          Protect Files
+          Protect files
         </Button>
       )}
     >
-      {!available && <CardBody><Note>Protected files need a newer OpenBox CLI.</Note></CardBody>}
+      {!available && <CardBody><Note>Update Catalyst to protect files.</Note></CardBody>}
       {available && presets.length === 0 && <EmptyState title="No protected files" />}
       {presets.map((preset) => {
         const paths = preset.paths.join(", ");
@@ -97,8 +97,8 @@ export default function SessionProtection({ value, sessionRef, onChange, adding,
       {action.error && !adding && <CardBody><ErrorNote message={action.error} /></CardBody>}
       {adding && available && (
         <Modal
-          label="Protect Files"
-          title="Protect Files"
+          label="Protect files"
+          title="Protect files"
           actions={
             <>
               <Button variant="secondary" onClick={close} disabled={action.busy}>Cancel</Button>
@@ -106,11 +106,10 @@ export default function SessionProtection({ value, sessionRef, onChange, adding,
             </>
           }
         >
-          <Field label="Paths, one per line" htmlFor={pathsId} hint={`The agent can't change these until the session ends. ${left} left.`}>
+          <Field label="Files or folders, one per line (use ** for everything inside a folder)" htmlFor={pathsId} hint={`The agent can’t change these until this chat ends. You can protect ${left} more.`}>
             <Textarea id={pathsId} rows={4} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={".github/workflows/**\nconfig.json"} className="font-mono text-xs" disabled={!idle} autoFocus />
           </Field>
           {invalid.length > 0 && <Note>Use paths inside this project, like src/**: {invalid[0]}</Note>}
-          {parsed.length > left && <Note>Only {left} more can be protected.</Note>}
           <ErrorNote message={action.error} />
         </Modal>
       )}

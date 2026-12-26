@@ -6,6 +6,7 @@ import { createBridge, tauriTransportFor } from "../cli/bridge";
 import { isDevLoopbackUrl } from "./login-url";
 import type { MenuBridge, MenuState } from "./menu";
 import { stringsFor } from "./strings";
+import { disabledWorkspace, type WorkspaceReply } from "./workspace";
 import type { AgentDownload, AdminReadiness, InstallView, NotificationsBridge, Platform, StartupUpgradeBridge, StartupUpgradeState, UpdatePhase, WindowCloseBridge } from "./types";
 
 const admin = createBridge(tauriTransportFor("run_admin"));
@@ -52,9 +53,18 @@ export const startupUpgrade: StartupUpgradeBridge = {
 };
 
 export const tauriPlatform: Platform = {
+  workspaceAgentSupport: (provider) => invoke("workspace_agent_support", { provider }),
+  workspaceSession: isTauri() ? async (request) => {
+    try {
+      return await invoke<WorkspaceReply>("workspace_session", { request: { ...request, version: 1 } });
+    } catch {
+      // The host may have accepted the action before the connection failed. Never replay it here.
+      return { kind: "unsupported", reason: "ambiguous" };
+    }
+  } : disabledWorkspace,
   strings: stringsFor(navigator.userAgent),
   upcoming: isTauri() && import.meta.env.TAURI_ENV_PLATFORM === "windows"
-    ? new Set(["resources", "storage", "vault", "relay"])
+    ? new Set(["resources", "vault", "relay"])
     : undefined,
   bundledSessions: {
     launch: (provider, workspace, external = false) => invoke("launch_bundled_agent", { provider, workspace, external }),
@@ -77,17 +87,19 @@ export const tauriPlatform: Platform = {
   setupStatus: (checkRecovery = false) => invoke("setup_status", { checkRecovery }),
   finishOnboarding: (request) => invoke("finish_onboarding", { request }),
   cancelSetup: () => invoke("cancel_setup"),
+  answerAdminAccess: (allow) => invoke("answer_admin_access", { allow }),
   retrySetupRecovery: () => invoke("retry_setup_recovery"),
   removeSetupAdminHooks: () => invoke("remove_setup_admin_hooks"),
   onSetupState: (listener) => listen<import("./types").SetupState>("openbox://setup", (e) => listener(e.payload)),
   openUrl: (url) => {
     if (isDevLoopbackUrl(url)) return invoke<void>("open_dev_login_url", { url });
-    if (!url.startsWith("https://")) return Promise.reject(new Error("OpenBox only opens https links"));
+    if (!url.startsWith("https://") && !url.startsWith("mailto:")) return Promise.reject(new Error("Catalyst only opens secure (https) and email links."));
     return openUrl(url);
   },
   // The transport sends the plan path as the single argument; Rust checks it.
   runAdmin: (planPath) => admin.runCli([planPath]),
   adminReadiness: () => invoke<AdminReadiness>("admin_readiness"),
+  onRelayVpnChanged: isTauri() ? (listener) => listen("openbox-relay-vpn-changed", listener) : undefined,
   uninstall: import.meta.env.TAURI_ENV_PLATFORM === "darwin"
     ? { clearDesktopState: () => invoke("clear_desktop_state") }
     : {
@@ -130,6 +142,7 @@ export const tauriPlatform: Platform = {
     cancel: () => invoke("cancel_backup"),
   } : undefined,
   notifications,
+  quit: () => invoke("quit_app"),
   menu: appMenu,
   windowClose,
 };

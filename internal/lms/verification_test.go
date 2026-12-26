@@ -5,7 +5,10 @@ package lms
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 )
 
 func TestVerifySelectionRequiresStructuredResponse(t *testing.T) {
@@ -78,5 +81,54 @@ func TestBundledCodexRefusesGlobalInstructionProfile(t *testing.T) {
 	}
 	if err := checkBundledCodexIsolation(root); err == nil {
 		t.Fatal("accepted a profile whose global instructions will enter the model request")
+	}
+}
+
+func TestWorkspaceAccountBindsPreviewedRuntime(t *testing.T) {
+	root := loginFixture(t, map[string]string{"claude": `printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"team"}'`})
+	rt := devconfig.ProviderRuntime{Path: filepath.Join(root, "claude"), Version: "2.1.352"}
+	_, first := WorkspaceAccount(t.Context(), Claude, rt)
+	rt.Version = "2.1.353"
+	_, next := WorkspaceAccount(t.Context(), Claude, rt)
+	if first == "" || next == "" || first == next {
+		t.Fatal("account generation must track the previewed CLI version")
+	}
+}
+
+func TestWorkspaceSignedOutClearsIdentity(t *testing.T) {
+	root := loginFixture(t, map[string]string{"claude": `printf '%s\n' '{"loggedIn":false}'`})
+	if mode, generation := WorkspaceAccount(t.Context(), Claude, devconfig.ProviderRuntime{Path: filepath.Join(root, "claude")}); mode != "signed_out" || generation != "" {
+		t.Fatal("signed-out CLI retained an identity")
+	}
+}
+
+func TestWorkspaceAccountRequiresSubscription(t *testing.T) {
+	root := loginFixture(t, map[string]string{"claude": `printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"team"}'`})
+	if mode, generation := WorkspaceAccount(t.Context(), Claude, devconfig.ProviderRuntime{Path: filepath.Join(root, "claude")}); mode != AuthSubscription || generation == "" {
+		t.Fatal("verified subscription was not recognized")
+	}
+	museAuth(museTestAuth)(root)
+	if mode, generation := WorkspaceAccount(t.Context(), Muse, devconfig.ProviderRuntime{Path: filepath.Join(root, "claude")}); mode != AuthUnknown || generation != "" {
+		t.Fatal("inferred Muse billing")
+	}
+}
+
+func TestClaudeProfileUsesOnlyExplicitConfigOverride(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, dir := range []string{"", filepath.Join(home, "custom")} {
+		t.Setenv("CLAUDE_CONFIG_DIR", dir)
+		var found string
+		for _, env := range nativeProfileEnv(Claude) {
+			if value, ok := strings.CutPrefix(env, "CLAUDE_CONFIG_DIR="); ok {
+				if value == "" {
+					t.Fatal("empty config override")
+				}
+				found = value
+			}
+		}
+		if found != dir {
+			t.Fatalf("config override %q, want %q", found, dir)
+		}
 	}
 }

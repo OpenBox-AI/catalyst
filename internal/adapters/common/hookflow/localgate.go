@@ -229,7 +229,7 @@ func localGate(ctx context.Context, stdout io.Writer, logger *log.Logger, c Outp
 		localGateFault()
 	}
 	home, _ := devconfig.Home()
-	if bad, v := constraints.SelfAckViolation(toolName, input, cwd, home); bad {
+	if bad, v := selfProtectionViolation(toolName, input, cwd, home); bad {
 		return selfProtectionDeny(ctx, stdout, logger, c, scope, toolName, v)
 	}
 
@@ -474,7 +474,7 @@ func localGate(ctx context.Context, stdout io.Writer, logger *log.Logger, c Outp
 		recordAlignmentHistory(home, logger, scope, intervention.Entry{
 			Cause: alignmentCauses(d.Deny, x.driftDeny, x.jdeny), Outcome: intervention.Blocked, Policy: policy.Action,
 			At: time.Now().UTC(), QuestionID: x.questionID, GoalRevision: dr.GoalRevision, ActionKey: dr.ActionKey,
-			GoalAssessment: structuralGoalAssessment(blockingDrift),
+			GoalAssessment: structuralGoalAssessment(blockingDrift), InvocationID: TraceActivityFrom(ctx).InvocationID,
 		}, occurrence)
 	}
 	return LocalGateResult{Handled: handled}
@@ -1279,7 +1279,7 @@ func localAck(stdout io.Writer, logger *log.Logger, c OutputContract, scope cons
 	sid := scope.SessionID
 	if id, answer, ok := ParseAskReply(prompt); ok {
 		constraints.SetLogger(logger)
-		line, err := AnswerQuestion(scope, id, answer, time.Now())
+		line, err := AnswerQuestionVia(scope, id, answer, constraints.AnsweredInChat, time.Now())
 		if nc, ok := needsConfirmation(err); ok {
 			line = requestConfirmation(logger, ConfirmRequest{Kind: ConfirmAsk, Scope: scope, Prompt: prompt}, nc)
 		} else if err != nil {
@@ -1377,10 +1377,15 @@ func Acknowledge(scope constraints.Scope, ids []string, kind, reason string) (co
 // once when the agent retries it; stop keeps it denied; keep-asking lifts
 // the once-per-file limit for the rule.
 func AnswerQuestion(scope constraints.Scope, id, answer string, now time.Time, rationale ...constraints.DecisionRationale) (string, error) {
+	return AnswerQuestionVia(scope, id, answer, "", now, rationale...)
+}
+
+// AnswerQuestionVia is AnswerQuestion, recording where the answer was given.
+func AnswerQuestionVia(scope constraints.Scope, id, answer, via string, now time.Time, rationale ...constraints.DecisionRationale) (string, error) {
 	var rec constraints.AskRecord
 	if _, err := constraints.Update(scope, func(s *constraints.State) error {
 		var err error
-		rec, err = constraints.AnswerAsk(s, id, answer, now, rationale...)
+		rec, err = constraints.AnswerAskVia(s, id, answer, via, now, rationale...)
 		return err
 	}); err != nil {
 		return "", err

@@ -53,6 +53,11 @@ func (nopLogger) Printf(string, ...any) {}
 
 // Config configures a Client.
 type Config struct {
+	// QueueBinding identifies the deployment whose records this client may drain.
+	QueueBinding string
+	// QueueCurrent checks the original identity before a queued event is attempted.
+	QueueCurrent func(did string) bool
+
 	BaseURL string // OpenBox core base URL, e.g. https://core.openbox.ai
 	APIKey  string // obx_(live|test)_… runtime key (INV-1)
 
@@ -106,15 +111,17 @@ type tokenSource interface {
 // Client is the shared /evaluate transport: authenticated on /api/v3 with a
 // workload identity bearer.
 type Client struct {
-	baseURL    string
-	apiKey     string
-	tokens     tokenSource
-	contentOn  func() bool
-	http       *http.Client
-	maxRetries int
-	retryBase  time.Duration
-	log        Logger
-	now        func() time.Time
+	queueBinding string
+	queueCurrent func(string) bool
+	baseURL      string
+	apiKey       string
+	tokens       tokenSource
+	contentOn    func() bool
+	http         *http.Client
+	maxRetries   int
+	retryBase    time.Duration
+	log          Logger
+	now          func() time.Time
 }
 
 // OnNew, when non-nil, is called at the top of every New. It is a test hook:
@@ -190,15 +197,17 @@ func New(cfg Config) (*Client, error) {
 		now = time.Now
 	}
 	return &Client{
-		baseURL:    strings.TrimRight(cfg.BaseURL, "/"),
-		apiKey:     cfg.APIKey,
-		tokens:     tokens,
-		contentOn:  cfg.ContentCapture,
-		http:       httpc,
-		maxRetries: maxRetries,
-		retryBase:  retryBase,
-		log:        log,
-		now:        now,
+		queueBinding: cfg.QueueBinding,
+		queueCurrent: cfg.QueueCurrent,
+		baseURL:      strings.TrimRight(cfg.BaseURL, "/"),
+		apiKey:       cfg.APIKey,
+		tokens:       tokens,
+		contentOn:    cfg.ContentCapture,
+		http:         workloadauth.NoRedirects(httpc),
+		maxRetries:   maxRetries,
+		retryBase:    retryBase,
+		log:          log,
+		now:          now,
 	}, nil
 }
 
@@ -632,4 +641,15 @@ func (c *Client) setWorkloadHeaders(h http.Header, workloadToken string) {
 	h.Set(headerWorkloadToken, workloadToken)
 	h.Set(headerSDKVersion, workloadauth.SDKVersion)
 	h.Set(headerUserAgent, "OpenBox-SDK/"+workloadauth.SDKVersion)
+}
+
+// QueueBinding is the local-only deployment fingerprint pinned at construction.
+func (c *Client) QueueBinding() string { return c.queueBinding }
+
+// AcceptsQueued checks the local envelope before the delivery attempt.
+func (c *Client) AcceptsQueued(binding, did string) bool {
+	if c.queueCurrent == nil {
+		return binding == "" && c.queueBinding == ""
+	}
+	return binding != "" && binding == c.queueBinding && c.queueCurrent(did)
 }

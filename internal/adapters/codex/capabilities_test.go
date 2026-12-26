@@ -19,6 +19,7 @@ func TestCapabilitiesProfile(t *testing.T) {
 		"telemetry.model":   true, // per-turn model id from the window's turn_context
 		"verdict.apply":     true, // three gate classes + the session-halt latch
 		"enforce.rewrite":   true, // local secret redaction via allow+updatedInput
+		"resources.runaway": true, // stop only: no process limit
 		"tool.status":       false,
 	}
 	got := Capabilities()

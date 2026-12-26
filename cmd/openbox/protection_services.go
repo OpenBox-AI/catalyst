@@ -15,7 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/activation"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/laneservice"
+	"github.com/openbox-ai/openbox-shift-left/internal/transport"
 )
 
 type protectionService struct {
@@ -142,18 +144,26 @@ func protectionAddressFromArgs(label string, args []string) (string, error) {
 	return address, nil
 }
 
+func isProtectionRelayService(service protectionService) bool {
+	return service.Name == laneservice.Transport("", "", false).Label
+}
+
 func protectionRelayAddress(services []protectionService) string {
 	for _, svc := range services {
-		if svc.Name == laneservice.Transport("", "", false).Label {
+		if isProtectionRelayService(svc) {
 			return svc.Address
 		}
 	}
 	return ""
 }
 
-func hasProtectionRelay(services []protectionService, pacURL string) bool {
+func protectionRelayKnown(services []protectionService, relay *activation.SystemEntry) bool {
+	if relay.ManagedRelay {
+		return relay.PACURL == systemPACURL(transport.DefaultAddr) && relay.CATrust != nil && relay.CATrust.CAPath == managedRootPEM() && len(relay.Providers) > 0
+	}
+	pacURL := relay.PACURL
 	return slices.ContainsFunc(services, func(service protectionService) bool {
-		return service.Name == laneservice.Transport("", "", false).Label && service.Loaded &&
+		return isProtectionRelayService(service) && service.Loaded &&
 			service.Address != "" && systemPACURL(service.Address) == pacURL
 	})
 }
@@ -235,6 +245,16 @@ func (s *protectionRecord) resumeServices(a *app, home string, afterRoutes bool)
 		return s.resumeTasks(home, afterRoutes)
 	}
 	for _, service := range s.Services {
+		// Never restore a legacy Relay LaunchAgent after upgrading a paused install.
+		if (a.managedRelay || (s.Relay != nil && s.Relay.ManagedRelay)) && isProtectionRelayService(service) {
+			if afterRoutes {
+				// A suspended legacy unit must not block every subsequent pause.
+				if err := removePausedProtectionUnit(home, service); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		// The guard must not sweep a partially restored configuration.
 		if (service.Name == scannerUnitSpec().Label) != afterRoutes {
 			continue
@@ -302,39 +322,98 @@ func (s *protectionRecord) verifyPausedServices(home string) error {
 	return nil
 }
 
-// The ordinary uninstall already owns saved data and activation cleanup. A
-// paused unit has a different filename, so remove only fingerprinted files
-// from the verified paused inventory.
-func removePausedProtectionUnits(home, userHome string) error {
-	if runtime.GOOS != "darwin" {
-		return nil
+// A pause that still has its own administrator step must finish that change.
+// An uninstall can always retry its own inventory after a cancelled prompt.
+func (s *protectionRecord) canUninstall(userHome string) bool {
+	switch s.Phase {
+	case "paused":
+		return s.AdminPlan == ""
+	case "uninstalling":
+		return true
+	case "resuming":
+		return s.AdminPlan == "" && s.interruptedUninstall(userHome)
 	}
-	s, err := readProtection(home)
-	if err != nil || s == nil {
-		return err
+	return false
+}
+
+// A previous desktop uninstall could remove all suspended LaunchAgents and
+// apply its hooks plan, then refuse admin-finalize. Following the old Resume
+// instruction left a resuming record that cannot restore the missing units.
+// Only admit a fresh uninstall confirmation when the removal plan survived
+// and no service or proxy restoration is underway.
+func (s *protectionRecord) interruptedUninstall(userHome string) bool {
+	if runtime.GOOS != "darwin" || !filepath.IsAbs(userHome) ||
+		!s.InventorySaved || !s.FilesDetached || len(s.Services) == 0 || (s.Relay != nil && !s.RelayDetached) {
+		return false
 	}
-	if s.Phase != "paused" {
-		return errors.New("finish the current OpenBox protection operation first")
+	if entry, err := activation.LoadSystemEntry(userHome); err != nil || entry != nil {
+		return false
 	}
 	for _, service := range s.Services {
 		id, err := protectionServiceIdentity(userHome, service.Name)
 		if err != nil {
-			return err
+			return false
+		}
+		for _, path := range []string{id.unitPath, id.unitPath + ".paused"} {
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				return false
+			}
 		}
 		if loaded, err := protectionJobLoaded(id); err != nil || loaded {
-			return fmt.Errorf("cannot remove the paused %s definition while its job may be running", service.Name)
+			return false
 		}
-		path := id.unitPath + ".paused"
-		digest, err := protectionUnitDigest(path)
-		if errors.Is(err, os.ErrNotExist) {
+	}
+	dir := activation.AdminDir(userHome)
+	plans, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, file := range plans {
+		if !file.Type().IsRegular() || !strings.HasPrefix(file.Name(), "plan-") || !strings.HasSuffix(file.Name(), ".json") {
 			continue
 		}
-		if err != nil || digest != service.Digest {
-			return errors.New("a paused OpenBox service definition changed")
+		plan, err := activation.LoadOwnAdminPlan(filepath.Join(dir, file.Name()), userHome)
+		if err == nil && plan.Purpose == activation.AdminPurposeRemoveHooks {
+			return true
 		}
-		if err := os.Remove(path); err != nil {
+	}
+	return false
+}
+
+// Checkpoint the handoff before removing the first retained service. A crash
+// or a cancelled administrator prompt must leave a retryable removal, never
+// a Resume that would try to reinstall the files just removed.
+func (s *protectionRecord) beginUninstall(home, userHome string) error {
+	if runtime.GOOS != "darwin" || s == nil {
+		return nil
+	}
+	s.Phase, s.AdminPlan, s.ResumeOnLaunch = "uninstalling", "", false
+	if err := s.save(home); err != nil {
+		return err
+	}
+	for _, service := range s.Services {
+		if err := removePausedProtectionUnit(userHome, service); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func removePausedProtectionUnit(userHome string, service protectionService) error {
+	id, err := protectionServiceIdentity(userHome, service.Name)
+	if err != nil {
+		return err
+	}
+	if loaded, err := protectionJobLoaded(id); err != nil || loaded {
+		return fmt.Errorf("cannot remove the paused %s definition while its job may be running", service.Name)
+	}
+	path := id.unitPath + ".paused"
+	digest, err := protectionUnitDigest(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || digest != service.Digest {
+		return errors.New("a paused OpenBox service definition changed")
+	}
+	return os.Remove(path)
 }

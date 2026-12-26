@@ -3,7 +3,7 @@ import { useApp } from "../app-context";
 import { isBetaBuild } from "../beta";
 import { Button } from "../ui/controls";
 import { Note } from "../ui/layout";
-import Welcome, { BetaWelcome, SetupPage } from "./Welcome";
+import Welcome, { BETA_WELCOME_LEDE, BetaWelcome, SetupPage } from "./Welcome";
 
 type Screen = "beta" | "welcome";
 
@@ -32,14 +32,14 @@ export default function OnboardingReplay({ onTour, onClose }: { onTour: () => vo
 
   // The footer's left button closes the replay on its first page and goes back on the second;
   // Escape closes it from either.
-  return <div data-capture-root className="flex h-svh bg-background">
+  return <div data-capture-root className="flex h-full bg-background">
     {screen === "beta"
-      ? <SetupPage title="Welcome to the OpenBox private beta" onBack={onClose} backLabel="Close" actions={<Button variant="primary" onClick={() => setScreen("welcome")}>Next</Button>}>
+      ? <SetupPage hero title="Welcome to the private beta" lede={BETA_WELCOME_LEDE} onBack={onClose} backLabel="Close" actions={<Button variant="primary" onClick={() => setScreen("welcome")}>Next</Button>}>
         <BetaWelcome feedback={feedback} />
       </SetupPage>
-      : <SetupPage title="Welcome to OpenBox" onBack={beta ? () => setScreen("beta") : onClose} backLabel={beta ? "Back" : "Close"}
-        actions={<Button variant="primary" className="openbox-pulse" onClick={onTour}>Show Me Around</Button>}>
-        <Welcome /><Note className="text-center">Your setup stays as it is. Show Me Around walks you through the app.</Note>
+      : <SetupPage title="Welcome to Catalyst" onBack={beta ? () => setScreen("beta") : onClose} backLabel={beta ? "Back" : "Close"}
+        actions={<Button variant="primary" className="openbox-pulse" onClick={onTour}>Show me around</Button>}>
+        <Welcome /><Note className="text-center">Your setup stays as it is. This walks you through the app.</Note>
       </SetupPage>}
   </div>;
 }

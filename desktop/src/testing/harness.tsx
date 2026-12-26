@@ -6,12 +6,13 @@ import { createBridge, type CliTransport } from "../cli/bridge";
 import type { StatusDoc } from "../cli/types";
 import { macosStrings } from "../platform/macos/strings";
 import type { AgentDownload, Platform, SetupPrerequisites, SetupState } from "../platform/types";
+import { disabledWorkspace } from "../platform/workspace";
 import { ShellContext, type ShellApi } from "../ui/window";
 import { checkedTransport } from "./allow-list";
 
 /** A window whose every request is a mock, for a screen rendered alone. */
 export function fakeShell(over: Partial<ShellApi> = {}): ShellApi {
-  return { section: "overview", navigate: vi.fn(), openSession: vi.fn(), openSettings: vi.fn(), openRule: vi.fn(), sidebarHidden: false, toggleSidebar: vi.fn(), guardLeave: vi.fn(), ...over };
+  return { section: "overview", navigate: vi.fn(), openSession: vi.fn(), openSettings: vi.fn(), openRule: vi.fn(), newRule: vi.fn(), sidebarHidden: false, toggleSidebar: vi.fn(), guardLeave: vi.fn(), ...over };
 }
 
 /** `ui` inside `shell`, as the app window shows a screen. */
@@ -53,17 +54,18 @@ const routeKey = (args: string[]) => args.filter((arg) => arg !== "--no-ingest")
  * until released, to observe the busy state.
  */
 export function fakeCli(routes: Record<string, Route>) {
-  const calls: { args: string[]; stdin?: string }[] = [];
+  const calls: { args: string[]; stdin?: string; signal?: AbortSignal }[] = [];
   type Gate = { wait: Promise<void>; when: "beforeOutput" | "afterOutput" };
   const held = new Map<string, Gate>();
   const heldCalls = new Map<string, Gate>();
   const used = new Map<string, number>();
   // Answers any argv; the administrator step reaches it through run_admin, which has no allow-list.
   const adminTransport: CliTransport = {
-    async run(args, stdin, onLine) {
+    async run(args, stdin, onLine, signal) {
       const key = routeKey(args);
       const callIndex = calls.filter((call) => routeKey(call.args) === key).length;
-      calls.push(stdin === undefined ? { args } : { args, stdin });
+      // The cancel handle a cancellable command runs under (`isCancellable`), for tests that cancel it.
+      calls.push({ args, ...(stdin === undefined ? {} : { stdin }), ...(signal ? { signal } : {}) });
       // Most screen fixtures predate the bounded status projection. Production
       // always asks for --summary; legacy fixture data remains a valid reply.
       const route = routes[key] ?? (key === "status --summary" ? routes.status : undefined);
@@ -153,6 +155,7 @@ export function fakePlatform(cli: FakeCli, overrides: Partial<Platform> = {}): P
   });
   return {
     strings: macosStrings,
+    workspaceSession: disabledWorkspace,
     setupPrerequisites: vi.fn(async () => {
       const route = cli.routes["setup prerequisites"] ?? cli.routes["status --summary"] ?? cli.routes.status;
       const reply = typeof route === "function" ? route(undefined) : Array.isArray(route) ? route[0] : route;

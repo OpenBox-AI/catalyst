@@ -162,7 +162,7 @@ func TestChecksWrongDemotesTheCheckAndShowsIt(t *testing.T) {
 			t.Fatalf("%d: exit %d; %s", i, code, errOut)
 		}
 		last = out
-		if (i < earned.MinWrong-1) == strings.Contains(out, "steps back to monitor") {
+		if (i < earned.MinWrong-1) == strings.Contains(out, "went back to testing") {
 			t.Fatalf("answer %d: demotion text = %v:\n%s", i+1, !strings.Contains(out, "steps back"), out)
 		}
 	}
@@ -177,7 +177,7 @@ func TestChecksWrongDemotesTheCheckAndShowsIt(t *testing.T) {
 	if code := safetySettingsMainAt([]string{"show"}, &out, &errb, todayNow); code != exitOK {
 		t.Fatalf("safety show: %d %s", code, errb.String())
 	}
-	if !strings.Contains(out.String(), "measured") || !strings.Contains(out.String(), "steps back to monitor") {
+	if !strings.Contains(out.String(), "measured") || !strings.Contains(out.String(), "went back to testing") {
 		t.Fatalf("safety show does not show the change:\n%s", out.String())
 	}
 	// The change is a trace row too, never silent.
@@ -287,7 +287,7 @@ func TestChecksWrongAsksBeforeADemotionAndRecordsNothingWhenRefused(t *testing.T
 	}
 	// Confirmed, the same mark goes through and demotes.
 	confirmOutOfBand = func(io.Writer, string) error { return nil }
-	if code, out, errOut := wrongRun(t, last); code != exitOK || !strings.Contains(out, "steps back to monitor") {
+	if code, out, errOut := wrongRun(t, last); code != exitOK || !strings.Contains(out, "went back to testing") {
 		t.Fatalf("the confirmed mark: exit %d, out=%q, stderr=%s", code, out, errOut)
 	}
 }

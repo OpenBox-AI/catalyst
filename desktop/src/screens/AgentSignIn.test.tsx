@@ -57,7 +57,7 @@ describe("Agent sign-in", () => {
     expect(await within(row()).findByText("https://auth.example.test/codex/authorize")).toBeTruthy();
     expect(within(row()).getByText("Waiting for the sign-in in your browser…")).toBeTruthy();
     expect(within(row()).getByText("Signing in")).toBeTruthy();
-    fireEvent.click(within(row()).getByRole("button", { name: "Open Browser" }));
+    fireEvent.click(within(row()).getByRole("button", { name: "Open browser" }));
     expect(platform.openUrl).toHaveBeenCalledWith("https://auth.example.test/codex/authorize");
     expect(within(row()).getByRole("button", { name: "Cancel" })).toBeTruthy();
     expect(await within(row()).findByText("Signed in", {}, { timeout: 3000 })).toBeTruthy();
@@ -72,12 +72,14 @@ describe("Agent sign-in", () => {
     expect(within(row()).getByText("https://auth.example.test/device/")).toBeTruthy();
   });
 
-  it("says why a sign-in failed and offers Sign In… again", async () => {
+  it("says the sign-in didn't finish, keeps the exit status under Details, and offers Sign in… again", async () => {
     const { row } = show("codex", { signedOut: ["codex"], signInDelayMs: 50, signInOutcome: "fail" });
     fireEvent.click(await within(row()).findByRole("button", { name: "Sign in to Codex" }));
     const alert = await within(row()).findByRole("alert", {}, { timeout: 3000 });
-    expect(alert.textContent).toContain("Couldn't sign in to Codex");
-    expect(alert.textContent).toContain("Codex did not finish signing in (exit status 1): the sign-in was denied in the browser.");
+    expect(within(alert).getByText("Codex didn’t finish signing in")).toBeTruthy();
+    expect(within(alert).getByText("Try again.")).toBeTruthy();
+    fireEvent.click(within(alert).getByRole("button", { name: "Details" }));
+    expect(await within(alert).findByText("codex did not finish signing in (exit status 1): the sign-in was denied in the browser")).toBeTruthy();
     expect(within(row()).getByText("Signed out")).toBeTruthy();
     expect(within(row()).getByRole("button", { name: "Sign in to Codex" })).toBeTruthy();
   });

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { cn } from "cn";
 import { Progress } from "@/components/ui/progress";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useApp, useCli } from "../app-context";
 import { detectedOf, pinnedRuntime, runtimeStatusOf, signInOf, type CheckerOption, type RuntimeStatus, type StatusTool } from "../cli/types";
 import { messageOf } from "../cli/bridge";
 import type { AgentDownload, SetupRequest } from "../platform/types";
-import { Button } from "../ui/controls";
+import { Button, Hint } from "../ui/controls";
+import { Explain } from "../ui/explain";
 import { Note, SettingRow } from "../ui/layout";
 import { Badge, ErrorNote, Spinner, ToolLogo, toolName } from "../ui/parts";
 import { useAgentSignIn } from "./AgentSignIn";
@@ -43,7 +45,7 @@ export function useBundledModelCheck(choice: ModelChoice | null, revision: numbe
     if (run !== generation.current) return false;
     if (!out || (out.kind !== "document" && out.kind !== "result")) {
       setResult({ key, verified: false, billingConfirmed: false,
-        reason: out?.kind === "error" ? out.message : "The model check did not return a result." });
+        reason: out?.kind === "error" ? out.message : "The model didn’t answer. Try again." });
       return false;
     }
     const body = out.body;
@@ -58,18 +60,24 @@ export function useBundledModelCheck(choice: ModelChoice | null, revision: numbe
   return {
     check,
     verified: current?.verified === true,
+    /** The check has run for this choice and said no: the only time it has something to show before it runs again. */
+    failed: current?.verified === false,
+    /** The model answered, but the provider did not confirm subscription billing: a warning worth keeping in view. */
+    unconfirmed: current?.verified === true && !current.billingConfirmed,
     busy: cli.busy,
-    row: choice && <SettingRow title="Provider model" description="Send a short synthetic prompt through the signed-in provider."
+    /** Stops a check that is running; its result, if one still arrives, is dropped. */
+    cancel: () => { generation.current += 1; cancel(); },
+    row: choice && <SettingRow title="Model check" description="Catalyst sends a short test prompt to make sure the model answers."
       control={<>
-        {current?.verified && <Badge tone="ok" dot>Model verified</Badge>}
+        {current?.verified && <Badge tone="ok" dot>Model checked</Badge>}
         {cli.busy ? <Button size="sm" variant="secondary" onClick={() => { generation.current += 1; cancel(); }}>
-          <Spinner /> Cancel Verification
-        </Button> : reviewAgain ? current && <Button size="sm" variant="secondary" onClick={reviewAgain}>Check Again</Button>
-          : <Button size="sm" variant="secondary" onClick={() => void check()}>{current?.verified ? "Verify Again" : "Verify Model"}</Button>}
+          <Spinner /> Cancel check
+        </Button> : reviewAgain ? current && <Button size="sm" variant="secondary" onClick={reviewAgain}>Check again</Button>
+          : <Button size="sm" variant="secondary" onClick={() => void check()}>{current?.verified ? "Check again" : "Check model"}</Button>}
       </>}>
-      <span className="sr-only" role="status">{cli.busy ? "Verifying model" : current?.verified ? "Model verified" : ""}</span>
-      {current?.verified && !current.billingConfirmed && <Note>Subscription billing hasn’t been confirmed by the provider.</Note>}
-      <ErrorNote title="Couldn’t verify subscription model" message={current?.verified === false ? current.reason || "Check your subscription sign-in, then try again." : null} />
+      <span className="sr-only" role="status">{cli.busy ? "Checking model…" : current?.verified ? "Model checked" : ""}</span>
+      {current?.verified && !current.billingConfirmed && <Note>We couldn’t confirm this uses your Claude plan. It may be billed to your API account instead.</Note>}
+      <ErrorNote title="Couldn’t confirm your plan covers this model" message={current?.verified === false ? current.reason || "Check you’re signed in with your plan, then try again." : null} />
     </SettingRow>,
   };
 }
@@ -146,21 +154,38 @@ const downloadSize = (bytes: number) => bytes >= 1_000_000_000
   ? `${(bytes / 1_000_000_000).toFixed(1)} GB`
   : `${Math.round(bytes / 1_000_000)} MB`;
 
-export function BundledAccountRow({ tool, onSignedIn, onDownloaded, selection, meta, extra }: {
+/** Setup's agent name, with its version in a small tag when one is known. */
+export function AgentTitle({ name, version }: { name: string; version?: string | null }) {
+  return <span className="flex items-center gap-2">{name}{version && <span className="rounded-md border bg-page px-1.5 font-heading text-xs font-normal text-muted-foreground">{version}</span>}</span>;
+}
+
+/** Setup's one status line under an agent's name: a dot and a few words, coloured by how it stands. */
+export function AgentStatus({ tone, children }: { tone: "ok" | "warn" | "muted"; children: ReactNode }) {
+  return (
+    <span data-slot="agent-status" className={cn("flex items-center gap-1.5", tone === "ok" ? "text-badge-success-fg" : tone === "warn" ? "text-badge-warning-fg" : "text-muted-foreground")}>
+      <span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-current" />{children}
+    </span>
+  );
+}
+
+export function BundledAccountRow({ tool, onSignedIn, onDownloaded, selection, leading = false, className, meta, extra }: {
   tool: StatusTool;
   onSignedIn: () => void;
   onDownloaded?: () => void;
   selection?: { checked: boolean; onChange: (checked: boolean) => void };
+  /** Puts the selection's checkbox before the agent's mark, as setup's agent list does, instead of at the row's end. */
+  leading?: boolean;
+  className?: string;
   meta?: ReactNode;
   extra?: ReactNode;
 }) {
+  const { platform } = useApp();
   const download = useAgentDownload(tool, onDownloaded);
   const name = toolName(tool.provider);
   const { job, status, working } = download;
-  // A verified install of the developer's is in use until OpenBox's own copy is downloaded, which then wins.
   const external = tool.runtime_source === "external-verified" && tool.installed;
   const installed = external || (status?.installed ?? tool.installed);
-  const ready = installed && !working;
+  const ready = external || (installed && !working);
   const account = useAgentSignIn({ provider: tool.provider, state: signInOf(tool.sign_in), onSignedIn, bundled: true, enabled: ready });
   const size = status?.size ?? job?.total;
   const failure = download.error ?? (job?.phase === "failed" ? job.error ?? "Try again." : null);
@@ -174,32 +199,77 @@ export function BundledAccountRow({ tool, onSignedIn, onDownloaded, selection, m
   };
   const startButton = !ready && !working && download.available && <Button variant="secondary" size="sm"
     aria-label={`${downloadLabel} ${name}`} onClick={chooseDownload}>{downloadLabel}</Button>;
-  const useVerifiedCopy = external && !working && download.available && <Button variant="secondary" size="sm"
-    aria-label={`Use OpenBox’s verified copy of ${name}`} onClick={() => void download.start()}>
-    Use OpenBox’s Verified Copy{size ? ` (${downloadSize(size)})` : ""}
+  const fallback = external && status && !status.installed && !working && download.available && <Button variant="secondary" size="sm"
+    aria-label={`${downloadLabel} fallback for ${name}`} onClick={() => void download.start()}>
+    {downloadLabel} fallback{size ? ` (${downloadSize(size)})` : ""}
   </Button>;
   const detected = detectedOf(tool);
   const verifiedCopy = [status?.version, size && downloadSize(size)].filter(Boolean).join(", ");
   const description = ready && external
-    ? `Using your installed ${name}${tool.runtime_version ? ` ${tool.runtime_version}` : ""}, signed by its publisher and verified by OpenBox.`
+    ? `Using your installed ${name}${tool.runtime_version ? ` ${tool.runtime_version}` : ""}, signed by its publisher and verified by Catalyst.`
     : ready ? (tool.runtime_version ?? status?.version)
-    : detected ? `OpenBox uses its own verified copy${verifiedCopy ? ` (${verifiedCopy})` : ""}.`
+    : detected ? `Catalyst uses its own verified copy${verifiedCopy ? ` (${verifiedCopy})` : ""}.`
     : size ? downloadSize(size) : "Download required";
   // An install OpenBox would not run: where it is and why, never a version it would have to run to read.
-  const unused = !installed && detected && !detected.verified
-    ? `Found ${name} at ${detected.path}${detected.reason ? `, but OpenBox can’t use it: ${detected.reason}.` : "."}`
+  const unused = !installed && detected && !detected.verified ? `We found ${name}, but Catalyst can’t use this copy.` : null;
+  // Where the copy is and why it can't be used, behind Why?.
+  const unusedDetail = unused && detected
+    ? `${detected.path}${detected.reason ? `: ${/[.!?]$/.test(detected.reason) ? detected.reason : `${detected.reason}.`}` : ""}`
     : null;
 
+  const checkbox = selection && <Checkbox aria-label={`Use with ${name}`} checked={selection.checked}
+    disabled={!download.available && !ready && !selection.checked}
+    onCheckedChange={(checked) => {
+      selection.onChange(checked === true);
+      if (checked === true && !ready && download.available) void download.start();
+    }} />;
+
+  // Setup's agent list keeps each row to a name, its version, one status line and at most one button:
+  // detail opens on request (Why?).
+  if (selection) {
+    const signIn = signInOf(tool.sign_in);
+    const version = ready ? (tool.runtime_version ?? status?.version) : undefined;
+    const line: [tone: "ok" | "warn" | "muted", text: string] | null = working ? null
+      : ready ? (signIn === "signed_in" ? ["ok", "Signed in · Ready"] : ["warn", signIn === "signed_out" ? "Signed out" : "Can’t confirm sign-in"])
+      : unused ? ["warn", `Can’t use the copy on this ${platform.strings.device}`]
+      : ["muted", `Not installed on this ${platform.strings.device}`];
+    // The tick is the row's only way to download: its progress shows at the row's end, then Sign in…
+    // while sign-in is still needed.
+    const downloading = working && <span className="flex items-center gap-1.5">
+      <span className="flex w-28 flex-col gap-1">
+        <span role="status" className="flex justify-between text-xs text-muted-foreground">
+          <span>{job?.phase === "cancelling" ? "Cancelling…" : finishing ? "Checking…" : "Downloading…"}</span>{pct !== null && <span>{pct}%</span>}
+        </span>
+        <Progress value={pct} aria-valuenow={pct ?? undefined} aria-label={`Download ${name}`} />
+      </span>
+      <Button variant="tertiary" size="sm" className="px-1.5" aria-label={`Cancel ${name} download`} title="Cancel download"
+        disabled={job?.phase === "cancelling"} onClick={() => void download.cancel()}>×</Button>
+    </span>;
+    const connect = ready && !account.busy && signIn !== "signed_in" && account.action
+      && <Hint text="Opens sign-in in your browser"><span className="inline-flex w-28 [&>button]:w-full">{account.action}</span></Hint>;
+    return (
+      <SettingRow className={className ?? "items-center"} icon={<span className="flex items-center gap-3.5">{checkbox}<ToolLogo provider={tool.provider} /></span>}
+        title={<AgentTitle name={name} version={version} />}
+        description={line && <AgentStatus tone={line[0]}>{line[1]}{unused && <>
+          <span aria-hidden="true" className="text-muted-foreground">·</span>
+          <Explain question={`Why can’t Catalyst use this copy of ${name}?`} label="Why?" className="text-sm"><p>{unused}</p><p className="wrap-anywhere">{unusedDetail}</p></Explain>
+        </>}</AgentStatus>}
+        control={<>{ready && account.busy && account.control}{connect}{downloading}</>} meta={meta}>
+        <ErrorNote title="Couldn’t download" message={failure} />
+        {ready && tool.auth_mode === "api_key" && <Note>{`${name} is signed in with an API key. To use your plan instead, sign in to ${name} with your account.`}</Note>}
+        {account.panel}
+        {ready && extra}
+      </SettingRow>
+    );
+  }
+
   return (
-    <SettingRow className="items-center" icon={<ToolLogo provider={tool.provider} />} title={name}
+    <SettingRow className={className ?? "items-center"} icon={leading && checkbox
+      ? <span className="flex items-center gap-3.5">{checkbox}<ToolLogo provider={tool.provider} /></span>
+      : <ToolLogo provider={tool.provider} />} title={name}
       description={description} control={<>
         {account.control}{startButton}
-        {selection && <Checkbox aria-label={`Protect ${name}`} checked={selection.checked}
-          disabled={!download.available && !ready && !selection.checked}
-          onCheckedChange={(checked) => {
-            selection.onChange(checked === true);
-            if (checked === true && !ready && download.available) void download.start();
-          }} />}
+        {!leading && checkbox}
       </>} meta={meta}>
       {working && <div className="mt-3 flex items-center gap-3">
         <div className="flex flex-1 flex-col gap-2">
@@ -210,10 +280,10 @@ export function BundledAccountRow({ tool, onSignedIn, onDownloaded, selection, m
           disabled={job?.phase === "cancelling"} onClick={() => void download.cancel()}>Cancel</Button>
       </div>}
       <ErrorNote title="Couldn’t download" message={failure} />
-      {unused && <Note>{unused}</Note>}
-      {ready && tool.auth_mode === "api_key" && <Note>This provider is using an API key. To verify subscription usage, switch to subscription sign-in in the provider.</Note>}
+      {unused && <Note>{unused}{" "}<Explain question={`Why can’t Catalyst use this copy of ${name}?`} label="Why?" className="text-xs"><p className="wrap-anywhere">{unusedDetail}</p></Explain></Note>}
+      {ready && tool.auth_mode === "api_key" && <Note>{`${name} is signed in with an API key. To use your plan instead, sign in to ${name} with your account.`}</Note>}
       {account.panel}
-      {useVerifiedCopy && <div className="mt-2">{useVerifiedCopy}</div>}
+      {fallback && <div className="mt-2">{fallback}</div>}
       {ready && extra}
     </SettingRow>
   );

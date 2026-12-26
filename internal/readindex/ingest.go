@@ -84,6 +84,7 @@ func (d *DB) ingest(ctx context.Context, src Sources, now time.Time, retain bool
 	// (dictcodec.go) feed no readiness flag: their errors are only reported.
 	side := errors.Join(d.ingestAdvisories(src.AdvisoryPath, now), d.continueHookBackfill(), d.continueCodec())
 	if retain {
+		side = errors.Join(side, d.ingestAudits(src.AuditDir, now))
 		if retained := d.applyRetention(src, now, folded == nil); retained != nil {
 			return true, errors.Join(retained, d.publishReadiness(false, false), folded, other, side)
 		}

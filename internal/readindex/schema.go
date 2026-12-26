@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const schemaVersion = 19
+const schemaVersion = 21
 
 // The older versions this openbox upgrades, keeping every row.
 // searchUpgradeFrom already holds every trace row, so the search index is
@@ -34,6 +34,8 @@ const (
 	noticeKindsUpgradeFrom      = 16
 	quietSecurityUpgradeFrom    = 17
 	claudeFailureUpgradeFrom    = 18
+	subagentUpgradeFrom         = 19
+	auditUpgradeFrom            = 20
 )
 
 // readContract is the version of the views another program may read
@@ -52,6 +54,7 @@ func StoreCompatibility() (schema, oldest int, contract string) {
 // were read from are deleted (retire.go), so no upgrade drops them, and
 // neither are the rollup tables.
 var rawTables = append([]string{
+	auditTable, auditTimeIndex,
 	`CREATE TABLE IF NOT EXISTS cursors(source TEXT PRIMARY KEY, inode INTEGER NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, offset INTEGER NOT NULL, head_hash TEXT NOT NULL)`,
 	// A journal deleted after its ingest (retire.go): base is where the keys
 	// of the name's next generation start (cursor.go).
@@ -262,6 +265,31 @@ func migrate(db *sql.DB, path string) error {
 	if err := upgradable(v); err != nil {
 		return err
 	}
+	if err := createTables(tx, []string{auditTable, auditTimeIndex}); err != nil {
+		return err
+	}
+	if v == strconv.Itoa(auditUpgradeFrom) {
+		// No changes to the read contract or existing history indexes.
+		if _, err := tx.Exec(`UPDATE meta SET value=? WHERE key='schema_version'`, strconv.Itoa(schemaVersion)); err != nil {
+			return wrap(err)
+		}
+		return wrap(tx.Commit())
+	}
+	// Existing hook rows remain usable while ingest backfills the new flag.
+	var have, flag int
+	if err := tx.QueryRow(`SELECT count(*),count(*) FILTER(WHERE name='subagent') FROM pragma_table_info('hook_records')`).Scan(&have, &flag); err != nil {
+		return wrap(err)
+	}
+	if have > 0 && flag == 0 {
+		if _, err := tx.Exec(`ALTER TABLE hook_records ADD COLUMN subagent INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return wrap(err)
+		}
+	}
+	if v == strconv.Itoa(subagentUpgradeFrom) || v == strconv.Itoa(claudeFailureUpgradeFrom) {
+		if err := createTables(tx, hookRecordTables); err != nil {
+			return err
+		}
+	}
 	if v == strconv.Itoa(claudeFailureUpgradeFrom) {
 		// v18 already owns the complete text, routing and session indexes.
 		if err := createTables(tx, keptTables); err != nil {
@@ -270,7 +298,7 @@ func migrate(db *sql.DB, path string) error {
 		if err := upgradeClaudeFailureResults(tx); err != nil {
 			return fmt.Errorf("readindex: update Claude failure results: %w", err)
 		}
-	} else {
+	} else if v != strconv.Itoa(subagentUpgradeFrom) {
 		// Every row is kept; the trace rows that predate the search index are
 		// indexed now, and those that predate the hook index by the
 		// ingests that follow. The id indexes are rebuilt narrowed.
@@ -300,7 +328,7 @@ func migrate(db *sql.DB, path string) error {
 			return fmt.Errorf("readindex: index trace for search: %w", err)
 		}
 	}
-	for _, q := range []string{`DELETE FROM doc_cache WHERE kind='timeline_list'`, `DELETE FROM doc_failures WHERE kind='timeline_list'`} {
+	for _, q := range []string{`DELETE FROM doc_cache WHERE kind IN ('timeline_list','session_list')`, `DELETE FROM doc_failures WHERE kind IN ('timeline_list','session_list')`} {
 		if _, err := tx.Exec(q); err != nil {
 			return wrap(err)
 		}
@@ -308,10 +336,8 @@ func migrate(db *sql.DB, path string) error {
 	if err := resetTimelineIdentity(tx); err != nil {
 		return err
 	}
-	if v != strconv.Itoa(archivedSessionsUpgradeFrom) && v != strconv.Itoa(noticeKindsUpgradeFrom) && v != strconv.Itoa(quietSecurityUpgradeFrom) && v != strconv.Itoa(claudeFailureUpgradeFrom) {
-		if err := markHookBackfill(tx); err != nil {
-			return err
-		}
+	if err := markHookBackfill(tx); err != nil {
+		return err
 	}
 	if err := installContract(tx); err != nil {
 		return err
@@ -342,7 +368,7 @@ func upgradable(v string) error {
 		return fmt.Errorf("readindex: store has an unreadable schema version %q", v)
 	case n > schemaVersion:
 		return fmt.Errorf("readindex: store has schema version %d, newer than this openbox (%d)", n, schemaVersion)
-	case n != searchUpgradeFrom && n != docCacheUpgradeFrom && n != hookRecordsUpgradeFrom && n != codecDictUpgradeFrom && n != archivedSessionsUpgradeFrom && n != noticeKindsUpgradeFrom && n != quietSecurityUpgradeFrom && n != claudeFailureUpgradeFrom:
+	case n != searchUpgradeFrom && n != docCacheUpgradeFrom && n != hookRecordsUpgradeFrom && n != codecDictUpgradeFrom && n != archivedSessionsUpgradeFrom && n != noticeKindsUpgradeFrom && n != quietSecurityUpgradeFrom && n != claudeFailureUpgradeFrom && n != subagentUpgradeFrom && n != auditUpgradeFrom:
 		return fmt.Errorf("readindex: store has schema version %d, which this openbox (%d) cannot upgrade; the store is left as it is", n, schemaVersion)
 	}
 	return nil

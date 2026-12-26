@@ -8,6 +8,11 @@
   --web-note-height: calc(var(--spacing) * 11);
 }
 
+/* The app's frames fill #root (h-full), so #root stops above the strip. */
+#root {
+  height: calc(100% - var(--web-note-height));
+}
+
 .h-svh {
   height: calc(100svh - var(--web-note-height));
 }

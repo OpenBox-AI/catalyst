@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 
 const restoreUsage = `usage: openbox restore --list [--json]
        openbox restore <snapshot> [--dry-run] [--json]
+       openbox restore <snapshot> --diff <path> [--json]
        openbox restore <snapshot> --overwrite-changed [--conflicts-digest <digest>] [--json]
 
 Before a local destructive git command (reset --hard, clean -fd, checkout or
@@ -61,6 +63,7 @@ func restoreMain(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	over := fs.Bool("overwrite-changed", false, "also overwrite files changed after the command ran")
 	digest := fs.String("conflicts-digest", "", "the conflicts_digest of the dry run whose changed files --overwrite-changed may replace")
 	asJSON := fs.Bool("json", false, "print JSON")
+	diffPath := fs.String("diff", "", "show what restoring would change in one file of the plan (a path from --dry-run), and change nothing")
 	// Flags may follow the snapshot id, so the operands are set apart first;
 	// the one flag that takes a value brings its value along.
 	var flags, operands []string
@@ -69,7 +72,7 @@ func restoreMain(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		switch {
 		case strings.HasPrefix(a, "-"):
 			flags = append(flags, a)
-			if (a == "--conflicts-digest" || a == "-conflicts-digest") && i+1 < len(args) {
+			if (a == "--conflicts-digest" || a == "-conflicts-digest" || a == "--diff" || a == "-diff") && i+1 < len(args) {
 				i++
 				flags = append(flags, args[i])
 			}
@@ -82,7 +85,11 @@ func restoreMain(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	}
 	// Listing and a dry run only read. Writing files back is the developer's
 	// act: the governed agent never applies a restore.
-	if !*list && !*dry {
+	if *diffPath != "" && (*list || *over || *digest != "") {
+		fmt.Fprintln(stderr, "restore: --diff only reads; it goes with a snapshot id alone")
+		return exitUsage
+	}
+	if !*list && !*dry && *diffPath == "" {
 		if err := agentSessionRefusal(os.Getenv); err != nil {
 			fmt.Fprintf(stderr, "error: `openbox restore`: %v\n", err)
 			return exitError
@@ -119,6 +126,9 @@ func restoreMain(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "restore:", err)
 		return exitError
+	}
+	if *diffPath != "" {
+		return restoreDiff(ctx, home, plan, *diffPath, *asJSON, stdout, stderr)
 	}
 	conflicts := plan.Conflicts()
 	doc := restoreDoc{SchemaVersion: restoreSchemaVersion, Snapshot: snap, DryRun: *dry, ConflictsDigest: plan.ConflictsDigest()}
@@ -402,4 +412,44 @@ func (a *app) reportSnapshots() {
 	}
 	a.row("snapshots", "%d, %s on disk (kept %d days, capped at %s; `openbox restore --list`)", len(all), humanBytes(snaps.StoreSize(home)),
 		int(snaps.Retention.Hours()/24), humanBytes(snaps.MaxStoreBytes))
+}
+
+// restoreDiffDoc is `openbox restore <snapshot> --diff <path> --json`: what restoring would change in
+// one file of the plan, from the file as it is now to the snapshot's version.
+type restoreDiffDoc struct {
+	SchemaVersion int            `json:"schema_version"`
+	Snapshot      snaps.Snapshot `json:"snapshot"`
+	snaps.FileDiff
+}
+
+// restoreDiff prints one planned file's diff. It only reads, like a dry run.
+func restoreDiff(ctx context.Context, home string, plan snaps.Plan, path string, asJSON bool, stdout, stderr io.Writer) int {
+	d, err := snaps.DiffChange(ctx, home, plan, filepath.ToSlash(filepath.Clean(path)))
+	if err != nil {
+		fmt.Fprintln(stderr, "restore:", err)
+		if errors.Is(err, snaps.ErrNotPlanned) {
+			return exitUsage
+		}
+		return exitError
+	}
+	if asJSON {
+		raw, err := json.Marshal(restoreDiffDoc{SchemaVersion: restoreSchemaVersion, Snapshot: plan.Snapshot, FileDiff: d})
+		if err != nil {
+			fmt.Fprintln(stderr, "restore:", err)
+			return exitError
+		}
+		fmt.Fprintln(stdout, string(raw))
+		return exitOK
+	}
+	switch {
+	case d.Binary:
+		fmt.Fprintf(stdout, "%s is a binary file; restoring would replace it.\n", d.Path)
+	case d.TooLarge:
+		fmt.Fprintf(stdout, "%s is too large to compare here; restoring would replace it.\n", d.Path)
+	case d.Diff == "":
+		fmt.Fprintf(stdout, "%s: restoring would not change its content.\n", d.Path)
+	default:
+		fmt.Fprint(stdout, d.Diff)
+	}
+	return exitOK
 }

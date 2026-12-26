@@ -59,6 +59,12 @@ func testScanTruncatedNoMatch(t *testing.T) {
 	if err != nil || r.Outcome != "partial" || r.Summary.Findings != 0 || r.Summary.Truncated != 1 || r.Summary.Scanned != 1 {
 		t.Fatalf("expected evaluated, truncated, partial scan: %+v %v", r.Summary, err)
 	}
+	// The provider whose file it was counts it as truncated too; the others do not.
+	for _, p := range r.Providers {
+		if want := map[bool]int{true: 1, false: 0}[p.Name == provider.Codex]; p.Truncated != want {
+			t.Fatalf("%s truncated = %d, want %d", p.Name, p.Truncated, want)
+		}
+	}
 }
 
 func TestRepeatedScansShareOnlyBundledEngines(t *testing.T) {

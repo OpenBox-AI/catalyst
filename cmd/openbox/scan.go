@@ -1,11 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/machine"
@@ -21,7 +23,18 @@ func runScan(args []string) int {
 	return scanMain(args, os.Stdout, os.Stderr, defaultScanSources)
 }
 
+// errScanUnsupportedPlatform is a scan on an operating system it has no artifact list for.
+var errScanUnsupportedPlatform = errors.New("unsupported platform")
+
+// scanPlatformSupported reports whether the scan knows where agents keep their files on goos.
+func scanPlatformSupported(goos string) bool {
+	return goos == "darwin" || goos == "linux" || goos == "windows"
+}
+
 func defaultScanSources() (systemscan.Sources, error) {
+	if !scanPlatformSupported(runtime.GOOS) {
+		return systemscan.Sources{}, errScanUnsupportedPlatform
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return systemscan.Sources{}, err
@@ -70,9 +83,20 @@ func scanMain(args []string, stdout, stderr io.Writer, sources func() (systemsca
 		return exitError
 	}
 	src, err := sources()
+	if errors.Is(err, errScanUnsupportedPlatform) {
+		const message = "Security Check isn't available on this operating system."
+		if events == nil || events.Error("unsupported_platform", message, nil) != nil {
+			fmt.Fprintln(stderr, message)
+		}
+		return exitError
+	}
 	if err != nil {
 		return fail()
 	}
+	// The run is numbered by the instant it started, in microseconds (exact in a JavaScript number): a scan started later has a larger
+	// number even when both finish within the same scanned_at second. The scan writes nothing, so the
+	// number is the clock's, not a stored counter's.
+	run := uint64(time.Now().UnixMicro())
 
 	limits := systemscan.DefaultLimits()
 	if withSemgrep {
@@ -94,6 +118,7 @@ func scanMain(args []string, stdout, stderr io.Writer, sources func() (systemsca
 	if err != nil || progressErr != nil {
 		return fail()
 	}
+	result.Run = run
 	line, err := systemscan.Finalize(&result)
 	if err != nil {
 		return fail()

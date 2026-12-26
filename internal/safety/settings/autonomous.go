@@ -29,6 +29,20 @@ func AutonomousPolicyCurrent(dir string) (bool, devconfig.LocalConstraintsPolicy
 	return enabled, policy, err
 }
 
+// CheckerDecidesAsk reports whether the checker model may settle a possible
+// security match where nobody can be asked: a wrapped MCP call or a tool
+// result. It is on unless the developer or the organization turned agent
+// decisions off. The default asks the developer about held actions, and these
+// have no chat to ask in, so the default must not deny them all.
+func CheckerDecidesAsk(dir string) (bool, error) {
+	enabled, source, _, err := devconfig.AutonomousPolicyCurrent()
+	if err != nil {
+		return false, err
+	}
+	enabled, source, err = resolveAutonomousJudging(dir, enabled, source)
+	return err == nil && (enabled || source == "default"), err
+}
+
 func resolveAutonomousJudging(dir string, enabled bool, source string) (bool, string, error) {
 	if source != "legacy" && source != "default" {
 		return enabled, source, nil
@@ -38,7 +52,9 @@ func resolveAutonomousJudging(dir string, enabled bool, source string) (bool, st
 		return false, "invalid", err
 	}
 	if source == "default" && file.AgentDecidesAsk == nil {
-		return true, source, nil
+		// Nothing chosen: the developer answers. Letting the agent review its
+		// own held actions is a choice, never a default.
+		return false, source, nil
 	}
 	var seals weakening.View
 	return enabled && file.AgentDecidesAsk != nil && *file.AgentDecidesAsk &&

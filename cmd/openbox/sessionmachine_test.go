@@ -300,3 +300,70 @@ func TestSessionListCountsRecentBlocks(t *testing.T) {
 		t.Fatalf("recent_blocks = %v", got)
 	}
 }
+
+func TestSessionListGroupsLinkedWorktrees(t *testing.T) {
+	isolateHome(t)
+	base := canonicalDir(t.TempDir())
+	main := filepath.Join(base, "original project")
+	restoreGit(t, base, "init", "-q", main)
+	restoreGit(t, main, "commit", "--allow-empty", "-qm", "initial")
+	first := filepath.Join(base, "first")
+	second := filepath.Join(base, "second")
+	for _, dir := range []string{first, second} {
+		restoreGit(t, main, "worktree", "add", "--detach", dir)
+	}
+	nested := filepath.Join(second, "subdir")
+	if err := os.Mkdir(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	clone := filepath.Join(first, "clone")
+	restoreGit(t, first, "clone", "-q", main, clone)
+	roots := map[string]struct{ tool, root string }{
+		"main":   {"claude-code", main},
+		"first":  {"codex", first},
+		"second": {"muse", second},
+		"nested": {"claude-code", nested},
+		"clone":  {"codex", clone},
+		"shared": {"muse", first},
+	}
+	for id, project := range roots {
+		scope := constraints.Scope{Provider: project.tool, AgentID: "agent", Checkout: project.root, SessionID: id}
+		seedDemoGoal(t, scope)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(clone, ".git"))
+	a, out, errb := testApp(nil)
+	if code := a.run([]string{"session", "list", "--json", "--all"}); code != exitOK {
+		t.Fatalf("list exit %d: %s", code, errb)
+	}
+	rows := requireMachineLines(t, out.String())[0]["sessions"].([]any)
+	if len(rows) != len(roots) {
+		t.Fatalf("sessions = %v", rows)
+	}
+	for _, row := range rows {
+		entry := row.(map[string]any)
+		id := entry["session_id"].(string)
+		root := roots[id].root
+		want := any(main)
+		if root == main || root == clone {
+			want = nil
+		}
+		if entry["project_root"] != root || entry["project_group_root"] != want {
+			t.Fatalf("row = %v, want checkout %q and group %v", entry, root, want)
+		}
+	}
+	copied := t.TempDir()
+	data, err := os.ReadFile(filepath.Join(first, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(copied, ".git"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	entries := []sessionListEntry{{ProjectRoot: first, Archived: true}, {ProjectRoot: second, BackupID: "backup"}, {ProjectRoot: copied}, {ProjectRoot: filepath.Join(first, "missing")}}
+	groupSessionProjects(entries)
+	for _, entry := range entries {
+		if entry.ProjectGroupRoot != "" {
+			t.Fatalf("unexpected group: %+v", entry)
+		}
+	}
+}

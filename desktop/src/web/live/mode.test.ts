@@ -28,7 +28,7 @@ describe("live preview setup bootstrap", () => {
     const checked = await mode.platform.setupPrerequisites();
     expect(checked.tools[0]?.governed).toBe(true);
     expect(checked.setup_complete).toBeUndefined();
-    expect(checked.setup_blocked_reason).toContain("OpenBox desktop app");
+    expect(checked.setup_blocked_reason).toContain("Catalyst desktop app");
     expect(readOnboardingProgress()).toBeNull();
     expect(transport.run.mock.calls.map(([args]) => args)).toEqual([["setup", "prerequisites"]]);
   });

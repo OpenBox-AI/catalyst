@@ -21,23 +21,23 @@ export default function CommitStamping({ repo, providers }: { repo: string; prov
     install.setError(null);
     const out = await install.run(["git-hooks", "install", "--repo", repo]);
     if (out && out.kind !== "error" && (out.kind !== "document" || !isGitHooks(out.body) || !out.body.ready)) {
-      install.setError("Setup did not finish both hooks. Try again.");
+      install.setError("Setup didn’t finish. Try again.");
     }
     status.reload();
   }
 
   let control;
-  if (install.busy) control = <Button size="sm" variant="secondary" disabled><Spinner />Set Up</Button>;
+  if (install.busy) control = <Button size="sm" variant="secondary" disabled><Spinner />Set up</Button>;
   else if (status.loading) control = <Badge>Checking…</Badge>;
-  else if (status.error) control = <Button size="sm" variant="secondary" onClick={status.reload}>Check Again</Button>;
+  else if (status.error) control = <Button size="sm" variant="secondary" onClick={status.reload}>Check again</Button>;
   else if (verified?.ready) control = <Badge tone="ok" dot>Ready</Badge>;
-  else if (verified?.can_install) control = <Button size="sm" variant="secondary" onClick={() => void setUp()}>Set Up</Button>;
-  else if (verified) control = <Badge tone="warn" dot>Needs Attention</Badge>;
+  else if (verified?.can_install) control = <Button size="sm" variant="secondary" onClick={() => void setUp()}>Set up</Button>;
+  else if (verified) control = <Badge tone="warn" dot>Needs attention</Badge>;
   const blocked = verified && !verified.ready && !verified.can_install ? verified.hooks.filter((h) => h.state !== "ready").map((h) => h.detail).join(" ") : undefined;
 
   return (
-    <Card title="Commit Stamping" label="Commit Stamping">
-      <SettingRow className="items-center" title="Stamp commits with their session" description={blocked} control={control}>
+    <Card title="Link commits to chats" label="Link commits to chats">
+      <SettingRow className="items-center" title="Adds a note to each commit saying which chat made it." description={blocked} control={control}>
         <div role="status" aria-live="polite">
           <ErrorNote message={install.error ?? status.error} />
         </div>
@@ -58,8 +58,8 @@ function Identity({ repo, provider }: { repo: string; provider: string }) {
       className="items-center"
       icon={<ToolLogo provider={provider} small />}
       title={toolName(provider)}
-      description={attribution?.detail ?? `This OpenBox did not report whether ${toolName(provider)} can record commits. Update OpenBox.`}
-      control={<Badge tone="warn" dot>Can’t Record Commits</Badge>}
+      description={attribution?.detail ?? `This version of Catalyst can’t tell whether ${toolName(provider)} can record commits. Update Catalyst.`}
+      control={<Badge tone="warn" dot>Can’t record commits</Badge>}
     />
   );
 }

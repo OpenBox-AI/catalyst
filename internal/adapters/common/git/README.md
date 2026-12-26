@@ -1,6 +1,6 @@
 # Commit trailers
 
-OpenBox's Git hook adds an `OpenBox-Session` trailer when it can identify the coding session. Use a trailer because it travels with the commit. A local Git note can help recover a stripped trailer but is not pushed by default.
+Catalyst's Git hook adds an `OpenBox-Session` trailer when it can identify the coding session. Use a trailer because it travels with the commit. A local Git note can help recover a stripped trailer but is not pushed by default.
 
 ## Inspect a commit
 
@@ -16,7 +16,7 @@ git show -s --format='%(trailers:key=OpenBox-Session,valueonly)' HEAD
 
 ## Test a change
 
-From the OpenBox repository root:
+From the Catalyst repository root:
 
 ```bash
 go test -race -count=1 ./internal/adapters/common/git/...

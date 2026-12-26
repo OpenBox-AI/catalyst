@@ -199,7 +199,7 @@ func (a *app) protectionFindings(forStatus bool) []finding {
 	if len(tools) > 0 {
 		if err := approvalKeyReady(); err != nil {
 			out = append(out, finding{ID: "approvals.key_unavailable", Severity: "warn", Area: "approvals",
-				Summary: "approvals cannot be signed or checked, so allow replies and acknowledgements are refused until this is fixed",
+				Summary: "Catalyst can’t check your approvals right now, so it will keep paused actions blocked until this is fixed.",
 				Detail:  err.Error(), Fix: &findingFix{Argv: initFixArgv(tools[0]), NeedsAdmin: true}})
 		}
 	}
@@ -211,7 +211,8 @@ func (a *app) protectionFindings(forStatus bool) []finding {
 				activation.LaneTelemetry: "127.0.0.1:8789", activation.LaneTransport: "127.0.0.1:8790"}[lane]
 			if up, _ := portOccupied(addr); !up {
 				out = append(out, finding{ID: "lanes." + string(lane) + "_down", Severity: "error", Area: "lanes",
-					Summary: fmt.Sprintf("the %s lane is not listening on %s", lane, addr),
+					Summary: fmt.Sprintf("Part of Catalyst (%s) isn’t running.", lane),
+					Detail:  fmt.Sprintf("the %s lane is not listening on %s", lane, addr),
 					Fix:     &findingFix{Argv: initFixArgv(tools[0])}})
 			}
 		}
@@ -219,7 +220,7 @@ func (a *app) protectionFindings(forStatus bool) []finding {
 
 	if entry, err := activation.LoadSystemEntry(osHome); err == nil && entry != nil && (entry.Pending || entry.AdminPlan != "" || entry.Failed) {
 		f := finding{ID: "system_proxy.admin_pending", Severity: "warn", Area: "system_proxy",
-			Summary: "the system proxy and CA trust change is waiting for an administrator", Detail: entry.Reason}
+			Summary: "Browser chats setup is waiting for an administrator password.", Detail: entry.Reason}
 		f.Fix = adminPendingFix(osHome, entry.AdminPlan, tools, time.Now())
 		out = append(out, f)
 	}
@@ -232,7 +233,7 @@ func (a *app) protectionFindings(forStatus bool) []finding {
 			cancel()
 			if err != nil {
 				out = append(out, finding{ID: "scanner.not_running", Severity: "error", Area: "scanner",
-					Summary: "the safety scanner is not running; the threat rules that only watch are not checked",
+					Summary: "Catalyst’s safety checks aren’t running, so risky actions aren’t being flagged.",
 					Detail:  err.Error(),
 					Fix:     &findingFix{Argv: initFixArgv(standaloneTool(tools))}})
 			}
@@ -243,8 +244,9 @@ func (a *app) protectionFindings(forStatus bool) []finding {
 
 	if m := devconfig.Managed(); m.Present {
 		out = append(out, finding{ID: "managed.settings", Severity: map[bool]string{true: "ok", false: "error"}[m.Readable], Area: "managed",
-			Summary: "settings are managed by your organization (" + m.Path + ")",
-			Fix:     &findingFix{NeedsUser: "Ask your administrator to change managed settings; OpenBox does not change them"}})
+			Summary: "Your organization controls these settings. Ask your administrator to change them.",
+			Detail:  m.Path,
+			Fix:     &findingFix{NeedsUser: "Ask your administrator to change these settings."}})
 	}
 
 	if f, ok := multipleInstalls(); ok {
@@ -291,8 +293,8 @@ func multipleInstalls() (finding, bool) {
 		return finding{}, false
 	}
 	return finding{ID: "cli.multiple_installs", Severity: "warn", Area: "cli",
-		Summary: "another openbox is in use besides " + stable,
-		Detail:  strings.Join(others, "; "),
+		Summary: "Another copy of Catalyst is installed. Remove the older one.",
+		Detail:  "besides " + stable + ": " + strings.Join(others, "; "),
 		Fix:     &findingFix{Argv: initFixArgv(firstNonEmptyStr(append(installedTools(), string(provider.ClaudeCode))...))}}, true
 }
 

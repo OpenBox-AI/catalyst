@@ -3,7 +3,7 @@
 This is the reference for the normalized event every coding-tool adapter
 (Claude Code, Codex, Muse Code, …) emits. It is the shape adapters map their native
 hook payloads onto (SPI `emit`), before the client re-expresses it onto
-the data plane's own wire model and sends it to `/api/v3/governance/evaluate`.
+the organization wire format and sends it to `/api/v3/governance/evaluate`.
 Read this if you are writing a new adapter or consuming these events
 downstream. See [Architecture](architecture.md) for how the adapter, client,
 and core fit together.

@@ -30,10 +30,10 @@ function Host(props: { sessionRef: string; provider?: string; projectRoot?: stri
         <option value="raw">Raw Trace</option>
       </select>
       <select aria-label="Kind" value={filters.kind ?? ""} onChange={(event) => setFilters(({ kind: _, ...rest }) => (event.target.value ? { ...rest, kind: "tool" } : rest))}>
-        <option value="">All Kinds</option>
+        <option value="">All kinds</option>
         <option value="tool">Tool</option>
       </select>
-      <select aria-label="OpenBox decision" value={filters.verdict ?? ""} onChange={(event) => setFilters(({ verdict: _, ...rest }) => (event.target.value ? { ...rest, verdict: "block" } : rest))}>
+      <select aria-label="Catalyst decision" value={filters.verdict ?? ""} onChange={(event) => setFilters(({ verdict: _, ...rest }) => (event.target.value ? { ...rest, verdict: "block" } : rest))}>
         <option value="">All Decisions</option>
         <option value="block">Blocked</option>
       </select>
@@ -45,7 +45,7 @@ function Host(props: { sessionRef: string; provider?: string; projectRoot?: stri
   );
 }
 const showView = (view: TimelineView) => fireEvent.change(screen.getByRole("combobox", { name: "Show" }), { target: { value: view } });
-const pick = (filter: "Kind" | "OpenBox decision", value: string) => fireEvent.change(screen.getByRole("combobox", { name: filter }), { target: { value } });
+const pick = (filter: "Kind" | "Catalyst decision", value: string) => fireEvent.change(screen.getByRole("combobox", { name: filter }), { target: { value } });
 
 const golden = (name: string) => JSON.parse(readFileSync(join(__dirname, `../cli/__fixtures__/timeline__${name}.json.golden`), "utf8"));
 const at = (minute: number) => `2026-11-18T16:${String(minute).padStart(2, "0")}:00Z`;
@@ -70,7 +70,7 @@ const rowOf = (name: RegExp) => screen.findByRole("button", { name });
 /** A row that needs a look opens in place; its Open Full Detail opens the detail, with focus to come back to the row. */
 function openFull(row: HTMLElement) {
   fireEvent.click(row);
-  fireEvent.click(within(row.closest('[data-slot="problem"]') as HTMLElement).getByRole("button", { name: "Open Full Detail" }));
+  fireEvent.click(within(row.closest('[data-slot="problem"]') as HTMLElement).getByRole("button", { name: "Open full detail" }));
 }
 // What scrolling would report: the conversation's top edge coming into view.
 let watching: { callback: IntersectionObserverCallback; target: Element }[] = [];
@@ -130,7 +130,7 @@ describe("session timeline", () => {
     const review = await screen.findByRole("region", { name: "Transfer review" });
     expect(review.textContent).toContain("Do not retry");
     expect(within(review).getAllByRole("button")).toHaveLength(1);
-    fireEvent.click(within(review).getByRole("button", { name: "Open Goal & Rules" }));
+    fireEvent.click(within(review).getByRole("button", { name: "Open Goal & rules" }));
     expect(onOpenGoal).toHaveBeenCalledOnce();
     expect(cli.argsOf()).toEqual([newest]);
   });
@@ -162,7 +162,7 @@ describe("session timeline", () => {
     expect(screen.queryByText("Advanced")).toBeNull();
     for (const text of ["Evidence coverage", "Frozen view", "activities", "Usage", "evidence records"]) expect(timeline.textContent, text).not.toContain(text);
     // Oldest first: the turn, then the compaction after it.
-    expect(screen.getByText(/Tidy the timeline/).compareDocumentPosition(screen.getByText("Context compacted automatically")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText(/Tidy the timeline/).compareDocumentPosition(screen.getByText("Earlier conversation summarized")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // A log, not a chat: the agent's prose stays in the detail.
     expect(screen.queryByText("All tidy.")).toBeNull();
     expect(screen.getByText("3 actions · 1 blocked")).toBeTruthy();
@@ -173,7 +173,7 @@ describe("session timeline", () => {
     const doc = listDoc([turn([denied], { entries: [{ kind: "stop", at: at(6), activity_id: activityId(21), question: "the push", reached: true }] })], [denied]);
     const view = show(fakeCli({ [newest]: reply(doc) }), "muse");
     expect((await screen.findAllByText(/Denied by Muse Code/)).length).toBeGreaterThan(0);
-    expect(screen.getByText("OpenBox stopped the turn")).toBeTruthy();
+    expect(screen.getByText("Catalyst stopped the turn")).toBeTruthy();
     expect(screen.getByText(/It asked: “the push”/)).toBeTruthy();
     view.unmount();
     show(fakeCli({ [newest]: reply(doc) }), "claude-code");
@@ -187,7 +187,7 @@ describe("session timeline", () => {
     await rowOf(/x\.ts/);
     showView("attention");
     await waitFor(() => expect(cli.argsOf()).toContain(`${frozenNewest} --attention`));
-    await waitFor(() => expect(screen.queryByText("Context compacted automatically")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Earlier conversation summarized")).toBeNull());
     expect(screen.queryByText("All tidy.")).toBeNull();
     expect(screen.getByRole("button", { name: /x\.ts/ })).toBeTruthy();
     expect(screen.getByText("3 actions · 1 blocked")).toBeTruthy();
@@ -212,7 +212,7 @@ describe("session timeline", () => {
   it.each(["Escape", "a click outside"])("opens a row inside a folded run and returns focus to it on %s", async (how) => {
     const cli = fakeCli({ [newest]: reply(list), [detailKey(whereami)]: reply(detailOf(whereami)) });
     show(cli);
-    fireEvent.click(await screen.findByRole("button", { name: /Ran 2 commands/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /2 other actions: running commands/ }));
     // The row inside the fold, not the fold's own line, which names pwd among its targets.
     const row = screen.getAllByRole("button", { name: /pwd/ }).at(-1)!;
     fireEvent.click(row);
@@ -230,9 +230,9 @@ describe("session timeline", () => {
     show(cli);
     openFull(await rowOf(/x\.ts/));
     const dialog = await screen.findByRole("dialog", { name: "Write" });
-    expect(screen.queryByRole("button", { name: "Load Earlier Activity" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load earlier activity" })).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Close detail" }));
-    expect(await screen.findByRole("button", { name: "Load Earlier Activity" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Load earlier activity" })).toBeTruthy();
   });
 
   it.each([false, true])("keeps rows and optional detail stable until New activity is activated (detail=%s)", async (open) => {
@@ -253,7 +253,7 @@ describe("session timeline", () => {
       fireEvent.click(screen.getByRole("button", { name: "Close detail" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     }
-    const refresh = await screen.findByRole("button", { name: "Show New Activity" });
+    const refresh = await screen.findByRole("button", { name: "Show new activity" });
     expect(screen.getByRole("button", { name: /x\.ts/ })).toBe(row);
     expect(container.scrollTop).toBe(140);
     expect(cli.argsOf().filter((a) => a === newest)).toHaveLength(1);
@@ -276,12 +276,12 @@ describe("session timeline", () => {
     await rowOf(/x\.ts/);
     await listening();
     fireEvent.focus(window);
-    fireEvent.click(await screen.findByRole("button", { name: "Show New Activity" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show new activity" }));
     await waitFor(() => expect(cli.argsOf().filter((args) => args === newest)).toHaveLength(2));
     // Raw Trace chosen mid-refresh reads the newest conversation for its own snapshot first.
     showView("raw");
     await waitFor(() => expect(cli.argsOf()).toContain(freshRaw));
-    expect(await screen.findByRole("table", { name: "Raw Trace" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Technical log" })).toBeTruthy();
     releaseFresh();
     expect(cli.argsOf()).not.toContain(`${frozen} --raw`);
     expect(cli.argsOf()).not.toContain(`${base} --raw`);
@@ -297,11 +297,11 @@ describe("session timeline", () => {
       [detailKey(approved)]: reply(activityDoc(approved, { reason: captured("Outside the current workflow.") })),
     });
     show(cli, "codex");
-    fireEvent.click(await rowOf(/printf reviewed.*Allowed once · Coding agent/));
+    fireEvent.click(await rowOf(/printf reviewed.*Retry allowed · Coding agent/));
     const detail = await screen.findByRole("dialog");
-    expect(await within(detail).findByText("OpenBox denied the original attempt.")).toBeTruthy();
+    expect(await within(detail).findByText("Catalyst denied the original attempt.")).toBeTruthy();
     expect(within(detail).getByText("Reason: Outside the current workflow.")).toBeTruthy();
-    expect(within(detail).getByText("No matching retry execution was recorded.")).toBeTruthy();
+    expect(within(detail).getByText("The agent hasn’t tried again yet.")).toBeTruthy();
     expect(within(detail).queryByText("Allowed and succeeded")).toBeNull();
   });
 
@@ -320,10 +320,10 @@ describe("session timeline", () => {
       [detailKey(declined)]: reply(activityDoc(declined)),
     });
     show(cli, "codex");
-    fireEvent.click(await rowOf(/printf released.*Allowed once · Developer/));
+    fireEvent.click(await rowOf(/printf released.*Retry allowed · You/));
     const detail = await screen.findByRole("dialog");
-    expect((await within(detail).findAllByText("Allowed once by the developer in chat")).length).toBeGreaterThan(0);
-    expect(within(detail).getAllByText("This Allow once bypassed an OpenBox protection.").length).toBeGreaterThan(0);
+    expect((await within(detail).findAllByText("You allowed one retry in the chat")).length).toBeGreaterThan(0);
+    expect(within(detail).getAllByText("This allowed retry bypassed a Catalyst protection.").length).toBeGreaterThan(0);
     expect(within(detail).queryByText("Decision reason unavailable.")).toBeNull();
     fireEvent.keyDown(detail, { key: "Escape" });
     fireEvent.click(await rowOf(/printf declined/));
@@ -362,29 +362,29 @@ describe("session timeline", () => {
       [detailKey(missing)]: reply(activityDoc(missing)), [detailKey(stop)]: reply(activityDoc(stop)),
     });
     show(cli, "codex");
-    const missingInAll = await rowOf(/Held for a decision.*printf hold-2/);
+    const missingInAll = await rowOf(/Waiting for you.*printf hold-2/);
     expect(missingInAll.querySelector('[data-slot="next-after"]')).toBeNull();
     expect(await rowOf(/printf unrelated/)).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: /Held for a decision.*Tried to run.*printf hold-/ })).toHaveLength(8);
+    expect(screen.getAllByRole("button", { name: /Waiting for you.*Tried to run.*printf hold-/ })).toHaveLength(8);
 
-    fireEvent.click(await rowOf(/Held for a decision.*printf hold-1/));
+    fireEvent.click(await rowOf(/Waiting for you.*printf hold-1/));
     expect(await screen.findAllByText("The action followed external content.")).toHaveLength(2);
-    expect(screen.getByText("Proceed once · Coding agent")).toBeTruthy();
+    expect(screen.getByText("Allow once · Coding agent")).toBeTruthy();
     expect(screen.getByText("The command only printed a label.")).toBeTruthy();
     expect(screen.getByText("The matching retry succeeded.")).toBeTruthy();
-    fireEvent.click(await rowOf(/Held for a decision.*printf hold-2/));
-    fireEvent.click(await rowOf(/Held for a decision.*printf hold-3/));
-    expect(await screen.findAllByText("No matching retry execution was recorded.")).toHaveLength(2);
+    fireEvent.click(await rowOf(/Waiting for you.*printf hold-2/));
+    fireEvent.click(await rowOf(/Waiting for you.*printf hold-3/));
+    expect(await screen.findAllByText("The agent hasn’t tried again yet.")).toHaveLength(2);
     expect(screen.getByText("Stop · Coding agent")).toBeTruthy();
 
     showView("blocked");
-    expect(await screen.findByText("No confirmed OpenBox blocks in the activity loaded so far.")).toBeTruthy();
+    expect(await screen.findByText("No confirmed Catalyst blocks in the activity loaded so far.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /printf hold-/ })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Raw Trace" }));
-    const trace = await screen.findByRole("table", { name: "Raw Trace" });
+    fireEvent.click(screen.getByRole("button", { name: "Technical log" }));
+    const trace = await screen.findByRole("table", { name: "Technical log" });
     expect(within(trace).getAllByText("decision.response")).toHaveLength(6);
-    expect(screen.getByText(/6 evidence records/)).toBeTruthy();
+    expect(screen.getByText(/6 records/)).toBeTruthy();
   });
 
   it("reads Raw Trace at the conversation's snapshot, with no search", async () => {
@@ -393,7 +393,7 @@ describe("session timeline", () => {
     show(cli);
     await rowOf(/x\.ts/);
     showView("raw");
-    expect(await screen.findByRole("table", { name: "Raw Trace" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Technical log" })).toBeTruthy();
     expect(cli.argsOf()).toEqual([newest, `${frozen} --raw`]);
     showView("all");
     expect(await rowOf(/x\.ts/)).toBeTruthy();
@@ -426,14 +426,14 @@ describe("session timeline", () => {
   });
 
   it("shows the recorded protection category in the row and detail when the reason was private", async () => {
-    const reason = "OpenBox reserves this command for the developer.";
+    const reason = "Catalyst reserves this command for the developer.";
     const item = { ...blocked, check_reason: reason };
     const history = listDoc([turn([item])], [item]);
     show(fakeCli({ [newest]: reply(history), [detailKey(item)]: reply(activityDoc(item, { reason: { state: "not_recorded" } })) }));
     const row = await rowOf(/x\.ts/);
     fireEvent.click(row);
     expect(await screen.findByText(reason, { selector: '[data-slot="problem-story"] span' })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Open Full Detail" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open full detail" }));
     expect(await within(await screen.findByRole("dialog")).findByText(`Reason: ${reason}`)).toBeTruthy();
   });
 
@@ -467,7 +467,7 @@ describe("session timeline", () => {
     fireEvent.click(row);
     const story = within(row.closest('[data-slot="problem"]') as HTMLElement);
     expect(await story.findByText(reason, { selector: '[data-slot="problem-story"] span' })).toBeTruthy();
-    fireEvent.click(story.getByRole("button", { name: "Open Full Detail" }));
+    fireEvent.click(story.getByRole("button", { name: "Open full detail" }));
     expect(await within(await screen.findByRole("dialog")).findByText(`Reason: ${reason}`)).toBeTruthy();
   });
 
@@ -556,11 +556,11 @@ describe("session timeline", () => {
       const cli = fakeCli({ [newest]: reply(list), [blockedNewest]: reply(newestPage), [`${olderKey} --verdict block`]: reply(olderPage), [frozenNewest]: reply(list) });
       showScrolling(cli);
       await rowOf(/x\.ts/);
-      pick("OpenBox decision", "block");
+      pick("Catalyst decision", "block");
       await waitFor(() => expect(cli.argsOf().at(-1)).toBe(blockedNewest));
       await reachTop();
       await waitFor(() => expect(cli.argsOf().at(-1)).toBe(`${olderKey} --verdict block`));
-      pick("OpenBox decision", "");
+      pick("Catalyst decision", "");
       await waitFor(() => expect(cli.argsOf().at(-1)).toBe(frozenNewest));
       expect(cli.argsOf()).toEqual([newest, blockedNewest, `${olderKey} --verdict block`, frozenNewest]);
     });
@@ -577,10 +577,10 @@ describe("session timeline", () => {
     });
     show(cli);
     await rowOf(/x\.ts/);
-    pick("OpenBox decision", "block");
+    pick("Catalyst decision", "block");
     await waitFor(() => expect(cli.argsOf().at(-1)).toBe(`${frozenNewest} --verdict block`));
     // Each turn keeps its prompt and the matched rows.
-    await waitFor(() => expect(screen.queryByText("Context compacted automatically")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Earlier conversation summarized")).toBeNull());
     expect(screen.queryByRole("button", { name: /pwd/ })).toBeNull();
     expect(screen.getByRole("button", { name: /x\.ts/ })).toBeTruthy();
     expect(screen.getByText(/Tidy the timeline/)).toBeTruthy();
@@ -607,11 +607,11 @@ describe("session timeline", () => {
     await rowOf(/x\.ts/);
     async function expectAsSent() {
       expect(await screen.findByText(/Plan the release/)).toBeTruthy();
-      expect(screen.getAllByRole("separator").filter((s) => s.textContent?.includes("Context compacted automatically"))).toHaveLength(1);
+      expect(screen.getAllByRole("separator").filter((s) => s.textContent?.includes("Earlier conversation summarized"))).toHaveLength(1);
       expect(screen.getByRole("button", { name: /x\.ts/ })).toBeTruthy();
       expect(screen.queryByText("Here is the plan")).toBeNull();
       // A stop is OpenBox's own review record, which a Kind = Tool filter never matched.
-      expect(screen.queryByText("OpenBox stopped the turn")).toBeNull();
+      expect(screen.queryByText("Catalyst stopped the turn")).toBeNull();
       expect(screen.queryByText(/No activities match/)).toBeNull();
     }
     pick("Kind", "tool");
@@ -634,10 +634,10 @@ describe("session timeline", () => {
     const cli = fakeCli({ [newest]: reply(list), [blockedNewest]: reply(list), [`${frozen} --raw`]: reply(raw) });
     show(cli);
     await rowOf(/x\.ts/);
-    pick("OpenBox decision", "block");
+    pick("Catalyst decision", "block");
     await waitFor(() => expect(cli.argsOf().at(-1)).toBe(blockedNewest));
     showView("raw");
-    expect(await screen.findByRole("table", { name: "Raw Trace" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Technical log" })).toBeTruthy();
     expect(cli.argsOf().at(-1)).toBe(`${frozen} --raw`);
     showView("all");
     await waitFor(() => expect(cli.argsOf().at(-1)).toBe(blockedNewest));
@@ -648,13 +648,13 @@ describe("session timeline", () => {
     const cli = fakeCli({ [newest]: reply(list), [`${frozenNewest} --verdict block`]: reply(listDoc([], [])), [frozenNewest]: reply(list) });
     show(cli);
     await rowOf(/x\.ts/);
-    pick("OpenBox decision", "block");
+    pick("Catalyst decision", "block");
     expect(await screen.findByText("No activities match these filters.")).toBeTruthy();
     expect(screen.queryByText(/empty view does not mean/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Clear Filters" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(await rowOf(/x\.ts/)).toBeTruthy();
     expect(cli.argsOf().at(-1)).toBe(frozenNewest);
-    expect((screen.getByRole("combobox", { name: "OpenBox decision" }) as HTMLSelectElement).value).toBe("");
+    expect((screen.getByRole("combobox", { name: "Catalyst decision" }) as HTMLSelectElement).value).toBe("");
   });
 
   it("ignores an obsolete canonical provider response after a session switch", async () => {
@@ -723,14 +723,14 @@ describe("session timeline", () => {
   });
 
   it.each([
-    ["snapshot_expired", "This view has expired", "Refresh"],
+    ["snapshot_expired", "This is out of date", "Refresh"],
     ["evidence_unreadable", "The stored evidence could not be read", "Retry"],
-    ["response_too_large", "The response is too large", "Retry"],
+    ["response_too_large", "There’s too much to show at once", "Retry"],
   ])("renders typed %s recovery without raw fallback", async (code, message, actionLabel) => {
     show(fakeCli({ [newest]: fail(code, code) }));
     expect((await screen.findByRole("alert")).textContent).toContain(message);
     expect(screen.getByRole("button", { name: actionLabel })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Open fresh raw diagnostics" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show technical log" })).toBeNull();
   });
 
   it("asks for an updated CLI when the CLI is older, and still opens its Raw trace", async () => {
@@ -738,10 +738,10 @@ describe("session timeline", () => {
     const raw = { ...golden("raw"), session_ref: TIMELINE_REF, snapshot: TIMELINE_SNAPSHOT };
     const cli = fakeCli({ [newest]: reply(older), [`${frozen} --raw`]: reply(raw) });
     show(cli);
-    expect((await screen.findByRole("alert")).textContent).toContain("Update the OpenBox CLI");
+    expect((await screen.findByRole("alert")).textContent).toContain("Update Catalyst to see this chat’s history");
     expect(screen.queryByRole("button", { name: /Retry|Refresh|diagnostics/ })).toBeNull();
     showView("raw");
-    expect(await screen.findByRole("table", { name: "Raw Trace" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Technical log" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(cli.argsOf()).toEqual([newest, `${frozen} --raw`]);
     // Raw trace keeps its pager; only the conversation scrolls.
@@ -751,7 +751,7 @@ describe("session timeline", () => {
   it("asks for an updated app when the CLI is newer", async () => {
     for (const newer of [{ ...list, projection_version: 3 }, { ...list, schema_version: 2 }]) {
       const view = show(fakeCli({ [newest]: reply(newer) }));
-      expect((await screen.findByRole("alert")).textContent).toContain("Update the OpenBox app");
+      expect((await screen.findByRole("alert")).textContent).toContain("Update the Catalyst app");
       expect(screen.queryByRole("button", { name: /Retry|Refresh|diagnostics/ })).toBeNull();
       view.unmount();
     }
@@ -761,21 +761,21 @@ describe("session timeline", () => {
     const fresh = { ...golden("raw-fresh"), session_ref: TIMELINE_REF };
     const cli = fakeCli({ [newest]: fail("index_unavailable", "unavailable"), [`${base} --raw-fresh --page 1 --bodies`]: reply(fresh) });
     show(cli);
-    const button = await screen.findByRole("button", { name: "Open fresh raw diagnostics" });
+    const button = await screen.findByRole("button", { name: "Show technical log" });
     expect(cli.calls).toHaveLength(1);
     fireEvent.click(button);
-    await screen.findByText(/Fresh diagnostic read/);
+    await screen.findByText(/Technical log ·/);
     fireEvent.click(screen.getByRole("button", { name: /Inspect evidence/ }));
     expect(cli.calls).toHaveLength(2);
-    expect(within(screen.getByRole("table", { name: "Raw Trace" })).getByRole("region", { name: "Evidence record" })).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "Evidence coverage" })).getByText(/Pages may change/)).toBeTruthy();
+    expect(within(screen.getByRole("table", { name: "Technical log" })).getByRole("region", { name: "Evidence record" })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Recorded" })).getByText(/Shows exactly what Catalyst recorded/)).toBeTruthy();
   });
 
   it("explains an empty timeline and an empty filter", async () => {
     const empty = listDoc([], []);
     const view = show(fakeCli({ [newest]: reply(empty) }));
-    expect(await screen.findByText("No newly recorded activity is available.")).toBeTruthy();
-    expect(screen.getByText(/empty view does not mean the session performed no work/)).toBeTruthy();
+    expect(await screen.findByText("Nothing new yet.")).toBeTruthy();
+    expect(screen.getByText(/An empty list doesn’t mean the agent did nothing/)).toBeTruthy();
     view.unmount();
     const cli = fakeCli({ [newest]: reply(list), [`${frozenNewest} --attention`]: reply(empty) });
     show(cli);

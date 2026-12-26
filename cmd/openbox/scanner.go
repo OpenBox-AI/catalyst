@@ -53,7 +53,7 @@ func scannerGC(getenv func(string) string, setLimit func(int64) int64, setPercen
 }
 
 func (a *app) runScanner(args []string) int {
-	return scannerMain(context.Background(), args, a.stdout, a.stderr)
+	return scannerLaneMain(context.Background(), args, a.stdout, a.stderr, a.storageTaskHome)
 }
 
 // scannerLaneDir is the safety directory for the scanner and its CLI clients:
@@ -62,6 +62,10 @@ func (a *app) runScanner(args []string) int {
 func scannerLaneDir(home string) string { return store.LaneDir(os.Getenv, home) }
 
 func scannerMain(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return scannerLaneMain(ctx, args, stdout, stderr, "")
+}
+
+func scannerLaneMain(ctx context.Context, args []string, stdout, stderr io.Writer, taskHome string) int {
 	if len(args) > 0 && args[0] == "status" {
 		return scannerStatus(args[1:], stdout, stderr)
 	}
@@ -127,6 +131,10 @@ func scannerMain(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	defer stop()
 	logger.Info("scanner: listening", "socket", *socket)
 	go watchHookSettings(sigCtx, dir, logger)
+	if taskHome != "" && dir == store.Dir(taskHome) {
+		stopStorage := startStorageHousekeeping(sigCtx, taskHome, logger)
+		defer stopStorage()
+	}
 	if err := srv.Serve(sigCtx, ln); err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitError

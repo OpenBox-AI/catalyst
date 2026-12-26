@@ -23,6 +23,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/decision"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/lmstrace"
+	"github.com/openbox-ai/openbox-shift-left/internal/selflaunch"
 	"github.com/openbox-ai/openbox-shift-left/internal/sessionstate"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
@@ -104,6 +105,8 @@ type GoalEvent struct {
 	// keeps one prompt delivered twice from being queued twice and links a
 	// slash-command expansion to its prompt (constraints.QueueIntent).
 	PromptID string
+	// A trusted continuation starts a run but supplies no new goal text.
+	continuation bool
 	// EndReasonUnknown is set by an adapter whose harness does not say why
 	// a session ended (Codex: SessionEnd reason is only "other"), so a
 	// /clear adopts any seal instead of only one sealed by a clear.
@@ -444,7 +447,7 @@ func spawnLMSChild(logger *log.Logger, scope constraints.Scope, what string, not
 	tool := scope.Provider
 	self, ok := selfBinary(logger, extractSelfOverride, what)
 	if !ok {
-		if exe, err := os.Executable(); err != nil || !testBinary(exe) {
+		if _, err := selflaunch.Path(); !errors.Is(err, selflaunch.ErrTestProgram) {
 			notStarted()
 		}
 		return
@@ -495,6 +498,12 @@ func promptRunCtx(ctx context.Context, logger *log.Logger, ev GoalEvent) (review
 	constraints.SetLogger(logger)
 	if _, err := constraints.UpdateCtx(ctx, scope, func(s *constraints.State) error {
 		reviewContinues = constraints.StartRun(s, prompt)
+		if !reviewContinues && !ev.Activity.ContentPrivate {
+			s.Run.ReadinessScope = scopeSignal(prompt)
+			if s.Run.ReadinessScope != "" {
+				s.Run.ScopeRevision = s.EffectiveGoal().Revision
+			}
+		}
 		return nil
 	}); err != nil {
 		logger.Printf("goal memory: start the run: %v", err)
@@ -516,28 +525,36 @@ func UnreadPromptRun(logger *log.Logger, ev GoalEvent) {
 		logger.Printf("goal memory: the prompt starts no run: %s", why)
 		return
 	}
+	ev.Activity.ContentPrivate = true
 	PromptRun(logger, ev)
 }
 
-// First-change reminders belong to the pre-action hook. All context writes
-// and their delivery fingerprints use the same remaining reminders.
-func contextReminders(scope constraints.Scope) ([]constraints.RuleReminder, error) {
+// Only a developer prompt may deliver first-change guidance early. Lifecycle
+// and subagent context must leave the pre-action fallback intact.
+func contextReminders(scope constraints.Scope, early bool) ([]constraints.RuleReminder, error) {
 	before, err := constraints.Load(scope)
 	if err != nil {
 		return nil, err
 	}
 	var due []ruleOpportunity
-	reminders, err := loadWorkflowReminders(scope, func(r constraints.ActiveRule, owner, moment string) string {
-		if moment == "first_change" || !taskDuty(before.EffectiveGoal(), r.Text) || len(r.Scope) > 0 && !slices.Contains(r.Scope, "**") {
+	var owners []string
+	reminders, err := loadWorkflowReminders(scope, func(r constraints.ActiveRule, owner string, class catalystClass) string {
+		owners = append(owners, constraints.TextHash(owner))
+		if early && class.moment == "first_change" && before.Recovery == nil && !before.Run.StartedAt.IsZero() {
+			// The instruction can arrive early. Only a matching action opens a duty.
+			return constraints.ObligationRef(before, r, owner, "reminder")
+		}
+		trigger := intentTrigger(before, r.Text, class.subject)
+		if class.moment == "first_change" || trigger == "" || before.Run.StartedAt.IsZero() && before.EffectiveGoal().Text == "" || len(r.Scope) > 0 && !slices.Contains(r.Scope, "**") {
 			return ""
 		}
-		due = append(due, ruleOpportunity{r, owner, "reminder"})
+		due = append(due, ruleOpportunity{r, owner, "reminder", trigger, ""})
 		return constraints.ObligationRef(before, r, owner, "reminder")
 	})
 	if err == nil {
-		err = recordRuleOpportunities(context.Background(), scope, before, due)
+		err = recordRuleOpportunities(context.Background(), scope, before, due, owners...)
 	}
-	return slices.DeleteFunc(reminders, func(r constraints.RuleReminder) bool { return r.Moment == "first_change" }), err
+	return slices.DeleteFunc(reminders, func(r constraints.RuleReminder) bool { return r.Moment == "first_change" && r.Ref == "" }), err
 }
 
 // PromptGoalHooks runs on a UserPromptSubmit the gate wrote nothing for. It
@@ -564,7 +581,8 @@ func PromptGoalHooks(logger *log.Logger, hook string, ev GoalEvent, stdout io.Wr
 	if err == nil {
 		// Record coverage while extraction is unavailable, including on later prompts.
 		notice := joinMessages(intentNotice, modelNotice(st, ev.Activity))
-		reminders, rerr := contextReminders(ev.Scope)
+		early := !reviewContinues && (ev.continuation || !ev.Activity.ContentPrivate && strings.TrimSpace(ev.Prompt) != "") && (ev.Scope.Provider != lms.Codex || ev.PromptID != "")
+		reminders, rerr := contextReminders(ev.Scope, early)
 		if rerr != nil {
 			logger.Printf("goal memory: read workflow rules: %v", rerr)
 		}
@@ -586,7 +604,8 @@ func PromptGoalHooks(logger *log.Logger, hook string, ev GoalEvent, stdout io.Wr
 				wrote = true
 			}
 		}
-		if wrote {
+		combined := wrote && early && retell && recordEarlyGuidance(stdout, logger, ev, st.Run.StartedAt, full, fingerprint)
+		if wrote && !combined {
 			recordReminderDelivery(stdout, logger, ev.Scope, full)
 		}
 		delivered := wrote || text == ""
@@ -596,7 +615,7 @@ func PromptGoalHooks(logger *log.Logger, hook string, ev GoalEvent, stdout io.Wr
 		if delivered && len(reminders) > 0 && (retell || st.InjectionPending) {
 			traceRetold(ev.Scope, "hook="+hook, reminders)
 		}
-		if retell && delivered {
+		if retell && delivered && !combined {
 			// A reminder set that could not be delivered or recorded is
 			// re-told on the next prompt, never dropped.
 			if _, err := constraints.Update(ev.Scope, func(s *constraints.State) error {
@@ -690,7 +709,7 @@ func sessionStartGoal(logger *log.Logger, hook string, ev GoalEvent, hookStart t
 	// The workflow reminders go with the block: a compaction, a /clear or a
 	// resume drops what the agent was told before, and Catalyst does not
 	// check these rules against each action.
-	reminders, rerr := contextReminders(ev.Scope)
+	reminders, rerr := contextReminders(ev.Scope, false)
 	if rerr != nil {
 		logger.Printf("goal memory: read workflow rules: %v", rerr)
 	}
@@ -699,10 +718,14 @@ func sessionStartGoal(logger *log.Logger, hook string, ev GoalEvent, hookStart t
 	// re-tells them. What it was told before the start is gone.
 	told := ""
 	defer func() {
-		if told == st.RetoldRuleFingerprint {
+		lost := !st.Run.StartedAt.IsZero() && !st.Run.PromptContextLost
+		if told == st.RetoldRuleFingerprint && !lost {
 			return
 		}
 		if _, err := constraints.Update(ev.Scope, func(s *constraints.State) error {
+			if lost && s.Run.StartedAt.Equal(st.Run.StartedAt) {
+				discardEarlyGuidance(s)
+			}
 			s.RetoldRuleFingerprint = told
 			return nil
 		}); err != nil {
@@ -773,7 +796,7 @@ func SubagentGoalHooks(logger *log.Logger, hook string, ev GoalEvent, stdout io.
 	}
 	// A subagent does the session's work too, so it is told the workflow
 	// rules with the goal.
-	reminders, err := contextReminders(ev.Scope)
+	reminders, err := contextReminders(ev.Scope, false)
 	if err != nil {
 		logger.Printf("goal memory: read workflow rules for subagent: %v", err)
 	}
@@ -806,6 +829,7 @@ func RetellOnNextPrompt(logger *log.Logger, scope constraints.Scope) {
 	}
 	constraints.SetLogger(logger)
 	if _, err := constraints.Update(scope, func(s *constraints.State) error {
+		discardEarlyGuidance(s)
 		s.InjectionPending = true
 		return nil
 	}); err != nil {
@@ -868,21 +892,27 @@ type DeveloperPrompt struct {
 // tell: it neither answers a held action nor states intent, and it starts
 // no run. It cannot release an extracted session constraint, replace the
 // goal (which would also drop the chat questions and declines bound to it)
-// or reach the reply interpreter.
+// or reach the reply interpreter. A Claude Code background session's prompt
+// states no intent and starts no run either, but it may answer a held action
+// (untrustedReplyReason).
 func HandleDeveloperPrompt(ctx context.Context, logger *log.Logger, stdout io.Writer, p DeveloperPrompt) (wrote, consumed bool) {
 	ev := p.Event
 	ev.Activity = TraceActivityFrom(ctx)
 	// The adapter vouches for the prompt's shape; only an attended session
-	// may answer a held action or state intent (unattendedPromptReason), on
-	// every agent.
+	// may state intent (unattendedPromptReason), and only it or a background
+	// session may answer a held action (untrustedReplyReason), on every agent.
 	trusted, unattended := p.Trusted, false
 	if p.Typed && !ev.Subagent {
 		if why := unattendedPromptReason(ev.Scope.Provider); why != "" {
-			logger.Printf("chat answers: the prompt cannot answer a held action or state intent: %s", why)
-			trusted, unattended, ctx = false, true, withPromptDistrust(ctx, why)
+			logger.Printf("chat answers: the prompt cannot state intent: %s", why)
+			unattended = true
+		}
+		if why := untrustedReplyReason(ev.Scope.Provider); why != "" {
+			logger.Printf("chat answers: the prompt cannot answer a held action: %s", why)
+			trusted, ctx = false, withPromptDistrust(ctx, why)
 		}
 	}
-	if trusted && p.Typed && !ev.Subagent && localConstraintsOn() && ev.Scope.SessionID != "" && strings.EqualFold(strings.TrimSpace(ev.Prompt), continueAfterClear) {
+	if trusted && !unattended && p.Typed && !ev.Subagent && localConstraintsOn() && ev.Scope.SessionID != "" && strings.EqualFold(strings.TrimSpace(ev.Prompt), continueAfterClear) {
 		msg := "OpenBox could not record a continuation request. Clear will start fresh."
 		if _, err := constraints.UpdateCtx(ctx, ev.Scope, func(s *constraints.State) error {
 			constraints.StartRun(s, ev.Prompt)
@@ -916,6 +946,8 @@ func HandleDeveloperPrompt(ctx context.Context, logger *log.Logger, stdout io.Wr
 		// session.
 		return false, false
 	case !p.Typed || ContinuationPrompt(ev.Prompt):
+		ev.continuation = trusted && p.Typed && !ev.Activity.ContentPrivate
+		ev.Activity.ContentPrivate = true
 		PromptRun(logger, ev)
 		ev.Prompt = ""
 	}

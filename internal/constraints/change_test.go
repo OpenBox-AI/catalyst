@@ -185,3 +185,40 @@ func TestRunDirsAreWhereTheActionRuns(t *testing.T) {
 		t.Fatal("a relative working directory was accepted")
 	}
 }
+
+func TestExportedDirectoryRedirect(t *testing.T) {
+	origin := Canonical(t.TempDir())
+	scratch := filepath.Join(origin, "scratch space")
+	if err := os.Mkdir(scratch, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"Bash", "exec_command"} {
+		for _, join := range []string{"\n", " && "} {
+			script := `export PATH="$HOME/.nvm/bin:$PATH" S='` + filepath.ToSlash(scratch) + `'
+lsof -nP -iTCP:1430 -sTCP:LISTEN
+cd "$S"` + join + "cat > start.mjs <<'EOF'\nhello\nEOF\nnode --input-type=module <<'EOF'\nhello\nEOF"
+			key := "command"
+			if tool == "exec_command" {
+				key = "cmd"
+			}
+			input, _ := json.Marshal(map[string]string{key: script})
+			dirs, ok := RunDirs(tool, input, origin)
+			if !ok || !slices.Equal(dirs, []string{origin, scratch}) {
+				t.Fatalf("%s directories: %v, %v", tool, dirs, ok)
+			}
+			got := Normalise(tool, input, origin, nil)
+			want := []string{filepath.Join(scratch, "start.mjs")}
+			if join == "\n" {
+				want = append(want, filepath.Join(origin, "start.mjs"))
+			}
+			if len(got) != len(want) {
+				t.Fatalf("%s changes: %+v", tool, got)
+			}
+			for i, path := range want {
+				if got[i].CanonicalPath != path || !slices.Contains(got[i].Added, "hello") {
+					t.Fatalf("%s change: %+v, want %q", tool, got[i], path)
+				}
+			}
+		}
+	}
+}

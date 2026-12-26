@@ -454,6 +454,52 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "hold": {
+          "description": "How a refusal of this action was handled, without content. An action that was let through has only action and acts. action and problems are digests keyed by the session's secret salt.",
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "asked": {
+              "type": "string",
+              "enum": [
+                "developer",
+                "agent",
+                "main_agent"
+              ]
+            },
+            "question": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "acts": {
+              "type": "boolean"
+            },
+            "guided": {
+              "type": "boolean"
+            },
+            "corrected": {
+              "type": "boolean"
+            },
+            "problems": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              }
+            },
+            "private": {
+              "type": "boolean"
+            },
+            "reply": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [
@@ -769,7 +815,7 @@
           "format": "date-time"
         },
         "session": {
-          "description": "Shown once for the whole session: the instruction files loaded at session start.",
+          "description": "Shown once for the whole session: the instruction files loaded at session start, and what Catalyst did about its actions.",
           "type": "object",
           "properties": {
             "instruction_files": {
@@ -792,6 +838,32 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "decisions": {
+              "description": "What Catalyst did about the session's actions. A missing number was not recorded, which is not 0. One action can be in more than one number. The list's --outcome filter shows the records that a number counts. Absent when nothing was held.",
+              "type": "object",
+              "properties": {
+                "questions": {
+                  "description": "Distinct questions about a held action that were put to the developer.",
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "corrected": {
+                  "description": "Distinct problems for which the agent got a safe way to continue and went on with a different action, with no question asked.",
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "stopped": {
+                  "description": "Distinct actions that were held and never ran.",
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "private": {
+                  "description": "A held action was private: show the counts only.",
+                  "const": true
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": [

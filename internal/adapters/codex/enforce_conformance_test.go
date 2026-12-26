@@ -16,6 +16,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/conformance"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig/devconfigtest"
 )
 
 // It drives the real RunHook PreToolUse path end-to-end against a real
@@ -200,12 +201,26 @@ func TestEnforcementConformance_Codex(t *testing.T) {
 		assertNoEgress(t)
 	})
 
+	t.Run("environment cannot disable the privacy check", func(t *testing.T) {
+		serveVerdict(t, `{"verdict":"allow"}`)
+		t.Setenv(devconfig.EnvEnforce, "1")
+		t.Setenv(devconfig.EnvFailClosed, "0")
+		t.Setenv(devconfig.EnvContentCapture, "0")
+		t.Setenv(devconfig.EnvSecretDetection, "0")
+		out := run(t, secretPatch)
+		d, reason, ui := parsePreToolUse(t, []byte(out))
+		if d != codexDecisionDeny || len(ui) != 0 || !strings.Contains(reason, "Remove the sensitive content") || strings.Contains(out, privacySecret) {
+			t.Fatalf("expected patch to be held, got %q", out)
+		}
+		assertNoEgress(t)
+	})
+
 	t.Run("CDX-C11 secret detection OFF + capture OFF → no redaction (proceed)", func(t *testing.T) {
 		serveVerdict(t, `{"verdict":"allow"}`)
 		t.Setenv(devconfig.EnvEnforce, "1")
 		t.Setenv(devconfig.EnvFailClosed, "0")
 		t.Setenv(devconfig.EnvContentCapture, "0")
-		t.Setenv(devconfig.EnvSecretDetection, "0") // explicit opt-out
+		devconfigtest.ConfirmSecretDetectionOff(t) // explicit opt-out
 		if out := run(t, secretPatch); !conformance.ContextOnlyToolAllow(out) {
 			t.Errorf("detection off + capture off must carry only the ALLOW reason; got %q", out)
 		}

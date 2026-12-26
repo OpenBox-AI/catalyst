@@ -1,11 +1,13 @@
 package storage
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,21 +16,23 @@ import (
 	"time"
 )
 
-// ErrUnsupported is returned where cleanup does not run (Windows).
-var ErrUnsupported = errors.New("storage cleanup runs on macOS and Linux only")
+// ErrUnsupported is returned on platforms without a verified filesystem implementation.
+var ErrUnsupported = errors.New("storage cleanup unavailable on this platform")
 
 // Item is one thing in the trash: what it was, where it was, and when it is
 // purged.
 type Item struct {
-	ID           string    `json:"id"`
-	OriginalPath string    `json:"original_path"`
-	Kind         string    `json:"kind"` // file, dir or link
-	Via          string    `json:"via"`  // scratch, write, shell or mktemp
-	Provider     string    `json:"provider"`
-	SessionID    string    `json:"session_id"`
-	SessionKey   string    `json:"session_key"`
-	TrashedAt    time.Time `json:"trashed_at"`
-	Bytes        int64     `json:"bytes"`
+	RestoreIntent *Entry    `json:"restore_intent,omitempty"`
+	OperationID   string    `json:"operation_id,omitempty"`
+	ID            string    `json:"id"`
+	OriginalPath  string    `json:"original_path"`
+	Kind          string    `json:"kind"` // file, dir or link
+	Via           string    `json:"via"`  // scratch, write, shell or mktemp
+	Provider      string    `json:"provider"`
+	SessionID     string    `json:"session_id"`
+	SessionKey    string    `json:"session_key"`
+	TrashedAt     time.Time `json:"trashed_at"`
+	Bytes         int64     `json:"bytes"`
 	// PurgeAt is when the purge removes it, from the retention in force; it
 	// is filled in when listed, not stored.
 	// RestoreOnly is written before a move. It stays set if the move or its
@@ -116,6 +120,31 @@ type CollectResult struct {
 	Left          []Entry `json:"left"`
 }
 
+// CollectGeneration records a provider end signal. A resumed session
+// invalidates earlier dispatches. SessionEnd alone grants no release.
+func (s *Store) CollectGeneration(provider, session string, generation uint64) (CollectResult, error) {
+	res := CollectResult{SchemaVersion: SchemaVersion, SessionKey: Key(provider, session), Trashed: []Item{}, Left: []Entry{}}
+	if !Supported {
+		return res, ErrUnsupported
+	}
+	if generation == 0 {
+		return res, errors.New("storage: missing run generation")
+	}
+	err := s.updateMaintenance(provider, session, false, func(sess *Session) error {
+		if sess == nil || generation != sess.Generation || sess.EndedAt != nil {
+			return nil
+		}
+		cfg, err := s.LoadConfig()
+		if err != nil || !cfg.Cleanup {
+			return err
+		}
+		now := s.now()
+		sess.EndedAt = &now
+		return nil
+	})
+	return res, err
+}
+
 // Collect ends the session: what is left of its scratch folder, and each
 // path it created under a temporary folder that is still the file it
 // created, moves to the trash. Paths created elsewhere are left where they
@@ -128,8 +157,8 @@ func (s *Store) Collect(provider, session string) (CollectResult, error) {
 	if !s.cleanupOn() {
 		return res, nil
 	}
-	err := s.update(provider, session, false, func(sess *Session) error {
-		if sess == nil {
+	err := s.updateMaintenance(provider, session, false, func(sess *Session) error {
+		if sess == nil || sess.Keep || sess.Generation != 1 || len(sess.Pending) > 0 || len(sess.Operations) > 0 {
 			return nil
 		}
 		now := s.now()
@@ -181,11 +210,16 @@ func (s *Store) Collect(provider, session string) (CollectResult, error) {
 		}
 		if sc := sess.ScratchDir; sc != "" && !contains(sess.restored(), sc) {
 			if z, _ := g.zone(sc); z == zoneScratch && filepath.Dir(sc) == resolveDir(s.scratchBase()) {
-				if item, ok := s.collectScratch(sess, sc, now); ok {
+				if item, moveErr := s.collectScratch(sess, sc, now); moveErr != nil {
+					sess.CollectionError = "scratch move failed"
+					res.Left = append(res.Left, Entry{Path: sc, Kind: "dir", Via: ViaScratch, Left: sess.CollectionError})
+					return nil
+				} else if item.ID != "" {
 					res.Trashed = append(res.Trashed, item)
 				}
 			}
 		}
+		sess.CollectionError = ""
 		sess.Collected = &now
 		return nil
 	})
@@ -207,24 +241,21 @@ func (sess *Session) restored() []string {
 
 // collectScratch trashes the scratch folder when anything is in it, and
 // removes it when it is empty (the tmp folder Begin made included).
-func (s *Store) collectScratch(sess *Session, sc string, now time.Time) (Item, bool) {
+func (s *Store) collectScratch(sess *Session, sc string, now time.Time) (Item, error) {
 	id, err := lstatIdent(sc)
-	if err != nil || id.Kind != "dir" || id.Uid != ownUID() {
-		return Item{}, false
+	if errors.Is(err, fs.ErrNotExist) {
+		return Item{}, nil
+	}
+	if err != nil || sess.ScratchIdentity == nil || !sess.ScratchIdentity.matches(id) || id.Kind != "dir" || id.Uid != ownUID() || resolveDir(sc) != sc || sc != filepath.Join(resolveDir(s.scratchBase()), sess.Key) {
+		return Item{}, errChanged
+	}
+	if tmp := filepath.Join(sc, "tmp"); resolveDir(tmp) == tmp && empty(tmp) {
+		_ = os.Remove(tmp)
 	}
 	if empty(sc) {
-		_ = os.Remove(sc)
-		return Item{}, false
+		return Item{}, os.Remove(sc)
 	}
-	if tmp := filepath.Join(sc, "tmp"); empty(tmp) {
-		_ = os.Remove(tmp)
-		if empty(sc) {
-			_ = os.Remove(sc)
-			return Item{}, false
-		}
-	}
-	item, err := s.trashPath(sess, sc, &id, ViaScratch, now)
-	return item, err == nil
+	return s.trashPath(sess, sc, &id, ViaScratch, now)
 }
 
 func empty(dir string) bool {
@@ -234,7 +265,7 @@ func empty(dir string) bool {
 	}
 	defer f.Close()
 	names, err := f.Readdirnames(1)
-	return len(names) == 0 && err != nil
+	return len(names) == 0 && errors.Is(err, io.EOF)
 }
 
 func trashedAncestor(sess *Session, p string) string {
@@ -248,6 +279,9 @@ func trashedAncestor(sess *Session, p string) string {
 
 // trashPath moves path into a new trash item, recording where it was first.
 func (s *Store) trashPath(sess *Session, path string, want *ident, via string, now time.Time) (Item, error) {
+	if resolveDir(s.trashDir()) != s.trashDir() {
+		return Item{}, errChanged
+	}
 	if err := os.MkdirAll(s.trashDir(), 0o700); err != nil {
 		return Item{}, err
 	}
@@ -307,13 +341,17 @@ const maxSizeWalk = 200000
 // sizeOf adds up the bytes of p and everything under it, never through a
 // link.
 func sizeOf(p string) int64 {
+	return sizeOfBounded(p, maxSizeWalk)
+}
+
+func sizeOfBounded(p string, limit int) int64 {
 	var total int64
 	n := 0
 	_ = filepath.WalkDir(p, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
-		if n++; n > maxSizeWalk {
+		if n++; n > limit {
 			return filepath.SkipAll
 		}
 		if info, err := d.Info(); err == nil && !d.IsDir() {
@@ -326,6 +364,11 @@ func sizeOf(p string) int64 {
 
 // Items lists the trash, oldest first, with each item's purge time.
 func (s *Store) Items() ([]Item, error) {
+	var incomplete bool
+	return s.listItems(&incomplete)
+}
+
+func (s *Store) listItems(incomplete *bool) ([]Item, error) {
 	ents, err := os.ReadDir(s.trashDir())
 	if errors.Is(err, fs.ErrNotExist) {
 		return []Item{}, nil
@@ -341,6 +384,7 @@ func (s *Store) Items() ([]Item, error) {
 		}
 		item, err := s.readItem(e.Name())
 		if err != nil {
+			*incomplete = true
 			continue
 		}
 		if !item.RestoreOnly {
@@ -361,66 +405,6 @@ func (s *Store) Items() ([]Item, error) {
 		return out[i].ID < out[j].ID
 	})
 	return out, nil
-}
-
-// Restore moves a trash item back to where it was. It never replaces what
-// is there now, and makes a missing folder only under a temporary folder or
-// the scratch base; anything else is refused and the item stays in the trash.
-func (s *Store) Restore(id string) (Item, error) {
-	if !Supported {
-		return Item{}, ErrUnsupported
-	}
-	if !validID(id) {
-		return Item{}, fmt.Errorf("storage: %q is not a trash item", id)
-	}
-	item, err := s.readItem(id)
-	if err != nil {
-		return Item{}, fmt.Errorf("storage: trash item %s: %w", id, err)
-	}
-	target := filepath.Clean(item.OriginalPath)
-	if !filepath.IsAbs(target) {
-		return item, errors.New("storage: the item's original path is not absolute")
-	}
-	if _, err := os.Lstat(target); err == nil {
-		return item, fmt.Errorf("storage: %s exists again; nothing was replaced and the item stays in the trash", target)
-	}
-	parent := filepath.Dir(target)
-	if _, err := os.Lstat(parent); errors.Is(err, fs.ErrNotExist) {
-		g := s.guardFor(nil)
-		if z, _ := g.zone(target); z != zoneTemp && !strictlyWithin(target, g.scratchBase) {
-			return item, fmt.Errorf("storage: %s no longer exists; restore it by hand from %s", parent, filepath.Join(s.itemDir(id), itemData))
-		}
-		if err := os.MkdirAll(parent, 0o700); err != nil {
-			return item, err
-		}
-	}
-	rparent, err := filepath.EvalSymlinks(parent)
-	if err != nil {
-		return item, err
-	}
-	if err := moveExact(filepath.Join(s.itemDir(id), itemData), nil, rparent, filepath.Base(target)); err != nil {
-		return item, fmt.Errorf("storage: restore %s: %w", target, err)
-	}
-	_ = os.Remove(filepath.Join(s.itemDir(id), itemMeta))
-	_ = os.Remove(s.itemDir(id))
-	if item.Provider != "" && item.SessionID != "" {
-		_ = s.update(item.Provider, item.SessionID, false, func(sess *Session) error {
-			if sess == nil {
-				return nil
-			}
-			if item.Via == ViaScratch && sess.ScratchDir == item.OriginalPath {
-				sess.ScratchRestored = true
-			}
-			for i := range sess.Entries {
-				if sess.Entries[i].Trashed == id {
-					sess.Entries[i].Trashed, sess.Entries[i].Left = "", leftRestored
-				}
-			}
-			return nil
-		})
-	}
-	item.PurgeAt = nil
-	return item, nil
 }
 
 // EmptyFilter picks trash items to remove for good. An empty filter picks
@@ -458,6 +442,9 @@ type EmptyResult struct {
 
 // Empty removes the picked trash items for good.
 func (s *Store) Empty(f EmptyFilter) (EmptyResult, error) {
+	return s.emptyContext(context.Background(), f, s.emptyLocked)
+}
+func (s *Store) emptyContext(ctx context.Context, f EmptyFilter, removeLocked func(Item) error) (EmptyResult, error) {
 	now := s.now()
 	res := EmptyResult{SchemaVersion: SchemaVersion, Removed: []string{}, At: now}
 	items, err := s.Items()
@@ -474,13 +461,61 @@ func (s *Store) Empty(f EmptyFilter) (EmptyResult, error) {
 			}
 			continue
 		}
-		if err := s.removeItem(item.ID); err != nil {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		if err := s.withItemLock(item.ID, func() error {
+			fresh, err := s.readItem(item.ID)
+			if err != nil {
+				return err
+			}
+			if !f.picks(fresh, now) {
+				return errChanged
+			}
+			return removeLocked(fresh)
+		}); err == errKept {
+			continue
+		} else if err != nil {
 			return res, err
 		}
 		res.Removed = append(res.Removed, item.ID)
 		res.Bytes += item.Bytes
 	}
 	return res, nil
+}
+
+var errKept = errors.New("session marked to keep")
+
+// Explicit deletion must report a refusal. Only automatic retention may
+// skip a kept session and continue with unrelated items.
+func (s *Store) emptyLocked(fresh Item) error {
+	err := s.removeUnlessKeptLocked(fresh)
+	if err == errKept {
+		return errChanged
+	}
+	return err
+}
+
+func (s *Store) removeUnlessKeptLocked(fresh Item) error {
+	if fresh.RestoreOnly || fresh.RestoreIntent != nil {
+		return errChanged
+	}
+	if fresh.OperationID != "" {
+		sess, err := s.Session(fresh.Provider, fresh.SessionID)
+		if err != nil || sess == nil {
+			return errChanged
+		}
+		if sess.Keep {
+			return errKept
+		}
+		for _, op := range sess.Operations {
+			if op.ID == fresh.ID && op.State == "moved" && op.verify(filepath.Join(s.itemDir(fresh.ID), itemData)) == nil {
+				return s.removeItem(fresh.ID)
+			}
+		}
+		return errChanged
+	}
+	return s.removeItem(fresh.ID)
 }
 
 // removeItem deletes one trash item's folder. It is a real folder in the
@@ -512,36 +547,34 @@ type PurgeRecord struct {
 // sessions that ended longer ago than that. It is what the resource lane's
 // tick runs.
 func (s *Store) Purge() (PurgeRecord, error) {
+	return s.PurgeContext(context.Background())
+}
+func (s *Store) PurgeContext(ctx context.Context) (PurgeRecord, error) {
+	if err := ctx.Err(); err != nil {
+		return PurgeRecord{}, err
+	}
 	now := s.now()
-	cfg, _ := s.LoadConfig()
+	cfg, configErr := s.LoadConfig()
+	if configErr != nil {
+		return PurgeRecord{}, configErr
+	}
 	keep := time.Duration(cfg.RetentionDays) * 24 * time.Hour
 	rec := PurgeRecord{At: now}
-	res, err := s.Empty(EmptyFilter{OlderThan: keep})
+	res, err := s.emptyContext(ctx, EmptyFilter{OlderThan: keep}, s.removeUnlessKeptLocked)
 	rec.Removed, rec.Bytes = len(res.Removed), res.Bytes
 	if err != nil {
 		rec.Error = err.Error()
 	}
-	// A trash folder with no readable record and nothing in it is a move
-	// that never finished.
-	if ents, rerr := os.ReadDir(s.trashDir()); rerr == nil {
-		for _, e := range ents {
-			if !e.IsDir() || !validID(e.Name()) {
-				continue
-			}
-			dir := s.itemDir(e.Name())
-			if _, err := os.Lstat(filepath.Join(dir, itemData)); errors.Is(err, fs.ErrNotExist) {
-				if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > time.Hour {
-					_ = os.Remove(filepath.Join(dir, itemMeta))
-					_ = os.Remove(dir)
-				}
-			}
-		}
-	}
+	// Missing data can indicate an interrupted restore. Preserve its intent.
 	if sessions, serr := s.Sessions(); serr == nil {
 		for _, sess := range sessions {
+			if ctx.Err() != nil {
+				return rec, ctx.Err()
+			}
 			if sess.EndedAt != nil && now.Sub(*sess.EndedAt) > keep && now.Sub(sess.LastSeen) > keep {
-				_ = os.Remove(s.ledgerPath(sess.Key))
-				_ = os.Remove(filepath.Join(s.sessionsDir(), sess.Key+".lock"))
+				if pruneErr := s.pruneEnded(sess, now, keep); pruneErr != nil && err == nil {
+					err = pruneErr
+				}
 			}
 		}
 	}
@@ -586,11 +619,7 @@ func AskText(entries []Entry, scratch string) string {
 		fmt.Fprintf(&b, "\n- %s (%s)", p, e.Kind)
 	}
 	b.WriteString("\nRemove the ones that were only scratch for this task, and keep anything the developer asked for. Remove only these paths; do not touch anything else.")
-	b.WriteString(" When the session ends, OpenBox moves what is left under the temporary folders")
-	if scratch != "" {
-		b.WriteString(", and the scratch folder " + scratch + ",")
-	}
-	b.WriteString(" to its trash, where the developer can restore it with `openbox storage restore`. Then say in one sentence what you removed and what you kept.")
+	b.WriteString(" Preserve uncertain files for review. Developers can restore items already in trash with `openbox storage restore`. Summarize what you removed and kept.")
 	return b.String()
 }
 
@@ -600,7 +629,7 @@ func StartText(scratch, tmpdir string) string {
 		return ""
 	}
 	t := "OpenBox: keep scratch files for this session (notes, logs, downloads, test output, throwaway clones) in " + scratch +
-		" rather than in the repository, your home folder or /tmp. That folder is this session's own: when the session ends OpenBox moves what is in it to its trash, where the developer can restore it."
+		" rather than in the repository, your home folder or /tmp. Keep reusable work separate from disposable output. OpenBox preserves unclassified files for developer review."
 	if tmpdir != "" {
 		t += " TMPDIR is set to " + tmpdir + " for your shell commands."
 	}

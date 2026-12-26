@@ -8,6 +8,7 @@
 #endif
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -57,7 +58,7 @@ bool observe_gpu(ggml_tensor *tensor, bool ask, void *) {
 }
 #endif
 
-Context new_context(llama_model *model, bool large, bool gpu) {
+Context new_context(llama_model *model, bool large, bool gpu, bool overflow) {
     auto params = llama_context_default_params();
 #ifdef OPENBOX_JEV_GPU
     params.cb_eval = observe_gpu;
@@ -66,7 +67,14 @@ Context new_context(llama_model *model, bool large, bool gpu) {
     params.n_batch = large ? head_tokens : context_tokens;
     params.n_ubatch = large ? head_tokens : 1024;
     params.n_outputs_max = 3;
-    params.n_threads = params.n_threads_batch = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+    const auto cores = std::thread::hardware_concurrency();
+    unsigned limit = overflow ? 2u : 4u;
+#if defined(__APPLE__) && defined(__aarch64__) && defined(GGML_USE_BLAS)
+    // The shared fallback must drain the queue on its own. Match the
+    // per-process reservation in jevslots.go on larger Apple Silicon Macs.
+    if (large && !gpu && !overflow && cores >= 12) limit = 6u;
+#endif
+    params.n_threads = params.n_threads_batch = std::clamp(cores, 1u, limit);
     if (large) {
         params.attention_type = LLAMA_ATTENTION_TYPE_NON_CAUSAL;
         params.flash_attn_type = gpu ? LLAMA_FLASH_ATTN_TYPE_AUTO : LLAMA_FLASH_ATTN_TYPE_DISABLED;
@@ -173,7 +181,11 @@ int main(int argc, char **argv) {
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
-    const bool large = argc == 3 && std::string(argv[2]) == "--stream-v42";
+    const bool overflow = argc == 3 && std::string(argv[2]) == "--stream-v42-overflow";
+#ifdef OPENBOX_JEV_GPU
+    if (overflow) return 2;
+#endif
+    const bool large = overflow || (argc == 3 && std::string(argv[2]) == "--stream-v42");
     const bool stream = large || (argc == 3 && std::string(argv[2]) == "--stream");
     if (argc != 2 && !stream) {
         return 2;
@@ -182,6 +194,10 @@ int main(int argc, char **argv) {
         if (stream) {
             std::cout << "openbox-jev-stream-v1\n" << std::flush;
         }
+#if defined(__APPLE__) && defined(GGML_USE_BLAS) && !defined(OPENBOX_JEV_GPU)
+        // Accelerate manages its own thread pool outside llama's thread limits.
+        if (overflow && setenv("VECLIB_MAXIMUM_THREADS", "2", 1) != 0) return 1;
+#endif
         llama_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
         llama_backend_init();
         auto params = llama_model_default_params();
@@ -208,6 +224,12 @@ int main(int argc, char **argv) {
         params.n_gpu_layers = 999;
 #else
         params.n_gpu_layers = 0;
+#if defined(__APPLE__) && defined(__aarch64__) && defined(GGML_USE_BLAS)
+        // Repacked CPU weights select quantized activation kernels even for
+        // large batches. Keep v4.2 weights mapped so Accelerate can use float
+        // products, avoiding a private weight copy and reducing Metal drift.
+        if (large) params.use_extra_bufts = false;
+#endif
 #endif
         std::unique_ptr<llama_model, decltype(&llama_model_free)> model(nullptr, llama_model_free);
         Context ctx(nullptr, llama_free);
@@ -229,7 +251,7 @@ int main(int argc, char **argv) {
             if (!ctx) {
                 model.reset(llama_model_load_from_file(argv[1], params));
                 if (!model) return 1;
-                ctx = new_context(model.get(), large, params.n_gpu_layers > 0);
+                ctx = new_context(model.get(), large, params.n_gpu_layers > 0, overflow);
                 if (!ctx) return 1;
             }
             auto result = score(model.get(), ctx.get(), request, large);

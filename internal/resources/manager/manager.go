@@ -112,6 +112,10 @@ type Manager struct {
 	leakProcs       map[int]*sysinfo.Proc     // the process table the leak watch last saw
 	procUID         func(pid int) (int, bool) // who a process runs as; nil in tests
 	heat            heatState                 // the Mac running hot (heat.go)
+	guard           *guard                    // runaway protection (runaway.go)
+	guardMem        sync.Once
+	guardTotal      float64
+	readPressure    func() int
 
 	dirty    bool
 	saver    *store.Saver
@@ -146,7 +150,7 @@ func New(o Options) *Manager {
 		missing: map[string]int{}, hookSeen: map[string]time.Time{}, claimRefused: map[string]bool{}, infos: newInfoCache(nil), stale: map[int]bool{}, selfPID: os.Getpid(),
 		parked: map[*model.Waiter][]chan *api.AcquireResp{}, backfilled: map[*model.Waiter]map[string]bool{},
 		kick: make(chan struct{}, 1), readFast: sysinfo.ReadFast, restartedAt: map[string]*restartMark{}, preps: map[string]*prep{},
-		heat: heatState{refused: map[string]bool{}},
+		heat: heatState{refused: map[string]bool{}}, guard: newGuard(), readPressure: sysinfo.PressureLevel,
 	}
 	m.notify = o.Notify
 	if m.notify == nil {
@@ -194,6 +198,9 @@ func New(o Options) *Manager {
 		m.exits = w
 	} else {
 		m.notes = append(m.notes, "could not watch agent exits (sweeps will notice instead): "+err.Error())
+	}
+	if !sysinfo.TracesDetached() {
+		m.notes = append(m.notes, "runaway protection cannot trace every detached process on this macOS version; those it cannot trace are left running")
 	}
 	m.evlog = store.NewRotatingFile(filepath.Join(o.Dir, "events.log"), 5<<20, 3)
 	m.saver = store.NewSaver(o.Dir, time.Second, func(err error) { m.log.Error("state not saved", "err", err) })
@@ -254,6 +261,15 @@ func (m *Manager) persist() {
 		return
 	}
 	m.mu.Lock()
+	if m.cfgDirty {
+		cfg := m.cfg
+		m.cfgDirty = false
+		m.mu.Unlock()
+		if err := store.SaveConfig(m.dir, cfg); err != nil {
+			m.log.Error("settings not saved", "err", err)
+		}
+		m.mu.Lock()
+	}
 	if !m.dirty {
 		m.mu.Unlock()
 		return
@@ -274,6 +290,7 @@ func (m *Manager) persist() {
 
 // Close thaws what OpenBox froze, writes the state and marks a clean shutdown.
 func (m *Manager) Close() {
+	m.stopWatch()
 	m.resumePaused()
 	m.persist()
 	if m.saver != nil {
@@ -359,6 +376,9 @@ func (m *Manager) routes() map[string]handler {
 		"/bypass":   m.bypass,
 		"/approval": m.approvalStatus,
 		"/leak":     m.leakAct,
+		"/told":     m.told,
+		"/turn-end": m.turnEnd,
+		"/incident": m.answerIncident,
 		"/whoami": func(c api.Caller, r api.Req) (any, []Effect, error) {
 			return c, nil, nil
 		},
@@ -385,6 +405,9 @@ func (m *Manager) HandleCtx(ctx context.Context, path string, peerPID int, req a
 	req.Repo, req.Branch = "", ""
 	if req.Cwd != "" && (path == "/touch" || path == "/acquire" || path == "/renew" || path == "/claim") {
 		req.Repo, req.Branch = sysinfo.GitHead(req.Cwd) // a file read: outside the lock
+	}
+	if path == "/touch" && req.Gate && req.Cmd != "" {
+		m.readCode(&req)
 	}
 	if path == "/acquire" && m.memStale() {
 		// Between sweeps (30 s when idle) memory can change by gigabytes: a request is judged
@@ -500,6 +523,7 @@ func (m *Manager) status(c api.Caller, r api.Req) (any, []Effect, error) {
 		Self: m.self, StartedAt: m.started, Notes: m.notes, Prediction: m.predictionScore(),
 		TrustLevels: m.trustLevels(m.now()), Accuracy: m.st.Accuracy, FailOpen: m.failOpen(m.now()),
 		Leaks:        m.leakList(),
+		Incidents:    m.st.Incidents,
 		FreedTodayMB: today, FreedWeekMB: week,
 	}, nil, nil
 }

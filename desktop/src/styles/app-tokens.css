@@ -61,6 +61,8 @@
 
   /* The sidebar's current place: a brand tint a little stronger in light mode, so it reads at a glance. */
   --nav-current: color-mix(in srgb, var(--color-brand-600) 14%, transparent);
+  /* Its label and icon: brand-700 on that tint is 4.25:1, so light mode uses brand-800 (6.5:1). */
+  --nav-current-fg: var(--color-brand-800);
   /* A warning dot stays amber in both themes, so it never reads as an error. */
   --dot-warning: var(--color-amber-500);
 }
@@ -93,6 +95,7 @@
   --agent-muse-mark: #4c8dff;
   --agent-muse-tile: var(--color-black);
   --nav-current: var(--brand-soft);
+  --nav-current-fg: var(--brand-soft-fg);
   --icon-tile: var(--color-neutral-800);
   --icon-edge: var(--color-neutral-700);
   --icon-mark: var(--color-white);

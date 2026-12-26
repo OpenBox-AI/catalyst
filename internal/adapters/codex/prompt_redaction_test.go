@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig/devconfigtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 	"github.com/openbox-ai/openbox-shift-left/internal/client"
 	"github.com/openbox-ai/openbox-shift-left/internal/decision"
@@ -110,7 +111,7 @@ func TestRunHook_PromptOptOutIsHonestlyUnredacted(t *testing.T) {
 	spool := setHookEnv(t)
 	safetyChecksOff(t)
 	t.Setenv(devconfig.EnvContentCapture, "1")
-	t.Setenv(devconfig.EnvSecretDetection, "0")
+	devconfigtest.ConfirmSecretDetectionOff(t)
 
 	secret := awsSecretFixture()
 	runHook(t, "UserPromptSubmit", promptPayload("th-optout", secret))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -131,6 +132,7 @@ type Emitter struct {
 	// announcedChats holds the chat conversations this daemon has opened a
 	// session for (bounded; see maxAnnouncedChats).
 	announcedChats map[string]struct{}
+	pendingClaude  map[string]pendingAction
 }
 
 // ProviderLane is one provider's identity and election on the proxy lane.
@@ -275,12 +277,13 @@ func (e *Emitter) Emit(ctx context.Context, c gateway.Captured) {
 		return
 	}
 
-	// A claude.ai chat completion has exactly one possible producer, this
-	// relay: no hook fires for it and no telemetry exports it. The election
-	// decides which lane describes a tool session's model calls, so it has
-	// nothing to say about a chat, and losing it must not silence one. A chat
-	// is signed by the claude-code identity, the store that governs
-	// Anthropic's hosts on this machine.
+	// Consumer chats have no tool hook or telemetry producer. Each uses
+	// the identity governing its host, independently of tool lane election.
+	// Only the normalized pair can enter the event path. Failed upstream
+	// requests and gate refusals can arrive directly without normalization.
+	if sessionkey.IsClaudeRPC(requestHost(c.HTTPURL), requestPath(c.HTTPURL)) && (!sessionkey.IsClaudeAction(requestHost(c.HTTPURL), requestPath(c.HTTPURL)) || c.ConversationKey == "" || !json.Valid([]byte(c.RequestBody)) || !json.Valid([]byte(c.ResponseBody))) {
+		return
+	}
 	class := classifyPath(c.HTTPURL)
 	chat := class == ClassChatCompletion && e.Lane.Name == LaneProxy.Name
 
@@ -299,6 +302,12 @@ func (e *Emitter) Emit(ctx context.Context, c gateway.Captured) {
 	// the missing header is the session check's own skip below.
 	name := claudeCodeName
 	sessionID := ""
+	if chat && sessionkey.IsChatGPTTurn(requestHost(c.HTTPURL), requestPath(c.HTTPURL)) {
+		if !isModelCall(c) {
+			return
+		}
+		name = string(sessionkey.Codex)
+	}
 	if !chat {
 		candidates := e.candidates(requestHost(c.HTTPURL))
 		if len(candidates) == 1 {
@@ -368,7 +377,7 @@ func (e *Emitter) Emit(ctx context.Context, c gateway.Captured) {
 	}
 
 	if chat {
-		e.emitChat(ctx, c, did)
+		e.emitChat(ctx, c, did, name)
 		return
 	}
 
@@ -481,44 +490,49 @@ func (e *Emitter) traceOutcome(outcome, reason string, c gateway.Captured, provi
 	})
 }
 
-// emitChat records a claude.ai chat completion under its conversation's key,
-// opening that session first when this daemon has not yet: no hook ever will.
-// It is signed by the claude-code identity (did), the store that governs
-// Anthropic's hosts on this machine.
-func (e *Emitter) emitChat(ctx context.Context, c gateway.Captured, did string) {
-	key, ok := sessionkey.ResolveChat(requestHost(c.HTTPURL), requestPath(c.HTTPURL))
+// Browser sessions have no opening hook. Announce them using their own provider identity.
+func (e *Emitter) emitChat(ctx context.Context, c gateway.Captured, did, name string) {
+	key, ok := sessionkey.BrowserKey(requestHost(c.HTTPURL), requestPath(c.HTTPURL), c.RequestBody, c.ConversationKey)
 	if !ok {
-		// Unreachable while classifyPath and ResolveChat share one predicate.
+		// ChatGPT identifies the conversation in its request body.
 		e.vlog("  capture: SKIPPED; a chat completion with no usable conversation id")
-		e.traceOutcome("skipped", "chat_no_conversation_id", c, claudeCodeName)
+		e.traceOutcome("skipped", "chat_no_conversation_id", c, name)
 		return
 	}
-	id := Identity{SessionID: key, DeveloperDID: did, ToolName: chatToolName}
+	key = sessionkey.CompletedChatKey(key, c.ResponseBody)
+	surface := chatToolName
+	if name == string(sessionkey.Codex) {
+		surface = sessionkey.ChatSurfaceGPT
+	}
+	metadata := func() map[string]any {
+		return map[string]any{"surface": surface, "provider": name, "chat_client": chatClient(c.RequestHeaders)}
+	}
+	id := Identity{SessionID: key, DeveloperDID: did, ToolName: surface}
 	requestID := e.requestID(c)
 	events, err := EventsFor(e.Lane, id, requestID, e.now(), c)
 	if err != nil {
 		e.vlog("  capture: DROPPED; %v", err)
 		e.warn("openbox: dropped a captured call: %v", err)
-		e.traceOutcome("dropped", "chat_events_for_failed: "+err.Error(), c, claudeCodeName)
+		e.traceOutcome("dropped", "chat_events_for_failed: "+err.Error(), c, name)
 		return
 	}
 	for i := range events {
-		events[i].Metadata = chatMetadata(c)
+		events[i].Metadata = metadata()
 	}
 	announce := !e.chatAnnounced(key)
 	if announce {
 		started, _ := boundsOf(c, e.now())
-		events = append([]client.DevEvent{e.chatSessionStarted(id, started, chatMetadata(c))}, events...)
+		events = append([]client.DevEvent{e.chatSessionStarted(id, started, metadata())}, events...)
 	}
 	if !e.deliverAll(ctx, events, requestID) {
-		e.traceOutcome("dropped", "chat_delivery_pool_saturated", c, claudeCodeName)
+		e.traceOutcome("dropped", "chat_delivery_pool_saturated", c, name)
 		return
 	}
 	if announce {
 		e.markChatAnnounced(key)
 	}
 	e.recorded(c, key, requestID, len(events))
-	e.traceOutcome("recorded", "chat", c, claudeCodeName)
+	e.traceOutcome("recorded", "chat", c, name)
 }
 
 // deliverAll submits events in order and reports whether every one was

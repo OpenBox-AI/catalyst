@@ -111,3 +111,70 @@ func TestRunHookResourceLaneCodex(t *testing.T) {
 		t.Fatalf("with no lane, PreToolUse = %q", out.String())
 	}
 }
+
+// A command that ran away: its message rides on the next answer the agent reads
+// and counts as told once written, a refused retry gives the reason again in the
+// tool's own terms, and the command itself is never changed.
+func TestRunHookRunawayCodex(t *testing.T) {
+	standaloneHookEnv(t)
+	cwdJSON, _ := json.Marshal(t.TempDir())
+	const sid = "codex-runaway"
+	const message = "Catalyst stopped `bash shard.sh` to keep this computer from crashing."
+	var (
+		mu     sync.Mutex
+		told   []string
+		refuse = "Catalyst stopped `bash shard.sh` earlier: it grew to 212 processes."
+		notes  = []api.IncidentNote{{ID: "i1", Text: message}}
+	)
+	serveTestLane(t, laneFunc(func(path string, req api.Req) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch path {
+		case "/touch":
+			return &api.TouchResp{Refuse: refuse}, nil
+		case "/inbox":
+			return &api.InboxResp{Incidents: notes}, nil
+		case "/told":
+			told, notes = append(told, req.IncidentIDs...), nil
+		}
+		return &api.CountResp{}, nil
+	}))
+	event := func(hook, more string) string {
+		return `{"hook_event_name":"` + hook + `","session_id":"` + sid + `","cwd":` + string(cwdJSON) +
+			`,"tool_name":"Bash","tool_use_id":"tu-1","tool_input":{"command":"bash shard.sh"}` + more + `}`
+	}
+	answer := func(hook, more string) (doc struct {
+		HSO struct {
+			Event        string          `json:"hookEventName"`
+			Context      string          `json:"additionalContext"`
+			Decision     string          `json:"permissionDecision"`
+			Reason       string          `json:"permissionDecisionReason"`
+			UpdatedInput json.RawMessage `json:"updatedInput"`
+		} `json:"hookSpecificOutput"`
+	}) {
+		t.Helper()
+		var out bytes.Buffer
+		RunHook(hook, strings.NewReader(event(hook, more)), &out, log.New(io.Discard, "", 0))
+		if s := strings.TrimSpace(out.String()); s != "" {
+			if err := json.Unmarshal([]byte(s), &doc); err != nil {
+				t.Fatalf("%s wrote %q: %v", hook, s, err)
+			}
+		}
+		return doc
+	}
+	if got := answer("PostToolUse", `,"tool_response":"Exit code: 137"`).HSO; got.Event != "PostToolUse" || got.Context != message {
+		t.Errorf("after the command: %+v", got)
+	}
+	if strings.Join(told, " ") != "i1" {
+		t.Errorf("told %v", told)
+	}
+	if got := answer("PreToolUse", "").HSO; got.Decision != "deny" || got.Reason != refuse {
+		t.Errorf("an unchanged retry: %+v", got)
+	}
+	mu.Lock()
+	refuse = ""
+	mu.Unlock()
+	if got := answer("PreToolUse", "").HSO; got.Decision != "" || len(got.UpdatedInput) != 0 {
+		t.Errorf("a command that may run was changed or answered: %+v", got)
+	}
+}

@@ -1,4 +1,4 @@
-//go:build !darwin && !linux
+//go:build !darwin && !linux && !windows
 
 package storage
 
@@ -7,8 +7,7 @@ import (
 	"time"
 )
 
-// Supported says whether cleanup runs on this system: not on Windows, like
-// the resource lane it reports to.
+// Supported says whether cleanup runs on this system.
 const Supported = false
 
 var (
@@ -17,6 +16,7 @@ var (
 )
 
 type ident struct {
+	Links      uint64
 	Dev, Ino   uint64
 	Generation string
 	Uid        uint32
@@ -29,3 +29,6 @@ func lstatIdent(string) (ident, error) { return ident{}, ErrUnsupported }
 func ownUID() uint32 { return 0 }
 
 func moveExact(string, *ident, string, string) error { return ErrUnsupported }
+
+func sameObject(a, b ident) bool { return false }
+func diskFree(string) *int       { return nil }

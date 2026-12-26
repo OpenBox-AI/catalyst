@@ -5,7 +5,7 @@ import { isFinops } from './finops-types';
 import { readFileSync } from 'node:fs';
 
 const fixture = (kind: string) => JSON.parse(readFileSync(new URL(`./testdata/finops-${kind}.json`, import.meta.url),'utf8')) as unknown;
-describe('FinOps CLI contract', () => {
+describe('Costs CLI contract', () => {
  it('accepts real Go CLI documents for every public verb', () => {
   for (const kind of ['status','summary','items','receipt','mutate','settings','outcome']) expect(isFinops(fixture(kind)),kind).toBe(true);
  });

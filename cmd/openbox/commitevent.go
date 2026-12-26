@@ -133,6 +133,7 @@ func emitCommitEvent(marker string, facts obgit.CommitFacts, rs obgit.ResolvedSe
 	}
 
 	spool := hookflow.Spool{Dir: providers.SpoolDirFor(tool)}
+	spool.DeliveryBinding, _ = devconfig.DeliveryBindingFor(tool)
 	if err := spool.Append(ev); err != nil {
 		logger.Printf("commit event skipped for session %s: spool append failed: %v", rs.ID, err)
 		return

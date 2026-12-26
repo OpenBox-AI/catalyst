@@ -22,7 +22,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -191,6 +190,11 @@ func (k *Keeper) load() {
 		if g.Ended == nil {
 			t := now
 			g.Ended, g.EndReason = &t, "the resource lane restarted (grants live in its memory only)"
+			// Its credential went with the previous lane's memory, so it cannot be revoked: a
+			// provider that could have revoked it lets it run to its own end.
+			if g.Kind == model.VaultGitHub {
+				g.Revocation = model.RevocationUnavailable
+			}
 			n++
 		}
 	}
@@ -430,8 +434,11 @@ func (k *Keeper) request(c api.Caller, r api.Req) (any, error) {
 	if acct == nil {
 		return nil, fmt.Errorf("no vault account %q; %s", r.Account, k.names())
 	}
+	if _, err := vault.APIEndpoint(*acct); err != nil {
+		return nil, err
+	}
 	ask := model.VaultAsk{Scope: r.Scope, Repos: r.Repos, Minutes: r.TTLMinutes, Purpose: strings.TrimSpace(r.Purpose),
-		Reveal: r.Reveal, Session: c.Session, Agent: c.Agent, AgentPID: c.AgentPID, Repo: r.Repo, Cwd: r.Cwd}
+		Reveal: r.Reveal, Session: c.Session, Agent: c.Agent, AgentPID: c.AgentPID, Repo: r.Repo, Cwd: r.Cwd, RequestedMinutes: r.TTLMinutes}
 	if c.AgentPID > 0 {
 		ask.AgentStart, _ = k.procStartID(c.AgentPID)
 	}
@@ -581,6 +588,10 @@ func (k *Keeper) finish(a *model.Approval, acct model.VaultAccount, ask model.Va
 		expires = cred.Expires
 	}
 	g := &model.VaultGrant{ID: "g" + newID(), VaultAsk: ask, Created: now, Expires: expires, Note: cred.Note}
+	if !cred.Expires.IsZero() {
+		at := cred.Expires.UTC()
+		g.CredentialExpires = &at
+	}
 	k.grants = append(k.grants, g)
 	k.live[g.ID] = &liveGrant{cred: cred, acct: acct, ended: make(chan struct{})}
 	if cred.ProxyToken != "" {
@@ -705,6 +716,9 @@ func (k *Keeper) end(g *model.VaultGrant, why string, now time.Time) *revocation
 	if live.cred.Token == "" {
 		return nil
 	}
+	if live.acct.Kind == model.VaultGitHub {
+		g.Revocation = model.RevocationRequested
+	}
 	return &revocation{acct: live.acct, cred: live.cred, grant: g.ID}
 }
 
@@ -727,8 +741,28 @@ func (k *Keeper) revokeLater(rs []*revocation) {
 			} else {
 				k.log.Info("vault: revoked at the provider", "grant", r.grant, "kind", r.acct.Kind)
 			}
+			k.revoked(r, err)
 		}
 	}()
+}
+
+// revoked records how revoking r's grant at its provider went, on the grant the record keeps.
+func (k *Keeper) revoked(r *revocation, err error) {
+	if r.acct.Kind != model.VaultGitHub {
+		return
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	g := k.grant(r.grant)
+	if g == nil || g.Revocation != model.RevocationRequested {
+		return
+	}
+	g.Revocation = model.RevocationConfirmed
+	if err != nil {
+		g.Revocation = model.RevocationFailed
+	}
+	k.dirty = true
+	k.saveLocked()
 }
 
 // Tick ends what expired and what belonged to an agent process that has exited. The lane calls
@@ -946,7 +980,7 @@ func (k *Keeper) proxyLookup(tok string) (vault.Route, string, bool) {
 	if !g.Live(now) {
 		return vault.Route{}, "the grant for " + g.Account + " ended; ask again with openbox vault run", false
 	}
-	u, err := url.Parse(live.acct.APIURL)
+	u, err := vault.APIEndpoint(live.acct)
 	if err != nil {
 		return vault.Route{}, "the account's API address is not valid", false
 	}
@@ -961,7 +995,7 @@ func (k *Keeper) proxyLookup(tok string) (vault.Route, string, bool) {
 	g.Uses++
 	g.LastUsed = &t
 	k.dirty = true
-	return vault.Route{Upstream: u, Header: header, Prefix: prefix, Key: live.cred.ProxyKey, ReadOnly: g.Scope == "read", Ended: live.ended}, "", true
+	return vault.Route{Transport: k.client.Transport, Upstream: u, Header: header, Prefix: prefix, Key: live.cred.ProxyKey, ReadOnly: g.Scope == "read", Ended: live.ended}, "", true
 }
 
 // ---- helpers ----

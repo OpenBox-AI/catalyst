@@ -91,6 +91,9 @@ func (f *fakeSigner) file(path string, native, signed bool, version string) stri
 func isolateInstallSearch(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
+	previous := chatGPTCodexPath
+	t.Cleanup(func() { chatGPTCodexPath = previous })
+	chatGPTCodexPath = filepath.Join(realOr(home), providerruntime.ChatGPTCodexPath)
 	t.Setenv(EnvHome, filepath.Join(home, ".openbox"))
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -432,4 +435,77 @@ func TestVersionAtLeast(t *testing.T) {
 func fileExistsForTest(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+func TestChatGPTCodexDiscoveryWithoutPATH(t *testing.T) {
+	const official = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+	for _, target := range installTargets {
+		for _, name := range []string{"codex", "claude", "muse"} {
+			want := name == "codex" && strings.HasSuffix(target, "-apple-darwin")
+			if got := slices.Contains(installedCandidates(name, target, nil), official); got != want {
+				t.Errorf("%s/%s: ChatGPT discovery = %v, want %v", target, name, got, want)
+			}
+		}
+	}
+}
+
+func TestChatGPTCodexMustBeVerifiedAtItsExactLocation(t *testing.T) {
+	for _, target := range installTargets[:2] {
+		t.Run(target, func(t *testing.T) {
+			home := isolateInstallSearch(t)
+			m, _ := manifestFor(t, target)
+			rec := m.Providers["codex"]
+			f := newFakeSigner(t)
+			want := f.file(chatGPTCodexPath, true, true, "0.180.0-alpha.5.1")
+			if c := findInstalled(target, "codex", rec, nil); !c.Verified || c.Executable != want {
+				t.Fatalf("without PATH: %+v", c)
+			}
+			bin := filepath.Join(home, "bin")
+			first := f.file(filepath.Join(bin, "codex"), true, true, rec.Version)
+			if c := findInstalled(target, "codex", rec, []string{bin}); !c.Verified || c.Executable != first {
+				t.Fatalf("standalone install should win: %+v", c)
+			}
+			other := f.file(filepath.Join(home, "Other.app", "Contents", "MacOS", "codex"), true, true, rec.Version)
+			for _, tc := range []struct{ name, target, path string }{
+				{"codex", target, other},
+				{"claude", target, want},
+				{"muse", target, want},
+				{"codex", installTargets[2], want},
+			} {
+				if c := checkInstalled(tc.target, tc.name, m.Providers[tc.name], tc.path); c.Verified || c.Reason != "it belongs to another app" {
+					t.Fatalf("unexpected app exception for %+v: %+v", tc, c)
+				}
+			}
+			if runtime.GOOS != "windows" {
+				if err := os.Chmod(filepath.Dir(want), 0o777); err != nil {
+					t.Fatal(err)
+				}
+				if c := checkInstalled(target, "codex", rec, want); c.Verified || c.Reason != "it belongs to another app" {
+					t.Fatalf("world-writable folder: %+v", c)
+				}
+			}
+		})
+	}
+}
+
+func TestChatGPTCodexRejectsUnsignedAndRedirectedFiles(t *testing.T) {
+	home := isolateInstallSearch(t)
+	target := installTargets[0]
+	m, _ := manifestFor(t, target)
+	rec := m.Providers["codex"]
+	f := newFakeSigner(t)
+	path := f.file(chatGPTCodexPath, true, false, rec.Version)
+	if c := findInstalled(target, "codex", rec, nil); c.Verified || !strings.Contains(c.Reason, rec.Source.MacOSTeam) || len(f.ran) != 0 {
+		t.Fatalf("unsigned CLI: %+v, ran %v", c, f.ran)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	other := f.file(filepath.Join(home, "bin", "codex"), true, true, rec.Version)
+	if err := os.Symlink(other, path); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if c := findInstalled(target, "codex", rec, nil); c.Verified || c.Reason != "it belongs to another app" || len(f.ran) != 0 {
+		t.Fatalf("redirected CLI: %+v, ran %v", c, f.ran)
+	}
 }

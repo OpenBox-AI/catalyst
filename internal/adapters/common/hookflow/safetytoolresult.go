@@ -24,6 +24,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/atr"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/builtin"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/check"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/decision"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/scanner"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/secrets"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/settings"
@@ -62,6 +63,12 @@ const maxResultScan = 512 << 10
 // when the scanner finishes.
 var resultScanWait = 300 * time.Millisecond
 
+// resultSendWait and resultAckWait bound handing a tool result to the scanner:
+// connecting and sending, then its acknowledgement. Zero keeps the client's
+// own deadlines, which is what the hook runs with; tests widen them, because a
+// scanner stalled for a moment on a busy machine otherwise gives no verdict.
+var resultSendWait, resultAckWait time.Duration
+
 // ToolResult is one tool's result as PostToolUse reports it.
 type ToolResult struct {
 	Provider   string
@@ -82,6 +89,8 @@ type ToolResult struct {
 	// decision:block with a reason, which it feeds back to the model (Claude
 	// Code). A provider without one is told a block as context only.
 	BlockDecision bool
+	// AfterReply receives work to run once the hook has answered.
+	AfterReply func(func())
 }
 
 // ResponseVisibility is a provider fact: which parts of a tool's PostToolUse
@@ -121,8 +130,12 @@ func (n ToolResultNotice) Blocked() bool { return n.blockReason != "" }
 // EvaluateToolResultSafety checks the result before findings are drained.
 
 func EvaluateToolResultSafety(ctx context.Context, logger *log.Logger, in ToolResult) (note ToolResultNotice) {
+	pass := newSecurityDecision("tool_result", logger)
+	pass.afterReply = in.AfterReply
+	defer pass.finish()
 	defer func() {
 		if r := recover(); r != nil {
+			pass.input.Findings = []decision.Finding{{Source: "evaluation_failed", Class: "result", Check: builtin.CheckThreatInToolResult}}
 			logger.Printf("safety: the tool-result check panicked: %v\n%s", r, debug.Stack())
 			note = ToolResultNotice{}
 		}
@@ -138,20 +151,23 @@ func EvaluateToolResultSafety(ctx context.Context, logger *log.Logger, in ToolRe
 	if !on {
 		return note
 	}
+	pass.dir = dir
 	s, err := settings.Resolve(dir)
 	if err != nil {
+		pass.add(decision.Finding{Source: "evaluation_failed", Class: "result", Check: builtin.CheckThreatInToolResult})
 		logger.Printf("safety: settings: %v", err)
 		return note
 	}
 	if !s.Enabled {
 		return note
 	}
+	pass.configure(dir, s, devconfig.Standalone())
 	scan := ToolResultScanInput(in)
 	texts, truncated := scan.Texts, scan.Truncated
 	if len(texts) == 0 {
 		return note
 	}
-	p := resultPass{dir: dir, provider: in.Provider, sessionRef: in.SessionRef, tool: truncateRunes(in.Tool, 128),
+	p := resultPass{pass: pass, dir: dir, provider: in.Provider, sessionRef: in.SessionRef, tool: truncateRunes(in.Tool, 128),
 		toolUseID: in.ToolUseID, logger: logger}
 	// A URL the model read in the result is evidence for the session's
 	// later calls (the outbound secret check's URL identifiers).
@@ -167,7 +183,7 @@ func EvaluateToolResultSafety(ctx context.Context, logger *log.Logger, in ToolRe
 		})
 	}
 	secretMode := hookCheckMode(s, devconfig.Standalone(), checkSecretInToolResult)
-	secret := outcomeFor(secretMode)
+	secret := checkTrace(pass.cell(decision.Finding{Source: "result", Class: "secret", Check: checkSecretInToolResult, Certainty: "known"}))
 	if secret == outcomeSkipped {
 		// Off: the result is not read for secrets, so no finding and no note.
 		traceCheckDecision(&note.activity, in.SessionRef, in.Provider, checkSecretInToolResult, secretMode, outcomeSkipped, "")
@@ -187,7 +203,7 @@ func EvaluateToolResultSafety(ctx context.Context, logger *log.Logger, in ToolRe
 		}
 	}
 	threatMode := hookCheckMode(s, devconfig.Standalone(), builtin.CheckThreatInToolResult)
-	threat := outcomeFor(threatMode)
+	threat := checkTrace(pass.cell(decision.Finding{Source: "result", Class: "threat", Check: builtin.CheckThreatInToolResult}))
 	if threat == outcomeSkipped {
 		// Off: no scan, so no finding and no note.
 		traceCheckDecision(&note.activity, in.SessionRef, in.Provider, builtin.CheckThreatInToolResult, threatMode, outcomeSkipped, "")
@@ -201,12 +217,18 @@ func EvaluateToolResultSafety(ctx context.Context, logger *log.Logger, in ToolRe
 			action = "block"
 		}
 		for _, rule := range threatRules {
+			pass.add(decision.Finding{Source: "result", Class: "threat", Check: builtin.CheckThreatInToolResult, RuleID: rule, Certainty: "maybe"})
 			traceCheckDecision(&note.activity, in.SessionRef, in.Provider, builtin.CheckThreatInToolResult, threatMode, threat, rule)
 			recordNotice(rule, action, string(check.GradeInferred), scanCoverage(observed.State), observed.CorpusVersion)
 			p.findings = append(p.findings, toolResultDecisionFinding{rule: rule, identity: "post:threat"})
 		}
+	} else if observed.State != scanner.ScanCompleted {
+		pass.add(decision.Finding{Source: "evaluation_failed", Class: "result", Check: builtin.CheckThreatInToolResult})
 	}
 	blocked := resultBlock{secret: secret == outcomeBlock && len(secretCats) > 0, threat: threat == outcomeBlock && len(threatRules) > 0}
+	if !truncated && !note.activity.ContentPrivate && len(secretCats) == 0 && secret != outcomeSkipped && threat != outcomeSkipped {
+		pass.auditOnFinish(ctx, in.Provider, strings.Join(texts, "\n"))
+	}
 	if devconfig.Standalone() {
 		note.text = personalToolResultNote(p.toolLabel(), secretCats, threatRules, blocked)
 		var findings strings.Builder
@@ -307,6 +329,7 @@ type toolResultDecisionFinding struct {
 }
 
 type resultPass struct {
+	pass                                       *securityDecision
 	dir, provider, sessionRef, tool, toolUseID string
 	delivery                                   *store.Delivery
 	findings                                   []toolResultDecisionFinding
@@ -355,6 +378,13 @@ func (p *resultPass) secrets(texts []string, truncated bool, mode string) (cats 
 				continue
 			}
 			seen[f] = true
+			if p.pass != nil {
+				certainty := "maybe"
+				if secrets.Grade(h.Category) == check.GradeProven {
+					certainty = "known"
+				}
+				p.pass.add(decision.Finding{Source: "result", Class: "secret", Check: checkSecretInToolResult, RuleID: checkSecretInToolResult, Certainty: certainty, Evidence: []string{f}})
+			}
 			if secrets.Grade(h.Category) == check.GradeProven && !slices.Contains(cats, h.Category) {
 				cats = append(cats, h.Category)
 			}
@@ -461,7 +491,7 @@ func (p resultPass) threatRules(ctx context.Context, blocks []scanner.Block) sca
 			Stage: "post_tool", RuleVersion: claim.CorpusVersion, Admission: admission, CoverageRef: claim.Ref, CoverageState: state,
 		})
 	}()
-	c := &scanner.Client{Socket: store.SocketPath(p.dir)}
+	c := &scanner.Client{Socket: store.SocketPath(p.dir), Deadline: resultSendWait, AckWait: resultAckWait}
 	rep, err := c.Enqueue(ctx, scanner.Request{SessionRef: p.sessionRef, Provider: p.provider, Checkpoint: atr.CheckpointToolResult,
 		Source: "hook", Tool: p.tool, ToolUseID: scanner.ToolUseRef(p.toolUseID), Blocks: blocks})
 	if err != nil {

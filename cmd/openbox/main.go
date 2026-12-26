@@ -61,8 +61,17 @@ const (
 )
 
 type app struct {
+	// Set only by the validated Windows scanner task dispatcher.
+	storageTaskHome string
+	managedRelay    bool
+	// relayCleanupErr is why the last deactivateSystemPAC left the Relay in
+	// place without an administrator step to finish it.
+	relayCleanupErr error
 	// Only the transaction runner can defer init's hooks to the combined administrator step.
 	desktopSetup *setuptransaction.State
+	// The lifecycle record held under the protection lock, for uninstall
+	// and its administrator continuation.
+	protection *protectionRecord
 	// Windows cannot unlink a file while our own transfer or protection lock
 	// is open. Only the confirmed, final home removal releases these early.
 	uninstallLocks []uninstallLock
@@ -92,6 +101,8 @@ type app struct {
 	newLogin   func(ctx context.Context, backendURL, org string) (*devicelogin.Result, error)
 	newRefresh func(ctx context.Context, backendURL, org, refreshToken string) (*devicelogin.Result, error)
 	newRevoke  func(ctx context.Context, backendURL, refreshToken string) error
+	// newOrgReview reads the organization's review with a user bearer (`auth --review`).
+	newOrgReview func(ctx context.Context, backendURL, bearer string) (*backend.OrgReview, error)
 	// newStepUpLogin is `init`'s browser login at the acr level an MFA policy
 	// names, the one login that can carry a second factor.
 	newStepUpLogin func(ctx context.Context, backendURL, org string, s devicelogin.StepUp) (*devicelogin.Result, error)
@@ -109,6 +120,7 @@ type app struct {
 	telemetryCtx   context.Context
 
 	transportReady func(addr string)
+	transportCA    func(string) (*transport.CA, error)
 	transportCtx   context.Context
 
 	// Machine mode (machineinput.go): set by run for `auth`, `init` and
@@ -127,6 +139,8 @@ type app struct {
 	lastError string
 	// nextRowStep overrides the status of the next labelled row's step.
 	nextRowStep *rowStepOverride
+	// uninstallItems types the report rows of a running uninstall (uninstallitems.go).
+	uninstallItems *uninstallItems
 	// doctor collects findings while `doctor --json` runs the report.
 	doctor *doctorCollector
 	// geteuid is os.Geteuid; a seam so a test can stand in for root.
@@ -138,6 +152,7 @@ type app struct {
 
 func defaultApp() *app {
 	a := &app{
+		managedRelay: runtime.GOOS == "darwin",
 		stdout:       os.Stdout,
 		stderr:       os.Stderr,
 		stdin:        os.Stdin,
@@ -150,6 +165,9 @@ func defaultApp() *app {
 				return nil, err
 			}
 			return devicelogin.Refresh(ctx, hc, d, org, refreshToken)
+		},
+		newOrgReview: func(ctx context.Context, backendURL, bearer string) (*backend.OrgReview, error) {
+			return backend.New(backendURL, bearer, cliClientID).OrganizationReview(ctx)
 		},
 		newRevoke: func(ctx context.Context, backendURL, refreshToken string) error {
 			hc := &http.Client{Timeout: 10 * time.Second}
@@ -228,6 +246,9 @@ func warmDesktopJev() bool {
 }
 
 func main() {
+	if len(os.Args) == 2 && runtime.GOOS == "darwin" && (os.Args[1] == "relay-worker" || os.Args[1] == "relay-supervisor" || os.Args[1] == "relay-create" || os.Args[1] == "relay-check-trust") {
+		os.Exit(runRelayProcess(os.Args[1]))
+	}
 	if len(os.Args) == 2 && os.Args[1] == "jev-warmup" {
 		if !warmDesktopJev() {
 			os.Exit(exitError)
@@ -236,7 +257,7 @@ func main() {
 	}
 	// The local inference worker must never trace request data or initialize a provider.
 	if len(os.Args) == 2 && os.Args[1] == lms.JevWorkerCommand {
-		if lms.RunJevWorker() != nil {
+		if lms.RunJevWorker(hookflow.RecordSecurityAudit) != nil {
 			os.Exit(exitError)
 		}
 		return
@@ -327,6 +348,14 @@ func (a *app) run(args []string) (code int) {
 	}
 	if args[0] == "finops-worker" {
 		return a.runFinopsWorker(args[1:])
+	}
+	// A Workspace send binds a project path and native ID. Neither belongs in process traces.
+	if args[0] == "session" && len(args) > 1 && args[1] == "workspace-interaction" {
+		args, machine := machineArgs(args)
+		if machine {
+			a.enterMachineMode()
+		}
+		return a.finishMachine(a.dispatch(args))
 	}
 	if args[0] == protectionCommand {
 		args, machine := machineArgs(args)
@@ -856,8 +885,26 @@ func (a *app) runDevInit(args []string) int {
 	// two URLs are the organization's, `auth` writes them once, and `init`
 	// carries them into each tool's config -- a per-tool store does not inherit
 	// them, because one file is loaded, not merged over another.
-	orgCfg, _ := devconfig.Load(devconfig.DefaultConfigPath())
-	o.BackendURL, o.BaseURL = orgCfg.BackendURL, orgCfg.BaseURL
+	if _, err := devconfig.DevConfigPath(); err != nil {
+		return a.errorf("%v", err)
+	}
+	if devconfig.EnvIdentityPresent() && os.Getenv(devconfig.EnvAgentID) == "" {
+		return a.errorf("a complete environment identity requires %s", devconfig.EnvAgentID)
+	}
+	var deployment devconfig.Deployment
+	if !devconfig.EnvIdentityPresent() {
+		if devconfig.RequireEnrollment {
+			if err := a.ensureEnrollmentAuthority(); err != nil {
+				return a.errorf("%v", err)
+			}
+		}
+		var err error
+		deployment, err = devconfig.CurrentDeployment()
+		if err != nil {
+			return a.errorf("%v", err)
+		}
+		o.BackendURL, o.BaseURL = deployment.Backend, deployment.Core
+	}
 
 	// After the migration, which is org-level by construction, and before
 	// anything reads a credential.
@@ -871,13 +918,31 @@ func (a *app) runDevInit(args []string) int {
 		return code
 	}
 
+	bindIdentity := devconfig.RequireEnrollment && !devconfig.EnvIdentityPresent()
 	d := devinit.Deps{Installer: inst, Out: a.stdout, GenerateKey: a.newWorkloadKey, DiscardPreviousSpool: discardPreviousSpool}
+	if bindIdentity {
+		// Keep events tied to the original identity until it can be verified.
+		d.DiscardPreviousSpool = nil
+		if plan.reuse {
+			if _, err := devconfig.ResolveCredentialsFor(o.Provider); err != nil {
+				reason := fmt.Sprintf("Replace the unverified %s agent with a new agent for %q at Core %q and backend %q. The previous credential will be overwritten.", o.Provider, deployment.Organization, deployment.Core, deployment.Backend)
+				if e := confirmLasting(a.stderr, "openbox init", reason); e != nil {
+					return a.errorf("%s", e.message)
+				}
+				plan.reuse = false
+				d.ReplaceIdentity = true
+			}
+		}
+	}
 	var loginEmail, loginSubject, backendURL string
 	if !plan.reuse {
 		// Adopt first, and before the login: pasting an agent's own key needs
 		// no login, and requiring one locked out the developer who already
 		// holds their agent's key.
-		adopted, code := a.adoptExistingAgent(o.Provider)
+		adopted := false
+		if !d.ReplaceIdentity {
+			adopted, code = a.adoptExistingAgent(o.Provider)
+		}
 		if code != exitOK {
 			return code
 		}
@@ -887,11 +952,7 @@ func (a *app) runDevInit(args []string) int {
 			// recognizes as complete; no separate signal is needed to skip
 			// registration.
 		} else {
-			// The environment outranks the org config for the backend URL at
-			// runtime, so it has to here too: minting the agent in one deployment
-			// and posting its events to another surfaces later as a 401 and never
-			// as a message about URLs.
-			backendURL = firstNonEmptyStr(a.getenv(devconfig.EnvBackendURL), o.BackendURL, devconfig.DefaultBackendURL)
+			backendURL = deployment.Backend
 			token, email, subject, code := a.requireStoredLogin(context.Background(), backendURL)
 			if code != exitOK {
 				return code
@@ -961,6 +1022,23 @@ func (a *app) runDevInit(args []string) int {
 		return a.errorf("%v", runErr)
 	}
 
+	if bindIdentity {
+		item, err := deployment.WorkloadItem(o.Provider)
+		if err != nil {
+			return a.errorf("%v", err)
+		}
+		sig, err := a.approveDeployment(item, nil)
+		if err != nil {
+			return a.errorf("%v", err)
+		}
+		if err := devconfig.WriteConfig(item.Scope, devconfig.Update{Seals: map[string]string{item.Key: sig}}); err != nil {
+			return a.errorf("%v", err)
+		}
+		if _, err := devconfig.ResolveCredentialsFor(o.Provider); err != nil {
+			return a.errorf("%v", err)
+		}
+	}
+
 	// The hooks themselves go in the agent's administrator-owned file, through
 	// one administrator step; without one the install stops here (decision 8).
 	// Managed Codex handlers skip hook trust, so there is no /hooks step.
@@ -980,7 +1058,8 @@ func (a *app) runDevInit(args []string) int {
 		// re-issued AFTER the unit started would leave a daemon serving a
 		// certificate no longer on disk. Both providers with a transport arm
 		// use this CA.
-		if hasTransportArm(provider.Name(o.Provider)) {
+		transportArm := a.installTransportArm(provider.Name(o.Provider))
+		if transportArm {
 			if err := a.reissueLegacyCAIfNeeded(); err != nil {
 				fmt.Fprintf(a.stderr, "warning: could not re-issue the legacy CA: %v\n", err)
 			}
@@ -989,7 +1068,7 @@ func (a *app) runDevInit(args []string) int {
 			telemetry: true,
 			// Claude Code routes through the relay by its env block; Codex, on
 			// macOS, by the system PAC the relay serves.
-			transport:     hasTransportArm(provider.Name(o.Provider)),
+			transport:     transportArm,
 			telemetryAddr: telemetry.DefaultAddr,
 			transportAddr: transport.DefaultAddr,
 			provider:      o.Provider,
@@ -1096,6 +1175,7 @@ Usage:
   openbox rules show --local [--json]
   openbox today [--json]
   openbox review [--since 7d|30d|48h] [--json]
+  openbox checks review [--json]                  (local Jev disagreements and agreement rates)
   openbox checks report [--since 7d|<date>] [--json] [--export-corpus <file>]
   openbox restore --list | <snapshot> [--dry-run] [--overwrite-changed]   (undo a local destructive git command)
   openbox lms status

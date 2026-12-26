@@ -1,12 +1,12 @@
 # Local data and privacy
 
 Start in **Settings → Privacy** to choose how much local history to keep.
-Use **Sessions** for individual events and **FinOps** for usage totals.
+Use **Workspace** for individual events and **Costs** for usage totals.
 See [data destinations](data-and-privacy.md) for what can leave the machine.
 
 ## Local data retention
 
-1. Choose the detail window under **Settings → Privacy → Local data**. The default is seven UTC calendar days including today. Valid choices range from 1 to 3,650 days.
+1. Choose the detail window under **Settings → Privacy → History**. The default is seven UTC calendar days including today. Valid choices range from 1 to 3,650 days.
 2. Check the consequences before shortening it. Trace, findings, detailed usage and intervention records age out. Daily summaries can remain for 400 days, or longer if the chosen window is longer.
 3. To keep an independent copy before changing retention, [export a backup](#move-or-restore-a-desktop-backup). Settings and rules survive routine pruning.
 
@@ -34,10 +34,10 @@ flowchart LR
     R --> C["Check connections and resume protection"]
 ```
 
-1. On macOS or Windows, choose **Settings → General → Export Backup**. Store the passphrase separately. The snapshot includes committed history. Pending journal activity can be missing.
-2. On the destination, open **Settings → General → Restore Backup**, even before onboarding. Unlock the archive and review retention, personal rules and the history it will replace.
+1. Where available, choose **Settings → General → Export backup**. Store the passphrase separately. The snapshot includes committed history. Pending journal activity can be missing.
+2. On the destination, open **Settings → General → Restore backup**. Unlock the archive and review retention, personal rules, what it will replace and what the backup leaves out.
 3. Confirm **Pause OpenBox** if offered. Removing or weakening a rule can require system approval. Cancel to leave current data unchanged. Choose **Replace Data** or **Restore Data** to proceed.
-4. Inspect **Sessions**, reconnect coding tools if requested and resume paused protection. New or changed blocking personal rules return in probation. Re-arm deliberately. A failed or interrupted replacement rolls back the previous files. No extra backup ZIP is created.
+4. Inspect **Workspace**, reconnect coding tools if requested and resume paused protection. New or changed blocking personal rules return in probation. Re-arm deliberately. A failed or interrupted replacement rolls back the previous files. No extra backup ZIP is created.
 
 Move working trees, native transcripts and provider sign-ins separately.
 
@@ -60,20 +60,20 @@ specific action before granting an exception. [How approvals are signed](operati
 
 ### Shell commands in Timeline
 
-With content capture on, OpenBox can save a local copy of a shell command
+With content capture on, Catalyst can save a local copy of a shell command
 even when a safety check blocks it or keeps it out of model and platform
-requests. OpenBox redacts recognized secrets and personal data before saving
+requests. Catalyst redacts recognized secrets and personal data before saving
 the command. Detection can miss sensitive values. Treat local history as
 sensitive. [Content capture settings](data-and-privacy.md#turning-content-capture-off)
 
-When OpenBox cannot safely save the command, Timeline and Full Detail show
+When Catalyst cannot safely save the command, Timeline and Full Detail show
 the available reason. A tool result can still have output without an input.
-Older events may have no recorded explanation. OpenBox does not reconstruct
+Older events may have no recorded explanation. Catalyst does not reconstruct
 missing commands from output or provider transcripts.
 
 ### Shell worktree evidence
 
-For supported shell actions, OpenBox can compare bounded worktree snapshots
+For supported shell actions, Catalyst can compare bounded worktree snapshots
 before and after the call. With capture off, paths, metadata and digests can
 remain. With capture on, eligible text may be retained for the diff. A change
 observed during a window with overlapping processes does not identify its author.
@@ -109,7 +109,12 @@ configured checker. [Scope by provider](coverage.md#system-scan-coverage)
 Workload records may include command lines and restart environments. Secret-looking
 environment names are filtered, but unusual variable names and command arguments
 can still disclose secrets. Scratch trash contains the actual files moved there.
-Inspect it before emptying it or uninstalling.
+Inspect it before emptying it or uninstalling. A move to trash still uses disk
+space. The default recovery period is seven days. Restore wanted files before
+expiration. A missing end signal or an idle session does not make files disposable.
+Treat partial scans as estimates and leave unmatched folders alone. Automatic
+cleanup excludes global Go and Cargo caches, developer backups and untracked
+worktrees.
 
 ```sh
 openbox resources status
@@ -123,13 +128,13 @@ their own [network and credential boundaries](data-and-privacy.md#team-presence)
 
 | Look here | What it contains |
 |---|---|
-| OpenBox home, normally `~/.openbox/` | Settings, plaintext credentials, session memory, safety findings, rule snapshots and downloaded agent runtimes |
-| `store/openbox.db` under OpenBox home | Local history, search index and FinOps data |
+| Catalyst home, normally `~/.openbox/` | Settings, plaintext credentials, session memory, safety findings, rule snapshots and downloaded agent runtimes |
+| `store/openbox.db` under Catalyst home | Local history, search index and FinOps data |
 | `resources/`, `storage/`, `multiplayer/` | Workload and grant metadata, scratch trash, local peer records, the Multiplayer room (claims, and agent questions and replies kept 2 hours), and cached team presence |
 | OS runtime directory | Trace and delivery queue. Default roots are `~/Library/Application Support/openbox/` on macOS, `~/.config/openbox/` on Linux and `%AppData%\openbox\` on Windows. |
 | Git common directory | Private repository rules shared by linked worktrees |
 
-OpenBox does not encrypt its local history. A process running as you can read
+Catalyst does not encrypt its local history. A process running as you can read
 it. Inspect the effective directories with `openbox doctor` before moving or
 backing up files. [Machine footprint](footprint.md)
 
@@ -146,7 +151,7 @@ sanitize individual excerpts before sharing them.
 
 ## History search
 
-Use the search field in **Sessions**, or send a [query](../api/history-query.v1.schema.json) on stdin.
+Use the search field in **Workspace**, or send a [query](../api/history-query.v1.schema.json) on stdin.
 
 ```sh
 printf '%s\n' '{"text":"README","limit":10}' | openbox search --json --query-stdin
@@ -158,10 +163,22 @@ limits new searchable text. Indexed entries age out with the underlying records.
 
 ## Backups
 
-On macOS, setup excludes the default local store and trace folder from Time
-Machine. A custom trace location is left alone. Use `openbox doctor` to see
-the actual exclusions. On Linux or Windows, configure your backup software
-yourself. Existing backups may contain older records.
+Before setup, decide how to protect scratch files. Backups can retain the
+original files and trash contents beyond the local recovery period. Excluding a
+folder does not encrypt its contents or erase earlier backups.
+
+On macOS, `openbox init` asks Time Machine to exclude the local store, the
+default trace folder and two folders under the default Catalyst home,
+`~/.openbox/storage/trash` and `~/.openbox/storage/cache`. Use `openbox doctor`
+to verify managed exclusions. Uninstall preserves prior exclusions on surviving
+folders and removes the ones Catalyst added. A deleted folder loses its own
+exclusion.
+
+Catalyst leaves custom trace and scratch locations alone. With a relocated
+`OPENBOX_HOME`, review its storage trash and cache yourself. On Windows and Linux,
+Catalyst changes no backup settings. Review the paths in `openbox doctor` and
+choose individual folders in your backup tool only after checking their contents.
+Avoid excluding a parent that also contains your work.
 
 ## Uninstall
 

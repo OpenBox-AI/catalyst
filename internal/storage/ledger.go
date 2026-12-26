@@ -14,7 +14,9 @@ import (
 )
 
 // ledgerVersion is the version of a session's ledger file.
-const ledgerVersion = 1
+// The string encoding makes pre-ownership readers (which expect an
+// integer) reject new ledgers instead of silently dropping protection.
+const ledgerVersion = "2"
 
 // Bounds that keep one session's ledger small.
 const (
@@ -27,15 +29,21 @@ const (
 // Session is one session's ledger: its scratch folder, the folders it must
 // never touch, and what it created outside them.
 type Session struct {
-	Version    int        `json:"version"`
-	Key        string     `json:"key"`
-	Provider   string     `json:"provider"`
-	SessionID  string     `json:"session_id"`
-	ScratchDir string     `json:"scratch_dir,omitempty"`
-	Roots      []string   `json:"roots,omitempty"` // the repository working trees: never touched
-	StartedAt  time.Time  `json:"started_at"`
-	LastSeen   time.Time  `json:"last_seen"`
-	EndedAt    *time.Time `json:"ended_at,omitempty"`
+	ScratchIdentity *Entry      `json:"scratch_identity,omitempty"`
+	CollectionError string      `json:"collection_error,omitempty"`
+	Generation      uint64      `json:"generation,omitempty"`
+	Finished        bool        `json:"finished,omitempty"`
+	Keep            bool        `json:"keep,omitempty"`
+	Operations      []Operation `json:"operations,omitempty"`
+	Version         string      `json:"version"`
+	Key             string      `json:"key"`
+	Provider        string      `json:"provider"`
+	SessionID       string      `json:"session_id"`
+	ScratchDir      string      `json:"scratch_dir,omitempty"`
+	Roots           []string    `json:"roots,omitempty"` // the repository working trees: never touched
+	StartedAt       time.Time   `json:"started_at"`
+	LastSeen        time.Time   `json:"last_seen"`
+	EndedAt         *time.Time  `json:"ended_at,omitempty"`
 	// Asked is set once the agent has been asked to remove what it created.
 	Asked   bool      `json:"asked,omitempty"`
 	Entries []Entry   `json:"entries,omitempty"`
@@ -49,8 +57,10 @@ type Session struct {
 
 // Entry is one path the session created, with the evidence for it.
 type Entry struct {
-	Path string `json:"path"` // its folder resolved, never through a link
-	Kind string `json:"kind"` // file, dir or link
+	Size    int64  `json:"size,omitempty"`
+	ModTime int64  `json:"mod_time,omitempty"`
+	Path    string `json:"path"` // its folder resolved, never through a link
+	Kind    string `json:"kind"` // file, dir or link
 	// Via is the evidence: write (a write tool created it), shell (a shell
 	// command named it and it appeared during the call) or mktemp (mktemp
 	// printed it and it was born during the call).
@@ -93,6 +103,23 @@ const lockWait = 1500 * time.Millisecond
 // writes it back when fn returns nil. create says whether a missing ledger is
 // made (otherwise fn gets nil and nothing is written).
 func (s *Store) update(provider, session string, create bool, fn func(*Session) error) error {
+	return s.mutate(provider, session, create, true, fn)
+}
+
+func (s *Store) updateMaintenance(provider, session string, create bool, fn func(*Session) error) error {
+	return s.mutate(provider, session, create, false, fn)
+}
+
+// Only ordinary hook activity may use a lighter flush. Check both sides of
+// the mutation so removing protection or migrating a ledger also syncs fully.
+func (sess *Session) activityOnly() bool {
+	return sess.Version == ledgerVersion && len(sess.Operations) == 0 &&
+		len(sess.Entries) == 0 && len(sess.Pending) == 0 && !sess.Keep &&
+		!sess.Finished && !sess.ScratchRestored && sess.Collected == nil &&
+		sess.EndedAt == nil && sess.CollectionError == ""
+}
+
+func (s *Store) mutate(provider, session string, create, activity bool, fn func(*Session) error) error {
 	if provider == "" || session == "" {
 		return errors.New("storage: no session")
 	}
@@ -129,14 +156,30 @@ func (s *Store) update(provider, session string, create bool, fn func(*Session) 
 	if sess.Provider != provider || sess.SessionID != session {
 		return errors.New("storage: session key collision; nothing recorded")
 	}
+	simpleActivity := activity && sess.activityOnly()
+	if sess.Version == "1" {
+		old, err := os.ReadFile(s.ledgerPath(key))
+		if err != nil {
+			return err
+		}
+		if err := writeFileAtomic(s.ledgerPath(key)+".v1", old); err != nil {
+			return err
+		}
+		sess.Version = ledgerVersion
+	}
 	if err := fn(sess); err != nil {
 		return err
 	}
-	sess.LastSeen = s.now()
+	if activity {
+		sess.LastSeen = s.now()
+	}
 	s.prune(sess)
 	b, err := json.Marshal(sess)
 	if err != nil {
 		return err
+	}
+	if simpleActivity && sess.activityOnly() {
+		return writeFileAtomicWithSync(s.ledgerPath(key), b, syncActivity)
 	}
 	return writeFileAtomic(s.ledgerPath(key), b)
 }
@@ -146,9 +189,33 @@ func (s *Store) read(key string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	var header struct {
+		Version json.RawMessage `json:"version"`
+	}
+	if err := json.Unmarshal(b, &header); err != nil {
+		return nil, err
+	}
 	var sess Session
-	if err := json.Unmarshal(b, &sess); err != nil {
-		return nil, fmt.Errorf("storage: ledger %s: %w", key, err)
+	switch string(header.Version) {
+	case "1":
+		// Decode the original numeric version separately.
+		legacy := struct {
+			Version int `json:"version"`
+			*Session
+		}{Session: &sess}
+		if err := json.Unmarshal(b, &legacy); err != nil {
+			return nil, err
+		}
+		sess.Version = "1"
+	case `"2"`:
+		if err := json.Unmarshal(b, &sess); err != nil {
+			return nil, fmt.Errorf("storage: ledger %s: %w", key, err)
+		}
+	default:
+		return nil, errors.New("storage: unsupported ledger version")
+	}
+	if sess.Key != key || Key(sess.Provider, sess.SessionID) != key {
+		return nil, errors.New("storage: inconsistent session key")
 	}
 	return &sess, nil
 }
@@ -171,6 +238,11 @@ func (s *Store) prune(sess *Session) {
 
 // Sessions lists every ledger, newest first. An unreadable ledger is skipped.
 func (s *Store) Sessions() ([]*Session, error) {
+	var incomplete bool
+	return s.listSessions(&incomplete)
+}
+
+func (s *Store) listSessions(incomplete *bool) ([]*Session, error) {
 	ents, err := os.ReadDir(s.sessionsDir())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -186,6 +258,7 @@ func (s *Store) Sessions() ([]*Session, error) {
 		}
 		sess, err := s.read(name[:len(name)-len(".json")])
 		if err != nil {
+			*incomplete = true
 			continue
 		}
 		out = append(out, sess)

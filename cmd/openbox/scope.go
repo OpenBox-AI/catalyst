@@ -74,7 +74,7 @@ func (a *app) requireStoredLogin(ctx context.Context, backendURL string) (token,
 		return "", "", "", a.errorf("%v\n  Nothing was installed.", err)
 	}
 	defer release()
-	refresh, err := devconfig.ReadLoginRefreshToken()
+	deployment, refresh, err := devconfig.LoginFor(backendURL, alias)
 	if err != nil {
 		return "", "", "", a.errorf("%v", err)
 	}
@@ -89,7 +89,7 @@ func (a *app) requireStoredLogin(ctx context.Context, backendURL string) (token,
 	if res != nil && res.RefreshToken != "" && res.RefreshToken != refresh {
 		envPath, perr := devconfig.OrgEnvFilePath()
 		if perr == nil {
-			perr = devconfig.WriteEnvFile(envPath, map[string]string{devconfig.EnvLoginRefreshToken: res.RefreshToken})
+			perr = deployment.SaveLogin(envPath, res.RefreshToken)
 		}
 		if perr != nil {
 			// Not a refusal: this run holds the bearer it needs. But the saved

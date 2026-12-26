@@ -54,6 +54,8 @@ func TestSetupProtectionReceiptFromHookBinary(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = hookflow.CancelProtectionAttempt(attempt.ID) })
+			project := t.TempDir()
+			children := awaitHookChildren(t)
 			const session = "protection-session-fixture"
 			// Run the managed lane so a host installation cannot make the fixture stand down.
 			start := func(cwd, sid, probe string) {
@@ -74,6 +76,7 @@ func TestSetupProtectionReceiptFromHookBinary(t *testing.T) {
 					"OPENBOX_REALTIME=0", "OPENBOX_PROTECTION_ATTEMPT=" + probe,
 				}
 				cmd.Stdin = bytes.NewReader(payload)
+				children.track(cmd)
 				out, err := cmd.CombinedOutput()
 				if err != nil || panicked(string(out)) {
 					t.Fatalf("hook binary: %v\n%s", err, out)
@@ -87,7 +90,6 @@ func TestSetupProtectionReceiptFromHookBinary(t *testing.T) {
 			if len(usageCounters(t, openboxHome)) != before {
 				t.Fatal("setup probe counted as a coding session")
 			}
-			project := t.TempDir()
 			start(project, "real-session-fixture", "")
 			start(project, "real-session-fixture", "")
 			counters := usageCounters(t, openboxHome)
@@ -167,6 +169,8 @@ func TestWindowsCodexPowerShellHookReceipt(t *testing.T) {
 		}
 		release()
 	})
+	// A worker that has not reached its lease yet is waited for first.
+	children := awaitHookChildren(t)
 	env := []string{"HOME=" + home, "USERPROFILE=" + home, "OPENBOX_HOME=" + openboxHome,
 		"APPDATA=" + filepath.Join(home, "AppData", "Roaming"), "LOCALAPPDATA=" + filepath.Join(home, "AppData", "Local"),
 		"XDG_CONFIG_HOME=" + home, "XDG_CACHE_HOME=" + home, "XDG_DATA_HOME=" + home, "POWERSHELL_TELEMETRY_OPTOUT=1",
@@ -178,6 +182,7 @@ func TestWindowsCodexPowerShellHookReceipt(t *testing.T) {
 		command := doc.Hooks[event][0].Hooks[0].Command
 		cmd := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-Command", command)
 		cmd.Dir, cmd.Env, cmd.Stdin = attempt.Workspace, env, bytes.NewReader(input)
+		children.track(cmd)
 		var out, diagnostic bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &diagnostic
 		err = cmd.Run()

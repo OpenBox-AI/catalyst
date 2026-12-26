@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"io"
 	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/decision"
 )
@@ -24,6 +26,11 @@ type ATRSecurityEvidence struct {
 	Tool       string   `json:"tool,omitempty"`
 	Content    string   `json:"content"`
 	RuleIDs    []string `json:"rule_ids"`
+	Proofs     []string `json:"proofs,omitempty"`
+	Structural bool     `json:"structural,omitempty"`
+	Windowed   bool     `json:"windowed,omitempty"`
+	// Local byte offsets are consumed before the request is serialized.
+	MatchOffsets []int `json:"-"`
 }
 
 type securityObservationKey struct{}
@@ -41,6 +48,29 @@ type atrSecurityResult struct {
 func (c *Client) DecideATRSecurity(ctx context.Context, sess Session, evidence ATRSecurityEvidence) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	if evidence.RuleIDs == nil {
+		evidence.RuleIDs = []string{}
+	}
+	if evidence.Structural {
+		evidence.Content = ""
+		evidence.Windowed = false
+		evidence.Tool = structuralTool(evidence.Tool)
+	} else if len(evidence.Content) > atrEvidenceLimit && evidence.MatchOffsets != nil {
+		// Redact before slicing so a boundary cannot leak a prefix of a secret.
+		// Any replacement also invalidates source offsets, so use structure only.
+		if len(evidence.Content) > atrScanLimit {
+			evidence.Structural = true
+		} else if clean, _, changed := decision.NewRedactor().RedactText(evidence.Content); changed {
+			evidence.Structural = true
+		} else {
+			evidence.Content = securityWindows(clean, evidence.MatchOffsets)
+			evidence.Windowed = true
+		}
+		if evidence.Structural {
+			evidence.Content = ""
+			evidence.Tool = structuralTool(evidence.Tool)
+		}
+	}
 	raw, err := c.Do(ctx, sess, OpATRSecurity, evidence)
 	if err != nil {
 		return "", err
@@ -52,6 +82,45 @@ func (c *Client) DecideATRSecurity(ctx context.Context, sess Session, evidence A
 	return answer.Verdict, err
 }
 
+func structuralTool(tool string) string {
+	switch tool {
+	case "Bash", "bash", "exec_command", "shell", "shell_command", "command", "PowerShell", "Read", "Edit", "Write", "apply_patch", "MultiEdit", "WebFetch", "WebSearch":
+		return tool
+	}
+	return "tool"
+}
+
+// Include the beginning and end even when the matcher has no span. Keep
+// distinct byte windows around contributors and mark every omitted interval.
+func securityWindows(text string, offsets []int) string {
+	if len(text) <= atrEvidenceLimit {
+		return text
+	}
+	points := []int{0}
+	for _, n := range offsets {
+		if n > 0 && n < len(text) && len(points) < 7 {
+			points = append(points, n)
+		}
+	}
+	points = append(points, len(text))
+	const separator = "\n[...]\n"
+	width := atrEvidenceLimit/len(points) - len(separator)
+	var parts []string
+	for _, n := range points {
+		start := min(max(0, n-width/2), len(text)-width)
+		end := start + width
+		for start < end && !utf8.RuneStart(text[start]) {
+			start++
+		}
+		for end > start && end < len(text) && !utf8.RuneStart(text[end]) {
+			end--
+		}
+		parts = append(parts, text[start:end])
+	}
+	return strings.Join(parts, separator)
+}
+
+var proofRuleID = regexp.MustCompile(`^proof[.][a-z][a-z0-9_.]*/[a-z][a-z0-9_-]+$`)
 var atrRuleID = regexp.MustCompile(`^ATR-[0-9]{4}-[0-9]{5}$`)
 
 func (b *Operation) prepareATRSecurity(raw []byte) error {
@@ -60,6 +129,14 @@ func (b *Operation) prepareATRSecurity(raw []byte) error {
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&evidence) != nil || len(evidence.Content) > atrScanLimit || len(evidence.Tool) > 1024 || (len(evidence.RuleIDs) == 0 && evidence.Checkpoint != "tool_call") {
 		return badRequest("invalid ATR security evidence")
+	}
+	if len(evidence.Proofs) > 24 || evidence.Structural && (evidence.Content != "" || evidence.Windowed || structuralTool(evidence.Tool) != evidence.Tool) {
+		return badRequest("invalid structural evidence")
+	}
+	for _, id := range evidence.Proofs {
+		if len(id) > 64 || !proofRuleID.MatchString(id) {
+			return badRequest("invalid Proof rule identifier")
+		}
 	}
 	switch evidence.Checkpoint {
 	case "ai_request", "tool_call", "tool_result", "inventory":

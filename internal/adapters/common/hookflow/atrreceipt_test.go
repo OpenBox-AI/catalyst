@@ -98,14 +98,24 @@ func TestCatalystATRReceiptFollowsNativeDispatch(t *testing.T) {
 				}
 				return review, observed, finish
 			}
-			// The hold is asked in chat; its receipt records the block.
+			// The first hold only gives a correction. The next one is asked in
+			// chat, and its receipt records the block.
+			if review, _, finish := invoke(io.Discard, "correction-hook"); review != nil {
+				t.Fatal("the first attempt was released")
+			} else {
+				finish()
+			}
 			review, observed, finish := invoke(&output, "receipt-hook")
 			if review != nil {
 				t.Fatal("the held action ran before an answer")
 			}
 			finish()
+			// The finding names the hook run its refusal is traced under.
+			if recs := read(); len(recs) == 0 || recs[len(recs)-1].InvocationID != "receipt-hook" {
+				t.Fatalf("finding does not name its hook run: %+v", recs)
+			}
 			label := askedLabel(t, output.String())
-			passes := 1
+			passes := 2 // the correction and the question
 			if tc.consent {
 				if consumed, line := replyInChat(t, testScope(t, target.SessionID(), root), label+": Allow once"); !consumed || strings.Contains(line, private) {
 					t.Fatalf("answer = %v, %s", consumed, line)
@@ -118,7 +128,7 @@ func TestCatalystATRReceiptFollowsNativeDispatch(t *testing.T) {
 				if review == nil {
 					t.Fatalf("the answered retry was held again: %s", output.String())
 				}
-				passes = 2
+				passes = 3
 				func() {
 					defer func() {
 						if v := recover(); v != nil {

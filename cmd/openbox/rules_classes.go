@@ -51,7 +51,7 @@ func storeRuleClass(ctx context.Context, home, ruleFile, scope string, fr rulefi
 	if out.Applicability == "" {
 		return nil
 	}
-	return ruleclass.Put(ctx, home, ruleClassKey(ruleFile, scope, fr), ruleclass.Entry{Class: out.Applicability, Triggers: out.Triggers})
+	return ruleclass.Put(ctx, home, ruleClassKey(ruleFile, scope, fr), ruleclass.Entry{Model: out.ClassifierModel, Class: out.Applicability, Subject: out.Subject, Triggers: out.Triggers})
 }
 
 // classifyFreshRule classifies a compiled rule whose lock entry is still
@@ -66,7 +66,7 @@ func (a *app) classifyFreshRule(ctx context.Context, root, home string, source c
 		return false, nil
 	}
 	scope := ruleFileScope(home, source.file)
-	if _, ok := ruleclass.Lookup(home, ruleClassKey(source.file, scope, fr)); ok {
+	if entry, ok := ruleclass.Lookup(home, ruleClassKey(source.file, scope, fr)); ok && entry.Model == lms.ResolveDefault(ctx).Identity() {
 		return false, nil
 	}
 	out, err := compileRuleContext(ctx, a, root, compileRequest{Text: fr.Instruction, Scope: &ruleScope{Paths: fr.Trigger.Paths}})

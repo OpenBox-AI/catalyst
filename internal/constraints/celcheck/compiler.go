@@ -51,6 +51,7 @@ type Proposal struct {
 	// Applicability and Triggers are the model's class for the rule and the
 	// command prefixes of an action rule.
 	Applicability string
+	Subject       string
 	Triggers      []string
 }
 
@@ -82,16 +83,18 @@ type Request struct {
 // one-sentence explanation shown as "How OpenBox checks this", and the
 // examples as they ran.
 type Outcome struct {
-	Model       string
-	Method      string          `json:"method"`
-	Check       map[string]any  `json:"check"`
-	Explanation string          `json:"explanation"`
-	Examples    []ExampleResult `json:"examples"`
-	Reason      string          `json:"reason,omitempty"`
+	ClassifierModel string `json:"-"`
+	Model           string
+	Method          string          `json:"method"`
+	Check           map[string]any  `json:"check"`
+	Explanation     string          `json:"explanation"`
+	Examples        []ExampleResult `json:"examples"`
+	Reason          string          `json:"reason,omitempty"`
 	// Applicability is the rule's class (lms.Applicability*), set on every
 	// answered compile, and Triggers the command prefixes an action rule is
 	// limited to. They are stored on this machine, never in a check.
 	Applicability string   `json:"-"`
+	Subject       string   `json:"-"`
 	Triggers      []string `json:"-"`
 }
 
@@ -134,11 +137,15 @@ func CompileText(ctx context.Context, propose Proposer, req Request) (Outcome, e
 			return Outcome{}, fmt.Errorf("the configured model could not compile the rule: %w", err)
 		}
 		class, triggers := applicability(text, p)
+		subject := ""
+		if class == lms.ApplicabilityWorkflow && p.Subject == "ui" {
+			subject = p.Subject
+		}
 		if p.CannotExpress {
 			// The model's sentence for a rule it cannot express tends to
 			// describe a check that does not exist; say what really happens.
 			out := judged(text, "", ReasonCannotExpress)
-			out.Applicability, out.Triggers = class, triggers
+			out.Applicability, out.Triggers, out.Subject = class, triggers, subject
 			return out, nil
 		}
 		cond, err := FromNodes(p.Nodes)
@@ -152,7 +159,7 @@ func CompileText(ctx context.Context, propose Proposer, req Request) (Outcome, e
 		}
 		if err != nil {
 			last = judged(text, "", ReasonInvalidCondition)
-			last.Applicability, last.Triggers = class, triggers
+			last.Applicability, last.Triggers, last.Subject = class, triggers, subject
 			feedback = append(feedback, Feedback{Problem: err.Error()})
 			continue
 		}
@@ -165,7 +172,7 @@ func CompileText(ctx context.Context, propose Proposer, req Request) (Outcome, e
 		results := RunExamples(chk, examples)
 		if Disagreements(results) == 0 {
 			out, err := exact(rendered, cond, p.Explanation, results)
-			out.Applicability, out.Triggers = class, triggers
+			out.Applicability, out.Triggers, out.Subject = class, triggers, subject
 			return out, err
 		}
 		for _, r := range results {
@@ -175,7 +182,7 @@ func CompileText(ctx context.Context, propose Proposer, req Request) (Outcome, e
 		}
 		last = judged(text, "", ReasonExamplesDisagree)
 		last.Examples = results
-		last.Applicability, last.Triggers = class, triggers
+		last.Applicability, last.Triggers, last.Subject = class, triggers, subject
 	}
 	return last, nil
 }
@@ -219,7 +226,7 @@ func compileSessionRules(ctx context.Context, proposer func(lms.Session) Propose
 			return constraints.Check{}, err
 		}
 		check := constraints.Check{Kind: constraints.KindJudged, Status: constraints.CheckProposed, Root: root, NeedsJudge: true,
-			Applicability: out.Applicability, CommandTriggers: out.Triggers}
+			Subject: out.Subject, Applicability: out.Applicability, CommandTriggers: out.Triggers}
 		if out.Method == MethodExact {
 			check.Kind, check.NeedsJudge = constraints.KindCEL, false
 			check.Expr = out.Check["expr"].(string)

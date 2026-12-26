@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -514,17 +515,22 @@ func TestSettingsManagedFileBrokenOnlyWhenPresentAndUnreadable(t *testing.T) {
 }
 
 // A fresh install blocks nothing: with no settings file every security check
-// resolves to monitor (Warn), in Cloud and in Personal mode.
+// resolves to monitor (Warn), in Cloud and in Personal mode. The optional
+// packs are off.
 func TestSettingsNoFileMeansEveryCheckWarns(t *testing.T) {
 	cat := catalogue(t)
-	if len(cat.Checks) != 11 {
-		t.Fatalf("catalogue has %d checks, want the 11 security checks", len(cat.Checks))
+	if len(cat.Checks) != 11+len(builtin.Optional) {
+		t.Fatalf("catalogue has %d checks, want the 11 security checks and the optional packs", len(cat.Checks))
 	}
 	for _, standalone := range []bool{false, true} {
 		s := mustResolve(t, t.TempDir(), layers{standalone: standalone})
 		for _, ch := range cat.Checks {
-			if s.Mode(ch.ID) != Monitor {
-				t.Errorf("standalone=%v %s = %q, want monitor", standalone, ch.ID, s.Mode(ch.ID))
+			want := Monitor
+			if slices.Contains(builtin.Optional, ch.ID) {
+				want = Off
+			}
+			if s.Mode(ch.ID) != want {
+				t.Errorf("standalone=%v %s = %q, want %s", standalone, ch.ID, s.Mode(ch.ID), want)
 			}
 		}
 		if s.ProxySecretEnforce {
@@ -544,6 +550,8 @@ func TestSettingsPresetTables(t *testing.T) {
 		for id, got := range s.Checks {
 			want := Monitor
 			switch {
+			case slices.Contains(builtin.Optional, id):
+				want = Off
 			case preset == "lockdown":
 				want = Enforce
 			case preset == "relaxed" && relaxedOff[id]:

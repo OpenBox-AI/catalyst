@@ -296,6 +296,14 @@ func TestSystemPACDisclosureNamesApiMetaAiForEveryProviderAndChatGPTOnlyWithCode
 			if got := strings.Contains(s, "chatgpt.com"); got != tc.chatgpt {
 				t.Errorf("chatgpt.com disclosure present = %v, want %v:\n%s", got, tc.chatgpt, s)
 			}
+			if tc.chatgpt {
+				_, disclosure, _ := strings.Cut(s, "chatgpt.com")
+				for _, want := range []string{"kept raw in the local trace for 7 days", "conversation or first-message ID", "Codex privacy settings"} {
+					if !strings.Contains(disclosure, want) {
+						t.Errorf("ChatGPT disclosure missing %q:\n%s", want, disclosure)
+					}
+				}
+			}
 		})
 	}
 }

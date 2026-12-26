@@ -6,7 +6,7 @@ import { decisionOutcome } from "../ui/sections";
 
 /** The coding agent a session belongs to: its short name in sentences, its product name in labels. */
 export type Agent = { name: string; product: string };
-const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude", codex: "Codex", muse: "Muse" };
+const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", muse: "Muse Code" };
 export function agentOf(provider: string | undefined): Agent {
   const name = provider ? AGENT_NAMES[provider] : undefined;
   return name && provider ? { name, product: toolName(provider) } : { name: "the agent", product: "the agent" };
@@ -17,14 +17,14 @@ export const capitalised = (text: string) => text.charAt(0).toUpperCase() + text
  *  without `attention` is informational: it is shown, but never asks for a look. */
 export type Status = { label: string; tone: Tone; attention: boolean; short?: string } | "ok" | null;
 const STATUS: Record<Exclude<TimelineStatus, "allowed" | "ok" | "denied" | "not_checked" | "reminded" | "snapshotted">, [string, Tone]> = {
-  halted: ["Halted by OpenBox", "err"], block_not_applied: ["Block not applied", "err"], conflicting: ["Conflicting decisions", "warn"],
-  blocked: ["Blocked by OpenBox", "err"], held: ["Held for a decision", "warn"], failed: ["Failed", "err"],
-  warning: ["Warned", "warn"], unknown: ["Unknown decision", "warn"],
+  halted: ["Catalyst stopped the turn", "err"], block_not_applied: ["Block didn’t take effect", "err"], conflicting: ["Checks disagreed", "warn"],
+  blocked: ["Catalyst stopped this", "err"], held: ["Waiting for you", "warn"], failed: ["Failed", "err"],
+  warning: ["Warned", "warn"], unknown: ["Unknown", "warn"],
 };
 export function statusOf(key: TimelineStatus | undefined, agent: Agent, hold?: TimelineHoldOutcome): Status {
   if (!key) return null;
-  if (key === "allowed" && hold?.decision?.actor === "developer") return { label: "Allowed once by the developer in chat", short: "Allowed once · Developer", tone: "ok", attention: false };
-  if (key === "allowed") return { label: "Allowed once by the coding agent", short: "Allowed once · Coding agent", tone: "ok", attention: false };
+  if (key === "allowed" && hold?.decision?.actor === "developer") return { label: "You allowed one retry in the chat", short: "Retry allowed · You", tone: "ok", attention: false };
+  if (key === "allowed") return { label: "One retry allowed by the coding agent", short: "Retry allowed · Coding agent", tone: "ok", attention: false };
   if (key === "ok") return "ok";
   if (key === "denied") return { label: `Denied by ${agent.product}`, tone: "warn", attention: true };
   // A check that could not decide noted the action and let it go: worth knowing, never a problem.
@@ -117,9 +117,9 @@ export function emittedAllow(check: TimelineGovernance): boolean {
 }
 
 export const executionText: Record<TimelineResult, string> = {
-  succeeded: "The tool succeeded.", failed: "The tool failed.", prevented: "Execution was prevented.",
+  succeeded: "It worked.", failed: "The tool failed.", prevented: "It didn’t run.",
   cancelled: "The tool was cancelled.", started: "The tool started.", result_received: "The tool returned a result.",
-  not_observed: "Execution was not observed.", unreported: "Execution was not reported.",
+  not_observed: "We don’t know whether it ran.", unreported: "We don’t know whether it ran.",
 };
 
 /** How a routine action is counted in a folded run, Claude-style: "Ran 3 commands, read 2 files". */
@@ -173,8 +173,19 @@ export function summarise(actions: ActionOutcome[], kinds = 2): string {
   return capitalised(rest ? `${text} and ${rest} more` : text);
 }
 
+const DOING: Record<string, string> = { read: "reading", edit: "editing", cmd: "running commands", search: "searching", web: "looking things up", app: "updating its task list", agent: "running subagents" };
+
+/** A folded run of ordinary actions as one line: "38 other actions: reading, editing and running commands". */
+export function foldLine(actions: ActionOutcome[]): string {
+  // A call the agent only requested, or one that came back, is not work done: it stays neutral.
+  const kinds = [...new Set(actions.map((a) => actionVerbKind(a) === "performed" ? DOING[verbOf(a.tool).key] ?? "other work" : "calling tools"))];
+  const list = kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} and ${kinds.at(-1)}` : kinds[0] ?? "";
+  const n = actions.length;
+  return `${n} other ${n === 1 ? "action" : "actions"}${list ? `: ${list}` : ""}`;
+}
+
 export function StatusMark({ status }: { status: Status }) {
-  if (status === "ok") return <span className="text-badge-success-fg" title="Allowed by OpenBox and succeeded"><Icon name="check" size={16} /><span className="sr-only">Allowed, succeeded</span></span>;
+  if (status === "ok") return <span className="text-badge-success-fg" title="Allowed by Catalyst and succeeded"><Icon name="check" size={16} /><span className="sr-only">Allowed, succeeded</span></span>;
   if (!status) return null;
   return <Badge tone={status.tone}>{status.label}</Badge>;
 }
@@ -208,8 +219,8 @@ export type TimelineAction = { id: string; label: string; at: string; status: St
  */
 export type Decider = { mark: "S" | "R" | "O" | "P" | "W" | "A" | "C"; who: string; change?: "safety" | "goal" };
 export function deciderOf(item: TimelineItem, agent: Agent): Decider | undefined {
-  if (item.hold_outcome?.source === "catalyst") return { mark: "R", who: "Workflow rules & goal", change: "goal" };
-  if (item.hold_outcome) return { mark: "W", who: "Personal Warn" };
+  if (item.hold_outcome?.source === "catalyst") return { mark: "R", who: "Your rules and goal", change: "goal" };
+  if (item.hold_outcome) return { mark: "W", who: "Catalyst" };
   if (item.status === "denied") return { mark: "A", who: `${capitalised(agent.product)} itself` };
   if (item.status === "failed") return { mark: "C", who: "The command failed" };
   if (item.status === "warning" && item.findings?.some((finding) => finding.category === "security")) {
@@ -220,11 +231,11 @@ export function deciderOf(item: TimelineItem, agent: Agent): Decider | undefined
   const check = item.governance.find((g) => decide(g.verdict) !== "allow") ?? catalystWarning ?? item.governance[0];
   const source = check?.source ?? "";
   if (source === "safety") return { mark: "S", who: "Safety check", change: "safety" };
-  if (source === "local_constraints" || source === "per_call") return { mark: "R", who: "Session rules & goal", change: "goal" };
-  if (source === "catalyst") return { mark: "R", who: "Workflow rules & goal", change: "goal" };
+  if (source === "local_constraints" || source === "per_call") return { mark: "R", who: "This chat’s rules and goal", change: "goal" };
+  if (source === "catalyst") return { mark: "R", who: "Your rules and goal", change: "goal" };
   if (source.startsWith("approval")) return { mark: "P", who: "Approval" };
-  if (source.startsWith("evaluate") || source === "session-halt") return { mark: "O", who: "Org policy" };
-  return check ? { mark: "O", who: "OpenBox" } : undefined;
+  if (source.startsWith("evaluate") || source === "session-halt") return { mark: "O", who: "Your organization’s rules" };
+  return check ? { mark: "O", who: "Catalyst" } : undefined;
 }
 /** Only recorded metadata can explain a missing command. A verdict describes a separate decision. */
 export function commandNotice(item: TimelineItem, input: TimelineAvailability | undefined = item.content_availability.input): string | undefined {
@@ -233,14 +244,14 @@ export function commandNotice(item: TimelineItem, input: TimelineAvailability | 
     case "captured": return;
     case "capture_disabled": return "Command capture was off.";
     case "provider_unreported": return "No command was saved with this event.";
-    case "unreadable": return "OpenBox couldn’t read the saved command.";
+    case "unreadable": return "Catalyst couldn’t read the saved command.";
     case "not_recorded":
       switch (input.withheld_reason) {
-        case "safety_check_incomplete": return "OpenBox withheld the command because the safety check didn’t finish.";
-        case "private_session": return "OpenBox withheld the command because this session was private.";
-        case "private_response": return "OpenBox withheld the command because it contained a private review response.";
-        case "redaction_failed": return "OpenBox withheld the command because it couldn’t safely redact sensitive information.";
-        case "command_unavailable": return "OpenBox couldn’t identify the command in the tool input.";
+        case "safety_check_incomplete": return "Catalyst withheld the command because the safety check didn’t finish.";
+        case "private_session": return "Catalyst didn’t save the command because this chat is private.";
+        case "private_response": return "Catalyst withheld the command because it contained a private review response.";
+        case "redaction_failed": return "Catalyst didn’t save the command because it couldn’t safely hide the private information in it.";
+        case "command_unavailable": return "Catalyst couldn’t find the command in what the agent sent.";
       }
   }
   return "The command wasn’t saved. This record doesn’t say why.";
@@ -268,15 +279,15 @@ export function findingTrigger(finding: TimelineFinding): string {
   return finding.rule_id ? `${category} · ${finding.rule_id}` : category;
 }
 
-export const TOOL_OUTPUT_FINDING = "OpenBox found this in the tool output, after the tool returned.";
+export const TOOL_OUTPUT_FINDING = "Catalyst found this in the tool output, after the tool returned.";
 
 const RETRY_EXECUTION: Record<TimelineHoldOutcome["retry_execution"], string> = {
-  not_observed: "No matching retry execution was recorded.",
+  not_observed: "The agent hasn’t tried again yet.",
   succeeded: "The matching retry succeeded.",
   failed: "The matching retry failed.",
   cancelled: "The matching retry was cancelled.",
   result_received: "A result was received for the matching retry.",
-  prevented: "The matching retry was prevented.",
+  prevented: "The retry didn’t run.",
 };
 
 export function HoldOutcomeDetails({ outcome, loading }: { outcome: TimelineHoldOutcome; loading?: boolean }) {
@@ -284,11 +295,11 @@ export function HoldOutcomeDetails({ outcome, loading }: { outcome: TimelineHold
   // The developer answers in the coding-agent chat, with no recorded reason.
   const developer = decision?.actor === "developer";
   const who = developer ? "Developer" : "Coding agent";
-  const allowed = developer ? "Allowed once by the developer in chat" : "Allowed once by the coding agent";
+  const allowed = developer ? "You allowed one retry in the chat" : "One retry allowed by the coding agent";
   return <KeyValue variant="plain" items={[
     ...(outcome.source === "catalyst" ? [{ label: "Initial decision", value: "Denied" }] : []),
     { label: "Decision", value: outcome.final_decision === "allow" ? allowed : decision ? `${decisionOutcome(decision.outcome).label} · ${who}` : "No decision was recorded." },
-    ...(decision?.protection_bypass ? [{ label: "Protection", value: "This Allow once bypassed an OpenBox protection." }] : []),
+    ...(decision?.protection_bypass ? [{ label: "Protection", value: "This allowed retry bypassed a Catalyst protection." }] : []),
     ...(decision && !developer ? [{ label: "Decision reason", value: decision.reason?.trim() || (loading ? "Reading…" : "Decision reason unavailable.") }] : []),
     { label: "Retry", value: RETRY_EXECUTION[outcome.retry_execution] },
   ]} />;
@@ -296,11 +307,11 @@ export function HoldOutcomeDetails({ outcome, loading }: { outcome: TimelineHold
 
 /** Where an action's after-the-call goal check stands, in a sentence. */
 export function goalCheckText(check: TimelineGoalCheck): string {
-  const rules = check.rules_broken ? `, and it breaks ${check.rules_broken === 1 ? "a session rule" : `${check.rules_broken} session rules`}` : "";
+  const rules = check.rules_broken ? `, and it breaks ${check.rules_broken === 1 ? "a rule for this chat" : `${check.rules_broken} rules for this chat`}` : "";
   switch (check.state) {
-    case "queued": return "Goal check: queued. The answer comes with the next action.";
-    case "answered": return `Goal check: answered${check.goal === "ok" ? ", on goal" : check.goal === "breaks" ? ", off goal" : check.goal === "unsure" ? ", but the model wasn't sure" : ""}${rules}.`;
-    case "not_answered": return `Goal check: not answered${check.code ? ` (${check.code.replaceAll("_", " ")})` : ""}. Nothing interrupted the agent.`;
+    case "queued": return "Goal check: waiting. The answer comes with the agent’s next action.";
+    case "answered": return check.goal === "unsure" ? `Goal check: the model wasn’t sure${rules}.` : `Goal check: answered${check.goal === "ok" ? ", on goal" : check.goal === "breaks" ? ", off goal" : ""}${rules}.`;
+    case "not_answered": return "Goal check didn’t finish, so Catalyst let the agent carry on.";
   }
 }
 /** An action OpenBox or the agent stopped before it did anything: the reader wants to know what came after. */

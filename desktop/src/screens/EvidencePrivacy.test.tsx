@@ -20,15 +20,15 @@ const status = (preservation = false): StatusDoc => ({
   ],
 });
 
-describe("What Leaves This Mac", () => {
+describe("What leaves this Mac", () => {
   it("has one row per selected agent saying what is sent, and each row opens that agent's tab", () => {
     const onOpen = vi.fn();
     renderWith(<EvidencePrivacy status={status()} onOpen={onOpen} />, fakeCli({}));
-    const card = screen.getByRole("region", { name: "What Leaves This Mac" });
+    const card = screen.getByRole("region", { name: "What leaves this Mac" });
     const rows = within(card).getAllByRole("button");
     expect(rows.map((r) => r.textContent)).toEqual([
       "Claude CodePrompts and command text, secrets removedContent",
-      "CodexMetadata onlyMetadata",
+      "CodexTimes and file names onlyBasic",
     ]);
     fireEvent.click(rows[1]!);
     expect(onOpen).toHaveBeenCalledWith("codex");
@@ -49,14 +49,14 @@ describe("What Leaves This Mac", () => {
     const list = { mode: "list", session_ref: "", budget_bytes: 1073741824, used_bytes: 1024, unavailable: [], items: [] as unknown[] };
     const item = { id: "e1", session_ref: "s1", source_kind: "activity", source_id: "activity1", saved_at: "2026-11-16T00:00:00Z", completeness: "complete", bytes: 1024 };
     const first = renderWith(<EvidencePrivacy status={status(false)} onOpen={() => undefined} />, fakeCli({}));
-    expect(screen.queryByRole("region", { name: "Saved Evidence" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Saved copies" })).toBeNull();
     first.unmount();
     const empty = fakeCli({ "evidence list": { lines: [doc(list)] } });
     const second = renderWith(<EvidencePrivacy status={status(true)} onOpen={() => undefined} />, empty);
     await waitFor(() => expect(empty.argsOf()).toContain("evidence list"));
-    expect(screen.queryByRole("region", { name: "Saved Evidence" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Saved copies" })).toBeNull();
     second.unmount();
     renderWith(<EvidencePrivacy status={status(true)} onOpen={() => undefined} />, fakeCli({ "evidence list": { lines: [doc({ ...list, items: [item] })] } }));
-    expect(await screen.findByRole("region", { name: "Saved Evidence" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Saved copies" })).toBeTruthy();
   });
 });

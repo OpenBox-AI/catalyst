@@ -82,7 +82,7 @@ func (s FileSource) AutonomousRules(repo string) ([]orgconstraints.Rule, error) 
 	if err != nil {
 		return nil, err
 	}
-	return append(pack.Rules, s.Unchecked(repo)...), nil
+	return pack.Rules, nil
 }
 
 func (s FileSource) pack(repo string, adjudication bool) (orgconstraints.Pack, error) {
@@ -97,6 +97,13 @@ func (s FileSource) pack(repo string, adjudication bool) (orgconstraints.Pack, e
 		if userRules, _, err = readRuleFile(filepath.Join(s.Home, UserRuleFile), s.userOptions()); err != nil {
 			return orgconstraints.Pack{}, err
 		}
+	}
+	// Keep unchecked rules from the very same read, before merging duplicate
+	// labels. A second best-effort read can silently drop a check on failure.
+	var unchecked []orgconstraints.Rule
+	if adjudication {
+		unchecked = rulefile.UncheckedRules(repoRules, rulefile.ScopeRepo, firstNonempty(repo, s.Repo))
+		unchecked = append(unchecked, rulefile.UncheckedRules(userRules, rulefile.ScopeUser, repo)...)
 	}
 	repoRules, userRules = tighten(repoRules, userRules)
 	// Merging may give a judged rule the other file's block: it asks.
@@ -136,6 +143,7 @@ func (s FileSource) pack(repo string, adjudication bool) (orgconstraints.Pack, e
 	if len(merged.Rules) == 0 {
 		merged.Readiness = decide.ReadinessReadyEmpty
 	}
+	merged.Rules = append(merged.Rules, unchecked...)
 	return merged, nil
 }
 
@@ -163,6 +171,20 @@ func (s FileSource) Unchecked(repo string) []orgconstraints.Rule {
 func decideSettings() decide.Settings {
 	return decide.Settings{JudgedInterruptionCap: decide.DefaultJudgedCap}
 }
+
+// InvalidRuleError identifies malformed rules or checks independently of
+// filesystem errors. Never display the underlying parser text in a hook.
+type InvalidRuleError struct{ Err error }
+
+func (e *InvalidRuleError) Error() string { return e.Err.Error() }
+func (e *InvalidRuleError) Unwrap() error { return e.Err }
+
+// ruleReadError suppresses the duplicate path in CLI diagnostics while
+// retaining the filesystem operation and errno for retry classification.
+type ruleReadError struct{ cause *os.PathError }
+
+func (e *ruleReadError) Error() string { return "cannot " + e.cause.Op + ": " + e.cause.Err.Error() }
+func (e *ruleReadError) Unwrap() error { return e.cause }
 
 // RuleFileError is a rule file that exists but could not be read or
 // parsed: Path names the file, Err says why without repeating the path.
@@ -257,13 +279,13 @@ func readRuleFile(path string, opts rulefile.Options) ([]rulefile.FileRule, File
 	if err != nil {
 		var pe *os.PathError
 		if errors.As(err, &pe) {
-			err = fmt.Errorf("cannot %s: %w", pe.Op, pe.Err)
+			err = &ruleReadError{pe}
 		}
 		return nil, FileReport{}, &RuleFileError{Path: path, Err: err}
 	}
 	rules, err := rulefile.ParseWith(raw, opts)
 	if err != nil {
-		return nil, FileReport{}, &RuleFileError{Path: path, Err: err}
+		return nil, FileReport{}, &RuleFileError{Path: path, Err: &InvalidRuleError{err}}
 	}
 	rep := FileReport{Format: 1}
 	if len(rules) == 0 || rules[0].Format != 2 {
@@ -274,10 +296,14 @@ func readRuleFile(path string, opts rulefile.Options) ([]rulefile.FileRule, File
 	lockPath := rulelock.PathFor(path)
 	lock, err := rulelock.Read(lockPath)
 	if err != nil {
+		var pe *os.PathError
+		if !errors.As(err, &pe) {
+			err = &InvalidRuleError{err}
+		}
 		return nil, rep, &RuleFileError{Path: lockPath, Err: err}
 	}
 	if rules, err = lock.Apply(rules); err != nil {
-		return nil, rep, &RuleFileError{Path: lockPath, Err: err}
+		return nil, rep, &RuleFileError{Path: lockPath, Err: &InvalidRuleError{err}}
 	}
 	for i := range rules {
 		rules[i].ExactBlocks()

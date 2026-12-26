@@ -69,17 +69,17 @@ describe("useMenuCommand", () => {
 describe("useMenuState", () => {
   it("publishes what a screen tells the menu, and takes it back when the screen goes", () => {
     const { published, wrap } = setup();
-    function FinOps({ columns }: { columns: { name: string; checked: boolean }[] }) {
+    function Costs({ columns }: { columns: { name: string; checked: boolean }[] }) {
       useMenuState({ finopsColumns: columns });
       return null;
     }
-    const view = render(wrap(<FinOps columns={[{ name: "Commits", checked: true }]} />));
+    const view = render(wrap(<Costs columns={[{ name: "Commits", checked: true }]} />));
     expect(published.at(-1)).toEqual({ finopsColumns: [{ name: "Commits", checked: true }] });
     const count = published.length;
     // The same columns again, as a new array, are not a change.
-    view.rerender(wrap(<FinOps columns={[{ name: "Commits", checked: true }]} />));
+    view.rerender(wrap(<Costs columns={[{ name: "Commits", checked: true }]} />));
     expect(published).toHaveLength(count);
-    view.rerender(wrap(<FinOps columns={[{ name: "Commits", checked: false }]} />));
+    view.rerender(wrap(<Costs columns={[{ name: "Commits", checked: false }]} />));
     expect(published.at(-1)).toEqual({ finopsColumns: [{ name: "Commits", checked: false }] });
     view.unmount();
     expect(published.at(-1)).toEqual({});

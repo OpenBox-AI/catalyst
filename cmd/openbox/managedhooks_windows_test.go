@@ -3,6 +3,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"unsafe"
 
@@ -83,4 +85,39 @@ func checkAdminOnlyDACLForTest(sd *windows.SECURITY_DESCRIPTOR) error {
 		return err
 	}
 	return checkAdminOnly("the folder", abs)
+}
+
+// TestWindowsSignedEngine checks the packaged signer on the native runner
+// after the build certificate has been removed. Never execute the sample
+// or request elevation. The uninstaller carries the same verified bytes.
+func TestWindowsSignedEngine(t *testing.T) {
+	path, ok := os.LookupEnv("OPENBOX_CHECK_SIGNED_ENGINE")
+	if !ok {
+		t.Skip("requires a signed Windows build")
+	}
+	pin := os.Getenv("OPENBOX_WINDOWS_SIGNER_THUMBPRINT")
+	sha := os.Getenv("OPENBOX_WINDOWS_SELF_SIGNED_SHA256")
+	facts := verifySignature(path)
+	if err := evaluateSignature(facts, pin, sha, false); err != nil {
+		t.Fatalf("signed engine (%s, %s): %v", facts.Status, facts.Detail, err)
+	}
+	if sha != "" && facts.Status != "untrusted_root" {
+		t.Fatal("expected a self-signed engine without runner trust")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) < 128 {
+		t.Fatal("missing PE header")
+	}
+	// Change a signed byte in the DOS stub without moving the signature.
+	data[0x40] ^= 1
+	altered := filepath.Join(t.TempDir(), "altered.exe")
+	if err := os.WriteFile(altered, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := evaluateSignature(verifySignature(altered), pin, sha, false); err == nil {
+		t.Fatal("the modified engine passed signer verification")
+	}
 }

@@ -73,7 +73,7 @@ export default function UpdateWindow({ requested = false, held = false, onDone }
       actions = <Button variant="secondary" onClick={close}>Cancel</Button>;
       break;
     case "up_to_date":
-      title = "OpenBox is up to date";
+      title = "Catalyst is up to date";
       body = <Note>Version {phase.current}</Note>;
       actions = (
         <Button variant="primary" onClick={close} autoFocus>
@@ -82,10 +82,10 @@ export default function UpdateWindow({ requested = false, held = false, onDone }
       );
       break;
     case "available":
-      title = "A new version of OpenBox is available!";
+      title = "A new version of Catalyst is available";
       body = (
         <p>
-          OpenBox {phase.version} is available. You have version {phase.current}. Would you like to install it now?
+          Catalyst {phase.version} is available. You have version {phase.current}. Would you like to install it now?
         </p>
       );
       actions = (
@@ -103,7 +103,7 @@ export default function UpdateWindow({ requested = false, held = false, onDone }
       );
       break;
     case "downloading":
-      title = `Downloading OpenBox ${phase.version}…`;
+      title = `Downloading Catalyst ${phase.version}…`;
       body = (
         <>
           <Bar value={phase.downloaded} total={phase.total} />
@@ -121,7 +121,7 @@ export default function UpdateWindow({ requested = false, held = false, onDone }
       body = (
         <>
           <Bar value={1} total={1} />
-          <p>OpenBox {phase.version} is downloaded and its signature checked. Install it now and OpenBox will relaunch.</p>
+          <p>Catalyst {phase.version} has downloaded. Install it now and Catalyst will restart.</p>
         </>
       );
       actions = (
@@ -136,17 +136,17 @@ export default function UpdateWindow({ requested = false, held = false, onDone }
       );
       break;
     case "installing":
-      title = `Installing OpenBox ${phase.version}…`;
+      title = `Installing Catalyst ${phase.version}…`;
       body = (
         <>
           <Bar />
-          <p>OpenBox will relaunch when it is done.</p>
+          <p>Catalyst will relaunch when it is done.</p>
         </>
       );
       actions = null;
       break;
     case "failed":
-      title = "Update error!";
+      title = "Couldn’t update Catalyst";
       body = <p>{phase.message}</p>;
       actions = (
         <Button variant="primary" onClick={close} autoFocus>
@@ -157,7 +157,7 @@ export default function UpdateWindow({ requested = false, held = false, onDone }
   }
 
   return (
-    <Modal label="Software Update" actions={actions}>
+    <Modal label="Software update" actions={actions}>
       <div className="flex items-center gap-4">
         <AppIcon size={48} />
         <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm text-secondary-foreground">

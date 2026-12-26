@@ -29,7 +29,7 @@ function open(routes: Parameters<typeof fakeCli>[0]) {
   renderWith(<RestoreDialog snapshot={{ id: ID, files: 3 }} onClose={onClose} />, cli);
   return { cli, onClose };
 }
-const dialog = () => screen.getByRole("dialog", { name: "Restore Saved Files" });
+const dialog = () => screen.getByRole("dialog", { name: "Restore saved files" });
 
 describe("RestoreDialog", () => {
   it("asks what would come back first, changes nothing, and restores only on confirm", async () => {
@@ -44,11 +44,23 @@ describe("RestoreDialog", () => {
     expect(within(within(dialog()).getByRole("list", { name: "Put back" })).getByText("a.txt")).toBeTruthy();
     expect(within(within(dialog()).getByRole("list", { name: "Removed" })).getByText("new.txt")).toBeTruthy();
 
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 2 Files" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 2 files" }));
     await waitFor(() => expect(within(dialog()).getByText("Put back 1 file, removed 1 file.")).toBeTruthy());
     expect(cli.calls.map((c) => c.args)).toEqual([["restore", ID, "--dry-run"], ["restore", ID]]);
     fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("shows a conflict with newer work and a staged removal, and Cancel writes nothing", async () => {
+    const plan = [{ path: "a.txt", action: "restore" }, { path: "b.txt", action: "conflict", reason: "changed_after_command" }];
+    const routes = { [`restore ${ID} --dry-run`]: { lines: [doc({ snapshot: SNAPSHOT, dry_run: true, plan, conflicts_digest: DIGEST, staged_removals: ["a.txt"] })] } };
+    const { cli, onClose } = open(routes);
+    expect(within(await within(dialog()).findByRole("list", { name: "Changed since" })).getByText("b.txt")).toBeTruthy();
+    expect(within(within(dialog()).getByRole("list", { name: "Staged removals" })).getByText("a.txt")).toBeTruthy();
+    expect(within(dialog()).getByText(/It doesn’t change anything in Git/)).toBeTruthy();
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(cli.calls.map((c) => c.args)).toEqual([["restore", ID, "--dry-run"]]);
   });
 
   it("never overwrites a changed file unless the developer ticks the box, and then saves it first", async () => {
@@ -62,15 +74,15 @@ describe("RestoreDialog", () => {
     const box = within(dialog()).getByRole("checkbox", { name: "Also replace the files changed since" });
     expect(box.getAttribute("aria-checked")).toBe("false");
     // As it opens, only the file nothing else touched is counted.
-    expect(within(dialog()).getByRole("button", { name: "Restore 1 File" })).toBeTruthy();
+    expect(within(dialog()).getByRole("button", { name: "Restore 1 file" })).toBeTruthy();
 
     // Left unticked: the conflict is refused, and the answer says so.
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 File" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 file" }));
     await within(dialog()).findByText("1 file changed since the command and was left alone.");
     expect(cli.calls.at(-1)!.args).toEqual(["restore", ID]);
   });
 
-  it("replaces a changed file only when it is chosen, and names the snapshot that undoes it", async () => {
+  it("replaces a changed file only when it is chosen, and says it can be undone from the timeline", async () => {
     const plan = [{ path: "a.txt", action: "restore" }, { path: "b.txt", action: "conflict" }];
     const { cli } = open({
       [`restore ${ID} --dry-run`]: planned(plan),
@@ -78,17 +90,17 @@ describe("RestoreDialog", () => {
     });
     await within(dialog()).findByRole("list", { name: "Changed since" });
     fireEvent.click(within(dialog()).getByRole("checkbox", { name: "Also replace the files changed since" }));
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 2 Files" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 2 files" }));
     await within(dialog()).findByText("Put back 2 files.");
     // It replaces only the changed files it showed: the digest the dry run reported goes with it.
     expect(cli.calls.at(-1)!.args).toEqual(["restore", ID, "--overwrite-changed", "--conflicts-digest", DIGEST]);
-    expect(dialog().querySelector('[data-slot="restore-safety"]')!.textContent).toContain("9d8c7b6a5f40");
+    expect(dialog().querySelector('[data-slot="restore-safety"]')!.textContent).toBe("Catalyst saved the files you replaced, so you can undo this from the timeline.");
   });
 
   it("offers nothing to confirm when only changed files are left and they are not chosen", async () => {
     open({ [`restore ${ID} --dry-run`]: planned([{ path: "b.txt", action: "conflict" }]) });
     await within(dialog()).findByRole("list", { name: "Changed since" });
-    expect((within(dialog()).getByRole("button", { name: "Restore 0 Files" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(dialog()).getByRole("button", { name: "Restore 0 files" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("writes nothing and shows the new list when the changed files are not the ones it showed", async () => {
@@ -102,7 +114,7 @@ describe("RestoreDialog", () => {
     });
     await within(dialog()).findByRole("list", { name: "Changed since" });
     fireEvent.click(within(dialog()).getByRole("checkbox", { name: "Also replace the files changed since" }));
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 2 Files" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 2 files" }));
 
     // Still open, not finished: the stale answer is a warning and a new list, with the box unticked again.
     await within(dialog()).findByRole("alert");
@@ -113,7 +125,7 @@ describe("RestoreDialog", () => {
 
     // Choosing again sends the digest of the list it shows now.
     fireEvent.click(within(dialog()).getByRole("checkbox", { name: "Also replace the files changed since" }));
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 3 Files" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 3 files" }));
     await within(dialog()).findByText("Put back 3 files.");
     expect(cli.calls.at(-1)!.args).toEqual(["restore", ID, "--overwrite-changed", "--conflicts-digest", NEWER_DIGEST]);
   });
@@ -126,7 +138,7 @@ describe("RestoreDialog", () => {
       [`restore ${ID}`]: planned([], outcome({})),
     });
     await within(dialog()).findByRole("list", { name: "Put back" });
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 File" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 file" }));
     await within(dialog()).findByText("No files were changed.");
     expect(within(dialog()).queryByRole("button", { name: /^Restore/ })).toBeNull();
     fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
@@ -141,7 +153,7 @@ describe("RestoreDialog", () => {
       [`restore ${ID}`]: planned([], outcome({ restored: ["a.txt"], head_was: HEAD })),
     });
     await within(dialog()).findByRole("list", { name: "Put back" });
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 File" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 file" }));
     const note = await within(dialog()).findByText(/The branch was at/);
     expect(note.textContent).toContain("0123456789ab");
     expect(note.textContent).not.toContain(HEAD);
@@ -155,7 +167,7 @@ describe("RestoreDialog", () => {
       [`restore ${ID}`]: planned([], outcome({ restored: ["a.txt"] })),
     });
     await within(dialog()).findByRole("list", { name: "Put back" });
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 File" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 file" }));
     await within(dialog()).findByText("Put back 1 file.");
     expect(within(dialog()).queryByText(/The branch was at/)).toBeNull();
   });
@@ -175,7 +187,7 @@ describe("RestoreDialog", () => {
     expect(within(dialog()).getByRole("heading", { name: "Differ from what the command left (1)" })).toBeTruthy();
     expect(within(dialog()).getByRole("list", { name: "Changed since" }).textContent).toBe("edited.txt");
     expect(within(dialog()).getByRole("list", { name: "Differ from what the command left" }).textContent).toBe("unknown.txt");
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 File" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 file" }));
     await within(dialog()).findByText(/2 files were left alone: 1 changed since the command, 1 differ from what it left/);
   });
 
@@ -191,8 +203,8 @@ describe("RestoreDialog", () => {
     });
     await within(dialog()).findByRole("list", { name: "Put back" });
     expect(within(dialog()).getByRole("list", { name: "Staged removals" }).textContent).toBe("gone.txt");
-    expect(within(dialog()).getByText(/leaves the removal staged/).textContent).toContain("git restore --staged");
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 File" }));
+    expect(within(dialog()).getByText(/marked for deletion/).textContent).toContain("git restore --staged");
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 file" }));
     await within(dialog()).findByText("Put back 1 file.");
     expect(within(dialog()).getByRole("list", { name: "Staged removals" }).textContent).toBe("gone.txt");
   });
@@ -204,7 +216,7 @@ describe("RestoreDialog", () => {
       [`restore ${ID}`]: { lines: [doc({ snapshot: SNAPSHOT, dry_run: false, plan: [] })] },
     });
     await within(dialog()).findByRole("list", { name: "Put back" });
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 File" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 file" }));
     await within(dialog()).findByText("No files were changed.");
     expect(within(dialog()).getByRole("button", { name: "Done" })).toBeTruthy();
   });
@@ -212,7 +224,7 @@ describe("RestoreDialog", () => {
   it("says only what is true about a removed file: it was not in the work tree when it was saved", async () => {
     open({ [`restore ${ID} --dry-run`]: planned([{ path: "new.txt", action: "delete" }]) });
     await within(dialog()).findByRole("list", { name: "Removed" });
-    expect(within(dialog()).getByText(/not in your work tree when OpenBox saved it/)).toBeTruthy();
+    expect(within(dialog()).getByText(/didn’t exist when Catalyst saved a copy/)).toBeTruthy();
     expect(within(dialog()).queryByText(/did not exist/)).toBeNull();
   });
 
@@ -229,7 +241,7 @@ describe("RestoreDialog", () => {
       [`restore ${ID}`]: planned(plan, outcome({ failed: ["a.txt"] })),
     });
     await within(dialog()).findByRole("list", { name: "Put back" });
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 File" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 file" }));
     await within(dialog()).findByText("1 file could not be written");
     expect(within(within(dialog()).getByRole("list", { name: "Not written" })).getByText("a.txt")).toBeTruthy();
   });
@@ -251,13 +263,13 @@ describe("RestoreDialog", () => {
     });
     renderWith(<SessionActivityList document={listDoc([turn([call], {})], [call])} agent={agentOf("claude-code")} projectRoot="/repo" filter={null} selected={null} onSelect={vi.fn()} />, cli);
     fireEvent.click(screen.getAllByRole("button", { name: /Snapshot/ })[0]!);
-    fireEvent.click(screen.getByRole("button", { name: "Restore Files… (2 of 2)" }));
-    const second = await screen.findByRole("dialog", { name: "Restore Saved Files (2 of 2)" });
+    fireEvent.click(screen.getByRole("button", { name: "Restore files… (2 of 2)" }));
+    const second = await screen.findByRole("dialog", { name: "Restore saved files (2 of 2)" });
     await within(second).findByText("b.txt");
     fireEvent.click(within(second).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Restore Files… (1 of 2)" }));
-    const first = await screen.findByRole("dialog", { name: "Restore Saved Files (1 of 2)" });
+    fireEvent.click(screen.getByRole("button", { name: "Restore files… (1 of 2)" }));
+    const first = await screen.findByRole("dialog", { name: "Restore saved files (1 of 2)" });
     await within(first).findByText("a.txt");
     expect(cli.calls.map((c) => c.args)).toEqual([["restore", OTHER, "--dry-run"], ["restore", ID, "--dry-run"]]);
   });
@@ -268,7 +280,7 @@ describe("RestoreDialog", () => {
     renderWith(<SessionActivityList document={listDoc([turn([call], {})], [call])} agent={agentOf("claude-code")} projectRoot="/repo" filter={null} selected={null} onSelect={vi.fn()} />, cli);
     fireEvent.click(screen.getAllByRole("button", { name: /Snapshot/ })[0]!);
     expect(cli.calls).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "Restore Files…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Restore files…" }));
     await within(dialog()).findByRole("list", { name: "Put back" });
     expect(cli.calls.map((c) => c.args)).toEqual([["restore", ID, "--dry-run"]]);
     fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));

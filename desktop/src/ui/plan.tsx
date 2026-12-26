@@ -12,9 +12,9 @@ import { Badge } from "./parts";
  */
 export type CatalystPlan = "free" | "team";
 
-/** "Free" on a feature every plan includes, "Team Plan" on one only the paid plan does. */
+/** "Personal" on a feature every plan includes, "Team" on one only the paid plan does. */
 export function PlanBadge({ plan }: { plan: CatalystPlan }) {
-  return plan === "free" ? <Badge tone="gray">Free</Badge> : <Badge tone="brand">Team Plan</Badge>;
+  return plan === "free" ? <Badge tone="gray">Personal</Badge> : <Badge tone="brand">Team</Badge>;
 }
 
 /**
@@ -30,10 +30,10 @@ export function NeedsTeamPlan({ feature, upgradeUrl, children }: { feature: stri
       tone="brand"
       label={`${feature} needs the Team plan`}
       title={`${feature} is part of the Team plan`}
-      action={link && <Button size="sm" variant="secondary" onClick={() => void platform.openUrl(link).catch(() => undefined)}>See Plans</Button>}
+      action={link && <Button size="sm" variant="secondary" onClick={() => void platform.openUrl(link).catch(() => undefined)}>See plans</Button>}
     >
-      {children ?? "Your organization's plan doesn't include it."}{" "}
-      {link ? "An administrator can upgrade the organization's plan." : "Ask your OpenBox administrator to enable the Team plan."}
+      {children ?? "Your organization’s plan doesn’t include it."}{" "}
+      {link ? "An administrator can upgrade the organization’s plan." : "Ask your administrator to turn on the Team plan."}
     </Callout>
   );
 }

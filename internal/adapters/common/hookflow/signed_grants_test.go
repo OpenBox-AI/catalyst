@@ -20,6 +20,12 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	// Nor with the developer's own Git settings.
+	for name, value := range map[string]string{"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1"} {
+		if err := os.Setenv(name, value); err != nil {
+			panic(err)
+		}
+	}
 	restoreRoot := devconfig.SetManagedRootForTest(root)
 	restoreSigner := approvalsigtest.Use()
 	// Prompts come from an attended session unless a test says otherwise,

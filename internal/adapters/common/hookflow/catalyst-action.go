@@ -37,6 +37,7 @@ type CatalystActionCheck struct {
 	Skipped  bool   `json:"skipped,omitempty"`
 	// A fixed runtime diagnosis safe to show even when capture is disabled.
 	privateReason string
+	lookup        lookupFailure
 	observation   lms.JudgeObservation
 	// scored is set when the judge returned a decision for this check.
 	scored bool
@@ -47,8 +48,13 @@ type CatalystActionCheck struct {
 	// quiet marks a finding the trace and the Timeline keep but the agent is
 	// not told: a judged answer that gives it nothing to act on.
 	quiet bool
+	// An unresolved security answer is recorded even when no notice is delivered.
+	securityGap bool
 	// unevaluated marks an exact check that could not evaluate the action.
 	unevaluated bool
+	// next is the correction that a security warning gives the agent. Empty
+	// keeps the notice as it is.
+	next string
 	// probation marks every row of a rule in probation (settleProbation):
 	// the agent hears nothing of it, and it binds nothing. wouldStop is set
 	// when that rule, enforced, would have held or denied the action.
@@ -63,10 +69,20 @@ type CatalystActionEvaluation struct {
 	Verdict, Reason, Basis string
 	Checks                 []CatalystActionCheck
 	NonOverridable         bool
+	lookup                 lookupFailure
 	current                func(context.Context) bool
 	describe               bool
 	checkout               string
-	facts                  []catalystFact
+	// goal and ruleText (by group and rule) are what a correction reminds the
+	// agent of.
+	goal     string
+	ruleText map[string]string
+	// question, questionReason and same are the routed question's sentence,
+	// the part of it that says why, and its action (holdRoute). All are empty
+	// when the hold is not routed.
+	question, questionReason, same string
+
+	facts []catalystFact
 	// timeouts is each repository and personal rule's on_timeout, by rule.
 	timeouts map[string]string
 	// judging summarizes the judge stage, when any item was judged.
@@ -79,9 +95,21 @@ type CatalystActionEvaluation struct {
 	// rule.
 	checkRevisions map[string]string
 	probation      map[string]bool
+	// pathScopes counts the rules whose own paths were compared with the
+	// action and those they would leave out, when that use of them is on.
+	pathScopes *[2]int
 	// actionDigest is the session-keyed digest of the action
 	// (constraints.SessionActionDigest), "" when none could be made.
 	actionDigest string
+	// plainAction is the same without the parts of the input that only
+	// describe the action.
+	plainAction string
+	// steps are the types of this action for the action history. stepsStarted
+	// is when it was judged, and stepsGoal the goal revision it was judged
+	// against. They are empty while that history is off.
+	steps        []constraints.ActionType
+	stepsStarted time.Time
+	stepsGoal    int
 }
 
 // catalystJudging is the judge stage of one action, as the trace records it:
@@ -137,7 +165,7 @@ func (c CatalystActionCheck) gapNotice() (AgentNotice, bool) {
 		code = "operation_unverified"
 	case c.Skipped:
 		code = "evidence_withheld"
-	case c.Fallback && (c.scored || c.quiet && !c.probation):
+	case c.Fallback && (c.scored || c.quiet && !c.probation && !c.securityGap):
 		code = "judge_undecided"
 	case c.Fallback || c.unevaluated:
 		code = "judge_unavailable"
@@ -161,6 +189,11 @@ func (e *CatalystActionEvaluation) finish(activity TraceActivity) {
 	personal := devconfig.Standalone()
 	for _, c := range e.Checks {
 		if gap, ok := c.gapNotice(); ok {
+			if c.securityGap {
+				quiet = true
+				activity.recordSecurityGap(gap)
+				continue
+			}
 			notices = append(notices, gap)
 			if personal && c.Verdict != catalystDeny {
 				// Coverage belongs in the local evidence even when another
@@ -168,7 +201,11 @@ func (e *CatalystActionEvaluation) finish(activity TraceActivity) {
 				continue
 			}
 		} else if c.Advisory && !c.quiet && !c.probation {
-			notices = append(notices, AgentNotice{Kind: NoticeFinding, Reason: c.Reason})
+			notice := AgentNotice{Kind: NoticeFinding, Reason: c.Reason}
+			if c.next != "" {
+				notice = findingNotice("security", cmp.Or(c.RuleUID, "security"), "this action", c.Reason, c.next)
+			}
+			notices = append(notices, notice)
 		}
 		if c.probation {
 			// A rule in probation says nothing to the agent: the action's
@@ -184,7 +221,11 @@ func (e *CatalystActionEvaluation) finish(activity TraceActivity) {
 			continue
 		}
 		if c.Advisory {
-			warnings = append(warnings, c.Reason)
+			warning := c.Reason
+			if c.next != "" {
+				warning += " Next: " + c.next
+			}
+			warnings = append(warnings, warning)
 		}
 		if c.Fallback && !c.Advisory && c.Verdict != catalystDeny && !slices.Contains(fallbacks, c.Reason) {
 			fallbacks = append(fallbacks, c.Reason)
@@ -268,12 +309,16 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	// trace keeps, never this evaluation.
 	result.describe = !in.Activity.ContentPrivate
 	result.checkout = in.Scope.Checkout
-	var rulesErr error
+	var reads ruleReadBudget
 	if in.AutonomousRules != nil {
-		in.ruleCheckout, in.Rules, rulesErr = in.AutonomousRules()
+		var rulesErr error
+		in.ruleCheckout, in.Rules, rulesErr = reads.load(ctx, in.AutonomousRules)
 		if rulesErr != nil {
+			in.Rules = nil
+			result.lookup = lookupCause(rulesErr)
 			for _, group := range []string{constraints.SourceRepo, constraints.SourcePersonal} {
-				result.protect(group, "The active "+group+" rule files could not be verified.")
+				result.protect(group, result.lookup.reason())
+				result.Checks[len(result.Checks)-1].lookup = result.lookup
 			}
 		}
 	}
@@ -316,7 +361,7 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	result.bindOperation(in, frame.shape.MCP)
 	effect.Changes = frame.call.Changes
 	home, _ := devconfig.Home()
-	if bad, v := constraints.SelfAckViolation(in.Tool, in.Input, in.Cwd, home); bad {
+	if bad, v := selfProtectionViolation(in.Tool, in.Input, in.Cwd, home); bad {
 		result.protect("security", selfProtectionText(in.Tool, v))
 	} else if bad, v := constraints.ProtectedChange(effect.ProtectionChanges(), home); bad {
 		result.protect("security", selfProtectionText(in.Tool, v))
@@ -342,12 +387,19 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	result.legacySessionRules(state, effect, attempt)
 	rules := append(catalystActiveRules(in, state, frame), unread...)
 	result.recordRevisions(state, rules)
-	baseShape, readPaths := result.ruleShape(ctx, frame, in, rules)
+	command := nativeShellCommand(in)
+	baseShape, readPaths := result.ruleShapeWithCommand(ctx, frame, in, rules, command)
 	// The rules in probation are judged after the others, apart from them, and
 	// never decide the verdict or what it is bound to (Basis, current).
 	var judged, probationJudged []adjudicationItem
 	classes := newCatalystClasses(in, state)
+	classes.evidence = &security
+	if security.reading != nil {
+		reach := requestedReach(security.reading)
+		security.reach = &reach
+	}
 	var due []constraints.RuleReminder
+	var delivered []string
 	var observations []ruleOpportunity
 	fileChange := in.claimReminders && reminderFileChange(in, effect.Changes)
 	for _, rule := range rules {
@@ -395,14 +447,20 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 				owner = in.Scope.Checkout
 			}
 			// Deliver the turn notice here. Only matching actions below create a receipt.
-			due = append(due, constraints.RuleReminder{Ref: constraints.ObligationRef(state, rule, owner, "reminder"), UID: rule.UID, Label: rule.Label, Text: rule.Text, Moment: class.moment})
+			ref := constraints.ObligationRef(state, rule, owner, "reminder")
+			identity, _ := ctx.Value(toolIdentity{}).(toolIdentity)
+			if identity.agent == "" && ref != "" && slices.Contains(state.Run.RemindersTold, earlyReceipt(in.ReminderTurnID, ref)) {
+				delivered = append(delivered, ref)
+			} else {
+				due = append(due, constraints.RuleReminder{Ref: ref, UID: rule.UID, Label: rule.Label, Text: rule.Text, Moment: class.moment})
+			}
 		}
 		if selection.State == constraints.SelectionMismatch {
 			result.add(group, rule.UID, "scope", catalystAllow, "The action falls outside this rule's configured scope.")
 			continue
 		}
 		if in.claimReminders && !rule.Probation() && state.Recovery == nil &&
-			(class.class == ruleclass.Workflow || class.skip(in, frame, inspection, classes.runStateWrite) == "") {
+			(class.class == ruleclass.Workflow || classes.skip(rule, class, frame, inspection) == "") {
 			mode := "enforced"
 			if class.class == ruleclass.Workflow {
 				mode = "reminder"
@@ -417,7 +475,13 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 				if owner == "" {
 					owner = in.Scope.Checkout
 				}
-				observations = append(observations, ruleOpportunity{tracked, owner, mode})
+				trigger := "proposed"
+				if class.commandTriggered() || rule.Selector != nil {
+					trigger = "command"
+				}
+				if tracked.Method != constraints.MethodExact && tracked.Action != "allow" {
+					observations = append(observations, ruleOpportunity{tracked, owner, mode, trigger, constraints.TextHash(in.ToolUseID)})
+				}
 			}
 		}
 
@@ -429,11 +493,22 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 			} else if checked.Breaks {
 				verdict, reason = catalystDeny, "The CEL rule matched the attempted action."
 			}
-			if verdict == catalystDeny {
-				reason = result.denialDetail(reason, rule.Text, actionFile(frame))
+			// A warn rule's match never holds the action: it proceeds with a
+			// visible warning that names the rule, as a judged warn rule's
+			// does (judgedHolds). A check that could not evaluate still holds,
+			// because it cannot rule the action out.
+			warned := checked.Err == nil && checked.Breaks && rule.Action == decide.ActionWarn
+			if warned {
+				verdict = catalystAllow
+				reason = catalystRuleWarning(rule, result.denialDetail(reason+" The action proceeds with this warning.", rule.Text, actionFile(frame)))
+			} else if verdict == catalystDeny {
+				reason = ruleReason(rule, result.denialDetail(reason, rule.Text, actionFile(frame)))
+			} else {
+				reason = ruleReason(rule, reason)
 			}
-			result.add(group, rule.UID, "cel", verdict, ruleReason(rule, reason))
+			result.add(group, rule.UID, "cel", verdict, reason)
 			result.Checks[len(result.Checks)-1].unevaluated = checked.Err != nil
+			result.Checks[len(result.Checks)-1].Advisory = warned
 			// An explicit block requires the protected release route. An
 			// advisory probation finding must not harden an unrelated Ask.
 			if verdict == catalystDeny && rule.Action == decide.ActionBlock && !rule.Probation() {
@@ -442,7 +517,7 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 		} else {
 			runStateNote := ""
 			if !uncompiled {
-				if reason := class.skip(in, frame, inspection, classes.runStateWrite); reason != "" {
+				if reason := classes.skip(rule, class, frame, inspection); reason != "" {
 					result.add(group, rule.UID, "class", catalystAllow, ruleReason(rule, reason))
 					continue
 				}
@@ -450,7 +525,13 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 					runStateNote = classes.runStateWrite(frame)
 				}
 			}
-			if result.checkLocalRule(ctx, in, frame, rule, inspection, readPaths) {
+			if !uncompiled && runStateNote == "" && result.checkMutationDuty(in, frame, rule, classes, inspection) {
+				continue
+			}
+			if !uncompiled && runStateNote == "" && (class.about != nil || dependencyDuty.MatchString(strings.TrimSpace(rule.Text))) && result.checkContent(in, frame, rule) {
+				continue
+			}
+			if result.checkLocalRule(ctx, in, frame, rule, inspection, command, readPaths) {
 				continue
 			}
 			evidence := inspection
@@ -468,7 +549,11 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 			judged = append(judged, item)
 		}
 	}
-	if err := recordRuleOpportunities(ctx, in.Scope, state, observations); err != nil {
+	result.facts = append(result.facts, classes.facts...)
+	if classes.scopes.paths != devconfig.ScopePathsOff {
+		result.pathScopes = &[2]int{classes.pathRules, classes.pathExcluded}
+	}
+	if err := updateOpportunities(ctx, in.Scope, state, observations, delivered, nil); err != nil {
 		logger.Printf("could not record applicable rules: %v", err)
 	}
 	// A reminder defers the action before judging. Deterministic denials
@@ -499,6 +584,9 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 			result.add("goal", rule.UID, "scope", catalystAllow, "The last applied goal awaits the current prompt's extraction.")
 		} else {
 			evidence := strings.TrimSpace(inspection + "\n" + structuralGoalEvidence(in.Scope.Provider, state, effect.DriftChanges()))
+			if extra := security.goalObservation(); extra != "" {
+				evidence = strings.TrimSpace(evidence + "\n" + extra)
+			}
 			item := catalystJudgeItem(rule, "goal", evidence)
 			item.input.NativeShellTool = frame.goalShellTool()
 			judged = append(judged, item)
@@ -506,11 +594,18 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	}
 	selection := lms.ResolveActionJudge(in.Scope.Provider)
 	result.judgeItems(ctx, logger, in, frame, attempt, judged, probationJudged, selection)
+	result.checkSequences(ctx, in, state, err == nil, frame.changing, security)
 	basis, ruleBasis := constraints.DecisionBasis(state), ruleSnapshot(in.Rules)
 	result.sessionBasis = basis
 	result.Basis = constraints.TextHash(strings.Join([]string{basis, in.ruleCheckout, ruleBasis, string(security.Final), security.Source, security.DecidingRule, strings.Join(security.RuleIDs, ",")}, "\x00"))
+	if result.lookup != "" {
+		result.Basis = constraints.TextHash(result.Basis + "\x00" + string(result.lookup))
+	}
 	if len(judged) > 0 {
 		result.Basis = constraints.TextHash(fmt.Sprintf("%s/%#v/%t", result.Basis, selection, result.describe))
+	}
+	if classes.scopes != (ruleScopes{}) {
+		result.Basis = constraints.TextHash(fmt.Sprintf("%s/%#v", result.Basis, classes.scopes))
 	}
 	for _, fact := range result.facts {
 		result.Basis = constraints.TextHash(result.Basis + "\x00" + fact.observed)
@@ -518,6 +613,17 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	result.current = func(checkCtx context.Context) bool {
 		if checkCtx.Err() != nil {
 			return false
+		}
+		// A transient read can resolve while policy or session state changes.
+		// Check those bindings after any retry, even at final dispatch.
+		if in.AutonomousRules != nil {
+			root, rules, err := reads.load(checkCtx, in.AutonomousRules)
+			if checkCtx.Err() != nil || root != in.ruleCheckout || lookupCause(err) != result.lookup {
+				return false
+			}
+			if err == nil && ruleSnapshot(rules) != ruleBasis {
+				return false
+			}
 		}
 		for _, fact := range result.facts {
 			if fact.observe(checkCtx) != fact.observed {
@@ -535,21 +641,13 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 		if err != nil || fresh.Recovery != nil || constraints.DriftDeclined(fresh, legacyAction) || constraints.CatalystDeclined(fresh, chatAction) || constraints.DecisionBasis(fresh) != basis || len(judged) > 0 && lms.ResolveActionJudge(in.Scope.Provider) != selection {
 			return false
 		}
-		if in.AutonomousRules != nil {
-			root, rules, err := in.AutonomousRules()
-			if rulesErr != nil {
-				// Still unverifiable: the same hold, which only a chat answer
-				// can release. Readable now: evaluate the rules afresh.
-				return err != nil
-			}
-			return err == nil && root == in.ruleCheckout && ruleSnapshot(rules) == ruleBasis
-		}
-		return in.CurrentRules == nil || ruleSnapshot(in.CurrentRules()) == ruleBasis
+		return in.AutonomousRules != nil || in.CurrentRules == nil || ruleSnapshot(in.CurrentRules()) == ruleBasis
 	}
 	result.settleProbation()
 	result.finish(in.Activity)
 	if err == nil {
-		result.actionDigest = constraints.SessionActionDigest(ctx, in.Scope, state, chatAction)
+		digests := constraints.SessionActionDigests(ctx, in.Scope, state, chatAction, cmp.Or(undescribedAction(in), chatAction))
+		result.actionDigest, result.plainAction = digests[0], digests[1]
 	}
 	result.trace(in)
 	return result
@@ -558,16 +656,21 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 // recordRevisions keeps the revision of each rule and of the goal this action
 // is checked against, for the trace.
 func (e *CatalystActionEvaluation) recordRevisions(state constraints.State, rules []constraints.ActiveRule) {
-	e.revisions = map[string]string{}
+	e.revisions, e.ruleText = map[string]string{}, map[string]string{}
 	for _, c := range state.AllConstraints() {
+		e.ruleText[constraints.SourceSession+"\x00"+c.UID] = c.Text
 		e.revisions[constraints.SourceSession+"\x00"+c.UID] = strconv.Itoa(c.Revision)
 	}
 	if goal := state.EffectiveGoal(); goal.Text != "" {
+		if goal.Status != constraints.GoalReleased {
+			e.goal = goal.Text
+		}
 		e.revisions["goal\x00"+constraints.GoalItemID] = strconv.Itoa(goal.Revision)
 	}
 	e.checkRevisions, e.probation = map[string]string{}, map[string]bool{}
 	for _, r := range rules {
 		key := r.Source + "\x00" + r.UID
+		e.ruleText[key] = cmp.Or(r.Text, r.Label)
 		if r.RevisionUID != "" {
 			e.revisions[key] = r.RevisionUID
 		}
@@ -751,13 +854,20 @@ func (e CatalystActionEvaluation) trace(in PerCallInput) {
 		judging = *e.judging
 	}
 	detail := map[string]any{"tool": structuralLabel(in.Tool), "verdict": e.Verdict, "checks": checks, "considered": considered, "judge": judging}
+	if e.pathScopes != nil {
+		detail["path_scopes"] = map[string]int{"compared": e.pathScopes[0], "outside": e.pathScopes[1]}
+	}
 	if e.actionDigest != "" {
 		// Keyed by the session's secret salt: it tells repeats of one action
 		// in this session apart from other actions and says nothing of its
 		// content (constraints.SessionActionDigest).
 		detail["action_digest"] = e.actionDigest
 	}
-	trace.Emit(in.Activity.Record(trace.Record{Provider: in.Scope.Provider, SessionID: in.Scope.SessionID, Stage: trace.StagePerCall, Outcome: "catalyst", Detail: detail}))
+	r := in.Activity.Record(trace.Record{Provider: in.Scope.Provider, SessionID: in.Scope.SessionID, Stage: trace.StagePerCall, Outcome: "catalyst", Detail: detail})
+	if r.Activity != nil {
+		r.Activity.Hold = &trace.HoldEvidence{Action: e.plainAction, Acts: e.Verdict != catalystDeny && acts(in)}
+	}
+	trace.Emit(r)
 }
 
 func ruleReason(rule constraints.ActiveRule, reason string) string {
@@ -809,6 +919,12 @@ func judgedAction(action string) string {
 	return decide.ActionAcknowledge
 }
 
+// asksOnViolation reports a repository or personal rule that holds a
+// violation for review.
+func asksOnViolation(rule constraints.ActiveRule) bool {
+	return (rule.Source == constraints.SourceRepo || rule.Source == constraints.SourcePersonal) && judgedAction(rule.Action) == decide.ActionAcknowledge
+}
+
 // judgedHolds is the outcome table of a judged item: whether its result holds
 // the action for review. A result that does not hold and is not compliant lets
 // the action proceed with a visible warning; nothing judged is ever allowed
@@ -816,9 +932,10 @@ func judgedAction(action string) string {
 //
 //   - A warn or allow rule never holds.
 //   - An acknowledge rule (including a judged block or approve, which asks)
-//     holds a violation and an undecided answer, because its author asked to be
-//     asked. A check that did not run follows its on_timeout: allow warns,
-//     anything else holds.
+//     holds a violation. An undecided answer holds only when its author wrote
+//     block or approve: a rule that asks is checked against every action, and
+//     would otherwise hold reads and edits it says nothing about. A check that
+//     did not run follows its on_timeout: allow warns, anything else holds.
 //   - A session rule has no setting: only a decisive violation holds.
 //   - The goal holds a decisive conflict under a block action and otherwise
 //     warns.
@@ -834,6 +951,9 @@ func (e *CatalystActionEvaluation) judgedHolds(rule constraints.ActiveRule, resu
 	}
 	if judgedAction(rule.Action) != decide.ActionAcknowledge {
 		return false
+	}
+	if result == judgedInsufficient {
+		return rule.Action == decide.ActionBlock || rule.Action == decide.ActionApprove
 	}
 	return result != judgedNotChecked || e.timeouts[rule.Source+"\x00"+rule.UID] != decide.ActionAllow
 }
@@ -1072,8 +1192,8 @@ func (e *CatalystActionEvaluation) judgePass(ctx context.Context, f perCallFrame
 		// The judge read the action and found too little in it to decide a
 		// rule that only warns: the agent has nothing to act on, so the
 		// finding stays in the trace and the Timeline. A check that did not
-		// run still warns.
-		if result == judgedInsufficient && check.Advisory {
+		// run still warns, and so does a rule that asks, whose hold this was.
+		if result == judgedInsufficient && check.Advisory && !asksOnViolation(item.rule) {
 			check.quiet = true
 		}
 	}

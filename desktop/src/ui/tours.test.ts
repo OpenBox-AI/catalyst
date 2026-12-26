@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { macosStrings } from "../platform/macos/strings";
 import { windowsStrings } from "../platform/windows/strings";
 import { BANNED } from "../testing/word-meter";
-import { AUTO_TOUR_PAGES, GETTING_STARTED_TARGET, HELP_TARGET, SESSION_TOUR_PLACE, TOUR_MAX_STEPS, TOUR_MIN_STEPS, TOUR_PAGES, firstRunSteps, pageTarget, pageTourSteps, practiceDecision, sessionTourSteps, sidebarTarget, tourTarget } from "./tours";
+import { GETTING_STARTED_TARGET, HELP_TARGET, SESSION_TOUR_PLACE, TOUR_MAX_STEPS, TOUR_MIN_STEPS, TOUR_PAGES, firstRunSteps, pageTarget, pageTourSteps, practiceDecision, sessionTourSteps, sidebarTarget, tourTarget } from "./tours";
 
 describe("tourTarget", () => {
   it("finds a control by its data-tour name alone, or the first on screen of several", () => {
@@ -20,7 +20,7 @@ describe("the first-run tours", () => {
     expect(steps.map((step) => step.element)).toEqual([tourTarget(GETTING_STARTED_TARGET), tourTarget(sidebarTarget("sessions")), tourTarget(sidebarTarget("attention")), tourTarget(HELP_TARGET)]);
     expect(steps.every((step) => step.draw)).toBe(true);
     expect(steps[0]!.popover?.description).toContain("on this Mac");
-    expect(steps.at(-1)!.popover?.doneBtnText).toBe("Got It");
+    expect(steps.at(-1)!.popover?.doneBtnText).toBe("Got it");
   });
 
   it("taken again from Show Onboarding, pass over a hidden Getting Started", () => {
@@ -31,7 +31,7 @@ describe("the first-run tours", () => {
 
   it("walk the first session's goal, the Timeline tab the person clicks, its timeline, a practice decision and Help", () => {
     const steps = sessionTourSteps();
-    expect(steps.map((step) => step.popover?.title)).toEqual(["The Goal", "What It Did", "The Timeline", "Your Turn", "You've Got It"]);
+    expect(steps.map((step) => step.popover?.title)).toEqual(["The goal", "What it did", "The timeline", "Your turn", "You’ve got it"]);
     expect(steps.map((step) => step.view)).toEqual([tourTarget("session-tabs-goal"), undefined, tourTarget("session-tabs-timeline"), undefined, undefined]);
     // The person opens the Timeline themselves: its tab is the step's control, with no Next.
     expect(steps[1]!.element).toBe(tourTarget("session-tabs-timeline"));
@@ -49,12 +49,12 @@ describe("the first-run tours", () => {
     const next = document.getElementById("n") as HTMLButtonElement;
     practiceDecision({ description }, next);
     expect(next.disabled).toBe(true);
-    const keep = [...document.querySelectorAll("button")].find((b) => b.textContent === "Keep Blocked")!;
+    const keep = [...document.querySelectorAll("button")].find((b) => b.textContent === "Keep blocked")!;
     keep.click();
     expect(next.disabled).toBe(false);
     expect(keep.getAttribute("aria-pressed")).toBe("true");
     expect(document.querySelector("[aria-live]")?.textContent).toContain("Nothing ran");
-    const allow = [...document.querySelectorAll("button")].find((b) => b.textContent === "Allow Once")!;
+    const allow = [...document.querySelectorAll("button")].find((b) => b.textContent === "Allow one retry")!;
     allow.click();
     expect(keep.getAttribute("aria-pressed")).toBe("false");
     expect(document.querySelector("[aria-live]")?.textContent).toContain("practice");
@@ -89,7 +89,7 @@ describe("the page tours", () => {
   it("have the person click to open what a page lists, and put what it opens after that click", () => {
     const steps = pageTourSteps("sessions", macosStrings);
     const row = steps.findIndex((step) => step.element === tourTarget("sessions-row"));
-    expect(steps[row]!.click).toBe("Click a session to open it.");
+    expect(steps[row]!.click).toBe("Click a chat to open it.");
     // A Mac with no session yet has nothing to click: the step and what it opens are passed over.
     expect(steps[row]!.optional).toBe(true);
     expect(steps.slice(row + 1).every((step) => step.sub && step.place === "sessions/session")).toBe(true);
@@ -111,10 +111,6 @@ describe("the staged tours", () => {
       expect(steps.length).toBeGreaterThanOrEqual(TOUR_MIN_STEPS);
       expect(steps.length).toBeLessThanOrEqual(TOUR_MAX_STEPS);
     }
-  });
-
-  it("show by themselves on every page but Overview, whose first visit has the first-run tour", () => {
-    expect(AUTO_TOUR_PAGES).toEqual(TOUR_PAGES.filter((section) => section !== "overview"));
   });
 
   it("stay on their own page: no step sends the person to another page in the sidebar", () => {

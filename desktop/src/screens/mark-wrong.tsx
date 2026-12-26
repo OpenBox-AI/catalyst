@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { Textarea } from "@/components/ui/textarea";
-import { useCli } from "../app-context";
+import { useApp, useCli } from "../app-context";
+import { withDevice } from "../platform/strings";
 import type { TimelineOccurrence } from "../cli/timeline-types";
 import { Callout } from "../ui/callout";
 import { Button, Field } from "../ui/controls";
@@ -19,24 +20,25 @@ export const ruleTitleOf = (occurrence: TimelineOccurrence) => humanize(occurren
 
 /** The CLI's answer, as the dialog shows it: its first line, and what else it said (a check stepping back). */
 function answerOf(text: string): { first: string; more: string } {
-  const [first = "", ...rest] = text.replace(/^OpenBox:\s*/, "").split("\n");
+  const [first = "", ...rest] = text.replace(/^(?:OpenBox|Catalyst):\s*/, "").split("\n");
   return { first: first.charAt(0).toUpperCase() + first.slice(1), more: rest.join("\n").trim() };
 }
 /** What the CLI's second line is, by the fields it came with: a step back, a step up, a step back held for the
  *  developer's confirmation, or a mark the key could not count. Any other second line is only a note. */
 function noteHeading({ change, held }: { change?: string; held?: "confirm" | "uncounted" }): string {
-  if (held === "confirm") return "A step back needs your confirmation";
-  if (held === "uncounted") return "This mark was not counted";
-  if (change === "promoted") return "A check stepped up";
-  if (change === "demoted") return "A check stepped back";
-  return "More from OpenBox";
+  if (held === "confirm") return "Turn a check down to a warning?";
+  if (held === "uncounted") return "Your answer wasn’t saved";
+  if (change === "promoted") return "A check now blocks";
+  if (change === "demoted") return "A check now only warns";
+  return "More from Catalyst";
 }
-const RECORDED = "OpenBox: marked wrong. The answer is in your local record; nothing left this machine.";
+const RECORDED = "Marked wrong. Your answer is saved on this {device} only.";
 
 /** Asks why an interruption was wrong, marks it, and says what the CLI answered. The screen that opens it
  *  closes it; marking reports through `onMarked` as soon as the CLI has recorded it. */
-function MarkWrongDialog({ occurrence, onClose, onMarked }: { occurrence: TimelineOccurrence; onClose: () => void; onMarked: () => void }) {
+export function MarkWrongDialog({ occurrence, onClose, onMarked, labelOnly }: { occurrence: TimelineOccurrence; labelOnly?: boolean; onClose: () => void; onMarked: () => void }) {
   const cli = useCli();
+  const { platform } = useApp();
   const [reason, setReason] = useState("");
   const [answer, setAnswer] = useState<{ text: string; change?: string; held?: "confirm" | "uncounted" } | null>(null);
   const field = useId();
@@ -46,10 +48,10 @@ function MarkWrongDialog({ occurrence, onClose, onMarked }: { occurrence: Timeli
     const why = reason.trim();
     const out = await cli.run(["checks", "wrong", occurrence.occurrence_id, ...(why ? ["--reason", why] : [])]);
     if (!out || out.kind === "error") return;
-    if (out.kind !== "result" || !out.ok) { cli.setError("OpenBox could not record this answer. Try again."); return; }
+    if (out.kind !== "result" || !out.ok) { cli.setError("Catalyst couldn’t record this answer. Try again."); return; }
     const { text, change, needs_confirmation, not_counted } = out.body;
     setAnswer({
-      text: typeof text === "string" && text !== "" ? text : RECORDED,
+      text: typeof text === "string" && text !== "" ? text : withDevice(RECORDED, platform.strings.device),
       ...(typeof change === "string" && { change }),
       ...(needs_confirmation === true ? { held: "confirm" as const } : not_counted === true ? { held: "uncounted" as const } : {}),
     });
@@ -71,10 +73,10 @@ function MarkWrongDialog({ occurrence, onClose, onMarked }: { occurrence: Timeli
     <Modal label="This is wrong" title="Mark this as wrong?" icon="shield"
       actions={<>
         <Button onClick={onClose} disabled={cli.busy}>Cancel</Button>
-        <Button variant="primary" onClick={() => void submit()} disabled={cli.busy}>{cli.busy && <Spinner />}{cli.error ? "Try Again" : "Mark as Wrong"}</Button>
+        <Button variant="primary" onClick={() => void submit()} disabled={cli.busy}>{cli.busy && <Spinner />}{cli.error ? "Try again" : "Mark as wrong"}</Button>
       </>}>
       <div className="flex flex-col gap-4 text-sm text-secondary-foreground">
-        <p>{title} {WHAT[occurrence.action] ?? "flagged this"}. If it should not have, say so. Your answer stays in OpenBox's record on this machine, and a safety check that is wrong often enough steps back to only watching.</p>
+        <p>{title} {WHAT[occurrence.action] ?? "flagged this"}. If it shouldn’t have, tell us. Your answer stays on this {platform.strings.device}{labelOnly ? " and does not change the check’s mode." : ". If a check is wrong often enough, Catalyst turns it down to a warning."}</p>
         <Field label="Why was it wrong? (optional)" htmlFor={field} hint={<span aria-live="polite">{reason.length} of {MAX_REASON}</span>}>
           <Textarea id={field} value={reason} maxLength={MAX_REASON} rows={3} autoFocus disabled={cli.busy} onChange={(event) => setReason(event.target.value)} />
         </Field>

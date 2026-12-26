@@ -4,6 +4,7 @@
 // preservation, ruleModel, notify, mode, onboarding and signedOut; hooks, move, backup and protection are this page's own. Its storage is the in-memory shim, so
 // nothing it saves (setup, an uninstall it begins, appearance) reaches the live page.
 import "./sim/storage-shim";
+import { simulatedWorkspace } from "./sim/workspace";
 import { createBridge, type CliTransport } from "../cli/bridge";
 import { NO_INGEST, noIngestTransport } from "../cli/index-freshness";
 import { directReadTransport } from "../cli/store-read";
@@ -21,6 +22,7 @@ import finopsItems from "../cli/testdata/finops-items.json";
 import finopsOutcome from "../cli/testdata/finops-outcome.json";
 import finopsReceipt from "../cli/testdata/finops-receipt.json";
 import finopsSummary from "../cli/testdata/finops-summary.json";
+import reviewGolden from "../cli/__fixtures__/checks__review.json.golden?raw";
 import scanFindings from "../cli/__fixtures__/scan__findings.json.golden?raw";
 import previewRules from "../cli/__fixtures__/desktop-transfer__preview-rules.json.golden?raw";
 import { PREVIEW_SESSION_COUNT, previewTimelineLines } from "../testing/timeline-preview-fixtures";
@@ -29,7 +31,8 @@ import { isTimeline } from "../cli/timeline-types";
 import { isStatus, type CheckerOption } from "../cli/types";
 import type { BackupPreview, BackupTransfer, SetupPrerequisites } from "../platform/types";
 import { freshTransport } from "./fresh-history";
-import { type WebMode, waitFor } from "./mode";
+import { sampleWorkspace } from "./sample-workspace";
+import { type WebMode, openFirstSession, openSection, openView, waitFor } from "./mode";
 import { browserPlatform, standIn } from "./platform";
 import { stringsFor } from "../platform/strings";
 
@@ -77,7 +80,7 @@ const attentionGroups = Array.from({ length: 5 }, (_, index) => {
       target: ["Edit billing/invoice.go", "Switch branch", "Remove a directory", "Read workspace file", "Change protection settings"][index],
       reason: ["The billing file is outside the current login-page task.", "The project rule requires a feature branch.", "Recursive removal needs confirmation.", "The requested path is outside the project.", "The action would disable a required check."][index],
       asked_at: `2026-11-13T${String(12 - index).padStart(2, "0")}:30:00Z`,
-      action: { type: "answer", session_ref: ref, question_id: `decision-${index}`, reason_required: true },
+      action: { type: "answer", session_ref: ref, question_id: `decision-${index}` },
     }],
     route: { type: "open_session", session_ref: ref },
   };
@@ -94,7 +97,7 @@ attentionGroups[0]!.items.unshift({
   summary: "Goal drift",
   reason: "billing/invoice.go is outside the login-page goal. Is editing billing part of this task?",
   asked_at: "2026-11-13T12:40:00Z",
-  action: { type: "allow_drift_once", session_ref: sessionRef(1), question_id: "D-7A3F19C2B4E60D18", goal_revision: 3, reason_required: true },
+  action: { type: "allow_drift_once", session_ref: sessionRef(1), question_id: "D-7A3F19C2B4E60D18", goal_revision: 3 },
 } as unknown as (typeof attentionGroups)[number]["items"][number]);
 attentionGroups[0]!.kind = "drift";
 
@@ -173,10 +176,10 @@ const status = {
   ],
   lanes: [],
   admin_pending: false,
-  health: "warn",
+  health: "ok",
   counts: { blocked_today: 16, findings_today: 4 },
   recent_findings: [],
-  health_reasons: [{ code: "relay.pending", severity: "attention", subject: "relay", summary: "Finish the administrator step for browser and desktop coverage", action: { type: "navigate", destination: "protection" } }],
+  health_reasons: [],
 };
 
 /** Commit stamping's repository check: hooks once for the repository, then each agent's identity. */
@@ -217,6 +220,7 @@ const routes: Record<string, string[]> = {
   ] })],
   version: [documentLine({ version: "1.4.0", os: "darwin", arch: "arm64", commit: "01bd317d" })],
   ...gitHooksRoutes("/workspace/openbox"),
+  "checks review": [reviewGolden.trim()],
   "safety show": [documentLine({ enabled: true, preset: "recommended", checks: [] })],
   "config get --provider claude-code": [documentLine({ provider: "claude-code", values: [
     { key: "content_capture", value: true, source: "user", read_only: false },
@@ -268,7 +272,7 @@ const evidence = evidenceArchive((ref, snapshot, activityId) => {
 });
 
 /**
- * `?taskSuggestion=<kind>` gives the FinOps task that status suggestion (an `active_again` task starts
+ * `?taskSuggestion=<kind>` gives the Costs task that status suggestion (an `active_again` task starts
  * completed). A status set on the page sticks until reload and, as in the CLI, clears the suggestion.
  */
 const taskSuggestion = new URLSearchParams(window.location.search).get("taskSuggestion");
@@ -364,15 +368,17 @@ function machineSamples(inner: CliTransport): CliTransport {
     },
   };
 }
-// `?demo=video` layers the fuller simulated data the product demo video (demo-video/) is captured from,
-// with the machine pages from the simulated page's samples.
-const fixtureTransport = new URLSearchParams(window.location.search).get("demo") === "video" ? demoVideoTransport(machineSamples(acceptanceTransport)) : acceptanceTransport;
+// The machine pages (Settings › Resources, Storage and Vault) read the simulated page's samples, so they
+// can be reviewed here. `?demo=video` layers the fuller simulated data the product demo video
+// (demo-video/) is captured from.
+const machineTransport = machineSamples(acceptanceTransport);
+const fixtureTransport = new URLSearchParams(window.location.search).get("demo") === "video" ? demoVideoTransport(machineTransport) : machineTransport;
 // The fixture's read index is always fresh: reads take the app's --no-ingest and report nothing stale,
 // and `index refresh` has nothing to ingest.
-// `?finopsFail=1` makes the FinOps summary and items reads fail, so the screen's Try Again shows.
+// `?finopsFail=1` makes the Costs summary and items reads fail, so the screen's Try Again shows.
 // `?ruleModel=1` serves the rule-check model (`lms status`) with a Claude Opus compilation selection.
 // `?empty=1` is a machine set up but not used yet: its agents are protected, and every history read
-// (decisions, sessions, activity, FinOps, rules, the day's counts) is empty, so each page shows its
+// (decisions, sessions, activity, Costs, rules, the day's counts) is empty, so each page shows its
 // empty state.
 // `?os=windows` shows the screens in Windows wording ("Scan This PC").
 const fixtureFlags = new URLSearchParams(window.location.search);
@@ -385,7 +391,7 @@ const fixtureListTransport: CliTransport = {
     }
     const bare = args.filter((arg) => arg !== NO_INGEST);
     if (fixtureFlags.get("finopsFail") === "1" && /^finops (summary|items) /.test(bare.join(" "))) {
-      return { code: 1, stderr: "FinOps could not read its ledger. Try again." };
+      return { code: 1, stderr: "Costs could not read its ledger. Try again." };
     }
     // `?preservation=1` reports saved evidence as available, so Settings → Privacy shows its Saved Evidence card.
     if (fixtureFlags.get("preservation") === "1" && bare.join(" ") === "status --summary") {
@@ -404,7 +410,7 @@ const fixtureListTransport: CliTransport = {
 // The app's own transport stack: with no app shell here the local store cannot be read, so every
 // cached read takes the CLI fallback, as it does on a machine without a store.
 const noStore = async () => ({ kind: "fallback" as const, reason: "store_missing" });
-const transport = freshTransport(fixtureListTransport, () => fixtureFlags.get("empty") === "1");
+const transport = freshTransport(sampleWorkspace(fixtureListTransport), () => fixtureFlags.get("empty") === "1");
 const bridge = createBridge(directReadTransport(noIngestTransport(transport), noStore));
 
 // `?mode=cloud` makes the Mac an organization's: Settings shows Organization and offers Switch to Personal.
@@ -448,8 +454,7 @@ routes["config set"] = [JSON.stringify({ schema_version: 1, event: "result", ok:
 // `?tour=product|overview` starts that tour the way a person does, from the sidebar's ? menu (Show
 // Onboarding, whose Show Me Around runs the first-run tour, or Tour This Page on Overview); `&step=N` then
 // presses Next until step N shows. `?help=1` opens the ? menu. Fixture-only flags: nothing in the app reads
-// them. A page's own tour shows by itself only on a Mac that finished setup with Getting Started, which
-// these fixtures never mark, so the other captures are never covered by one.
+// them. No tour starts by itself, so the other captures are never covered by one.
 const TOUR_IDS: readonly ("product" | Section)[] = ["product", "overview"];
 const tour = TOUR_IDS.find((id) => id === fixtureFlags.get("tour"));
 if (onboardingStep) clearOnboardingProgress();
@@ -512,12 +517,12 @@ const later = (ms: number, step: () => void) => new Promise<void>((resolve) => w
 const searchText = query.get("q");
 function afterRender() {
   window.setTimeout(() => {
-    document.querySelector<HTMLButtonElement>(`nav[aria-label="Sections"] button[aria-label="${CSS.escape(requested)}"]`)?.click();
+    const opened = openSection(requested);
     const tabId = requestedTab && ({ session: "activity-tab-session", findings: "activity-tab-findings", rules: "activity-tab-rules" } as const)[requestedTab as "session" | "findings" | "rules"];
     if (requested === "Activity" && tabId) window.setTimeout(() => document.getElementById(tabId)?.click(), 150);
-    if (requested === "Sessions" && query.get("session") === "1") {
-      void later(300, () => document.querySelector<HTMLElement>("table tbody tr")?.click())
-        .then(() => later(300, () => [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent === "Timeline")?.click()))
+    if ((requested === "Sessions" || requested === "Workspace") && query.get("session") === "1") {
+      void opened.then(() => openFirstSession())
+        .then(() => openView(requestedTab ?? "Timeline"))
         .then(() => searchText === null ? undefined : later(400, () => typeInto("Search This Session", searchText)));
     }
     // `?section=Protection&tab=diagnostics` (or `scan`) opens that Protection tab.
@@ -527,8 +532,8 @@ function afterRender() {
     }
     // The hooks scenarios that show what a press does: Codex's Protect stopping at the administrator step,
     // and `&move=1` the administrator dialog that moves Codex's hooks.
-    const press = hooksScenario === "needs-admin" || hooksScenario === "declined" ? "Protect"
-      : hooksScenario === "migrate" && query.get("move") === "1" ? "Move to Administrator Install" : null;
+    const press = hooksScenario === "needs-admin" || hooksScenario === "declined" ? "Set up"
+      : hooksScenario === "migrate" && query.get("move") === "1" ? "Lock Catalyst’s checks" : null;
     // `?section=Settings&backup=review` opens Restore Backup's review of the fixture backup.
     if (requested === "Settings" && query.get("backup") === "review") void openBackupReview();
     if (requested === "Protection" && press) {
@@ -578,7 +583,11 @@ const backupTransfer: BackupTransfer = {
 export function fixturesMode(): WebMode {
   return {
     runCli: bridge.runCli,
-    platform: browserPlatform({ setup: { setupPrerequisites }, runAdmin: () => bridge.runCli(["status", "--summary"]), chooseFolder: async () => null, notificationsOn: fixtureFlags.get("notify") !== "off", feedback: false, strings: fixtureStrings, backupTransfer }),
+    platform: {
+      ...browserPlatform({ setup: { setupPrerequisites }, runAdmin: () => bridge.runCli(["status", "--summary"]), chooseFolder: async () => null, notificationsOn: fixtureFlags.get("notify") !== "off", feedback: false, strings: fixtureStrings, backupTransfer }),
+      workspaceSimulation: true,
+      workspaceSession: simulatedWorkspace(sessions, setupPrerequisites),
+    },
     setupStep: onboardingStep,
     label: "Simulated acceptance data · rendering evidence only · not live provider evidence",
     afterRender,

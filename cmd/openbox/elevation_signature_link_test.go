@@ -25,26 +25,34 @@ func TestWindowsSignerPinLinksIntoTheWindowsCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, flag := range []string{"-X main.windowsSignerThumbprint=", "-X main.windowsAllowTestRoot=1"} {
+	for _, flag := range []string{"-X main.windowsSignerThumbprint=", "-X main.windowsSelfSignedSHA256=", "-X main.windowsAllowTestRoot=1"} {
 		if !strings.Contains(string(script), flag) {
 			t.Fatalf("sidecar.sh no longer links %q", flag)
 		}
 	}
 
 	const pin = "0F1E2D3C4B5A69788796A5B4C3D2E1F00F1E2D3C"
-	bin := filepath.Join(t.TempDir(), "openbox.exe")
-	build := exec.Command("go", "build", "-trimpath",
-		"-ldflags", "-s -w -X main.windowsSignerThumbprint="+pin+" -X main.windowsAllowTestRoot=1",
-		"-o", bin, ".")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=windows", "GOARCH=amd64", "GOFLAGS=")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build for windows: %v\n%s", err, out)
-	}
-	data, err := os.ReadFile(bin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(data, []byte(pin)) {
-		t.Fatal("the linked signer pin is not in the Windows CLI; -X main.windowsSignerThumbprint no longer reaches the elevation check")
+	hash := strings.Repeat("BEEF", 16)
+	for _, tc := range []struct{ name, flag string }{
+		{"internal", "-X main.windowsAllowTestRoot=1"},
+		{"self-signed release", "-X main.windowsSelfSignedSHA256=" + hash},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := filepath.Join(t.TempDir(), "openbox.exe")
+			build := exec.Command("go", "build", "-trimpath",
+				"-ldflags", "-s -w -X main.windowsSignerThumbprint="+pin+" "+tc.flag,
+				"-o", bin, ".")
+			build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=windows", "GOARCH=amd64", "GOFLAGS=")
+			if out, err := build.CombinedOutput(); err != nil {
+				t.Fatalf("go build for windows: %v\n%s", err, out)
+			}
+			data, err := os.ReadFile(bin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(data, []byte(pin)) || bytes.Contains(data, []byte(hash)) != strings.Contains(tc.flag, hash) {
+				t.Fatal("the Windows CLI carries the wrong signer pins")
+			}
+		})
 	}
 }

@@ -25,11 +25,10 @@ const (
 // ask, allow a drift review's exact action once (behind the signed macOS
 // confirmation, at the review's goal revision), or open the owning session.
 type attentionAction struct {
-	ReasonRequired bool   `json:"reason_required,omitempty"`
-	Type           string `json:"type"`
-	SessionRef     string `json:"session_ref"`
-	QuestionID     string `json:"question_id,omitempty"`
-	GoalRevision   int    `json:"goal_revision,omitempty"`
+	Type         string `json:"type"`
+	SessionRef   string `json:"session_ref"`
+	QuestionID   string `json:"question_id,omitempty"`
+	GoalRevision int    `json:"goal_revision,omitempty"`
 }
 
 // attentionItem is one decision. A resolved one also carries its outcome
@@ -211,7 +210,7 @@ func attentionItemOf(r sessionRef, q constraints.AskRecord) attentionItem {
 	ref := r.token()
 	return attentionItem{ID: ref + ":" + q.ID, QuestionID: q.ID, SessionRef: ref, Provider: r.tool, Kind: q.Method,
 		Target: q.Path, Summary: q.Label, Reason: q.Reason, AskedAt: q.AskedAt.UTC(),
-		Action: attentionAction{Type: "answer", SessionRef: ref, QuestionID: q.ID, ReasonRequired: true}}
+		Action: attentionAction{Type: "answer", SessionRef: ref, QuestionID: q.ID}}
 }
 
 func attentionKind(items []attentionItem) string {

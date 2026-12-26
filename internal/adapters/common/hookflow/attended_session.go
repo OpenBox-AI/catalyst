@@ -87,11 +87,30 @@ import (
 //     process itself, and is caught only where the provider marks it as
 //     another session's message (promptorigin).
 //
+// A Claude Code background session also reports "0" while the developer
+// chats with it (`claude agents`, `claude attach`). Its prompts may answer a
+// held action (untrustedReplyReason) but still state no intent.
+//
 // An editor integration such as the VS Code extension reports itself
 // attended and can answer; an SDK host that Claude Code does not report as
 // attended cannot.
 func unattendedPromptReason(provider string) string {
-	return sessionProbe.unattended(provider)
+	return sessionProbe.unattended(provider, false)
+}
+
+// untrustedReplyReason is why a prompt cannot answer a held action, or "".
+// It is unattendedPromptReason, except that it accepts a Claude Code
+// background session, which Claude Code marks with CLAUDE_JOB_DIR: the
+// developer replies to one in its chat, and it has no other way to release a
+// hold. The other checks still apply, so a `claude -p` that the agent starts
+// from a background session's tool shell, which inherits the variable, is
+// refused by its ancestry (not on Windows, which has no ancestry check).
+//
+// Accepted limit: an agent that starts a background session of its own, or
+// sends one a reply, can answer that session's ordinary holds. A hold that
+// bypasses a protection still needs the out-of-band confirmation.
+func untrustedReplyReason(provider string) string {
+	return sessionProbe.unattended(provider, true)
 }
 
 // attendedSessionProbe is what the check reads: the hook process's
@@ -167,12 +186,18 @@ var (
 	claudeShellMarkers = []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION"}
 )
 
-const claudeAttended = "CLAUDE_CODE_SESSION_ATTENDED"
+const (
+	claudeAttended = "CLAUDE_CODE_SESSION_ATTENDED"
+	// claudeJobDir is set in each background session, to its own folder.
+	claudeJobDir = "CLAUDE_JOB_DIR"
+)
 
 // maxAncestry bounds the walk; a real chain is a dozen processes deep.
 const maxAncestry = 64
 
-func (p attendedSessionProbe) unattended(provider string) string {
+// unattended is why no person may be attending the session, or "".
+// background accepts a Claude Code background session.
+func (p attendedSessionProbe) unattended(provider string, background bool) string {
 	markers := toolShellMarkers
 	if provider != "claude-code" {
 		markers = append(markers[:len(markers):len(markers)], claudeShellMarkers...)
@@ -183,9 +208,10 @@ func (p attendedSessionProbe) unattended(provider string) string {
 		}
 	}
 	if provider == "claude-code" {
-		switch p.getenv(claudeAttended) {
-		case "1":
-		case "":
+		switch flag := p.getenv(claudeAttended); {
+		case flag == "1":
+		case flag == "0" && background && p.getenv(claudeJobDir) != "":
+		case flag == "":
 			return "Claude Code did not report whether a person attends this session (" + claudeAttended + " is not set)"
 		default:
 			return "Claude Code reports this session as unattended: a print, SDK or background run, or one started from another session's shell"

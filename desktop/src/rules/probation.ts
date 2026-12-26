@@ -71,9 +71,9 @@ export const probationLine = (p: Probation): string => sentence(p.text);
 /** What to do next, or null: the arming offer, the reminder, or why there can be no offer yet. */
 export function probationAdvice(p: Probation): string | null {
   if (!p.measured) return null;
-  if (p.offer) return `Ready to arm: 7 days and ${p.evaluated} evaluations, and nothing it would have stopped that you did not confirm.`;
-  if (p.reminder) return `In probation for the whole retained window (${p.retained_days} days) without qualifying to arm, so it still stops nothing. Arm it, edit it, or delete it.`;
-  if (p.offer_not_measured) return `Arming is not offered: ${p.offer_not_measured}.`;
+  if (p.offer) return `Ready to activate: tested for 7 days on ${p.evaluated} actions, and everything it would have stopped, you agreed with.`;
+  if (p.reminder) return `This rule has been testing for ${p.retained_days} days without being ready, so it still stops nothing. Activate it, edit it or delete it.`;
+  if (p.offer_not_measured) return `Not ready to activate yet: ${p.offer_not_measured}.`;
   return null;
 }
 
@@ -81,7 +81,7 @@ export function probationAdvice(p: Probation): string | null {
 export const unconfirmed = (p: Probation): ProbationAction[] => p.actions.filter((a) => !a.confirmed_real);
 
 /**
- * Arming offers put off with "Not Now", kept in the session's storage (this Mac's, or a tour's example
+ * Arming offers put off with "Not now", kept in the session's storage (this Mac's, or a tour's example
  * session's) by rule and revision: an offer put off stays hidden for that revision, and a new revision of
  * the rule is offered again. Putting an offer off changes no rule and hides nothing else: the reminder, the
  * counter and the Probation dialog stay as they are.

@@ -78,6 +78,8 @@ describe("which reads the store caches", () => {
 
   it.each([
     [[...LIST, "--state", "all"], undefined],
+    [[...LIST, "--workspace-view", "all"], undefined],
+    [[...LIST, "--workspace-view", "chats", "--workspace-agent", "muse", "--no-ingest"], undefined],
     [[...LIST, "--page", "2", "--as-of", "2026-11-20T00:00:00Z"], undefined],
     [[...LIST, "--query-stdin"], '{"query":"x"}'],
     [["timeline", "--session-ref", REF], undefined],
@@ -113,7 +115,7 @@ describe("the direct-read transport", () => {
     expect(cli.sent).toEqual([]);
   });
 
-  it("sends the FinOps query as the CLI would receive it", async () => {
+  it("sends the Costs query as the CLI would receive it", async () => {
     const cli = fakeCli();
     const read = vi.fn<StoreReader>(async () => stored(1_000));
     const { runCli } = createBridge(directReadTransport(cli.transport, read));

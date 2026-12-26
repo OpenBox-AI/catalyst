@@ -51,7 +51,10 @@ func mintAWS(ctx context.Context, a model.VaultAccount, m Material, ask model.Va
 	}
 	body := form.Encode()
 	endpoint, region := stsEndpoint(a)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("invalid AWS STS address")
+	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
 	if tok := strings.TrimSpace(m["session_token"]); tok != "" {
 		req.Header.Set("X-Amz-Security-Token", tok)

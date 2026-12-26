@@ -27,7 +27,7 @@ export default function BrowserSignIn({ cli, children }: { cli: ReturnType<typeo
       {typeof url === "string" && (
         <div className="mt-2 flex items-center gap-3">
           <Button variant="secondary" onClick={() => platform.openUrl(url).catch((e: unknown) => cli.setError(String(e)))}>
-            <Icon name="ext" size={16} />{device ? "Open Browser" : "Continue in Browser"}
+            <Icon name="ext" size={16} />{device ? "Open browser" : "Continue in browser"}
           </Button>
         </div>
       )}

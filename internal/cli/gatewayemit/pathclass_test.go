@@ -307,7 +307,9 @@ func TestClassifyPathOpenAIShapes(t *testing.T) {
 		{"https://chatgpt.com:443/backend-api/codex/responses", ClassCompletion},
 		{"https://api.openai.com/backend-api/codex/responses", ClassUnknown},
 		{"/backend-api/codex/responses", ClassUnknown},
-		{"https://chatgpt.com/backend-api/conversation", ClassUnknown},
+		{"https://chatgpt.com/backend-api/conversation", ClassChatCompletion},
+		{"https://chatgpt.com/backend-api/f/conversation", ClassChatCompletion},
+		{"https://example.com/backend-api/f/conversation", ClassUnknown},
 		{"https://api.openai.com/v1/responses/resp_1/cancel", ClassUnknown},
 	} {
 		if got := classifyPath(tc.url); got != tc.want {

@@ -88,8 +88,10 @@ var clauseSep = regexp.MustCompile(`(?i)\s*[,;]\s*(?:(?:and|but)\s+)?|\s+(?:and|
 // is checked, answered and released on its own. A part starts a new
 // restriction only when it carries its own restriction cue; any other part
 // stays with the one before it ("do not change the login and signup pages"
-// is one), and a text whose first part has no cue is kept whole. It is
-// deterministic, runs on the model's answer before StatedRestrictions, and
+// is one), and a text whose first part has no cue is kept whole. A condition
+// stays with what it governs ("If CI fails, do not merge", "Do not push,
+// unless I say so"), and a part that refers back ("never push it") stays with
+// the part it refers to. It is deterministic, runs on the model's answer before StatedRestrictions, and
 // keeps the answer as it was if splitting would pass the stored list bound.
 func SplitRestrictions(proposed []string) []string {
 	var out []string
@@ -123,18 +125,29 @@ func restrictionClauses(text string) []string {
 	}
 	segs = append(segs, [2]int{start, len(text)})
 	var clauses [][2]int
-	for _, sg := range segs {
-		part := text[sg[0]:sg[1]]
-		switch {
-		case strings.TrimSpace(part) == "":
+	governed := false // the last clause opened with a condition, which governs the rest
+	for i, sg := range segs {
+		part := strings.TrimSpace(text[sg[0]:sg[1]])
+		if part == "" {
 			continue
-		case restrictionCue.MatchString(part):
-			clauses = append(clauses, sg)
-		case len(clauses) == 0:
-			return []string{text}
-		default:
-			clauses[len(clauses)-1][1] = sg[1]
 		}
+		cued, conditional := restrictionCue.MatchString(part), conditionHead.MatchString(part)
+		if len(clauses) == 0 {
+			if conditional || !cued {
+				return []string{text}
+			}
+			clauses = append(clauses, sg)
+			continue
+		}
+		// After a comma alone a condition limits the part before it; after a
+		// semicolon, or a comma with "and" or "but", it opens a clause.
+		opens := conditional && opensClause(text[seps[i-1][0]:seps[i-1][1]]) && restrictionCue.MatchString(text[sg[0]:])
+		if !governed && (opens || cued && !conditional && !refersBack(part)) {
+			clauses = append(clauses, sg)
+			governed = opens
+			continue
+		}
+		clauses[len(clauses)-1][1] = sg[1]
 	}
 	out := make([]string, 0, len(clauses))
 	for _, cl := range clauses {

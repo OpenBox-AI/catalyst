@@ -12,17 +12,17 @@ it("reopens an available update from Protection and retries after decline", asyn
       .mockResolvedValueOnce({ state: "current", message: "" }),
   };
   render(<ManagedEngine bridge={bridge}><ManagedEngineNotice /><ManagedEngineCard /></ManagedEngine>);
-  const notice = await screen.findByRole("region", { name: "Managed protection update" });
+  const notice = await screen.findByRole("region", { name: "Catalyst update" });
   expect(screen.queryByRole("alertdialog")).toBeNull();
   fireEvent.click(within(notice).getByRole("button", { name: "Later" }));
-  expect(screen.queryByRole("region", { name: "Managed protection update" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Catalyst update" })).toBeNull();
   expect(bridge.reconcile).not.toHaveBeenCalled();
 
-  fireEvent.click(screen.getByRole("button", { name: "Update Protection" }));
-  const retry = await screen.findByRole("region", { name: "Managed protection update" });
+  fireEvent.click(screen.getByRole("button", { name: "Update checks" }));
+  const retry = await screen.findByRole("region", { name: "Catalyst update" });
   expect(await within(retry).findByText("Administrator approval was declined.")).toBeTruthy();
-  fireEvent.click(within(retry).getByRole("button", { name: "Update Protection" }));
-  expect(await screen.findByText("Managed engine is up to date")).toBeTruthy();
+  fireEvent.click(within(retry).getByRole("button", { name: "Update checks" }));
+  expect(await screen.findByText("Catalyst is up to date")).toBeTruthy();
   expect(screen.getByText("Up to date")).toBeTruthy();
   expect(bridge.reconcile).toHaveBeenCalledTimes(2);
   expect(bridge.reconcile).toHaveBeenCalledWith(true);
@@ -35,7 +35,7 @@ it("opens a current installation without asking for approval", async () => {
   };
   render(<ManagedEngine bridge={bridge}><ManagedEngineNotice /><ManagedEngineCard /></ManagedEngine>);
   expect(await screen.findByText("Up to date")).toBeTruthy();
-  expect(screen.queryByRole("region", { name: "Managed protection update" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Catalyst update" })).toBeNull();
   expect(bridge.reconcile).not.toHaveBeenCalled();
 });
 
@@ -46,13 +46,13 @@ it("keeps an interrupted update retryable and accepts only one request at a time
     reconcile: vi.fn<ManagedEngineBridge["reconcile"]>(() => new Promise((resolve) => { finish = resolve; })),
   };
   render(<ManagedEngine bridge={bridge}><ManagedEngineNotice /><ManagedEngineCard /></ManagedEngine>);
-  const notice = await screen.findByRole("region", { name: "Managed protection update" });
-  const update = within(notice).getByRole("button", { name: "Update Protection" });
+  const notice = await screen.findByRole("region", { name: "Catalyst update" });
+  const update = within(notice).getByRole("button", { name: "Update checks" });
   fireEvent.click(update);
   fireEvent.click(update);
   expect(bridge.reconcile).toHaveBeenCalledOnce();
-  finish({ state: "recovery", message: "OpenBox could not verify the installed engine." });
-  expect(await within(notice).findByText("OpenBox could not verify the installed engine.")).toBeTruthy();
+  finish({ state: "recovery", message: "Catalyst could not verify the installed engine." });
+  expect(await within(notice).findByText("Catalyst could not verify the installed engine.")).toBeTruthy();
   expect(screen.queryByText(/up to date/i)).toBeNull();
   fireEvent.click(update);
   expect(bridge.reconcile).toHaveBeenCalledTimes(2);
@@ -61,7 +61,7 @@ it("keeps an interrupted update retryable and accepts only one request at a time
 it("shows outstanding components with the blocked explanation and only permits a check", async () => {
   const blocked: ManagedEngineStatus = {
     state: "blocked",
-    message: "OpenBox could not verify approval continuity.",
+    message: "Catalyst could not verify approval continuity.",
     components: [
       { name: "Managed hook engine", state: "stale" },
       { name: "Codex managed hook", state: "missing" },
@@ -75,22 +75,22 @@ it("shows outstanding components with the blocked explanation and only permits a
   };
   render(<ManagedEngine bridge={bridge}><ManagedEngineNotice /><ManagedEngineCard /></ManagedEngine>);
 
-  const listName = "Managed components that need attention";
-  const notice = await screen.findByRole("region", { name: "Managed protection update" });
+  const listName = "Catalyst parts that need attention";
+  const notice = await screen.findByRole("region", { name: "Catalyst update" });
   const noticeList = within(notice).getByRole("list", { name: listName });
   expect(within(noticeList).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
     "Managed hook engine · Update needed",
     "Codex managed hook · Missing",
-    "Approval helper · Unverified",
+    "Approval helper · Couldn’t check",
   ]);
   expect(within(notice).getByText(blocked.message)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Update Protection" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Update checks" })).toBeNull();
   fireEvent.click(within(notice).getByRole("button", { name: "Later" }));
-  expect(screen.queryByRole("region", { name: "Managed protection update" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Catalyst update" })).toBeNull();
   expect(screen.getByRole("list", { name: listName }).textContent).toBe(noticeList.textContent);
 
   fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-  const retry = await screen.findByRole("region", { name: "Managed protection update" });
+  const retry = await screen.findByRole("region", { name: "Catalyst update" });
   expect(await within(retry).findByText(blocked.message)).toBeTruthy();
   expect(bridge.reconcile).toHaveBeenCalledExactlyOnceWith(false);
 });
@@ -105,9 +105,9 @@ it("withholds the current label when a component still needs attention", async (
     reconcile: vi.fn(),
   };
   render(<ManagedEngine bridge={bridge}><ManagedEngineNotice /><ManagedEngineCard /></ManagedEngine>);
-  const notice = await screen.findByRole("region", { name: "Managed protection update" });
-  expect(within(notice).getByText("Protection needs attention")).toBeTruthy();
-  expect(within(notice).getByText("Approval helper · Unverified")).toBeTruthy();
+  const notice = await screen.findByRole("region", { name: "Catalyst update" });
+  expect(within(notice).getByText("Catalyst needs attention")).toBeTruthy();
+  expect(within(notice).getByText("Approval helper · Couldn’t check")).toBeTruthy();
   expect(screen.queryByText(/up to date/i)).toBeNull();
 });
 
@@ -118,7 +118,7 @@ it("keeps transport errors in the Protection card at startup", async () => {
   };
   render(<ManagedEngine bridge={bridge}><ManagedEngineNotice /><ManagedEngineCard /></ManagedEngine>);
   expect(await screen.findByText("Error: Status check unavailable.")).toBeTruthy();
-  expect(screen.queryByRole("region", { name: "Managed protection update" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Catalyst update" })).toBeNull();
   expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
 });
 
@@ -135,10 +135,10 @@ it("explains recovery impact before requesting native approval and permits a ret
       .mockResolvedValueOnce({ state: "current", message: "" }),
   };
   render(<ManagedEngine bridge={bridge}><ManagedEngineNotice /><ManagedEngineCard /></ManagedEngine>);
-  const notice = await screen.findByRole("region", { name: "Managed protection update" });
-  const recover = within(notice).getByRole("button", { name: "Recover Protection" });
+  const notice = await screen.findByRole("region", { name: "Catalyst update" });
+  const recover = within(notice).getByRole("button", { name: "Repair checks" });
   fireEvent.click(recover);
-  const dialog = screen.getByRole("alertdialog", { name: "Recover managed protection?" });
+  const dialog = screen.getByRole("alertdialog", { name: "Repair Catalyst?" });
   expect(within(dialog).getByText(recovery.recovery_impact!)).toBeTruthy();
   expect(bridge.reconcile).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));

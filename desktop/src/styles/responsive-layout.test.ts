@@ -71,9 +71,9 @@ describe("responsive desktop layout", () => {
     const toolbar = document.querySelector<HTMLElement>('[data-slot="toolbar"]')!;
     const content = document.querySelector<HTMLElement>('[data-slot="window-content"]')!;
     expect(content.contains(toolbar)).toBe(false);
-    expect(toolbar.contains(screen.getByRole("tablist", { name: "Session view" }))).toBe(true);
+    expect(toolbar.contains(screen.getByRole("tablist", { name: "Chat view" }))).toBe(true);
     expect(content.contains(screen.getByRole("radiogroup", { name: "Show" }))).toBe(true);
-    expect(toolbar.contains(screen.getByRole("searchbox", { name: "Search This Session" }))).toBe(true);
+    expect(toolbar.contains(screen.getByRole("searchbox", { name: "Search this chat" }))).toBe(true);
     // Under it, only the timeline's own region scrolls.
     const timeline = content.querySelector<HTMLElement>('section[aria-label="Session activity timeline"]')!;
     expect(classes(timeline)).toEqual(expect.arrayContaining(["flex", "flex-col", "flex-1", "min-h-0"]));
@@ -134,10 +134,10 @@ describe("responsive desktop layout", () => {
 
   it("lays out Overview for the window's 720px to full-screen range", async () => {
     renderWith(h(Overview), fakeCli({}));
-    // Figures four across, two by two below a medium window; the cards side by side at 3:2, one column below a medium window.
-    const figures = (await screen.findByText("Active sessions")).closest('[data-slot="card"]')?.parentElement;
+    // The figures four across, two by two below a medium window; the cards side by side at 3:2, one column below a medium window.
+    const figures = (await screen.findByText("Active chats")).closest('[data-slot="tile"]')?.parentElement;
     expect(classes(figures)).toEqual(expect.arrayContaining(["grid", "grid-cols-4", "@max-window-medium:grid-cols-2"]));
-    const cards = screen.getByRole("heading", { name: "Recent Sessions" }).closest('[data-slot="card"]')?.parentElement;
+    const cards = (await screen.findByRole("heading", { name: "Recent chats" })).closest('[data-slot="card"]')?.parentElement?.parentElement;
     expect(classes(cards)).toEqual(expect.arrayContaining(["grid", "grid-cols-[minmax(0,3fr)_minmax(0,2fr)]", "@max-window-medium:grid-cols-1", "items-start"]));
 
     // Tabs never grow into the space the page body needs.
@@ -151,15 +151,19 @@ describe("responsive desktop layout", () => {
     expect(classes(table.parentElement)).toEqual(expect.arrayContaining(["w-full", "overflow-x-auto"]));
     expect(classes(table)).toContain("[&_td]:whitespace-normal");
 
-    // A session row keeps the goal and project to one line each, cut off with an ellipsis rather than
-    // wrapping, while its time keeps a fixed width at the end.
+    // Project labels and session goals truncate separately in the explorer.
     renderWith(h(Sessions, { state: DEFAULT_SESSIONS_LIST_STATE, onStateChange: noop, onOpen: noop }), fakeCli({ "session list": sessionList([SESSION_ROW]) }));
-    const goal = await screen.findByText("Reflow in a narrow window");
+    const projects = within(screen.getByRole("navigation", { name: "Projects" }));
+    const goal = await projects.findByText("Reflow in a narrow window");
     const row = goal.closest<HTMLElement>("[data-session-row]")!;
-    expect(classes(row)).toContain("items-center");
+    // The row shares its line with the subagent disclosure, and fills the rest of it; min-w-0 lets its
+    // text truncate instead of widening the explorer.
+    expect(classes(row.parentElement)).toEqual(expect.arrayContaining(["flex", "min-w-0"]));
+    expect(classes(row)).toEqual(expect.arrayContaining(["flex-1", "min-w-0"]));
     expect(classes(goal)).toEqual(expect.arrayContaining(["block", "truncate"]));
-    expect(classes(within(row).getByText("project").parentElement)).toEqual(expect.arrayContaining(["block", "truncate"]));
-    expect(classes(row.querySelector("time"))).toEqual(expect.arrayContaining(["w-16", "text-right", "tabular-nums"]));
+    expect(classes(projects.getByText("project"))).toContain("truncate");
+    expect(classes(row.querySelector("time"))).toContain("tabular-nums");
+    expect(classes(row.querySelector("time")!.parentElement)).toContain("truncate");
   });
 
   it("sizes a control beside a text field to the field's height, and removes nonessential motion", () => {

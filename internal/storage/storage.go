@@ -9,9 +9,8 @@
 // temporary folder that a shell command named, or that mktemp printed, and
 // that appeared during that call. Nothing is ever attributed by its age or
 // its name. When the agent stops it is asked once to remove what it created;
-// when the session ends, what is left in its scratch folder and under the
-// temporary folders is moved, not deleted, to the OpenBox trash, which keeps
-// the original path for restore and is purged after a number of days.
+// the end signal alone cannot release unclassified files. Verified managed
+// output goes to recoverable trash before retention can expire.
 //
 // Moves never follow a link, never replace an existing path, and refuse a
 // path inside the session's repository, the developer's home dotfiles, the
@@ -60,7 +59,7 @@ type Store struct {
 
 // Open is the store of the OpenBox home openboxHome.
 func Open(openboxHome string) *Store {
-	return &Store{Root: filepath.Join(openboxHome, "storage")}
+	return &Store{Root: filepath.Join(resolveDir(filepath.Clean(openboxHome)), "storage")}
 }
 
 func (s *Store) now() time.Time {
@@ -93,7 +92,7 @@ func DefaultScratchBase() string {
 	if d := os.Getenv(EnvScratchDir); d != "" && filepath.IsAbs(d) {
 		return filepath.Clean(d)
 	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("openbox-scratch-%d", os.Getuid()))
+	return filepath.Join(os.TempDir(), "openbox-scratch-"+scratchAccount())
 }
 
 // Key is a session's short, file-safe name: the same for every hook of the
@@ -106,6 +105,10 @@ func Key(provider, session string) string {
 
 // Config is what the developer may set.
 type Config struct {
+	FreePercent int `json:"free_percent"`
+	CriticalGiB int `json:"critical_gib"`
+	TotalGiB    int `json:"total_gib"`
+	SessionGiB  int `json:"session_gib"`
 	// Cleanup turns the whole feature on: the scratch folder, the record of
 	// what a session creates, the ask at Stop and the move at SessionEnd.
 	// The trash, restore and purge work either way.
@@ -120,7 +123,7 @@ type Config struct {
 
 // DefaultConfig is the configuration of a store nobody has configured.
 func DefaultConfig() Config {
-	return Config{Cleanup: true, RetentionDays: DefaultRetentionDays, SessionTmpdir: true}
+	return Config{FreePercent: 10, CriticalGiB: 25, TotalGiB: 10, SessionGiB: 5, Cleanup: true, RetentionDays: DefaultRetentionDays, SessionTmpdir: true}
 }
 
 // LoadConfig reads the configuration; a missing file is the default, and a
@@ -135,12 +138,28 @@ func (s *Store) LoadConfig() (Config, error) {
 		return c, err
 	}
 	var raw struct {
+		FreePercent   int   `json:"free_percent"`
+		CriticalGiB   int   `json:"critical_gib"`
+		TotalGiB      int   `json:"total_gib"`
+		SessionGiB    int   `json:"session_gib"`
 		Cleanup       *bool `json:"cleanup"`
 		RetentionDays *int  `json:"retention_days"`
 		SessionTmpdir *bool `json:"session_tmpdir"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return c, fmt.Errorf("storage config: %w", err)
+	}
+	if raw.SessionGiB > 0 && raw.SessionGiB <= 1048576 {
+		c.SessionGiB = raw.SessionGiB
+	}
+	if raw.TotalGiB > 0 && raw.TotalGiB <= 1048576 {
+		c.TotalGiB = raw.TotalGiB
+	}
+	if raw.CriticalGiB > 0 && raw.CriticalGiB <= 1048576 {
+		c.CriticalGiB = raw.CriticalGiB
+	}
+	if raw.FreePercent > 0 && raw.FreePercent <= 100 {
+		c.FreePercent = raw.FreePercent
 	}
 	if raw.RetentionDays != nil && *raw.RetentionDays >= 1 && *raw.RetentionDays <= MaxRetentionDays {
 		c.RetentionDays = *raw.RetentionDays
@@ -155,14 +174,38 @@ func (s *Store) LoadConfig() (Config, error) {
 }
 
 // cleanupOn reports whether cleanup is turned on; an unreadable config is
-// the default (on).
+// unsafe for collection.
 func (s *Store) cleanupOn() bool {
-	c, _ := s.LoadConfig()
-	return c.Cleanup
+	c, err := s.LoadConfig()
+	return err == nil && c.Cleanup
 }
 
 // SaveConfig writes c, refusing a retention out of range.
 func (s *Store) SaveConfig(c Config) error {
+	if c.SessionGiB == 0 {
+		c.SessionGiB = DefaultConfig().SessionGiB
+	}
+	if c.SessionGiB < 1 || c.SessionGiB > 1048576 {
+		return fmt.Errorf("invalid session_gib budget")
+	}
+	if c.TotalGiB == 0 {
+		c.TotalGiB = DefaultConfig().TotalGiB
+	}
+	if c.TotalGiB < 1 || c.TotalGiB > 1048576 {
+		return fmt.Errorf("invalid total_gib budget")
+	}
+	if c.CriticalGiB == 0 {
+		c.CriticalGiB = DefaultConfig().CriticalGiB
+	}
+	if c.CriticalGiB < 1 || c.CriticalGiB > 1048576 {
+		return fmt.Errorf("invalid critical_gib budget")
+	}
+	if c.FreePercent == 0 {
+		c.FreePercent = DefaultConfig().FreePercent
+	}
+	if c.FreePercent < 1 || c.FreePercent > 100 {
+		return fmt.Errorf("invalid free_percent budget")
+	}
 	if c.RetentionDays < 1 || c.RetentionDays > MaxRetentionDays {
 		return fmt.Errorf("retention must be between 1 and %d days", MaxRetentionDays)
 	}
@@ -179,6 +222,10 @@ func (s *Store) SaveConfig(c Config) error {
 // writeFileAtomic writes path through a temporary file in its folder and a
 // rename, mode 0600.
 func writeFileAtomic(path string, b []byte) error {
+	return writeFileAtomicWithSync(path, b, (*os.File).Sync)
+}
+
+func writeFileAtomicWithSync(path string, b []byte, syncFile func(*os.File) error) error {
 	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
@@ -190,6 +237,11 @@ func writeFileAtomic(path string, b []byte) error {
 		return err
 	}
 	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := syncFile(f); err != nil {
 		f.Close()
 		os.Remove(tmp)
 		return err

@@ -81,7 +81,7 @@ func TestPIITransferAskedInChatWhenAgentReviewIsOff(t *testing.T) {
 	call, security, email := privacyTransferHold(t, false)
 	forbidSystemPrompt(t)
 	var out bytes.Buffer
-	if review := ReviewCatalystAttempt(t.Context(), &out, discard(), call, security); review != nil {
+	if review := reviewAfterCorrection(t.Context(), &out, discard(), call, security); review != nil {
 		t.Fatal("denied send released")
 	}
 	if strings.Contains(out.String(), email) || strings.Contains(out.String(), "catalyst-review") || !strings.Contains(out.String(), "untrusted destination") {
@@ -91,7 +91,7 @@ func TestPIITransferAskedInChatWhenAgentReviewIsOff(t *testing.T) {
 	if consumed, line := replyInChat(t, call.Scope, label+": Allow once"); !consumed || strings.Contains(line, email) {
 		t.Fatalf("answer = %v, %q", consumed, line)
 	}
-	approved := ReviewCatalystAttempt(t.Context(), &out, discard(), call, security)
+	approved := reviewAfterCorrection(t.Context(), &out, discard(), call, security)
 	if approved == nil || !strings.Contains(approved.reason, "allowed this attempt once") || strings.Contains(approved.reason, "still applies") {
 		t.Fatalf("invalid approval context: %+v", approved)
 	}
@@ -109,7 +109,7 @@ func TestPIITransferGoesToAgentReview(t *testing.T) {
 		a.Correlation.ToolCallID, a.Correlation.ThreadID, a.Correlation.TurnID = id, thread, "turn"
 		input.ToolUseID = id
 		var out bytes.Buffer
-		r := ReviewCatalystAttempt(WithTraceActivity(t.Context(), a), &out, discard(), input, security)
+		r := reviewAfterCorrection(WithTraceActivity(t.Context(), a), &out, discard(), input, security)
 		if strings.Contains(out.String(), email) {
 			t.Fatalf("the personal data reached the agent: %s", out.String())
 		}
@@ -117,7 +117,7 @@ func TestPIITransferGoesToAgentReview(t *testing.T) {
 	}
 	// Without a thread no decision can be recorded: the agent must revise.
 	var out bytes.Buffer
-	if r := ReviewCatalystAttempt(t.Context(), &out, discard(), call, security); r != nil || strings.Contains(out.String(), ": catalyst-review") ||
+	if r := reviewAfterCorrection(t.Context(), &out, discard(), call, security); r != nil || strings.Contains(out.String(), ": catalyst-review") ||
 		!strings.Contains(out.String(), "did not identify the session thread") || strings.Contains(out.String(), email) {
 		t.Fatalf("threadless privacy denial: %v, %s", r, out.String())
 	}

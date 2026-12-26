@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import type { FinopsSummary, Totals } from '../cli/finops-types';
-import { EffortBar, RankedBars, costGroups, effortParts } from './FinopsCharts';
+import { CostBreakdown, costGroups } from './FinopsCharts';
 
 afterEach(cleanup);
 const B = 1_000_000_000;
@@ -22,34 +22,29 @@ it('names each group in words, largest first, and adds up to every group the CLI
  expect(byActivity).toEqual([['Building', 4 * B], ['Unlabeled', 3 * B], ['Reworking', 2 * B]]);
 });
 
-it('folds the activities that have no single label into one part for the effort bar', () => {
- expect(effortParts(groups([['implement', 4 * B], ['mixed', 1 * B], ['aggregated', 1 * B], ['', 1 * B], ['test', 0]]))).toEqual([['implement', 4 * B], ['unlabelled', 3 * B]]);
+it('draws a row per group with its bar and its cost as text, and a title with the share and the task count', () => {
+ render(<CostBreakdown rows={[['Bug fix', 6 * B], ['Feature', 2 * B]]} count={name => (name === 'Bug fix' ? 3 : undefined)}/>);
+ const list = screen.getByRole('list', { name: 'Cost breakdown' });
+ const rows = within(list).getAllByRole('listitem');
+ expect(rows.map(row => row.textContent)).toEqual(['Bug fix$6.00', 'Feature$2.00']);
+ expect(rows[0]!.getAttribute('title')).toBe('Bug fix · $6.00 · 75% of the period · 3 tasks');
+ expect(rows[1]!.getAttribute('title')).toBe('Feature · $2.00 · 25% of the period');
+ // The largest group fills the track; the rest are scaled to it.
+ expect((rows[0]!.querySelector('[aria-hidden="true"] > span') as HTMLElement).style.width).toBe('max(2px, 100%)');
+ expect((rows[1]!.querySelector('[aria-hidden="true"] > span') as HTMLElement).style.width).toMatch(/^max\(2px, 33\.33/);
 });
 
-it('draws ranked bars with each value as text, and a tooltip with the share and the task count', () => {
- render(<RankedBars title="Cost by Work Type" rows={[['Bug fix', 6 * B], ['Feature', 2 * B]]} count={name => (name === 'Bug fix' ? 3 : undefined)}/>);
- const chart = screen.getByRole('figure', { name: 'Cost by Work Type' });
- expect(within(chart).getByText('$6.00')).toBeTruthy();
- expect(within(chart).getByText('$2.00')).toBeTruthy();
- fireEvent.mouseEnter(within(chart).getByText('Bug fix').parentElement!);
- expect(screen.getByRole('tooltip').textContent).toBe('Bug fix · $6.00 · 75% of the period · 3 tasks');
- fireEvent.mouseEnter(within(chart).getByText('Feature').parentElement!);
- expect(screen.getByRole('tooltip').textContent).toBe('Feature · $2.00 · 25% of the period');
-});
-
-it('shows at most eight bars, with the rest as Other', () => {
+it('shows at most eight rows, with the rest as Other', () => {
  const rows: [string, number][] = Array.from({ length: 10 }, (_, n) => [`Project ${n}`, (20 - n) * B]);
- render(<RankedBars title="Cost by Project" rows={rows} count={() => 1}/>);
- const chart = screen.getByRole('figure', { name: 'Cost by Project' });
- expect(within(chart).queryByText('Project 8')).toBeNull();
- expect(within(chart).getByText('Other')).toBeTruthy();
- expect(within(chart).getByText('$23.00')).toBeTruthy();
+ render(<CostBreakdown rows={rows} count={() => 1}/>);
+ const list = screen.getByRole('list', { name: 'Cost breakdown' });
+ expect(within(list).queryByText('Project 8')).toBeNull();
+ expect(within(list).getByText('Other')).toBeTruthy();
+ expect(within(list).getByText('$23.00')).toBeTruthy();
 });
 
-it('draws where the effort went in the activity colours, each part also as text', () => {
- render(<EffortBar parts={[['rework', 1 * B], ['implement', 3 * B], ['unlabelled', 0]]}/>);
- const chart = screen.getByRole('figure', { name: 'Where the Effort Went' });
- const legend = within(chart).getAllByRole('listitem').map(li => li.textContent);
- expect(legend).toEqual(['Building$3.0075%', 'Reworking$1.0025%']);
- expect([...chart.querySelectorAll('[aria-hidden="true"] > span')].map(el => [...el.classList].find(c => c.startsWith('bg-activity-')))).toEqual(['bg-activity-implement', 'bg-activity-rework']);
+it('says so when there is nothing to break down', () => {
+ render(<CostBreakdown rows={[]} count={() => undefined} empty="No usage recorded yet."/>);
+ expect(screen.getByText('No usage recorded yet.')).toBeTruthy();
+ expect(screen.queryByRole('list')).toBeNull();
 });

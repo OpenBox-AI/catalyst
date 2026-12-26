@@ -73,36 +73,32 @@ func saveInstall(name, path string) error {
 	return atomicfile.Write(file, data, 0o600)
 }
 
-// SelectInstalledProvider is what a user action (connecting an account,
-// checking a model, finishing setup, starting a session) uses. OpenBox's own
-// copy wins when present. Otherwise the developer's install is found and
-// verified, and recorded so every later process runs that same file.
+// SelectInstalledProvider finds the developer's verified install on a user
+// action and records it for workers. A saved install remains usable when
+// the current process cannot discover it, before falling back to a download.
 func SelectInstalledProvider(name string) (ProviderRuntime, error) {
-	rt, err := BundledProviderRuntime(name)
-	if _, absent := errors.AsType[ProviderNotInstalledError](err); !absent {
-		return rt, err
+	return preferredProviderRuntime(name, true)
+}
+
+// PreferredProviderRuntime previews the same choice without saving a selection.
+func PreferredProviderRuntime(name string) (ProviderRuntime, error) {
+	return preferredProviderRuntime(name, false)
+}
+
+func preferredProviderRuntime(name string, save bool) (ProviderRuntime, error) {
+	if !HasBundledProviderRuntimes() {
+		return ProviderRuntime{}, nil
 	}
 	c := CheckInstalledProvider(name)
 	if !c.Verified {
-		return ProviderRuntime{}, err
+		return BundledProviderRuntime(name)
 	}
-	if err := saveInstall(name, c.Path); err != nil {
-		return ProviderRuntime{}, err
+	if save {
+		if err := saveInstall(name, c.Path); err != nil {
+			return ProviderRuntime{}, err
+		}
 	}
 	return ProviderRuntime{Path: c.Executable, Source: RuntimeExternalVerified, Version: c.Version}, nil
-}
-
-// PreferredProviderRuntime previews what SelectInstalledProvider would choose,
-// without recording anything. Setup prerequisites use it.
-func PreferredProviderRuntime(name string) (ProviderRuntime, error) {
-	rt, err := BundledProviderRuntime(name)
-	if _, absent := errors.AsType[ProviderNotInstalledError](err); !absent {
-		return rt, err
-	}
-	if c := CheckInstalledProvider(name); c.Verified {
-		return ProviderRuntime{Path: c.Executable, Source: RuntimeExternalVerified, Version: c.Version}, nil
-	}
-	return ProviderRuntime{}, err
 }
 
 // savedProviderRuntime is the saved install, checked again (from the verdict

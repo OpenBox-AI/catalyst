@@ -89,3 +89,45 @@ func TestSessionAnswerJSONEndsWithOneResult(t *testing.T) {
 		t.Fatalf("stderr = %q", errb.String())
 	}
 }
+
+// A second answer to a question already answered (in the agent's chat, another window or the
+// terminal) is the already_resolved error, with the answer it has and when and where it was given,
+// and changes nothing.
+func TestSessionAnswerAlreadyResolvedIsItsOwnError(t *testing.T) {
+	isolateHome(t)
+	rec := openDemoAsk(t, "sess-answer-done")
+	if _, err := constraints.Update(goalScopeOf(t, "sess-answer-done"), func(s *constraints.State) error {
+		_, err := constraints.AnswerAskVia(s, rec.ID, constraints.AskStop, constraints.AnsweredInChat, time.Date(2026, 12, 18, 9, 30, 0, 0, time.UTC))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, out, _ := testApp(nil)
+	if code := a.run([]string{"session", "answer", "--json", "--session", "sess-answer-done", rec.ID, "continue"}); code == exitOK {
+		t.Fatal("a second answer succeeded")
+	}
+	docs := requireMachineLines(t, out.String())
+	last := docs[len(docs)-1]
+	if last["event"] != "error" || last["code"] != "already_resolved" || last["id"] != rec.ID || last["answer"] != constraints.AskStop ||
+		last["answered_at"] != "2026-12-18T09:30:00Z" || last["answered_via"] != constraints.AnsweredInChat {
+		t.Fatalf("error = %v", last)
+	}
+	s, _ := constraints.Load(goalScopeOf(t, "sess-answer-done"))
+	if s.Asks.Records[0].Answer != constraints.AskStop {
+		t.Fatalf("the first answer changed: %+v", s.Asks.Records[0])
+	}
+}
+
+// An answer from the app is recorded as given in the app, so a later answer elsewhere can say so.
+func TestSessionAnswerRecordsWhereItWasGiven(t *testing.T) {
+	isolateHome(t)
+	rec := openDemoAsk(t, "sess-answer-via")
+	a, _, errb := testApp(nil)
+	if code := a.run([]string{"session", "answer", "--session", "sess-answer-via", rec.ID, "stop"}); code != exitOK {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	s, _ := constraints.Load(goalScopeOf(t, "sess-answer-via"))
+	if s.Asks.Records[0].AnsweredVia != constraints.AnsweredInApp {
+		t.Fatalf("answered_via = %q", s.Asks.Records[0].AnsweredVia)
+	}
+}

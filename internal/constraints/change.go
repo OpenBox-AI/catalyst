@@ -196,9 +196,9 @@ func normaliseChanges(tool string, input json.RawMessage, cwd string, readFile f
 			return n.mcpFilesystem(tool, in)
 		}
 		return n.findReplace(in)
-	case tool == "bash":
-		// Muse's shell runs in its optional workdir, relative to the
-		// session's working directory.
+	case tool == "bash" || tool == "exec_command":
+		// Muse's and Codex's shells run in their optional workdir,
+		// relative to the session's working directory.
 		if wd := str(in, "workdir"); wd != "" {
 			abs, err := absolute(n.cwd, wd)
 			if err != nil {
@@ -940,7 +940,7 @@ func RunDirs(tool string, input json.RawMessage, cwd string) (dirs []string, ok 
 	if p.Unavailable {
 		return dirs, true
 	}
-	for _, c := range p.Calls {
+	for _, c := range p.CallsByDirectory {
 		if c.Cwd == "" {
 			return nil, false
 		}
@@ -988,9 +988,17 @@ func (n normaliser) bash(in map[string]any) []FileChange {
 	}
 	var out []FileChange
 	n.shell = &p
-	for i, c := range p.Calls {
+	for i, c := range p.CallsByDirectory {
 		n.call = i
 		out = append(out, n.shellCall(c)...)
+	}
+	// Keep the original unavailable coverage, but give every protected-path
+	// and policy check the same proven destination as the rule lookup.
+	if len(out) == 1 && out[0].Op == OpWrite && out[0].Path == "" && out[0].Coverage == CoverageUnavailable {
+		if cleanup, ok := shellcmd.ResolveWorktreeCleanup(script, n.cwd, p); ok && cleanup.Destination != "" && backupFile(cleanup.Destination) {
+			out[0].Path = cleanup.Destination
+			out[0].CanonicalPath = Canonical(cleanup.Destination)
+		}
 	}
 	return out
 }

@@ -19,7 +19,7 @@ const DefaultSweepDelay = 90 * time.Second
 type Sweeper struct {
 	Spool    Spool
 	Provider string
-	// Self is the binary to spawn; empty ⇒ os.Executable(), never PATH.
+	// Self is the binary to spawn; empty ⇒ this program (selflaunch.Path).
 	Self     string
 	Interval time.Duration
 	Delay    time.Duration

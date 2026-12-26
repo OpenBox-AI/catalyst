@@ -166,6 +166,9 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 
 	// The goal memory's session: the parent's, for a folded subagent event.
 	goalScope := hookflow.LiveGoalScope(provider, ev.SessionID, ev.Cwd, !ev.folded() && hook != HookSubagentStart && hook != HookSubagentStop, hookStart)
+	if hook == HookUserPromptSubmit && hookflow.ReturnsStopText(goalScope, ev.Prompt) {
+		ad.Mapper.CaptureContent = false
+	}
 	// Personal Multiplayer (local, fails open). Muse reads context at the
 	// start and on a prompt, not after a tool call (PostToolUse is async), so
 	// an edit is only recorded there; the developer's other live sessions in
@@ -281,6 +284,8 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 	// (cloud only); the fetch gets at most a second of the hook's budget.
 	safetyhook.Register(logger, hookStart.Add(time.Second))
 
+	var afterReply hookflow.AfterReply
+	defer afterReply.Run()
 	warn := func(string) {}
 	policy := hookflow.WarningOutputPolicy{Activity: activity, MaxBytes: maxStdoutBytes, AcceptsContext: acceptsWarningContext}
 	if !personal && hook == HookPreLLMCall {
@@ -328,7 +333,7 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 		// sends none) re-tells the goal: the agent's context may not hold it.
 		retell := hook == HookUserPromptSubmit && tr.Open && !ev.folded()
 		runGated(ad, id, hook, ev, runID, stdout, logger, nudgeFlush, gatedGoal{scope: goalScope, start: hookStart, retell: retell, activity: activity, org: orgGate, warn: warn, personal: personal,
-			delivery: safetyDelivery, drain: drainSafety})
+			delivery: safetyDelivery, drain: drainSafety, afterReply: afterReply.Add})
 		return
 	}
 
@@ -378,12 +383,19 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 			hookflow.MarkMissingWorktreeResults(context.Background(), activity, goalScope, ad.Mapper.CaptureContent && !activity.ContentPrivate)
 			// Storage cleanup's request to remove what the session created
 			// rides the same hold (or, in Personal mode, the same advisory).
-			if personal {
+			if devconfig.GuidedRouting() {
+				hookflow.StopMessage(hookflow.WithTraceActivity(context.Background(), activity), logger, stdout, hookflow.StopEvent{Scope: goalScope, Hook: string(hook),
+					StopHookActive: ev.StopHookActive, LastAssistantMessage: ev.LastAssistantMessage, NoNativeAsk: true,
+					CaptureContent: ad.Mapper.CaptureContent && !activity.ContentPrivate, Redact: ad.Mapper.RedactContent,
+					Cleanup:  hookflow.JoinAsks(hookflow.StorageCleanupAsk(logger, provider, ev.SessionID), hookflow.ResourceTurnEnd(logger, resourceEv)),
+					Personal: personal, NativeSession: nativeThread, Start: hookStart, MaxReasonBytes: maxReasonBytes, MaxLineBytes: maxStdoutBytes})
+			} else if personal {
 				hookflow.RuleHandoffStop(context.Background(), logger, stdout, hookflow.StopEvent{Scope: goalScope, Hook: string(hook), CaptureContent: ad.Mapper.CaptureContent && !activity.ContentPrivate, StopHookActive: ev.StopHookActive, LastAssistantMessage: ev.LastAssistantMessage, MaxLineBytes: maxStdoutBytes})
 				hookflow.QueueReviewAdvisory(logger, goalScope, nativeThread)
 				hookflow.QueueStorageAdvisory(logger, provider, ev.SessionID, nativeThread)
+				hookflow.QueueRunawayReminder(logger, provider, nativeThread, hookflow.ResourceTurnEnd(logger, resourceEv))
 			} else {
-				stopGoal(stdout, logger, goalScope, ev, ad.Mapper, hookflow.StorageCleanupAsk(logger, provider, ev.SessionID), activity)
+				stopGoal(stdout, logger, goalScope, ev, ad.Mapper, hookflow.JoinAsks(hookflow.StorageCleanupAsk(logger, provider, ev.SessionID), hookflow.ResourceTurnEnd(logger, resourceEv)), activity)
 			}
 		}
 		if st, have := lc.load(ev.SessionID); have && !st.Sealed {
@@ -486,7 +498,7 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 			// Muse's PostToolUse is async, so no answer stops the result: a
 			// check at Block reaches the agent as context (no BlockDecision).
 			notice := hookflow.EvaluateToolResultSafety(hookflow.WithTraceActivity(context.Background(), activity), logger, hookflow.ToolResult{Provider: provider,
-				SessionRef: ev.SessionID, Tool: ev.ToolName, ToolUseID: ev.ToolUseID, Input: ev.ToolInput, Response: ev.ToolResponse, Delivery: safetyDelivery})
+				SessionRef: ev.SessionID, Tool: ev.ToolName, ToolUseID: ev.ToolUseID, Input: ev.ToolInput, Response: ev.ToolResponse, Delivery: safetyDelivery, AfterReply: afterReply.Add})
 			notice.Write(w, logger, string(hook), local)
 		})
 	}
@@ -512,6 +524,8 @@ type gatedGoal struct {
 	start    time.Time
 	retell   bool
 	org      *hookflow.OrgGate
+	// afterReply defers work until the gate has answered.
+	afterReply func(func())
 }
 
 // refuseUnreadable answers a gated event whose payload could not be parsed. The
@@ -581,6 +595,7 @@ func runGated(ad *Adapter, id Identity, hook HookName, ev *HookEvent, runID stri
 	checkSafety := func(in hookflow.SafetyInput) bool {
 		in.DeferCatalystVerdict = hook == HookPreToolUse
 		in.Personal, in.Delivery = goal.personal, goal.delivery
+		in.AfterReply = goal.afterReply
 		in.Activity = goal.activity
 		in.Contract = contractFor(hook)
 		r := hookflow.SafetyGate(ctx, logger, stdout, in)
@@ -619,6 +634,15 @@ func runGated(ad *Adapter, id Identity, hook HookName, ev *HookEvent, runID stri
 			return
 		}
 		checkCtx, cancel := context.WithDeadline(lms.WithPrivate(ctx, goal.activity.ContentPrivate), evaluator.Deadline(goal.start))
+		if ev.folded() && devconfig.GuidedRouting() {
+			// The event carries the parent's session. The review must still
+			// see a subagent, which can neither ask nor use an answer.
+			agent := ev.SubagentID
+			if agent == "" {
+				agent = ev.SubagentSessionID
+			}
+			checkCtx = hookflow.WithProviderToolIdentity(checkCtx, ev.SubagentSessionID, agent)
+		}
 		review = hookflow.ReviewCatalystAttempt(checkCtx, stdout, logger, hookflow.PerCallInput{Contract: contract,
 			Scope: goal.scope, Cwd: ev.Cwd, Tool: ev.ToolName, Input: ev.ToolInput, ToolUseID: ev.ToolUseID,
 			PermissionMode: ev.PermissionMode, RedactReason: ad.Mapper.RedactContent,

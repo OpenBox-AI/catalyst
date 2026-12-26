@@ -42,7 +42,7 @@ function toolsOf(scenario: HooksScenario, moved: boolean) {
 const MOVE_ARGV = ["init", "--json", "--provider", "codex", "--standalone"];
 const moveReason = {
   code: "provider.codex.hooks_needs_admin_install", severity: "attention", subject: "codex",
-  summary: "codex's OpenBox hooks are still in your own settings; move them to the administrator-owned file (one administrator prompt)",
+  summary: "codex’s OpenBox hooks are still in your own settings; move them to the administrator-owned file (one administrator prompt)",
   action: { type: "cli", argv: MOVE_ARGV },
 };
 const moveFinding = {

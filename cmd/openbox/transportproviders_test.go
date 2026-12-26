@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
-	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/gatewayemit"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/providers"
 	"github.com/openbox-ai/openbox-shift-left/internal/client"
@@ -135,7 +134,7 @@ func TestLaneRecordInterleavesWithHookEventsInAppendOrder(t *testing.T) {
 	// Seeded directly into the exact spool file laneQueues' own claude-code
 	// Engine will drain: standing in for a hook process that queued its own
 	// event before any relayed call happened.
-	hookSpool := hookflow.Spool{Dir: devconfig.SpoolDir("cc-spool")}
+	hookSpool := seededHookSpool(t, devconfig.SpoolDir("cc-spool"))
 	if err := hookSpool.Append(client.DevEvent{
 		SchemaVersion: client.SchemaVersion,
 		EventID:       "hook-session-started",

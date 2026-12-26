@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
@@ -117,6 +118,310 @@ func catalystChatSubject(in PerCallInput, ev CatalystActionEvaluation, security 
 	// A cut can leave a fragment the redactor now reads as a value; it is
 	// replaced too, never shown.
 	return subjectRedact(tool + " " + body + where)
+}
+
+// catalystActText is a held action in one short line for the list of waiting
+// questions: a command, or the files of an edit without their content. Secret
+// and personal-data values, passwords given to known programs, and the text
+// of a program or a file are left out first. A private action has none, and
+// neither has another tool, whose input can be content.
+func catalystActText(in PerCallInput, ev CatalystActionEvaluation) string {
+	if !ev.describe || !devconfig.GuidedRouting() {
+		return ""
+	}
+	if kind := check.KindOf(in.Tool); kind != check.KindShell {
+		var paths []string
+		if kind == check.KindFile || kind == check.KindFileWrite {
+			paths = catalystInputPaths(in.Input)
+		} else {
+			// A provider's own edit tool names its file in its own way.
+			for _, c := range classifyCall(in.Scope, in.Cwd, in.Tool, in.Input).Changes {
+				if c.Path != "" {
+					paths = append(paths, c.Path)
+				}
+			}
+		}
+		if len(paths) == 0 {
+			return ""
+		}
+		paths, _ = catalystProtectedFirst(in, paths)
+		more := ""
+		if len(paths) > 1 {
+			more = " (+" + strconv.Itoa(len(paths)-1) + " more)"
+		}
+		return cutMiddle(actLine(subjectRedact(catalystShownPaths(in.Cwd, paths[:1])[0])), constraints.MaxCatalystAct-len(more)) + more
+	}
+	text, ok := shellcmd.FromToolInput(in.Input)
+	if !ok {
+		return ""
+	}
+	// The shell removes a backslash at the end of a line, so a value can go on
+	// in the next one.
+	text = continuedLine.ReplaceAllString(text, "")
+	whole, full := len(text) <= maxSubjectScan, text
+	if whole {
+		if text, ok = withoutHiddenWords(text, in.Cwd); !ok {
+			return actNotShown
+		}
+	}
+	before := text
+	text, steps := withoutWrittenSecrets(text)
+	text = TruncateBytes(text, maxSubjectScan)
+	redacted := subjectRedact(text)
+	steps = steps || lostParts(text, redacted)
+	text = strings.TrimSpace(redacted)
+	if !whole {
+		// The end of the part that was read can be a part of a value.
+		text = TruncateBytes(text, constraints.MaxCatalystAct/2) + " …"
+	}
+	if first, _, long := strings.Cut(text, "\n"); long && inlineDocument.MatchString(text) {
+		// The next lines can be the content of a file.
+		text = first + " …"
+	}
+	// A cut can leave a fragment that the redactor now reads as a value.
+	line := redactedTwice.ReplaceAllLiteralString(actLine(subjectRedact(actLine(text))), redactedSecret)
+	var calls []shellcmd.Call
+	if whole {
+		home, _ := os.UserHomeDir()
+		calls = shellcmd.Parse(full, in.Cwd, home).Calls
+	}
+	fit := func(room int) (string, string) {
+		if len(line) <= room {
+			return line, alsoRuns(calls, before, line, in.Cwd, whole, steps)
+		}
+		shown := cutMiddle(redactedTwice.ReplaceAllLiteralString(actLine(subjectRedact(cutMiddle(line, room))), redactedSecret), room)
+		return shown, alsoRuns(calls, before, shown, in.Cwd, whole, true)
+	}
+	short, more := fit(constraints.MaxCatalystAct)
+	if more == "" {
+		return short
+	}
+	// The note needs room, which can cut more programs away.
+	if short, more = fit(constraints.MaxCatalystAct - len(more)); len(short)+len(more) > constraints.MaxCatalystAct {
+		short, more = fit(constraints.MaxCatalystAct - maxActNote)
+	}
+	return short + more
+}
+
+// alsoRuns names the programs of a command that its short form does not show,
+// such as one in a left-out part or on a left-out line. before is the text
+// with its passwords. A word that deletes is named too, because it can be
+// inside the argument of another program, or in what looks like a password.
+func alsoRuns(calls []shellcmd.Call, before, shown, cwd string, whole, cut bool) string {
+	if !whole {
+		return " (not fully shown)"
+	}
+	home, _ := os.UserHomeDir()
+	text := strings.ReplaceAll(strings.ReplaceAll(shown, strings.TrimSpace(actBreak), "\n"), redactedSecret, "…")
+	seen := map[string]int{}
+	for _, c := range shellcmd.Parse(documentMark.ReplaceAllString(text, ""), cwd, home).Calls {
+		seen[c.Name]++
+	}
+	var names []string
+	runs := false
+	for _, c := range calls {
+		// A program that runs inside a container is an argument here.
+		runs = runs || shellcmd.RunsText(c) || slices.Contains(c.Argv, "exec")
+		if seen[c.Name]--; seen[c.Name] >= 0 {
+			continue
+		}
+		name := c.Name
+		if !programName.MatchString(name) {
+			name = "another program"
+		}
+		if slices.Contains(names, name) {
+			continue
+		}
+		// The first names are kept, so the ones that can do harm come first.
+		if slices.Contains(quietPrograms, name) {
+			names = append(names, name)
+		} else {
+			names = slices.Insert(names, 0, name)
+		}
+	}
+	left := map[string]int{}
+	for _, w := range deletingWord.FindAllString(shown, -1) {
+		left[strings.ToLower(w)]++
+	}
+	for _, w := range deletingWord.FindAllString(before, -1) {
+		if w = strings.ToLower(w); left[w] > 0 {
+			left[w]--
+		} else if !slices.Contains(names, w) {
+			names, cut = slices.Insert(names, 0, w), true
+		}
+	}
+	unseen := inlineDocument.MatchString(shown) || savedText.MatchString(shown)
+	switch {
+	case len(names) > 3:
+		names = append(names[:3], "more")
+	case len(names) == 0 && runs && unseen:
+		return " (runs text that is not shown)"
+	case len(names) == 0 && cut:
+		return " (not fully shown)"
+	case len(names) == 0:
+		return ""
+	}
+	if cut {
+		return " (not fully shown: " + strings.Join(names, ", ") + ")"
+	}
+	return " (also runs " + strings.Join(names, ", ") + ")"
+}
+
+// quietPrograms only print or look around.
+var quietPrograms = []string{"echo", "printf", "ls", "cat", "cd", "pwd", "true", "test", "grep", "head", "tail", "sleep", "date", "wc", "sort"}
+
+// maxActNote is the longest note of alsoRuns.
+const maxActNote = 80
+
+const (
+	// actBreak shows where a line ends. Without it, a later line would look
+	// like a part of the comment or the text before it.
+	actBreak = " ⏎ "
+	// actNotShown stands for a command that has a part to leave out which
+	// could not be found in its text.
+	actNotShown = "[not shown]"
+)
+
+var (
+	// inlineDocument is the start of a shell document that the command carries.
+	inlineDocument = regexp.MustCompile(`<<|@['"]`)
+	documentMark   = regexp.MustCompile(`<<-?\s*['"]?[\w-]+['"]?`)
+	hereString     = regexp.MustCompile(`<<<\s*(?:"[^"]*"|'[^']*'|[^\s;|&]+)`)
+	savedText      = regexp.MustCompile(`\b(?:echo|printf) …`)
+	programName    = regexp.MustCompile(`^[a-z0-9][a-z0-9_.+-]{0,15}$`)
+	// secretAssignment gives a value to a name that says it is a secret.
+	secretAssignment = regexp.MustCompile(`(?i)\b([a-z0-9_]*(?:pass|pwd|secret|token|key|cred)[a-z0-9_]*)=("[^"$]*"|'[^']*'|[^\s;|&)$'"]+)`)
+	continuedLine    = regexp.MustCompile(`\\\r?\n`)
+	// redactedTwice is a mark that the redactor read as a value again.
+	redactedTwice = regexp.MustCompile(`\[redacted secret\](?: secret\])+`)
+	lineEnd       = regexp.MustCompile("[ \t]*[\r\n\v\f\u0085\u2028\u2029][\\s\u0085\u2028\u2029]*")
+)
+
+// withoutWrittenSecrets replaces the text of a here-string and the values that
+// an assignment, a statement, a header or the command of another computer
+// gives as a password. steps is set when a replaced part is more than one plain
+// word: quotes inside quotes can make a command look like a value.
+func withoutWrittenSecrets(text string) (shown string, steps bool) {
+	replace := func(re *regexp.Regexp, with func(string) string) {
+		text = re.ReplaceAllStringFunc(text, func(m string) string {
+			out := with(m)
+			steps = steps || lostParts(m, out)
+			return out
+		})
+	}
+	replace(hereString, func(m string) string {
+		// The mark adds a space, so the text is compared alone.
+		steps = steps || lostParts(strings.TrimSpace(strings.TrimPrefix(m, "<<<")), "")
+		return "<<< …"
+	})
+	replace(secretAssignment, func(m string) string { return secretAssignment.ReplaceAllString(m, "${1}="+redactedSecret) })
+	for _, re := range writtenSecrets {
+		replace(re, func(m string) string { return re.ReplaceAllString(m, "${1}"+redactedSecret) })
+	}
+	replace(askedPassword, func(m string) string {
+		p := askedPassword.FindStringSubmatch(m)
+		if p[2] == "…" || shellcmd.RunsText(shellcmd.Call{Name: p[4], Argv: []string{p[4]}}) {
+			return m // the text can be a script
+		}
+		return p[1] + redactedSecret + p[3] + p[4]
+	})
+	replace(storedSecrets, func(m string) string { return givenValue.ReplaceAllString(m, "="+redactedSecret) })
+	return text, steps
+}
+
+// lostParts reports a replacement that removed more than one plain word.
+func lostParts(before, after string) bool {
+	count := func(s string) (n int) {
+		for _, r := range redactedMark.ReplaceAllLiteralString(s, "") {
+			if unicode.IsSpace(r) || strings.ContainsRune(";|&<>$`(){}", r) {
+				n++
+			}
+		}
+		return n
+	}
+	return count(before) > count(after)
+}
+
+// redactedMark stands in a text for a value that was removed.
+var redactedMark = regexp.MustCompile(`\[redacted [a-z ]+\]`)
+
+const writtenValue = `(?:"[^"]*"|'[^']*'|[^\s;|&'"\[]+)`
+
+var (
+	writtenSecrets = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)((?:\b(?:user|role|login|with|set)\b[^;|&\n]*?\bpassword\b(?:\s+for\s+\S+)?|\bidentified\s+(?:with\s+\S+\s+)?by)\s*=?\s*)(?:'[^']*'|"[^"]*")`),
+		regexp.MustCompile(`(?i)(\bauthorization:\s*(?:(?:bearer|basic|token)\s+)?)[^\s'"\[]+`),
+		regexp.MustCompile(`(--from-literal[= ][^\s=]+=)` + writtenValue),
+		regexp.MustCompile(`(?i)(_authToken[=\s]+)` + writtenValue),
+		regexp.MustCompile(`(\b(?:mysql|mariadb|mysqldump|mysqladmin)\b[^|;&\n]*?\s-p)(?:'[^'\n]*'|[^\s'"|;&\[]+)`),
+	}
+	// askedPassword is what sudo reads as the password.
+	askedPassword = regexp.MustCompile(`(\b(?:echo|printf)\s+)([^|;&\n]*?)([ \t]*\|[ \t]*sudo[ \t]+(?:-[A-Za-z]*S[A-Za-z]*|--stdin)[ \t]+)([^\s'"|;&]+)`)
+	storedSecrets = regexp.MustCompile(`\bsecrets?\s+(?:set|put)\b[^|;&]*`)
+	givenValue    = regexp.MustCompile(`=` + writtenValue + `(?:$|\b)`)
+	deletingWord  = regexp.MustCompile(`(?i)\b(?:rm|rmdir|unlink|shred|mkfs|drop|delete|truncate|destroy|purge)\b`)
+)
+
+// actLine is s on one line, with a mark for each line that ended.
+func actLine(s string) string {
+	return strings.Join(strings.Fields(lineEnd.ReplaceAllString(strings.TrimSpace(s), actBreak)), " ")
+}
+
+// withoutHiddenWords replaces the parts of a command that a short form leaves
+// out. ok is false when the command cannot be read, or a part is not found as
+// it is written: the short form then shows nothing.
+func withoutHiddenWords(text, cwd string) (shown string, ok bool) {
+	home, _ := os.UserHomeDir()
+	p := shellcmd.Parse(text, cwd, home)
+	if p.Unavailable {
+		return "", false
+	}
+	hidden := shellcmd.HiddenWords(p.Calls)
+	// The later calls come first, so that the places of the earlier ones stay
+	// right. The calls of a nested script have no place of their own.
+	order := make([]int, len(p.Calls))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return p.Calls[b].DirectNameEnd - p.Calls[a].DirectNameEnd })
+	for _, i := range order {
+		from := p.Calls[i].DirectNameEnd
+		if len(p.Calls[i].Vars) > 0 {
+			from = 0
+		}
+		for _, w := range hidden[i] {
+			mark := "…"
+			if w.Secret {
+				mark = redactedSecret
+			}
+			before := strings.TrimSuffix(w.Word, w.Value)
+			word := regexp.MustCompile(`(^|[\s'"=;|&(])(` + regexp.QuoteMeta(before) + `)(['"]?)` + regexp.QuoteMeta(w.Value) + `(['"]?)($|[\s'";|&)<>])`)
+			at := word.FindStringSubmatchIndex(text[from:])
+			if at == nil {
+				return "", false
+			}
+			end := from + at[10]
+			text = text[:from+at[6]] + mark + text[end:]
+			from += at[6] + len(mark)
+		}
+	}
+	return repeatedMark.ReplaceAllString(text, "…"), true
+}
+
+var repeatedMark = regexp.MustCompile(`…(?:\s+…)+`)
+
+// cutMiddle is s within max bytes: whole, or its start and its end around a
+// marked cut.
+func cutMiddle(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	room := max - len(subjectCut)
+	if room <= 0 {
+		return ""
+	}
+	head := TruncateBytes(s, room*3/5)
+	return head + subjectCut + lastBytes(s, room-len(head))
 }
 
 // catalystSubjectLabels is the subject of a private session's action:

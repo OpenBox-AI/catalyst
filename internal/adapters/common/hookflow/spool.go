@@ -32,7 +32,9 @@ import (
 // retry, so a short pass (a gate's drain slack) can send one event more than
 // twice before its run halts.
 type Spool struct {
-	Dir string
+	// DeliveryBinding is captured once per hook or lane, before records are queued.
+	DeliveryBinding string
+	Dir             string
 	// Log reports a loss the spool cannot avoid. Nil ⇒ silent. Reported here rather
 	// than diffed by a caller: the discard log is size-capped and RESTARTS.
 	Log func(format string, args ...any)
@@ -98,6 +100,7 @@ func (s Spool) appendLine(path, label string, ev client.DevEvent) error {
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return fmt.Errorf("spool mkdir: %w", err)
 	}
+	ev.QueueBinding = s.DeliveryBinding
 	line, err := marshalSpoolEvent(ev)
 	if err != nil {
 		return fmt.Errorf("spool marshal: %w", err)
@@ -293,13 +296,13 @@ func (s Spool) DrainSession(ctx context.Context, sessionID string, fn FlushFunc,
 	// are never added to the returned count: every caller (the drain-until-
 	// empty loop, a flush's own "how many did I send" log line) reads this as
 	// "accepted by core", not "lines this pass touched".
-	if !cutoff {
+	if cutoff == nil {
 		return delivered, nil
 	}
 	if ctx.Err() != nil {
 		return delivered, ctx.Err()
 	}
-	return delivered, errPassCutShort
+	return delivered, cutoff
 }
 
 // ctxRemaining reports how long ctx has left, and whether it even has a
@@ -345,6 +348,8 @@ type DrainOptions struct {
 	// the stripe is acquired, still gets everything ctx leaves it.
 	LockWait time.Duration
 }
+
+var errDeliveryHeld = errors.New("cannot verify the queued enrollment; delivery held")
 
 // errPassCutShort reports that a pass's own budget ran out before another
 // attempt could safely start: the remainder is queued in the head file,
@@ -475,6 +480,7 @@ func (s Spool) SpoolObserveHead(ev client.DevEvent) error {
 	return s.appendLine(s.headPath(ev.SessionID), " head", ev)
 }
 
+// An enrollment mismatch leaves the current record and its successors queued.
 // attemptLines gives each line one delivery attempt, in order, plus exactly
 // one retry when that attempt failed transiently (client.RetryableDelivery:
 // timeout, network, 5xx); accepted or not after that, it advances to the next
@@ -492,13 +498,13 @@ func (s Spool) SpoolObserveHead(ev client.DevEvent) error {
 // after it, so a later line can never overtake an earlier one whose outcome
 // is unknown) is left for a drainer with a real, unbounded attempt to try
 // instead of being scored as a failure.
-func (s Spool) attemptLines(ctx context.Context, lines [][]byte, fn FlushFunc, opts DrainOptions) (delivered, corrupt int, remainder [][]byte, cutoff bool) {
+func (s Spool) attemptLines(ctx context.Context, lines [][]byte, fn FlushFunc, opts DrainOptions) (delivered, corrupt int, remainder [][]byte, cutoff error) {
 	for i, line := range lines {
 		if ctx.Err() != nil {
-			return delivered, corrupt, lines[i:], true
+			return delivered, corrupt, lines[i:], errPassCutShort
 		}
 		if remaining, ok := ctxRemaining(ctx); ok && remaining < opts.AttemptTimeout {
-			return delivered, corrupt, lines[i:], true
+			return delivered, corrupt, lines[i:], errPassCutShort
 		}
 
 		var ev client.DevEvent
@@ -507,16 +513,22 @@ func (s Spool) attemptLines(ctx context.Context, lines [][]byte, fn FlushFunc, o
 			continue
 		}
 		derr, unanswered := attemptOne(ctx, fn, ev, opts.AttemptTimeout)
+		if errors.Is(derr, errDeliveryHeld) {
+			return delivered, corrupt, lines[i:], errDeliveryHeld
+		}
 		if derr != nil && !(opts.RequeueUnanswered && unanswered) && client.RetryableDelivery(derr) {
 			if remaining, ok := ctxRemaining(ctx); ctx.Err() != nil || (ok && remaining < opts.AttemptTimeout) {
-				return delivered, corrupt, lines[i:], true
+				return delivered, corrupt, lines[i:], errPassCutShort
 			}
 			s.logf("spool: %s for %s not accepted (%s); retrying once", ev.EventType, ev.SessionID, client.FailureClass(derr))
 			derr, unanswered = attemptOne(WithDeliveryAttempt(ctx, 2), fn, ev, opts.AttemptTimeout)
 		}
 		if derr != nil {
+			if errors.Is(derr, errDeliveryHeld) {
+				return delivered, corrupt, lines[i:], errDeliveryHeld
+			}
 			if opts.RequeueUnanswered && unanswered {
-				return delivered, corrupt, lines[i:], true
+				return delivered, corrupt, lines[i:], errPassCutShort
 			}
 			s.onFailure(ev, derr)
 			continue
@@ -524,7 +536,7 @@ func (s Spool) attemptLines(ctx context.Context, lines [][]byte, fn FlushFunc, o
 		s.markWorkflowStarted(ev)
 		delivered++
 	}
-	return delivered, corrupt, nil, false
+	return delivered, corrupt, nil, nil
 }
 
 // attemptOne makes one delivery attempt bounded by attemptTimeout, and

@@ -7,7 +7,8 @@ package manager
 // period stopped. If a request is waiting for memory the freeze is skipped, because a frozen
 // process still holds its memory. VMs are never stopped automatically.
 //
-// Every pause and stop decision, taken or (in dry run) not, is logged for review.
+// In dry run, and for what the person started, nothing will be paused or stopped, so no session is
+// asked. Every pause and stop decision, taken or (in dry run) not, is logged for review.
 
 import (
 	"fmt"
@@ -57,11 +58,24 @@ func (m *Manager) checkOrphans(now time.Time) []Effect {
 			delete(m.st.Questions, r.ID)
 			continue
 		}
+		if r.Unasked && !m.dryFor(r) {
+			r.OrphanSince, r.Unasked = nil, false
+		}
 		grace, hold, reason, ownerGone := m.collectTiming(r, now, blocked)
 		m.planNext(r, grace, hold, blocked, now)
 		if r.OrphanSince == nil {
 			t := now
 			r.OrphanSince = &t
+			if r.StartedBy == "you" {
+				m.event("ORPHAN %s (%s, %.1f GB): you started it, so OpenBox will not stop it", r.ID, r.Name, r.MemMB/1024)
+				continue
+			}
+			if m.dryFor(r) {
+				// Nothing will happen to it, so no session is told that something will.
+				r.Unasked = true
+				m.event("ORPHAN %s (%s, %.1f GB): dry run, so nobody is asked", r.ID, r.Name, r.MemMB/1024)
+				continue
+			}
 			next := "stopped"
 			switch {
 			case !discover.CanAutoStop(r):

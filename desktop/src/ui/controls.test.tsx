@@ -82,7 +82,7 @@ describe("SearchField", () => {
 
 describe("PopUp", () => {
   it("is a small pop-up button named by its label, showing the chosen item", () => {
-    render(<PopUp label="Agent" value="codex" onChange={vi.fn()} items={[{ value: "all", label: "All Agents" }, { value: "codex", label: "Codex" }]} />);
+    render(<PopUp label="Agent" value="codex" onChange={vi.fn()} items={[{ value: "all", label: "All agents" }, { value: "codex", label: "Codex" }]} />);
     const trigger = screen.getByRole("combobox", { name: "Agent" });
     expect(trigger.textContent).toBe("Codex");
     expect(trigger.getAttribute("data-size")).toBe("sm");
@@ -91,15 +91,15 @@ describe("PopUp", () => {
   it("reports a chosen item, and a last item after a separator calls onOther instead", () => {
     const onChange = vi.fn();
     const onOther = vi.fn();
-    render(<PopUp label="Repository" value="api" onChange={onChange} items={["api", "web"]} other="Add Repository…" onOther={onOther} />);
+    render(<PopUp label="Repository" value="api" onChange={onChange} items={["api", "web"]} other="Add repository…" onOther={onOther} />);
     press(screen.getByRole("combobox", { name: "Repository" }));
     const list = screen.getByRole("listbox");
-    expect(within(list).getAllByRole("option").map((o) => o.textContent)).toEqual(["api", "web", "Add Repository…"]);
+    expect(within(list).getAllByRole("option").map((o) => o.textContent)).toEqual(["api", "web", "Add repository…"]);
     expect(list.querySelector('[data-slot="select-separator"]')).not.toBeNull();
     fireEvent.click(within(list).getByRole("option", { name: "web" }));
     expect(onChange).toHaveBeenCalledWith("web");
     press(screen.getByRole("combobox", { name: "Repository" }));
-    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Add Repository…" }));
+    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Add repository…" }));
     expect(onOther).toHaveBeenCalledOnce();
     expect(onChange).toHaveBeenCalledTimes(1);
   });
@@ -112,10 +112,10 @@ describe("RowMenu", () => {
     const row = vi.fn();
     render(
       <div onClick={row}>
-        <RowMenu label="Rule Actions" items={[{ label: "Rename…", shortcut: "⌘E", onSelect: rename }, { label: "Disabled", disabled: true }, "-", { label: "Delete…", destructive: true, onSelect: remove }]} />
+        <RowMenu label="Rule actions" items={[{ label: "Rename…", shortcut: "⌘E", onSelect: rename }, { label: "Disabled", disabled: true }, "-", { label: "Delete…", destructive: true, onSelect: remove }]} />
       </div>,
     );
-    const trigger = screen.getByRole("button", { name: "Rule Actions" });
+    const trigger = screen.getByRole("button", { name: "Rule actions" });
     press(trigger);
     expect(row).not.toHaveBeenCalled();
     const menu = screen.getByRole("menu");

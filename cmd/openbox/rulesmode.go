@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
@@ -27,6 +26,11 @@ type LocalModeView struct {
 	Reconfirm         bool     `json:"reconfirm"`
 	TextHash          string   `json:"text_hash"`
 	StatesProhibition bool     `json:"states_prohibition"`
+	// About is the confirmed scope, SuggestedAbout the one the rule's own
+	// settings state, and ScopeReview that this version uses scopes.
+	About          []string `json:"about,omitempty"`
+	SuggestedAbout []string `json:"suggested_about,omitempty"`
+	ScopeReview    bool     `json:"scope_review,omitempty"`
 }
 
 func modeView(s hookflow.RuleSetting, r orgconstraints.Rule) *LocalModeView {
@@ -38,6 +42,7 @@ func modeView(s hookflow.RuleSetting, r orgconstraints.Rule) *LocalModeView {
 		v.Mode = "enforcement"
 		v.Scope = "all"
 	}
+	v.ScopeReview, v.About, v.SuggestedAbout = true, s.Subject.Lines(), hookflow.SuggestedScope(r).Lines()
 	return v
 }
 
@@ -45,6 +50,9 @@ func (v *LocalModeView) description() string {
 	detail := v.Moment + v.Scope
 	if len(v.Commands) > 0 {
 		detail += "; commands: " + strings.Join(v.Commands, ", ")
+	}
+	if len(v.About) > 0 {
+		detail += "; only for actions that may: " + strings.Join(v.About, "; ")
 	}
 	text := fmt.Sprintf("Mode: %s (%s, %s)", v.Mode, detail, v.ChosenBy)
 	if v.Reconfirm {
@@ -138,6 +146,9 @@ func (a *app) runRulesMode(args []string) int {
 	if len(setting.Commands) > 0 {
 		reason += " Commands: " + approvalsig.Quote(strings.Join(setting.Commands, ", "), 0) + "."
 	}
+	if hookflow.LocalRuleSetting(home, file, r).Subject != nil {
+		reason += " This removes the scope you confirmed."
+	}
 	reason += " Rule file: " + approvalsig.Quote(file, 0)
 	refusal, release := confirmLastingRecords(a.stderr, command, reason)
 	defer release()
@@ -152,7 +163,7 @@ func (a *app) runRulesMode(args []string) int {
 	}
 	if *suggested {
 		now := hookflow.LocalRuleSetting(home, file, current).Proposal
-		if now.Mode != setting.Mode || now.Scope != setting.Scope || now.Moment != setting.Moment || !slices.Equal(now.Commands, setting.Commands) {
+		if !rulechoice.SameSetting(now, setting) {
 			return a.errorf("rule suggestion changed during confirmation; review it again")
 		}
 	}

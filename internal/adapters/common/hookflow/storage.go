@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,8 +18,8 @@ import (
 // Storage cleanup in the hooks (internal/storage): SessionStart gives the
 // agent a scratch folder, PreToolUse and PostToolUse record what a call
 // created outside the repository, Stop asks the agent once to remove it, and
-// SessionEnd starts a detached child that moves what is left to the OpenBox
-// trash. Every step fails open: an error is logged and the hook carries on
+// SessionEnd starts a detached child bound to the observed generation.
+// Every step fails open: an error is logged and the hook carries on
 // as if cleanup were not installed. None of it writes the hook's stdout
 // except through the SessionStart context and the Stop hold the adapter
 // already writes.
@@ -172,11 +173,49 @@ func StorageCleanupAsk(logger *log.Logger, provider, session string) (ask *Clean
 	}}
 }
 
+// JoinAsks makes one end-of-turn request of several, skipping those with
+// nothing to ask.
+func JoinAsks(asks ...*CleanupAsk) *CleanupAsk {
+	var some []*CleanupAsk
+	for _, a := range asks {
+		if a != nil {
+			some = append(some, a)
+		}
+	}
+	if len(some) < 2 {
+		if len(some) == 1 {
+			return some[0]
+		}
+		return nil
+	}
+	var texts []string
+	for _, a := range some {
+		texts = append(texts, a.Text)
+	}
+	return &CleanupAsk{Text: strings.Join(texts, "\n\n"), Sent: func() {
+		for _, a := range some {
+			a.Sent()
+		}
+	}}
+}
+
+// QueueRunawayReminder is the reminder of an unfixed runaway in Personal mode,
+// which never holds a Stop.
+func QueueRunawayReminder(logger *log.Logger, provider, nativeSession string, ask *CleanupAsk) {
+	if ask != nil {
+		queueWarnings(logger, provider, nativeSession, ask.Text)
+		ask.Sent()
+	}
+}
+
 // QueueStorageAdvisory is the cleanup request in Personal mode, which never
 // holds a Stop: it is queued like the end-of-run review's advisory, for the
 // harness's next model-facing hook.
 func QueueStorageAdvisory(logger *log.Logger, provider, session, nativeSession string) {
-	ask := StorageCleanupAsk(logger, provider, session)
+	queueCleanupAdvisory(logger, provider, nativeSession, StorageCleanupAsk(logger, provider, session))
+}
+
+func queueCleanupAdvisory(logger *log.Logger, provider, nativeSession string, ask *CleanupAsk) {
 	if ask == nil {
 		return
 	}
@@ -186,24 +225,29 @@ func QueueStorageAdvisory(logger *log.Logger, provider, session, nativeSession s
 	ask.Sent()
 }
 
-// StorageSessionEnd starts the detached `openbox storage collect` child that
-// moves the session's leftovers to the trash. It is detached because a
-// harness may give SessionEnd as little as 3 s (Codex) or kill it as the
-// session exits (Muse); the move itself never waits on the hook.
+// StorageSessionEnd binds the child to the generation observed at dispatch.
+// The child must recheck it under lock in case the session resumed. The
+// generation alone cannot prove which run emitted a delayed native event.
 func StorageSessionEnd(logger *log.Logger, provider, session string) {
 	defer storageGuard(logger, "session end")
 	s := storageStore()
 	if s == nil || session == "" {
 		return
 	}
-	if sess, err := s.Session(provider, session); err != nil || sess == nil {
-		return // nothing recorded for this session
+	sess, err := s.Session(provider, session)
+	if err != nil {
+		logger.Printf("storage cleanup: read session: %v", err)
+		return
+	}
+	if sess == nil || sess.Generation == 0 {
+		return
 	}
 	self, ok := selfBinary(logger, storageSelfOverride, "storage cleanup")
 	if !ok {
 		return
 	}
-	cmd := exec.Command(self, "storage", "collect", "--provider", provider, "--session", session)
+	cmd := exec.Command(self, "storage", "collect", "--provider", provider, "--session", session,
+		"--generation", strconv.FormatUint(sess.Generation, 10))
 	cmd.Env = os.Environ()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
 	cmd.SysProcAttr = detachAttr()

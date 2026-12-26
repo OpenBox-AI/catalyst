@@ -68,6 +68,14 @@ case "$url" in
   *) exit 99;;
 esac
 ''')
+        self.script("gh", """case "$*" in
+  "release verify v1.2.3 --repo github.com/OpenBox-AI/catalyst") kind=release;;
+  "release verify-asset v1.2.3 "*/checksums.txt" --repo github.com/OpenBox-AI/catalyst") kind=sums;;
+  "release verify-asset v1.2.3 "*/openbox_1.2.3_*_amd64.tar.gz" --repo github.com/OpenBox-AI/catalyst") kind=archive;;
+  *) exit 98;;
+esac
+[ "$kind" != "${REJECT:-}" ]
+""")
         self.env = {
             "PATH": str(self.bin), "HOME": str(self.home), "TMPDIR": str(self.root),
             "OPENBOX_INSTALL_DIR": str(self.destination), "OPENBOX_VERSION": "v1.2.3",
@@ -109,14 +117,31 @@ esac
         self.assertIn("https://docs.openbox.ai/", result.stdout)
         self.assertNotIn("openbox-shift-left", result.stdout)
 
-    def test_latest_release_resolved_from_catalyst(self):
-        self.env.pop("OPENBOX_VERSION")
-        self.env["LATEST_TAG"] = "v2.3.4"
-        self.run_installer()
-        self.assertEqual(self.urls.read_text().splitlines()[:2], [
-            "https://github.com/OpenBox-AI/catalyst/releases/latest",
-            f"https://github.com/OpenBox-AI/catalyst/releases/download/v2.3.4/{self.asset.replace('1.2.3', '2.3.4')}",
-        ])
+    def test_requires_pinned_version(self):
+        for tag in ("", "--help", "v1.2.3/other"):
+            self.env["OPENBOX_VERSION"] = tag
+            self.assert_rejected("verified release tag")
+
+    def test_missing_verifier(self):
+        (self.bin / "gh").unlink()
+        self.assert_rejected("gh is required")
+
+    def test_verification_failure_preserves_install(self):
+        self.destination.mkdir()
+        old = self.destination / "openbox"
+        old.write_bytes(b"existing")
+        for kind in ("release", "sums", "archive"):
+            with self.subTest(kind=kind):
+                self.env["REJECT"] = kind
+                result = self.run_installer()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("failed", result.stdout)
+                self.assertFalse(self.trace.exists())
+                self.assertEqual(old.read_bytes(), b"existing")
+
+    def test_unsupported_platform(self):
+        self.env["TEST_OS"] = "Unknown"
+        self.assert_rejected("unsupported platform")
 
     def test_missing_checksums_rejected(self):
         self.env["MISSING_SUMS"] = "1"
@@ -152,13 +177,9 @@ esac
         self.script(self.hash_name, 'echo "invalid  $1"\n')
         self.assert_rejected("invalid SHA-256 output")
 
-    def test_missing_asset_keeps_source_fallback(self):
+    def test_missing_asset_rejected(self):
         self.env["MISSING_ASSET"] = "1"
-        result = self.run_installer()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("source-fallback", self.trace.read_text())
-        self.assertNotIn("extracted", self.trace.read_text())
-        self.assertFalse(self.destination.exists())
+        self.assert_rejected("could not download openbox")
 
     def assert_source_ref(self, expected):
         result = self.run_installer()
@@ -172,19 +193,6 @@ esac
         self.assertIn("OPENBOX_SRC=/path/to/catalyst", result.stdout)
         self.assertIn("https://github.com/OpenBox-AI/catalyst/releases", result.stdout)
 
-    def test_explicit_version_preserved_in_source_fallback(self):
-        self.env["MISSING_ASSET"] = "1"
-        self.assert_source_ref("v1.2.3")
-
-    def test_resolved_latest_preserved_in_source_fallback(self):
-        self.env.pop("OPENBOX_VERSION")
-        self.env.update(LATEST_TAG="v2.3.4", MISSING_ASSET="1")
-        self.assert_source_ref("v2.3.4")
-
-    def test_explicit_ref_overrides_release_in_source_fallback(self):
-        self.env.update(OPENBOX_REF="release-fix", MISSING_ASSET="1")
-        self.assert_source_ref("release-fix")
-
     def test_forced_source_preserves_explicit_version(self):
         self.env["OPENBOX_FROM_SOURCE"] = "1"
         self.assert_source_ref("v1.2.3")
@@ -195,16 +203,78 @@ esac
 
     def test_no_release_defaults_to_main(self):
         self.env.pop("OPENBOX_VERSION")
+        self.env["OPENBOX_FROM_SOURCE"] = "1"
         self.assert_source_ref("main")
 
     def test_no_release_keeps_explicit_ref(self):
         self.env.pop("OPENBOX_VERSION")
+        self.env["OPENBOX_FROM_SOURCE"] = "1"
         self.env["OPENBOX_REF"] = "release-fix"
         self.assert_source_ref("release-fix")
 
     def test_source_ref_cannot_be_git_option(self):
         self.env.update(OPENBOX_REF="--orphan=unexpected", OPENBOX_FROM_SOURCE="1")
         self.assert_rejected("source ref must not start with '-'")
+
+    def test_mac_release_verifies_all_components_before_execution_or_replacement(self):
+        components = ("openbox", "openbox-confirm", "libopenbox-relay.dylib")
+        self.env["TEST_OS"] = "Darwin"
+        payload = b'#!/bin/bash\necho executed >> "$TRACE"\n'
+
+        def stage(include_library):
+            with tarfile.open(self.archive, "w:gz") as archive:
+                for name in (components if include_library else components[:-1]):
+                    member = tarfile.TarInfo(name)
+                    member.mode, member.size = 0o755, len(payload)
+                    archive.addfile(member, io.BytesIO(payload))
+            digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+            self.sums.write_text(f"{digest}  {self.asset.replace('linux', 'darwin')}\n")
+
+        self.destination.mkdir()
+        for name in components:
+            (self.destination / name).write_bytes(b"existing")
+        self.script("lipo", 'test "$1" = -verify_arch && test "$2" = x86_64\n')
+        self.script("codesign", """case "${!#}" in
+  */openbox-confirm) id=ai.openbox.confirm;;
+  */libopenbox-relay.dylib) id=ai.openbox.relaykey;;
+  */openbox) id=ai.openbox.cli;;
+  *) exit 8;;
+esac
+if [ "$1" = -dv ]; then
+  [ "$FAIL" != runtime ] || exit 1
+  echo 'CodeDirectory v=20500 flags=0x10000(runtime)'
+else
+  test "$1" = --verify && test "$2" = --strict || exit 9
+  if [ "$#" = 3 ]; then test "$id" = ai.openbox.confirm; exit; fi
+  expected='-R=identifier "'$id'" and anchor apple generic and certificate leaf[subject.OU] = "WN56UQT96S"'
+  test "$3" = "$expected"
+  test "$id" != "$FAIL"
+fi
+""")
+        stage(False)
+        self.env["FAIL"] = ""
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("missing or invalid Relay library", result.stdout)
+        self.assertEqual(self.trace.read_text(), "extracted\n")
+        stage(True)
+        for failure in ("ai.openbox.cli", "ai.openbox.confirm", "ai.openbox.relaykey", "runtime"):
+            with self.subTest(failure=failure):
+                self.env["FAIL"] = failure
+                self.trace.unlink(missing_ok=True)
+                result = self.run_installer()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("missing hardened runtime" if failure == "runtime" else
+                              "invalid publisher or identifier for " + failure, result.stdout)
+                self.assertEqual(self.trace.read_text(), "extracted\n")
+                for name in components:
+                    self.assertEqual((self.destination / name).read_bytes(), b"existing")
+
+        self.env["FAIL"] = ""
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for name in components:
+            self.assertEqual((self.destination / name).read_bytes(), payload)
 
     def test_macos_missing_helper_rejected_with_source_instructions(self):
         self.env["TEST_OS"] = "Darwin"

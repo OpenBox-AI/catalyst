@@ -20,7 +20,9 @@ type transferRequest struct {
 	original, retry, nonce string
 	expires                time.Time
 	started, closed        atomic.Bool
-	spent                  atomic.Pointer[transferSpend]
+	// asked is set once the system prompt is about to be shown.
+	asked atomic.Bool
+	spent atomic.Pointer[transferSpend]
 }
 
 func newTransferRequest(original, retry string) *transferRequest {
@@ -84,6 +86,7 @@ func reviewTransfer(ctx context.Context, in PerCallInput, ev CatalystActionEvalu
 			r.cancel()
 			return nil, false, transferUnavailable
 		}
+		r.asked.Store(true)
 		signed, err := request.Confirm()
 		if err != nil || r.closed.Load() || !ev.current(ctx) || !signed.Approved(b) {
 			r.cancel()

@@ -8,7 +8,7 @@ const OUTCOMES: Record<AlignmentReviewEntry["outcome"], [string, Tone]> = {
   blocked: ["Blocked", "err"],
   notify: ["Warned", "warn"],
   resolved: ["Answered", "brand"],
-  retry: ["Passed alignment on retry", "ok"],
+  retry: ["Passed the goal check on the second try", "ok"],
 };
 
 function recoveryTime(ms: number): string {
@@ -19,7 +19,7 @@ function recoveryTime(ms: number): string {
 export function AlignmentReview({ summary, compact = false }: { summary: AlignmentSummary; compact?: boolean }) {
   const entries = summary.entries ?? [];
   return (
-    <Card title="Local alignment" label="Local alignment">
+    <Card title="Goal checks" label="Goal checks">
       <CardBody className="flex flex-col gap-3">
         <Note>
           Since <time dateTime={summary.since} title={summary.since}>{when(summary.since)}</time>
@@ -30,7 +30,7 @@ export function AlignmentReview({ summary, compact = false }: { summary: Alignme
           <Badge>{summary.resolved} answered</Badge>
           <Badge>{summary.retried} {summary.retried === 1 ? "retry passed" : "retries passed"}</Badge>
         </Row>
-        {summary.history_gap && <Note>Some alignment history is missing for this period.</Note>}
+        {summary.history_gap && <Note>Some goal-check history is missing for this period.</Note>}
       </CardBody>
       {!compact && entries.length > 0 && (
         <DataTable>

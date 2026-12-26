@@ -63,9 +63,11 @@ type Options struct {
 
 // Deps are the injected collaborators (all faked in tests).
 type Deps struct {
-	Registrar Registrar
-	Installer provider.Installer
-	Out       io.Writer
+	// ReplaceIdentity requires fresh registration after confirmed deployment recovery.
+	ReplaceIdentity bool
+	Registrar       Registrar
+	Installer       provider.Installer
+	Out             io.Writer
 	// GenerateKey creates the RSA key a fresh registration proves possession of
 	// via its public JWK. workloadauth.GenerateKey when nil; a test injects a
 	// fake to avoid paying for RSA keygen on every case, or to drive an error.
@@ -223,7 +225,7 @@ func register(ctx context.Context, o Options, d Deps) (*Result, provider.Credent
 	// check: EnvIdentityPresent and readLocalCredentials both ask the v3
 	// question, so a legacy store falls through to registration below, same as
 	// no store at all.
-	if fromFile || devconfig.EnvIdentityPresent() {
+	if !d.ReplaceIdentity && (fromFile || devconfig.EnvIdentityPresent()) {
 		agentID := devconfig.ResolveAgentID()
 		res.Reused = true
 		res.AgentID = agentID

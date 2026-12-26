@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -473,7 +472,9 @@ rules:
 	}); err != nil {
 		t.Fatal(err)
 	}
+	children := hookChildrenOf(t, env)
 	t.Cleanup(func() {
+		children.wait(t)
 		waitForObservedJudge(t, scope, traceDir)
 		if testing.Verbose() || t.Failed() {
 			timings, _, _ := trace.Read(traceDir, func(r trace.Record) bool { return r.Stage == "worktree.snapshot" })
@@ -481,16 +482,7 @@ rules:
 				t.Logf("%s worktree snapshot: %s %v", r.EventType, r.Outcome, r.Detail)
 			}
 		}
-		// The executable releases its outer transfer lease after writing
-		// proc.exit. Wait for that lease before removing the fixture.
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		release, err := lockDesktopTransfer(ctx, home, true)
-		cancel()
-		if err != nil {
-			t.Errorf("wait for isolated hook transfer lease: %v", err)
-		} else {
-			release()
-		}
+		var err error
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
 			if err = os.RemoveAll(root); err == nil {
 				return
@@ -576,6 +568,7 @@ func (f observedWorktreeFixture) hookAs(t *testing.T, event, id, command string,
 	}
 	cmd := exec.CommandContext(t.Context(), f.bin, "hook", f.tool, managedHookArg, event)
 	cmd.Dir, cmd.Env, cmd.Stdin = f.repo, f.env, bytes.NewReader(input)
+	trackHookChildren(t, cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

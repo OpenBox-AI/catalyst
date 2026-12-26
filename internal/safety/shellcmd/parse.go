@@ -145,9 +145,10 @@ type Call struct {
 	// span.
 	HeredocStart, HeredocEnd int
 
-	opIdx      []int
-	flagArgIdx map[string][]int
-	nonLit     map[int]bool
+	possibleDirs []string // alternative locations for effect analysis when Cwd is unknown
+	opIdx        []int
+	flagArgIdx   map[string][]int
+	nonLit       map[int]bool
 	// globs are the Argv indexes of the literal words that hold an unquoted
 	// *, ? or [...], each with the directory its matches lie in (globDir).
 	globs map[int]string
@@ -228,6 +229,9 @@ type Parsed struct {
 	// expansion, or a name reference (declare -n). It is set for any variable
 	// name, not only a home variable, since a reference can point at one.
 	HomeEdits bool
+	// UnreadAssign reports a declaration builtin given a name built from an
+	// expansion (export $(cat .env)), which Assigned cannot list.
+	UnreadAssign bool
 	// Vars are the variables a bare assignment (NAME=v) or a declaration
 	// builtin (export NAME=v) sets, anywhere in the command. Their order and
 	// scope are not recorded: a reader that needs to know whether a call
@@ -375,6 +379,8 @@ type walker struct {
 	// homeEdits is set by a construct that changes a variable the model does
 	// not read (see Parsed.HomeEdits).
 	homeEdits bool
+	// unreadAssign: see Parsed.UnreadAssign.
+	unreadAssign bool
 	// nested is set by any construct that makes the command not Flat.
 	nested  bool
 	visited map[*syntax.CallExpr]bool
@@ -387,7 +393,7 @@ func (w *walker) fail(reason string) {
 }
 
 func (w *walker) result() Parsed {
-	out := Parsed{Unavailable: w.failed, Reason: w.reason, Assigned: w.assigned, Homes: w.homes, Vars: w.vars, HomeEdits: w.homeEdits, Flat: !w.failed && !w.nested}
+	out := Parsed{Unavailable: w.failed, Reason: w.reason, Assigned: w.assigned, Homes: w.homes, Vars: w.vars, HomeEdits: w.homeEdits, UnreadAssign: w.unreadAssign, Flat: !w.failed && !w.nested}
 	if len(w.calls) == 0 {
 		return out
 	}
@@ -442,6 +448,9 @@ func (w *walker) script(src string, st *state, depth int) (head, tail *Call) {
 		w.fail(ReasonCodeExpansion)
 	}
 	head, tail = w.stmts(f.Stmts, st)
+	if depth == 0 && !w.failed {
+		w.exportedDirectory(f.Stmts)
+	}
 	syntax.Walk(f, func(n syntax.Node) bool {
 		switch x := n.(type) {
 		case *syntax.CallExpr:
@@ -480,6 +489,9 @@ func (w *walker) script(src string, st *state, depth int) (head, tail *Call) {
 					if l, ok := a.Value.Parts[0].(*syntax.Lit); ok && strings.HasPrefix(l.Value, "-") && strings.Contains(l.Value, "n") {
 						w.homeEdits = true // declare -n: a name reference
 					}
+				}
+				if a.Name == nil && a.Value != nil && !strings.HasPrefix(printWord(a.Value), "-") {
+					w.unreadAssign = true
 				}
 			}
 		case syntax.Command, *syntax.CmdSubst, *syntax.ProcSubst:

@@ -40,37 +40,51 @@ function optionsOf(label: string) {
 }
 
 describe("Records", () => {
-  it("is one card: how long records are kept, and FinOps data, with no storage line", async () => {
+  it("is one section, History: how long records are kept, and Costs data, with no storage line", async () => {
     setup(saved(7));
-    const card = screen.getByRole("region", { name: "Records" });
-    expect(within(card).getByRole("combobox", { name: KEEP }).textContent).toBe("1 Week");
-    expect(optionsOf(KEEP)).toEqual(["1 Week", "1 Month", "3 Months", "1 Year"]);
-    expect(within(card).getByRole("button", { name: "Clear All…" })).toBeTruthy();
-    await waitFor(() => expect((within(card).getByRole("button", { name: "Clear All…" }) as HTMLButtonElement).disabled).toBe(false));
+    const card = screen.getByRole("region", { name: "History" });
+    expect(card.textContent).toContain("Detailed records cover seven days. History on this Mac isn’t encrypted.");
+    expect(within(card).getByRole("combobox", { name: KEEP }).textContent).toBe("1 week");
+    expect(optionsOf(KEEP)).toEqual(["1 week", "1 month", "3 months", "1 year"]);
+    expect(within(card).getByRole("button", { name: "Clear all…" })).toBeTruthy();
+    await waitFor(() => expect((within(card).getByRole("button", { name: "Clear all…" }) as HTMLButtonElement).disabled).toBe(false));
     expect(card.textContent).not.toMatch(/MiB|pending suggestions|Usage recording/);
   });
 
   it("offers an unlisted current retention as its own choice", () => {
     setup(saved(45));
-    expect(screen.getByRole("combobox", { name: KEEP }).textContent).toBe("45 Days");
-    expect(optionsOf(KEEP)).toEqual(["1 Week", "1 Month", "45 Days", "3 Months", "1 Year"]);
+    expect(screen.getByRole("combobox", { name: KEEP }).textContent).toBe("45 days");
+    expect(optionsOf(KEEP)).toEqual(["1 week", "1 month", "45 days", "3 months", "1 year"]);
   });
 
   it("reports a picked time, longer or shorter, without asking: the save confirms a shorter one", () => {
     const { onChange } = setup(saved(30));
-    pick(KEEP, "1 Year");
+    pick(KEEP, "1 year");
     expect(onChange).toHaveBeenLastCalledWith(365);
-    pick(KEEP, "1 Week");
+    pick(KEEP, "1 week");
     expect(onChange).toHaveBeenLastCalledWith(7);
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("locks a time set outside the app, and names who set it as their own data", () => {
-    setup(saved(30, { read_only: true, source: "managed", reason: "/Library/OpenBox/managed.json" }));
+  it("locks a time set outside the app, and says the organization set it", () => {
+    setup(saved(30, { read_only: true, source: "managed", reason: "/Library/Catalyst/managed.json" }));
     expect((screen.getByRole("combobox", { name: KEEP }) as HTMLButtonElement).disabled).toBe(true);
-    const path = screen.getByText("/Library/OpenBox/managed.json");
-    expect(path.closest("[data-user-content]")).not.toBeNull();
-    expect(path.parentElement?.textContent).toBe("Set by /Library/OpenBox/managed.json");
+    expect(screen.getByText("Locked by your organization")).toBeTruthy();
+    expect(screen.queryByText("/Library/Catalyst/managed.json")).toBeNull();
+  });
+
+  it("says what the window covers and what can outlast it, once", () => {
+    const cli = fakeCli({ "finops status": finopsStatus });
+    const bridge = createBridge(cli.transport);
+    render(<AppProvider runCli={bridge.runCli} platform={fakePlatform(cli)}><LocalData retention={saved(30)} days={30} effectiveDays={7} disabled={false} onChange={vi.fn()} /></AppProvider>);
+    const row = screen.getByRole("combobox", { name: KEEP }).closest('[data-slot="settings-item"]') as HTMLElement;
+    expect(row.textContent).toContain("Detailed activity, findings and usage on this Mac. Daily summaries are kept for up to 400 days.");
+    expect(row.textContent).not.toContain("In effect now");
+  });
+
+  it("offers a backup before shortening where backups can be exported", () => {
+    render(<ShortenRetention days={7} backup onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByRole("alertdialog", { name: "Keep records for less time?" }).textContent).toContain("To keep a copy, export a backup in General first.");
   });
 
   it("hides the row when the CLI lists no retention", () => {
@@ -81,8 +95,8 @@ describe("Records", () => {
 
   it("says an unreadable setting shows the default, and holds the default to repair it", () => {
     const { onChange } = setup(saved(7, { source: "invalid", reason: "retention.json is not valid JSON" }));
-    expect(screen.getByRole("status").textContent).toBe("Couldn't read the saved setting (retention.json is not valid JSON), so the default is shown.");
-    fireEvent.click(screen.getByRole("button", { name: "Use Default" }));
+    expect(screen.getByRole("status").textContent).toBe("Couldn’t read the saved setting (retention.json is not valid JSON), so the default is shown.");
+    fireEvent.click(screen.getByRole("button", { name: "Use default" }));
     expect(onChange).toHaveBeenCalledWith(7);
   });
 
@@ -90,24 +104,25 @@ describe("Records", () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
     render(<ShortenRetention days={7} onConfirm={onConfirm} onCancel={onCancel} />);
-    const dialog = screen.getByRole("alertdialog", { name: "Shorten Record Keeping?" });
-    expect(dialog.textContent).toContain("Records older than 1 Week are deleted at the next cleanup and can't be recovered.");
+    const dialog = screen.getByRole("alertdialog", { name: "Keep records for less time?" });
+    expect(dialog.textContent).toContain("Records older than 1 week will be deleted at the next cleanup and can’t be recovered. Daily summaries, settings and rules are kept.");
+    expect(dialog.textContent).not.toContain("export a backup");
     expect(within(dialog).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Shorten"]);
     fireEvent.click(within(dialog).getByRole("button", { name: "Shorten" }));
     expect(onConfirm).toHaveBeenCalledOnce();
     expect(onCancel).not.toHaveBeenCalled();
   });
 
-  it("clears local FinOps data only after CLEAR is typed, from a dialog whose Cancel comes first", async () => {
+  it("clears local Costs data only after CLEAR is typed, from a dialog whose Cancel comes first", async () => {
     const status = JSON.parse(finopsStatus.lines[0] ?? "{}");
     const { cli } = setup(saved(7), { "finops settings --request-stdin": { lines: [JSON.stringify({ ...status, kind: "settings" })] } });
-    const clearAll = await screen.findByRole("button", { name: "Clear All…" });
+    const clearAll = await screen.findByRole("button", { name: "Clear all…" });
     await waitFor(() => expect((clearAll as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(clearAll);
-    const dialog = screen.getByRole("dialog", { name: "Clear all FinOps data?" });
+    const dialog = screen.getByRole("dialog", { name: "Clear all usage and cost data?" });
     expect(dialog.textContent).toContain("Task names, costs and receipts are removed from this Mac. This can't be undone.");
-    expect(within(dialog).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Clear All"]);
-    const remove = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Clear All" });
+    expect(within(dialog).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Clear all"]);
+    const remove = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Clear all" });
     expect(remove.disabled).toBe(true);
     fireEvent.change(within(dialog).getByLabelText("Type CLEAR to confirm"), { target: { value: "clear" } });
     expect(remove.disabled).toBe(true);

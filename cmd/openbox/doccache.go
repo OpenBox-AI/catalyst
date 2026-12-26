@@ -119,7 +119,7 @@ func docInputs(v any) string {
 func (r *docCacheRun) sessionEntries() ([]sessionListEntry, error) {
 	if !r.read {
 		r.read = true
-		r.entries, r.readErr = r.a.sessionListEntries(r.db, r.now)
+		r.entries, r.readErr = r.a.sessionListEntries(r.db, r.now, "", "")
 	}
 	return r.entries, r.readErr
 }

@@ -11,6 +11,7 @@ export interface PlatformStrings {
   device: string;
   adminTitle: string;
   adminExplain: string;
+  uninstallAdmin?: { explain: string; unavailable: string; retryIntro: string };
   adminApprove: string;
   /** Shown instead of the approval when this build cannot run the administrator step. */
   adminUnavailableTitle: string;
@@ -19,7 +20,7 @@ export interface PlatformStrings {
   adminCancelled: string;
   /** Introduces the CLI's own commands for doing the step in a terminal instead. */
   adminManualIntro: string;
-  /** "Check Again" found the change still not made. */
+  /** "Check again" found the change still not made. */
   adminStillPending: string;
   /** The administrator step that installs, moves or removes OpenBox's hooks in an agent's
    *  administrator-owned settings, in place of adminExplain, adminUnavailable and adminStillPending. */
@@ -136,6 +137,16 @@ export interface SetupPrerequisites {
   mode?: "standalone" | "cloud";
 }
 
+/** Native Workspace preflight. Missing names a build or source restriction, or a required CLI capability. */
+export interface AgentSupport {
+  provider: string;
+  installed: boolean;
+  version?: string | null;
+  source?: string | null;
+  ok: boolean;
+  missing?: string | null;
+}
+
 export interface SetupState {
   jev?: { received: number; total: number };
   admin_failure?: AdminStepOutcome;
@@ -150,6 +161,9 @@ export interface SetupState {
   admin_cleanup?: string[];
   /** A running setup's place: `done` of `total` planned stages, and what runs now. */
   progress?: { done: number; total: number; label: string } | null;
+  /** Setup waits for "Allow administrator access?": the system asks for the password only after
+   *  Continue (`answerAdminAccess(true)`). "hooks" installs protection; "enrollment" an organisation. */
+  awaiting_admin?: "hooks" | "enrollment" | null;
 }
 
 export interface ProtectionAttempt {
@@ -251,7 +265,7 @@ export interface StartupUpgradeBridge {
 }
 
 export interface ProtectionLifecycleState {
-  phase: "checking" | "active" | "preparing" | "pausing" | "paused" | "resuming" | "recovery_required";
+  phase: "checking" | "active" | "preparing" | "pausing" | "paused" | "resuming" | "uninstalling" | "recovery_required";
   eligible: boolean;
   reason: string;
   message: string;
@@ -282,6 +296,10 @@ export interface AgentDownloads {
 
 /** What the screens may ask of the shell besides running the CLI. */
 export interface Platform {
+  workspaceSimulation?: boolean;
+  workspaceSession: import("./workspace").WorkspaceSession;
+  /** Whether the Workspace can run this agent as installed. Absent where it can't be asked. */
+  workspaceAgentSupport?(provider: string): Promise<AgentSupport>;
   strings: PlatformStrings;
   /** Section and settings tab IDs visible but unavailable in this app build. */
   upcoming?: ReadonlySet<string>;
@@ -292,6 +310,8 @@ export interface Platform {
   setupStatus(checkRecovery?: boolean): Promise<SetupState>;
   finishOnboarding(request: SetupRequest): Promise<SetupState>;
   cancelSetup(): Promise<SetupState>;
+  /** Answers "Allow administrator access?" while setup waits (`awaiting_admin`): Continue or Not now. */
+  answerAdminAccess?(allow: boolean): Promise<void>;
   retrySetupRecovery(): Promise<SetupState>;
   /** Takes out the administrator-owned hooks a rolled-back setup left (`admin_cleanup`). */
   removeSetupAdminHooks(): Promise<SetupState>;
@@ -301,12 +321,15 @@ export interface Platform {
   runAdmin(planPath: string): CliRun;
   /** Checked before any password prompt, so a build that would refuse never offers one. */
   adminReadiness(): Promise<AdminReadiness>;
+  onRelayVpnChanged?(listener: () => void): Promise<() => void>;
   /** macOS verifies cleanup inside the app. Windows hands off to the installed uninstaller. */
   uninstall:
     | { clearDesktopState(): Promise<void>; launch?: never }
     | { launch(): Promise<void>; clearDesktopState?: never };
   /** Whether OpenBox posts notifications, and the way to macOS's own notification settings. */
   notifications: NotificationsBridge;
+  /** Quits the app, where the platform can: the last step after Catalyst is removed. */
+  quit?: () => Promise<void>;
   installStatus(): Promise<InstallView | null>;
   onInstallStatus(listener: (view: InstallView) => void): Promise<() => void>;
   /** Replaces a newer installed CLI with this app's copy, after the developer confirmed it. */

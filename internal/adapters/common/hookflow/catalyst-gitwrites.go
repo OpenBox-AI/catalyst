@@ -284,7 +284,7 @@ func (g *gitRunPaths) readRepo(repo gitRepo, dir, home string) {
 			hooks = append(hooks, filepath.Join(gd, "hooks"))
 		}
 	}
-	entries, err := gitRunConfig(dir)
+	entries, err := gitConfigEntries(dir, gitRunConfigKeys)
 	if err != nil {
 		// The configuration could not be read: the repository's own
 		// hooks path, read from its config file, is covered all the same.
@@ -339,14 +339,14 @@ func (g *gitRunPaths) addHookTargets(dir string) {
 
 type gitConfigEntry struct{ origin, key, value string }
 
-// gitRunConfig reads gitRunConfigKeys as git in dir reads them (every scope,
+// gitConfigEntries reads the matching keys as git in dir reads them (every scope,
 // includes followed), with each value's origin file. No match is not an
 // error. It runs no program the repository names: config reads no index,
 // and fsmonitor is off all the same.
-func gitRunConfig(dir string) ([]gitConfigEntry, error) {
+func gitConfigEntries(dir, keys string) ([]gitConfigEntry, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitRunTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "config", "--includes", "--show-origin", "-z", "--get-regexp", gitRunConfigKeys)
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "config", "--includes", "--show-origin", "-z", "--get-regexp", keys)
 	cmd.Dir = dir
 	cmd.WaitDelay = 100 * time.Millisecond
 	out, err := cmd.Output()

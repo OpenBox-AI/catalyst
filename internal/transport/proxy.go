@@ -38,7 +38,10 @@ type Proxy struct {
 	engine  *goproxy.ProxyHttpServer
 	logf    func(format string, args ...any)
 
-	capturesBody func(*http.Request) bool
+	matchesCapture   func(host, path string) bool
+	normalizeCapture func(gateway.Captured, string, string) (gateway.Captured, bool)
+	capturesBody     func(*http.Request) bool
+	conversationKey  func(host, path, decoded string) (string, bool)
 
 	// attribution forwards to gateway.WithRequestAttribution on every per-host
 	// relay newRelay builds. Provider-specific; injected because this
@@ -82,6 +85,9 @@ func New(cfg Config, ca *CA, emitter gateway.Emitter, opts ...Option) (*Proxy, e
 		return nil, errors.New("transport: no emitter. A relay that cannot record is the gap this " +
 			"lane exists to close, so it is refused at construction rather than discovered in the field")
 	}
+	if ca.policy != nil && (cfg.Upstream != "" || cfg.Allowlist.hosts != nil || cfg.Allowlist.suffixes != nil) {
+		return nil, errors.New("transport: protected relay requires provider-derived destinations")
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -96,7 +102,13 @@ func New(cfg Config, ca *CA, emitter gateway.Emitter, opts ...Option) (*Proxy, e
 	}
 	p.handlerFor = p.newRelay
 	p.engine.OnRequest().HandleConnectFunc(p.onConnect)
-	p.engine.NonproxyHandler = pacHandler(cfg.Addr, cfg.Providers)
+	if ca.policy != nil {
+		rules := ca.policy.union(cfg.Providers)
+		p.cfg.Allowlist = NewAllowlistFromRules(rules...)
+		p.engine.NonproxyHandler = servePAC(pacBody(cfg.Addr, rules))
+	} else {
+		p.engine.NonproxyHandler = pacHandler(cfg.Addr, cfg.Providers)
+	}
 	return p.Apply(opts...), nil
 }
 
@@ -106,6 +118,16 @@ type Option func(*Proxy)
 // WithBodyCapture forwards gateway.WithBodyCapture to every per-host relay.
 func WithBodyCapture(capturesBody func(*http.Request) bool) Option {
 	return func(p *Proxy) { p.capturesBody = capturesBody }
+}
+
+// WithCaptureNormalizer forwards the capture policy to every per-host relay.
+func WithCaptureNormalizer(matches func(host, path string) bool, normalize func(gateway.Captured, string, string) (gateway.Captured, bool)) Option {
+	return func(p *Proxy) { p.matchesCapture, p.normalizeCapture = matches, normalize }
+}
+
+// WithConversationKey supplies the per-host gateway with the chat resolver.
+func WithConversationKey(resolve func(host, path, decoded string) (string, bool)) Option {
+	return func(p *Proxy) { p.conversationKey = resolve }
 }
 
 // WithRequestAttribution forwards gateway.WithRequestAttribution to every
@@ -184,6 +206,10 @@ func (p *Proxy) onConnect(host string, ctx *goproxy.ProxyCtx) (*goproxy.ConnectA
 		p.vlog("tunnel %s (not allowlisted; no interception, no capture)", host)
 		return &goproxy.ConnectAction{Action: goproxy.ConnectAccept}, host
 	}
+	// Reject ambiguous authority encodings before terminating managed TLS.
+	if p.ca.policy != nil && ctx != nil && ctx.Req != nil && ctx.Req.RequestURI != host {
+		return &goproxy.ConnectAction{Action: goproxy.ConnectReject}, host
+	}
 	return &goproxy.ConnectAction{
 		Action: goproxy.ConnectHijack,
 		Hijack: func(_ *http.Request, client net.Conn, _ *goproxy.ProxyCtx) {
@@ -202,6 +228,9 @@ func (p *Proxy) ServeIntercepted(client net.Conn, host string) error {
 
 func (p *Proxy) interceptConn(client net.Conn, host string) error {
 	defer client.Close()
+	if p.ca.policy != nil && !p.intercepts(host) {
+		return errSigningHost
+	}
 
 	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
 		return fmt.Errorf("transport: write CONNECT response for %s: %w", host, err)
@@ -259,6 +288,9 @@ func (p *Proxy) relayFor(host string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.ca.policy != nil && len(p.handlers) >= maxProtectedHosts {
+		clear(p.handlers)
+	}
 	p.handlers[key] = h
 	return h, nil
 }
@@ -275,7 +307,8 @@ func (p *Proxy) newRelay(host string) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("transport: build relay for %s: %w", host, err)
 	}
-	g = g.WithCapture(p.emitter)
+	g = g.WithCapture(p.emitter).WithConversationKey(p.conversationKey).
+		WithCaptureNormalizer(p.matchesCapture, p.normalizeCapture)
 	if p.capturesBody != nil {
 		g = g.WithBodyCapture(p.capturesBody)
 	}

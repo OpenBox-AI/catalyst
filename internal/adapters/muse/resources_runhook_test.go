@@ -36,6 +36,7 @@ func TestRunHookResourceLaneMuse(t *testing.T) {
 	t.Setenv(devconfig.EnvEnforcementFile, filepath.Join(sinks, "enforcements.jsonl"))
 	t.Setenv(devconfig.EnvPendingApprovalDir, filepath.Join(sinks, "pending-approvals"))
 	t.Setenv("OPENBOX_ADVISORY_FILE", filepath.Join(sinks, "advisories.jsonl"))
+	refuse, told := "", ""
 	dir, err := os.MkdirTemp("/tmp", "obmu")
 	if err != nil {
 		t.Fatal(err)
@@ -52,10 +53,16 @@ func TestRunHookResourceLaneMuse(t *testing.T) {
 			asked = append(asked, path+" "+req.Agent)
 			mu.Unlock()
 			switch path {
+			case "/told":
+				told = strings.Join(req.IncidentIDs, " ")
 			case "/touch":
+				if refuse != "" {
+					return &api.TouchResp{Refuse: refuse}, nil
+				}
 				return &api.TouchResp{Kind: "cluster", Acquire: &api.AcquireResp{Reason: "6.0 GB is not there now.", Queue: 1}}, nil
 			case "/inbox":
-				return &api.InboxResp{Questions: []string{"[OpenBox] kind-dev is running with no lease. Still yours?"}}, nil
+				return &api.InboxResp{Questions: []string{"[OpenBox] kind-dev is running with no lease. Still yours?"},
+					Incidents: []api.IncidentNote{{ID: "i1", Text: "Catalyst stopped `bash shard.sh` to keep this computer from crashing."}}}, nil
 			}
 			return &api.CountResp{}, nil
 		}))
@@ -95,7 +102,21 @@ func TestRunHookResourceLaneMuse(t *testing.T) {
 	mu.Lock()
 	got := strings.Join(asked, "|")
 	mu.Unlock()
-	if want := "/touch muse|/renew muse|/inbox muse|/end muse"; got != want {
+	if want := "/touch muse|/renew muse|/inbox muse|/told muse|/end muse"; got != want {
 		t.Fatalf("the lane was asked %q, want %q", got, want)
+	}
+
+	// A command that ran away: told before the next model call, and refused
+	// when it is asked again unchanged.
+	if told != "i1" || !strings.Contains(out.String(), "Catalyst stopped `bash shard.sh` to keep") {
+		t.Errorf("told %q with %q", told, out.String())
+	}
+	mu.Lock()
+	refuse = "Catalyst stopped `bash shard.sh` earlier: it grew to 212 processes."
+	mu.Unlock()
+	out.Reset()
+	RunHook("PreToolUse", strings.NewReader(pre), &out, quiet)
+	if !strings.Contains(out.String(), `"permissionDecision":"deny"`) || !strings.Contains(out.String(), refuse) {
+		t.Errorf("an unchanged retry: %q", out.String())
 	}
 }

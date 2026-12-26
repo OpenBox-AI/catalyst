@@ -159,7 +159,7 @@ func (o *OrgGate) prepare(ctx context.Context, logger *log.Logger, cl Governor, 
 	if guard, _ := ctx.Value(personalApprovalKey{}).(*personalApproval); guard != nil && guard.autonomous {
 		if fs, ok := o.Source.(localcore.FileSource); ok {
 			var err error
-			src, root, repo, err = o.autonomousSource(fs, changes, actionRunDirs(o.Cwd, toolName, input))
+			src, root, repo, err = o.actionSource(fs, changes, o.Cwd, toolName, input)
 			if err != nil {
 				return &orgAttempt{broken: "OpenBox could not determine the repository for this action."}
 			}
@@ -231,7 +231,8 @@ func (o *OrgGate) outsideEveryRepository() bool {
 // a change's path is unknown or the changes span two checkouts: the call
 // then cannot be checked against a single repository's rules.
 func changedCheckout(changes []constraints.FileChange) (root string, placed bool) {
-	return ruleTargetCheckout(changes, "", nil)
+	root, err := ruleTargetCheckout(changes, "", nil)
+	return root, err == nil
 }
 
 // A non-Git directory with its own .openbox/constraints.yaml is a rule scope
@@ -241,14 +242,14 @@ func changedCheckout(changes []constraints.FileChange) (root string, placed bool
 // write to a variable, git apply of its input) is placed in the directories
 // the action runs in (runDirs, from constraints.RunDirs), so the rules of that
 // checkout still apply to it. With no run directories it cannot be placed.
-func ruleTargetCheckout(changes []constraints.FileChange, directory string, runDirs []string) (root string, placed bool) {
+func ruleTargetCheckout(changes []constraints.FileChange, directory string, runDirs []string) (root string, err error) {
 	var sawTarget bool
 	for _, fc := range changes {
 		locations := []string{firstNonEmptyPath(fc.CanonicalPath, fc.Path), firstNonEmptyPath(fc.OldCanonicalPath, fc.OldPath)}
 		unresolved := fc.Path == "" && fc.CanonicalPath == ""
 		if unresolved {
 			if len(runDirs) == 0 {
-				return "", false
+				return "", errUnknownLocation
 			}
 			locations = runDirs
 		}
@@ -256,16 +257,20 @@ func ruleTargetCheckout(changes []constraints.FileChange, directory string, runD
 			if p == "" {
 				continue
 			}
-			c := enclosingCheckout(p)
+			dir := filepath.Dir(filepath.Clean(p))
 			if unresolved {
-				c = checkoutAt(p)
+				dir = p
+			}
+			c, err := checkoutAt(dir)
+			if err != nil {
+				return "", err
 			}
 			if directory != "" {
 				if c == "" && check.Within(p, directory) {
 					c = directory
 				}
 				if sawTarget && root != c {
-					return "", false
+					return "", errConflictingRoots
 				}
 				root, sawTarget = c, true
 				continue
@@ -275,11 +280,11 @@ func ruleTargetCheckout(changes []constraints.FileChange, directory string, runD
 			case root == "":
 				root = c
 			case c != root:
-				return "", false
+				return "", errConflictingRoots
 			}
 		}
 	}
-	return root, true
+	return root, nil
 }
 
 func firstNonEmptyPath(a, b string) string {
@@ -289,22 +294,18 @@ func firstNonEmptyPath(a, b string) string {
 	return b
 }
 
-// enclosingCheckout is the nearest directory above p holding a .git entry
-// (a directory, or the file a linked worktree has), "" when there is none.
-func enclosingCheckout(p string) string {
-	return checkoutAt(filepath.Dir(filepath.Clean(p)))
-}
-
 // checkoutAt is the nearest directory at or above dir holding a .git entry,
 // "" when there is none.
-func checkoutAt(dir string) string {
+func checkoutAt(dir string) (string, error) {
 	for dir = filepath.Clean(dir); ; {
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-			return dir
+			return dir, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return ""
+			return "", nil
 		}
 		dir = parent
 	}
@@ -516,7 +517,7 @@ func (o *OrgGate) autonomousRules(tool string, input json.RawMessage) (string, [
 	if !ok {
 		return "", nil, nil
 	}
-	effective, root, repo, err := o.autonomousSource(fs, ruleTargetPaths(o.Scope, o.Cwd, tool, input), actionRunDirs(o.Cwd, tool, input))
+	effective, root, repo, err := o.actionSource(fs, ruleTargetPaths(o.Scope, o.Cwd, tool, input), o.Cwd, tool, input)
 	if err != nil {
 		return "", nil, err
 	}
@@ -524,17 +525,24 @@ func (o *OrgGate) autonomousRules(tool string, input json.RawMessage) (string, [
 	return root, rules, err
 }
 
-// actionRunDirs is where the action runs, canonical like the paths of the
-// changes it is compared with; nil when that is only known at run time.
-func actionRunDirs(cwd, tool string, input json.RawMessage) []string {
-	dirs, ok := constraints.RunDirs(tool, input, cwd)
-	if !ok {
-		return nil
+// actionSource uses resolved shell locations only to select a rule owner.
+// The original changes still supply the policy evidence.
+func (o *OrgGate) actionSource(fs localcore.FileSource, changes []constraints.FileChange, cwd, tool string, input json.RawMessage) (localcore.FileSource, string, string, error) {
+	if cleanup := constraints.CleanupForRules(tool, input, cwd, changes); cleanup != nil {
+		if cleanup.Target == "" {
+			return fs, "", "", errUnknownCleanupLocation
+		}
+		root, ok := cleanupCheckout(o.Scope.Checkout, changes, *cleanup)
+		if !ok {
+			return fs, "", "", errUnverifiedCleanup
+		}
+		return o.sourceForTarget(fs, root)
 	}
+	dirs, _ := constraints.RunDirs(tool, input, cwd)
 	for i, d := range dirs {
 		dirs[i] = constraints.Canonical(d)
 	}
-	return dirs
+	return o.autonomousSource(fs, changes, dirs)
 }
 
 func (o *OrgGate) autonomousSource(fs localcore.FileSource, changes []constraints.FileChange, runDirs []string) (localcore.FileSource, string, string, error) {
@@ -545,13 +553,17 @@ func (o *OrgGate) autonomousSource(fs localcore.FileSource, changes []constraint
 			directory = o.Scope.Checkout
 		}
 	}
-	target, placed := ruleTargetCheckout(changes, directory, runDirs)
-	if !placed {
-		return fs, "", "", errors.New("the action does not identify a single repository")
+	target, err := ruleTargetCheckout(changes, directory, runDirs)
+	if err != nil {
+		return fs, "", "", err
 	}
 	if target == "" && (!outsideGit || (directory != "" && len(changes) == 0)) {
 		target = o.Scope.Checkout
 	}
+	return o.sourceForTarget(fs, target)
+}
+
+func (o *OrgGate) sourceForTarget(fs localcore.FileSource, target string) (localcore.FileSource, string, string, error) {
 	repo := o.repo()
 	if repo == "" {
 		repo = fs.Repo
@@ -594,7 +606,7 @@ func CatalystRulesFor(g *OrgGate, scope constraints.Scope, cwd, tool string, inp
 			repo = localcore.CheckoutRepo(osUserName(), scope.Checkout)
 		}
 		source := localcore.FileSource{Home: home, AgentID: scope.AgentID, Repo: repo, RepoRoot: scope.Checkout}
-		fs, root, repo, err := g.autonomousSource(source, ruleTargetPaths(scope, cwd, tool, input), actionRunDirs(cwd, tool, input))
+		fs, root, repo, err := g.actionSource(source, ruleTargetPaths(scope, cwd, tool, input), cwd, tool, input)
 		if err != nil {
 			return "", nil, err
 		}

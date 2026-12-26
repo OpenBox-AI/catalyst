@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -240,7 +241,7 @@ func TestEarnedFalseByHandIsIgnored(t *testing.T) {
 }
 
 // The measured layer never raises a check: every check at Warn under
-// Recommended stays at Warn with a promotion-worthy history (250 interruptions
+// Recommended stays at Warn, and an optional pack stays off, with a promotion-worthy history (250 interruptions
 // left unmarked past the acceptance week, none marked wrong), in Personal and
 // in Cloud mode.
 func TestMeasuredHistoryNeverRaisesAWarnCheck(t *testing.T) {
@@ -259,7 +260,11 @@ func TestMeasuredHistoryNeverRaisesAWarnCheck(t *testing.T) {
 				t.Fatalf("preset %s, want %s", s.Preset, DefaultPreset)
 			}
 			for _, ch := range cat.Checks {
-				if s.Mode(ch.ID) != Monitor || s.CheckSources[ch.ID] != SourcePreset || s.Measured[ch.ID].Kind != "" {
+				want := Monitor
+				if slices.Contains(builtin.Optional, ch.ID) {
+					want = Off
+				}
+				if s.Mode(ch.ID) != want || s.CheckSources[ch.ID] != SourcePreset || s.Measured[ch.ID].Kind != "" {
 					t.Errorf("%s is %s from %s (measured %+v)", ch.ID, s.Mode(ch.ID), s.CheckSources[ch.ID], s.Measured[ch.ID])
 				}
 			}

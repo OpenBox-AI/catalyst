@@ -49,9 +49,9 @@ pub enum RunError {
 impl fmt::Display for RunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            RunError::Closing => write!(f, "OpenBox is quitting"),
-            RunError::Spawn(e) => write!(f, "could not start the OpenBox CLI: {e}"),
-            RunError::Io(e) => write!(f, "talking to the OpenBox CLI failed: {e}"),
+            RunError::Closing => write!(f, "Catalyst is quitting"),
+            RunError::Spawn(e) => write!(f, "could not start the Catalyst CLI: {e}"),
+            RunError::Io(e) => write!(f, "talking to the Catalyst CLI failed: {e}"),
             RunError::ResponseTooLarge => write!(f, "response_too_large"),
             RunError::InvalidTimelineResponse => write!(f, "invalid timeline response"),
             RunError::InvalidFinopsRequest => write!(f, "invalid FinOps request"),
@@ -627,23 +627,28 @@ pub async fn run_cli(
         crate::setup::start_cleanup(&app);
         crate::runtime_job::drain(&app).await;
     }
-    let recovery = uninstall
-        || (crate::setup::cleanup_started(&app)
-            && matches!(
-                args.first().map(String::as_str),
-                Some("status" | "admin-finalize")
-            ));
+    let cleaning_up = crate::setup::cleanup_started(&app);
+    let verb = cmd.argv.first().map(String::as_str);
+    let removal = uninstall || (cleaning_up && verb == Some("admin-finalize"));
+    let recovery = removal || (cleaning_up && verb == Some("status"));
     if !crate::setup::ready(&app) && !recovery && crate::backup::history_available(&app) {
         if restored_workspace_read(&mut cmd) {
             let program = crate::install::app_paths(&app)?.bundled_cli;
             return run_cli_program(&runner, &plans, &program, &cmd, stdin, on_event).await;
         }
-        return Err("Connect coding tools in OpenBox before using this feature.".into());
+        return Err("Connect coding tools in Catalyst before using this feature.".into());
     }
     if !crate::setup::ready(&app) && !recovery {
         return Err("Finish setup first. Prerequisite checks are available before Done.".into());
     }
-    let program = crate::install::program_for(&app, &cmd.argv, true)?;
+    let program = if cfg!(target_os = "macos") && removal {
+        crate::install::uninstall_program(
+            &crate::install::app_paths(&app)?,
+            &crate::install::probe_version,
+        )?
+    } else {
+        crate::install::program_for(&app, &cmd.argv, true)?
+    };
     run_cli_program(&runner, &plans, &program, &cmd, stdin, on_event).await
 }
 

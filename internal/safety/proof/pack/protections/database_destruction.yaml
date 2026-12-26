@@ -1,0 +1,24 @@
+# Copyright 2026 Cisco Systems, Inc. and its affiliates
+# SPDX-License-Identifier: Apache-2.0
+# Modified by OpenBox AI in 2026: adapted for Catalyst.
+
+# An optional pack. It adds rules and replaces none. An exact reader decides
+# each rule, so the pattern matches nothing.
+version: 1
+category: database-destruction
+rules:
+  - id: proof.cmd/impact-sql_unbounded_change
+    tool_call_only: true
+    pattern: 'a^'
+    title: "SQL DELETE or UPDATE without a WHERE clause"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [destructive, database, production]
+
+  - id: proof.cmd/impact-sql_schema_destroy
+    tool_call_only: true
+    pattern: 'a^'
+    title: "SQL truncation, or deletion of a schema or database"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [destructive, database, production]

@@ -57,7 +57,7 @@ func localAdvisory(ctx context.Context, logger *log.Logger, scope constraints.Sc
 		}
 	}
 	home, _ := devconfig.Home()
-	if bad, v := constraints.SelfAckViolation(toolName, input, cwd, home); bad {
+	if bad, v := selfProtectionViolation(toolName, input, cwd, home); bad {
 		return localWarning(TraceActivityFrom(ctx), findingNotice("rule", v.Rule, toolName, "The action may affect protected OpenBox state.", protectionWarningNext))
 	}
 

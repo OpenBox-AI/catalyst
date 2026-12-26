@@ -52,26 +52,26 @@ describe("activity detail", () => {
     expect(dialog.getAttribute("data-slot")).toBe("dialog-content");
     expect(dialog.className).toEqual(expect.stringContaining("sm:max-w-160"));
     expect(dialog.className).toContain("max-h-11/12");
-    expect(within(dialog).getByTitle("Allowed by OpenBox and succeeded")).toBeTruthy();
+    expect(within(dialog).getByTitle("Allowed by Catalyst and succeeded")).toBeTruthy();
     expect(within(dialog).getByText("Allowed and succeeded")).toBeTruthy();
     await within(dialog).findByRole("heading", { name: "Input and output" });
     expect(within(dialog).getByRole("heading", { name: "Input" })).toBeTruthy();
     expect(within(dialog).getByRole("heading", { name: "Output" })).toBeTruthy();
     expect(within(dialog).getByText("README.md")).toBeTruthy();
     expect(within(dialog).getByText("Allowed by your rules.")).toBeTruthy();
-    expect(within(dialog).queryByRole("button", { name: "Open Goal & Rules" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Open Goal & rules" })).toBeNull();
     expectNothingAbsent();
     // Only reads: the activity, then the storage Keep this evidence reports. Nothing is saved unasked.
     await within(dialog).findByText(/Kept until you delete it/);
     expect(cli.argsOf()).toEqual([keyOf(item.activity_id), EVIDENCE_LIST]);
   });
 
-  it("gives the reason OpenBox recorded for a block, a halt, a hold and a warning", async () => {
+  it("gives the reason Catalyst recorded for a block, a halt, a hold and a warning", async () => {
     const cases = [
-      ["blocked", check("block", { source: "local_constraints" }), "Blocked by your session rules. The block reached Claude, so this did not run."],
-      ["halted", check("halt"), "Halted by your rules. The halt reached Claude, so this did not run."],
+      ["blocked", check("block", { source: "local_constraints" }), "Blocked by this chat’s rules. Claude Code got the message, so this didn’t run."],
+      ["halted", check("halt"), "Stopped by your rules. Claude Code got the message, so this didn’t run."],
       ["held", check("require_approval"), "Held for your approval by your rules."],
-      ["warning", check("warn", { source: "local_constraints" }), "Warning from your session rules."],
+      ["warning", check("warn", { source: "local_constraints" }), "Warning from this chat’s rules."],
     ] as const;
     for (const [status, governance, sentence] of cases) {
       const item = action(30, AT, "Write", '{"file_path":"src/billing.ts"}', status, { governance: [governance], execution: status === "blocked" || status === "halted" ? "prevented" : "succeeded" });
@@ -80,7 +80,7 @@ describe("activity detail", () => {
       const why = screen.getByText(/^Reason:/);
       expect(why.textContent, status).toBe("Reason: The edit touches billing/, which your rules protect.");
       // The reason sits under the check sentence, inside OpenBox checks.
-      expect(why.closest("section")?.querySelector("h4")?.textContent).toBe("OpenBox checks");
+      expect(why.closest("section")?.querySelector("h4")?.textContent).toBe("Catalyst checks");
       expect(why.previousElementSibling?.textContent).toBe(sentence);
       expectNothingAbsent();
       view.unmount();
@@ -91,7 +91,7 @@ describe("activity detail", () => {
     const item = action(31, AT, "Write", '{"file_path":"x.ts"}', "blocked");
     for (const reason of [undefined, { state: "capture_disabled" as const }, { state: "not_recorded" as const }, { state: "provider_unreported" as const }, captured("  ")]) {
       const view = open(activityDoc(item, reason ? { reason } : {}));
-      expect(await screen.findByText("Blocked by your rules. The block reached Claude, so this did not run.")).toBeTruthy();
+      expect(await screen.findByText("Blocked by your rules. Claude Code got the message, so this didn’t run.")).toBeTruthy();
       expect(screen.queryByText(/Reason/)).toBeNull();
       expectNothingAbsent();
       view.unmount();
@@ -108,16 +108,16 @@ describe("activity detail", () => {
     const bundle = { schema_version: 1, id: `ar1_${"a".repeat(64)}_${"b".repeat(48)}`, session_ref: TIMELINE_REF, source_kind: "activity", source_id: item.activity_id, saved_at: AT, completeness: "complete", missing_parts: [], data: {} };
     const { cli } = open(activityDoc(item, { input: captured('{"file_path":"x.ts"}') }), { routes: { [EVIDENCE_PRESERVE]: { lines: [cliDoc({ mode: "preserve", session_ref: TIMELINE_REF, bundle })] } } });
     const dialog = screen.getByRole("dialog");
-    const keep = await within(dialog).findByRole("region", { name: "Preserve evidence" });
-    expect(within(keep).getByRole("heading", { name: "Keep this evidence" })).toBeTruthy();
+    const keep = await within(dialog).findByRole("region", { name: "Save a copy" });
+    expect(within(keep).getByRole("heading", { name: "Save a copy" })).toBeTruthy();
     // It is the last section, ruled off from the one above it.
     expect(keep.parentElement?.className).toContain("border-t");
     expect(keep.parentElement?.nextElementSibling).toBeNull();
-    const button = within(keep).getByRole("button", { name: "Preserve evidence" });
+    const button = within(keep).getByRole("button", { name: "Save copy" });
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
     expect(cli.argsOf()).not.toContain(EVIDENCE_PRESERVE);
     fireEvent.click(button);
-    expect((await within(keep).findByRole("status")).textContent).toBe("Saved locally. Find it in Settings → Privacy.");
+    expect((await within(keep).findByRole("status")).textContent).toBe("Saved locally. Find it in Settings › Privacy.");
     const call = cli.calls.find((c) => c.args.join(" ") === EVIDENCE_PRESERVE);
     expect(JSON.parse(call?.stdin ?? "{}")).toEqual({ session_ref: TIMELINE_REF, snapshot: TIMELINE_SNAPSHOT, activity_id: item.activity_id });
   });
@@ -125,33 +125,33 @@ describe("activity detail", () => {
   it("explains a block that reached the agent and one that did not", async () => {
     const reached = action(2, AT, "Write", '{"file_path":"x.ts"}', "blocked");
     const view = open(activityDoc(reached));
-    expect(await screen.findByText("Blocked by your rules. The block reached Claude, so this did not run.")).toBeTruthy();
-    expect(within(screen.getByRole("dialog")).getByText("Blocked by OpenBox")).toBeTruthy();
+    expect(await screen.findByText("Blocked by your rules. Claude Code got the message, so this didn’t run.")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText("Catalyst stopped this")).toBeTruthy();
     expectNothingAbsent();
     view.unmount();
     const torn = action(3, AT, "Write", '{"file_path":"x.ts"}', "block_not_applied", { execution: "succeeded", governance: [check("block", { source: "safety", write_state: "partial" })] });
     open(activityDoc(torn));
-    expect(await screen.findByText("The block from an OpenBox safety check has no confirmed refusal from Claude.")).toBeTruthy();
-    expect(within(screen.getByRole("dialog")).getByText("Block not applied")).toBeTruthy();
-    expect(screen.queryByTitle("Allowed by OpenBox and succeeded")).toBeNull();
+    expect(await screen.findByText("A Catalyst safety check blocked this, but we can’t confirm Claude Code stopped. Check the result below.")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText("Block didn’t take effect")).toBeTruthy();
+    expect(screen.queryByTitle("Allowed by Catalyst and succeeded")).toBeNull();
   });
 
   it("never says a block reached the agent unless it landed, agreeing with the list's Block not applied", async () => {
     // Emitted and refused, but with no completed write: the list reads "Block not applied", so must the detail.
     const unwritten = action(20, AT, "Write", '{"file_path":"x.ts"}', "block_not_applied", { execution: "succeeded", governance: [check("block", { write_state: undefined })] });
     const view = open(activityDoc(unwritten));
-    expect(await screen.findByText("The block from your rules has no confirmed refusal from Claude.")).toBeTruthy();
-    expect(screen.queryByText(/The block reached Claude/)).toBeNull();
+    expect(await screen.findByText("Your rules blocked this, but we can’t confirm Claude Code stopped. Check the result below.")).toBeTruthy();
+    expect(screen.queryByText(/got the message/)).toBeNull();
     view.unmount();
     // Even a check that looks landed cannot contradict the CLI's own status.
     const contradicted = action(21, AT, "Write", '{"file_path":"x.ts"}', "block_not_applied", { execution: "succeeded", governance: [check("block")] });
     const second = open(activityDoc(contradicted));
-    expect(await screen.findByText("The block from your rules has no confirmed refusal from Claude.")).toBeTruthy();
+    expect(await screen.findByText("Your rules blocked this, but we can’t confirm Claude Code stopped. Check the result below.")).toBeTruthy();
     second.unmount();
     // An execution claim alone cannot attribute the refusal to this check.
     const prevented = action(22, AT, "Write", '{"file_path":"x.ts"}', "blocked", { execution: "prevented", governance: [check("block", { emitted: false, write_state: undefined })] });
     open(activityDoc(prevented));
-    expect(await screen.findByText("The block from your rules has no confirmed refusal from Claude.")).toBeTruthy();
+    expect(await screen.findByText("Your rules blocked this, but we can’t confirm Claude Code stopped. Check the result below.")).toBeTruthy();
   });
 
   it("shows the recorded rule and timing of a finding in tool output without promising success", async () => {
@@ -160,13 +160,13 @@ describe("activity detail", () => {
       findings: [{ category: "security", rule_id: "secret-in-source", tool_output: true }],
     });
     open(activityDoc(item));
-    expect(await screen.findByText("OpenBox found this in the tool output, after the tool returned.")).toBeTruthy();
+    expect(await screen.findByText("Catalyst found this in the tool output, after the tool returned.")).toBeTruthy();
     expect(screen.getByText(/Safety check · secret-in-source/)).toBeTruthy();
-    expect(screen.queryByText(/succeeded|Blocked by OpenBox/)).toBeNull();
+    expect(screen.queryByText(/succeeded|Catalyst stopped this/)).toBeNull();
   });
 
   it("explains a skipped review even when no reason was recorded", async () => {
-    const review = action(23, AT, "review", undefined, undefined, { kind: "review", tool: undefined, title: "OpenBox review" });
+    const review = action(23, AT, "review", undefined, undefined, { kind: "review", tool: undefined, title: "Catalyst review" });
     open(activityDoc(review), { selection: { id: review.activity_id, label: "OpenBox could not review 1 flagged change", at: AT, status: null, review: { flagged: 1 } } });
     expect(await screen.findByText("OpenBox could not review 1 flagged change.")).toBeTruthy();
   });
@@ -175,12 +175,12 @@ describe("activity detail", () => {
     const item = action(4, AT, "Bash", '{"command":"rm"}', "warning", { governance: [check("warn", { source: "local_constraints" }), check("notify", { source: "local_constraints" }), check("require_approval"), check("allow"), check("SOMETHING_NEW")] });
     const onOpenGoal = vi.fn();
     open(activityDoc(item), { onOpenGoal });
-    expect(await screen.findByText("Warning from your session rules.")).toBeTruthy();
-    expect(screen.getAllByText("Warning from your session rules.")).toHaveLength(1);
+    expect(await screen.findByText("Warning from this chat’s rules.")).toBeTruthy();
+    expect(screen.getAllByText("Warning from this chat’s rules.")).toHaveLength(1);
     expect(screen.getByText("Held for your approval by your rules.")).toBeTruthy();
     expect(screen.getByText("Allowed by your rules.")).toBeTruthy();
-    expect(screen.getByText("OpenBox returned a decision this app does not recognise (SOMETHING_NEW).")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Open Goal & Rules" }));
+    expect(screen.getByText("Catalyst made a decision this version of the app can’t show. Update Catalyst to see it.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open Goal & rules" }));
     expect(onOpenGoal).toHaveBeenCalledTimes(1);
   });
 
@@ -196,30 +196,30 @@ describe("activity detail", () => {
   it("says when the agent refused an action on its own, with its reason only when captured", async () => {
     const denied = action(6, AT, "Bash", '{"command":"git push"}', "denied", { governance: [] });
     const view = open(activityDoc(denied, { reason: captured("Not allowed in plan mode.") }));
-    expect(await screen.findByText("OpenBox did not decide this one: Claude Code refused it on its own. Reason: Not allowed in plan mode.")).toBeTruthy();
+    expect(await screen.findByText("Catalyst did not decide this one: Claude Code refused it itself. Reason: Not allowed in plan mode.")).toBeTruthy();
     expect(within(screen.getByRole("dialog")).getByText("Denied by Claude Code")).toBeTruthy();
     expectNothingAbsent();
     view.unmount();
     open(activityDoc(denied, { reason: { state: "capture_disabled" } }));
-    expect(await screen.findByText("OpenBox did not decide this one: Claude Code refused it on its own.")).toBeTruthy();
+    expect(await screen.findByText("Catalyst did not decide this one: Claude Code refused it itself.")).toBeTruthy();
   });
 
   it("explains why OpenBox could not review flagged changes", async () => {
-    const review = action(7, AT, "review", undefined, undefined, { kind: "review", tool: undefined, title: "OpenBox review" });
-    open(activityDoc(review), { selection: { id: review.activity_id, label: "OpenBox could not review 2 flagged changes", at: AT, status: null, review: { flagged: 2, reason: "stop_hook_active" } } });
-    expect(screen.getByRole("dialog", { name: "OpenBox could not review 2 flagged changes" })).toBeTruthy();
-    expect(await screen.findByText("OpenBox could not review 2 flagged changes because Claude was already finishing after an earlier stop.")).toBeTruthy();
+    const review = action(7, AT, "review", undefined, undefined, { kind: "review", tool: undefined, title: "Catalyst review" });
+    open(activityDoc(review), { selection: { id: review.activity_id, label: "Catalyst could not review 2 flagged changes", at: AT, status: null, review: { flagged: 2, reason: "stop_hook_active" } } });
+    expect(screen.getByRole("dialog", { name: "Catalyst could not review 2 flagged changes" })).toBeTruthy();
+    expect(await screen.findByText("Catalyst could not review 2 flagged changes because Claude Code was already finishing after an earlier stop.")).toBeTruthy();
   });
 
   it.each([
-    [{ state: "not_recorded", withheld_reason: "safety_check_incomplete" }, "OpenBox withheld the command because the safety check didn’t finish."],
-    [{ state: "not_recorded", withheld_reason: "private_session" }, "OpenBox withheld the command because this session was private."],
-    [{ state: "not_recorded", withheld_reason: "private_response" }, "OpenBox withheld the command because it contained a private review response."],
-    [{ state: "not_recorded", withheld_reason: "redaction_failed" }, "OpenBox withheld the command because it couldn’t safely redact sensitive information."],
-    [{ state: "not_recorded", withheld_reason: "command_unavailable" }, "OpenBox couldn’t identify the command in the tool input."],
+    [{ state: "not_recorded", withheld_reason: "safety_check_incomplete" }, "Catalyst withheld the command because the safety check didn’t finish."],
+    [{ state: "not_recorded", withheld_reason: "private_session" }, "Catalyst didn’t save the command because this chat is private."],
+    [{ state: "not_recorded", withheld_reason: "private_response" }, "Catalyst withheld the command because it contained a private review response."],
+    [{ state: "not_recorded", withheld_reason: "redaction_failed" }, "Catalyst didn’t save the command because it couldn’t safely hide the private information in it."],
+    [{ state: "not_recorded", withheld_reason: "command_unavailable" }, "Catalyst couldn’t find the command in what the agent sent."],
     [{ state: "not_recorded" }, "The command wasn’t saved. This record doesn’t say why."],
     [{ state: "provider_unreported" }, "No command was saved with this event."],
-    [{ state: "unreadable" }, "OpenBox couldn’t read the saved command."],
+    [{ state: "unreadable" }, "Catalyst couldn’t read the saved command."],
   ] as const)("explains missing shell input alongside captured output for %o", async (input, notice) => {
     const item = action(8, AT, "Bash", "output only", "ok", { content_availability: { input } });
     open(activityDoc(item, { input, output: captured("output only") }));
@@ -253,7 +253,7 @@ describe("activity detail", () => {
     const key = keyOf(item.activity_id);
     const { cli } = open(doc, { routes: { [`${key} --bodies`]: reply(activityDoc(item, { input: captured("short and then the rest") })) } });
     expect(await screen.findByText(/Preview shortened/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Load Full Content" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load full content" }));
     expect(await screen.findByText("short and then the rest")).toBeTruthy();
     expect(timelineReads(cli)).toEqual([key, `${key} --bodies`]);
     // Loading full content keeps the Keep this evidence section as it was: storage is read once.
@@ -279,28 +279,28 @@ describe("activity detail", () => {
     // A message is not an input or an output, and its section does not name itself twice.
     expect(within(dialog).queryByRole("heading", { name: "Input and output" })).toBeNull();
     expect(within(dialog).getAllByRole("heading", { name: "Message" })).toHaveLength(1);
-    fireEvent.click(within(section).getByRole("button", { name: "Load Full Content" }));
+    fireEvent.click(within(section).getByRole("button", { name: "Load full content" }));
     await waitFor(() => expect(within(dialog).getByRole("heading", { name: "Message" }).closest("section")!.querySelector('[data-slot="captured-content"]')?.textContent).toBe(full));
     expect(within(dialog).queryByText(/Preview shortened/)).toBeNull();
-    expect(within(dialog).queryByRole("button", { name: "Load Full Content" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Load full content" })).toBeNull();
     expect(timelineReads(cli)).toEqual([key, `${key} --bodies`]);
     // Keep this evidence stays the last section.
-    expect(within(dialog).getByRole("region", { name: "Preserve evidence" }).parentElement?.nextElementSibling).toBeNull();
+    expect(within(dialog).getByRole("region", { name: "Save a copy" }).parentElement?.nextElementSibling).toBeNull();
   });
 
   it("says capture was off for a message, and keeps one Load Full Content beside input and output", async () => {
     const quiet = action(16, AT, "message", undefined, undefined, { kind: "observation", tool: undefined, title: "Message" });
     const view = open(activityDoc(quiet, { message: { state: "capture_disabled" } }), { selection: { id: quiet.activity_id, label: "Message from Claude", at: AT, status: null } });
     const heading = await screen.findByRole("heading", { name: "Message", level: 4 });
-    expect(within(heading.closest("section")!).getByText("Capture is off")).toBeTruthy();
+    expect(within(heading.closest("section")!).getByText("Not saved — turn on Save prompts and commands in Settings › Privacy")).toBeTruthy();
     expectNothingAbsent();
     view.unmount();
     // A message beside input and output: the one button closes the last text section.
     const both = action(17, AT, "Bash", "x", "ok");
     open(activityDoc(both, { message: captured("A note"), input: captured("x") }, { representation_truncated: { message: true } }));
     const io = await screen.findByRole("heading", { name: "Input and output" });
-    expect(screen.getAllByRole("button", { name: "Load Full Content" })).toHaveLength(1);
-    expect(within(io.closest("section")!).getByRole("button", { name: "Load Full Content" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Load full content" })).toHaveLength(1);
+    expect(within(io.closest("section")!).getByRole("button", { name: "Load full content" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Message" }).compareDocumentPosition(io) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -309,9 +309,9 @@ describe("activity detail", () => {
     const key = keyOf(item.activity_id);
     const doc = activityDoc(item, { input: captured("short") }, { representation_truncated: { input: true } });
     const { cli } = open(doc, { routes: { [`${key} --bodies`]: { lines: [JSON.stringify({ schema_version: 1, event: "error", code: "response_too_large", message: "too large" })], code: 1 } } });
-    fireEvent.click(await screen.findByRole("button", { name: "Load Full Content" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("too large");
-    fireEvent.click(screen.getByRole("button", { name: "Use Previews" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load full content" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("too much to show");
+    fireEvent.click(screen.getByRole("button", { name: "Use previews" }));
     await screen.findByRole("heading", { name: "Input and output" });
     expect(timelineReads(cli)).toEqual([key, `${key} --bodies`, key]);
   });
@@ -362,7 +362,7 @@ describe("checks that could not decide and the after-the-call goal check", () =>
     });
     open(activityDoc(item, { reason: captured("No check denied the action.") }));
     const dialog = screen.getByRole("dialog");
-    expect(await within(dialog).findByText("OpenBox sent an allow decision. The tool returned a result.")).toBeTruthy();
+    expect(await within(dialog).findByText("Catalyst allowed this. The tool returned a result.")).toBeTruthy();
     expect(within(dialog).getByText("Security check could not decide")).toBeTruthy();
     expect(within(dialog).getByText("Reason: No check denied the action.")).toBeTruthy();
     expect(within(dialog).queryByText(/succeeded/i)).toBeNull();
@@ -373,7 +373,7 @@ describe("checks that could not decide and the after-the-call goal check", () =>
     const item = action(40, AT, "Bash", '{"command":"cp a $OUT"}', "not_checked", { governance: [check("not_checked", { source: "local_constraints", applied: "", emitted: false, refused: false })], execution: "succeeded" });
     open(activityDoc(item, { reason: captured(reason) }));
     const dialog = screen.getByRole("dialog");
-    expect(await within(dialog).findByText("This check was inconclusive (your session rules).")).toBeTruthy();
+    expect(await within(dialog).findByText("This chat’s rules couldn’t decide on this one.")).toBeTruthy();
     expect(within(dialog).getByText(/^Reason:/).textContent).toBe(`Reason: ${reason.replace(/\.$/, "")}.`);
     const badge = within(dialog).getByText("Check inconclusive");
     expect(badge.closest('[data-slot="badge"]')?.className ?? badge.className).not.toMatch(/warning|error/);
@@ -381,22 +381,22 @@ describe("checks that could not decide and the after-the-call goal check", () =>
   });
 
   it.each([
-    [{ state: "queued" as const }, "Goal check: queued. The answer comes with the next action."],
+    [{ state: "queued" as const }, "Goal check: waiting. The answer comes with the agent’s next action."],
     [{ state: "answered" as const, goal: "ok" as const }, "Goal check: answered, on goal."],
-    [{ state: "answered" as const, goal: "breaks" as const, rules_broken: 2 }, "Goal check: answered, off goal, and it breaks 2 session rules."],
-    [{ state: "answered" as const, goal: "unsure" as const }, "Goal check: answered, but the model wasn't sure."],
-    [{ state: "not_answered" as const, code: "model_unavailable" }, "Goal check: not answered (model unavailable). Nothing interrupted the agent."],
+    [{ state: "answered" as const, goal: "breaks" as const, rules_broken: 2 }, "Goal check: answered, off goal, and it breaks 2 rules for this chat."],
+    [{ state: "answered" as const, goal: "unsure" as const }, "Goal check: the model wasn’t sure."],
+    [{ state: "not_answered" as const, code: "model_unavailable" }, "Goal check didn’t finish, so Catalyst let the agent carry on."],
   ])("says where the goal check after the call stands (%o)", async (goalCheck, sentence) => {
     const item = action(41, AT, "Edit", '{"file_path":"src/app.ts"}', "ok", { goal_check: goalCheck });
     open(activityDoc(item));
     const line = await screen.findByText(sentence);
     expect(line.getAttribute("data-slot")).toBe("goal-check");
-    expect(line.closest("section")?.querySelector("h4")?.textContent).toBe("OpenBox checks");
+    expect(line.closest("section")?.querySelector("h4")?.textContent).toBe("Catalyst checks");
   });
 
   it("takes the goal check from the list row when the activity read has none", async () => {
     const item = action(42, AT, "Edit", '{"file_path":"src/app.ts"}', "ok");
     open(activityDoc(item), { selection: { ...selectionOf(item), goalCheck: { state: "queued" } } });
-    expect(await screen.findByText("Goal check: queued. The answer comes with the next action.")).toBeTruthy();
+    expect(await screen.findByText("Goal check: waiting. The answer comes with the agent’s next action.")).toBeTruthy();
   });
 });

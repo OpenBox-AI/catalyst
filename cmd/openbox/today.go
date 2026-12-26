@@ -298,6 +298,13 @@ func buildToday(home string, now time.Time, db *readindex.DB, req pageReq, secti
 			v.Blocked = append(v.Blocked, ruleBlockFinding(b))
 		}
 	}
+	localBlocks, err := readLocalBlocks(db, since, req.AsOf)
+	if err != nil {
+		return todayView{}, err
+	}
+	for _, b := range localBlocks {
+		v.Blocked = append(v.Blocked, localBlockFinding(b))
+	}
 	for _, list := range [][]todayFinding{v.Blocked, v.Allowed} {
 		for i := range list {
 			list[i].Report = reports[list[i].FindingID]

@@ -256,3 +256,29 @@ func mustHome(t *testing.T) string {
 	}
 	return home
 }
+
+func TestWorkflowSubjectFollowsConfiguredModel(t *testing.T) {
+	root, file, calls := classFixture(t)
+	selection := lms.BuiltinPair(lms.Codex)
+	rulesCompiler = func(*app, string) celcheck.Proposer {
+		return func(context.Context, string, []string, []celcheck.Feedback) (celcheck.Proposal, error) {
+			*calls++
+			if *calls == 1 {
+				if err := lms.SaveInference(lms.InferenceConfig{Default: selection}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return celcheck.Proposal{CannotExpress: true, Applicability: ruleclass.Workflow, Subject: "ui"}, nil
+		}
+	}
+	rulesLocalWrite(t, file, "version: 2\nrules:\n  - id: contrast\n    text: Check color contrast when styling screens\n")
+	compileAll(t)
+	if e, ok := storedClass(t, root, "contrast"); !ok || e.Model == selection.Identity() {
+		t.Fatalf("classification attributed to a different model: %+v", e)
+	}
+	compileAll(t)
+	compileAll(t)
+	if e, ok := storedClass(t, root, "contrast"); !ok || e.Subject != "ui" || e.Model != selection.Identity() || *calls != 2 {
+		t.Fatalf("after model change: %+v, calls=%d", e, *calls)
+	}
+}

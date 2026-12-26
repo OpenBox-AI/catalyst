@@ -40,6 +40,26 @@ describe("live argv checks are paired with argv.rs", () => {
 });
 
 describe("live argv: the Rust bridge's canonical command", () => {
+  it("pairs the agent with a supported Workspace view", () => {
+    const list = ["session", "list"];
+    const flags = ["--workspace-view", "chats", "--workspace-agent", "codex", "--query-stdin"];
+    expect(accepted([...list, ...flags])).toEqual({ argv: [...list, "--json", ...flags], mutating: false });
+    expect(refusalOf([...list, "--workspace-agent", "codex"])).toContain("requires --workspace-view");
+    expect(refusalOf([...list, "--workspace-view", "legacy"])).toBeTruthy();
+    expect(refusalOf([...list, "--workspace-view", "all", "--workspace-agent", "other"])).toBeTruthy();
+  });
+
+  it("takes one resource setting at a time and one answer to a stopped command", () => {
+    expect(accepted(["resources", "config", "--runaway-stop=false"])).toEqual({ argv: ["resources", "config", "--json", "--runaway-stop", "false"], mutating: true });
+    expect(accepted(["resources", "config", "--dry-run", "false"]).argv).toEqual(["resources", "config", "--json", "--dry-run", "false"]);
+    expect(accepted(["resources", "incident", "ra07", "allow"])).toEqual({ argv: ["resources", "incident", "--json", "ra07", "allow"], mutating: true });
+    expect(accepted(["resources", "incident", "ra07", "block"]).mutating).toBe(true);
+    for (const bad of [
+      ["config"], ["config", "--runaway-stop=maybe"], ["config", "--dry-run", "false", "--runaway-stop=false"], ["config", "--runaway-stop=true", "x"],
+      ["incident"], ["incident", "ra07"], ["incident", "ra07", "maybe"], ["incident", "ra 07", "allow"], ["incident", "ra07", "allow", "x"],
+    ]) expect(refusalOf(["resources", ...bad]), bad.join(" ")).toBeTruthy();
+  });
+
   it("allows retry and return for unverified work while keeping authorization bound", () => {
     expect(accepted(["session", "review-handoff", REF])).toEqual({
       argv: ["session", "review-handoff", "--json", REF], mutating: true,
@@ -96,6 +116,17 @@ describe("live argv: the Rust bridge's canonical command", () => {
       ["--command", "git push", "--command", "git push"],
       ["a", "b", "c", "d", "e"].flatMap(cmd => ["--command", cmd]),
     ]) expect(refusalOf([...args, ...extra])).not.toBeNull();
+  });
+
+  it("keeps the parts of a rule's scope and marks only saving it as a change", () => {
+    const digest = "a".repeat(64);
+    const args = ["rules", "scope", "plan", "--about", "change src/**", "--about", "command git push", "--repo", "/r", "--expected-text-hash", digest];
+    expect(accepted(args)).toEqual({
+      argv: ["rules", "scope", "--json", "--about", "change src/**", "--about", "command git push", "--repo", "/r", "--expected-text-hash", digest, "plan"], mutating: true,
+    });
+    expect(accepted([...args, "--preview"]).mutating).toBe(false);
+    for (const extra of [["--about", "touch x"], ["--accept", "repo:plan=1"], ["other"], Array.from({ length: 15 }, () => ["--about", "read"]).flat()])
+      expect(refusalOf([...args, ...extra])).not.toBeNull();
   });
 
   it("carries the digest of the changed files a restore was shown, before the snapshot id", () => {
@@ -208,7 +239,7 @@ describe("live argv: stdin is checked as serde_json reads it", () => {
     [nested(128), "the 128th nesting level"],
   ])("refuses %s (%s)", (stdin) => {
     expect(inputRefusal(timeline, stdin)).toContain("not one JSON object");
-    expect(finopsInputRefusal(finops, stdin)).toBe("invalid FinOps request");
+    expect(finopsInputRefusal(finops, stdin)).toBe("invalid costs request");
   });
 
   it("accepts what serde_json accepts", () => {
@@ -255,15 +286,15 @@ describe("live argv: stdin caps", () => {
     expect(inputRefusal(withKind, '{"query":"x"}')).toBeNull();
   });
 
-  it("bounds FinOps requests as validate_finops_input does", () => {
+  it("bounds Costs requests as validate_finops_input does", () => {
     const summary = accepted(["finops", "summary", "--query-stdin"]);
     const status: LiveCommand = accepted(["finops", "status"]);
     expect(finopsInputRefusal(summary, "{}")).toBeNull();
-    expect(finopsInputRefusal(summary, null)).toBe("invalid FinOps request");
-    expect(finopsInputRefusal(summary, "[]")).toBe("invalid FinOps request");
-    expect(finopsInputRefusal(summary, `{"t":"${"a".repeat(64 * 1024)}"}`)).toBe("invalid FinOps request");
+    expect(finopsInputRefusal(summary, null)).toBe("invalid costs request");
+    expect(finopsInputRefusal(summary, "[]")).toBe("invalid costs request");
+    expect(finopsInputRefusal(summary, `{"t":"${"a".repeat(64 * 1024)}"}`)).toBe("invalid costs request");
     expect(finopsInputRefusal(status, null)).toBeNull();
-    expect(finopsInputRefusal(status, "{}")).toBe("invalid FinOps request");
+    expect(finopsInputRefusal(status, "{}")).toBe("invalid costs request");
   });
 });
 
@@ -277,5 +308,8 @@ describe("live argv: an agent's own sign-in", () => {
     const compile = accepted(["rules", "compile", "--repo", "/workspace/openbox"]);
     expect(cancellable(compile) && !holdsStdin(compile)).toBe(true);
     expect(cancellable(accepted(["lms", "status"]))).toBe(false);
+    const auth = accepted(["auth"]);
+    expect(cancellable(auth) && !holdsStdin(auth)).toBe(true);
+    expect(cancellable(accepted(["auth", "--login"]))).toBe(false);
   });
 });

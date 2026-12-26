@@ -18,7 +18,7 @@ export function useSetupPrerequisites(enabled = true, completed = false) {
     setLoading(true);
     setError(null);
     void platform.setupPrerequisites(completed).then((next) => {
-      if (next.setup_blocked_reason !== undefined && typeof next.setup_blocked_reason !== "string") throw new Error("Prerequisite checks returned an invalid setup restriction.");
+      if (next.setup_blocked_reason !== undefined && typeof next.setup_blocked_reason !== "string") throw new Error(`Catalyst couldn’t check this ${platform.strings.device} is ready. Try again.`);
       if (turn === generation.current) setDoc(next);
     }).catch((e: unknown) => {
       if (turn === generation.current) setError(messageOf(e));
@@ -43,4 +43,16 @@ export function useSetupPrerequisites(enabled = true, completed = false) {
     return () => { live = false; off?.(); };
   }, [enabled, platform, reload]);
   return { doc, error, loading, reload, revision };
+}
+
+/**
+ * Whether setup's Remove Catalyst has anything to remove: finished or interrupted setup, paused
+ * protection, or an agent with OpenBox hooks. A first run on a clean computer has none. When the
+ * check itself failed nothing is known, so the way out stays.
+ */
+export function hasInstallToRemove({ doc, error }: { doc: SetupPrerequisites | null; error: string | null }): boolean {
+  if (!doc) return error !== null;
+  return doc.setup_complete === true || doc.recovery_required === true || doc.protection_suspended === true
+    || !!doc.transaction
+    || doc.tools.some((tool) => tool.governed || (!!tool.hooks_state && tool.hooks_state !== "missing"));
 }

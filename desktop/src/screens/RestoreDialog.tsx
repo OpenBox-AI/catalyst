@@ -7,7 +7,7 @@ import { Button } from "../ui/controls";
 import { ErrorNote, Loading, Modal, Spinner } from "../ui/parts";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const TITLE = "Restore Saved Files";
+const TITLE = "Restore saved files";
 
 /** A path list that scrolls when it is long; the paths are the developer's own, so they wrap, never cut. */
 function Paths({ label, paths }: { label: string; paths: string[] }) {
@@ -25,7 +25,7 @@ function leftAlonePhrase(paths: string[], plan: RestoreChange[]) {
   const unverified = plan.filter((c) => isUnverified(c) && paths.includes(c.path)).length;
   const n = paths.length;
   if (unverified === 0) return `${plural(n, "file")} changed since the command and ${n === 1 ? "was" : "were"} left alone.`;
-  if (unverified === n) return `${plural(n, "file")} differ${n === 1 ? "s" : ""} from what the command left (newer work, or the command's own output) and ${n === 1 ? "was" : "were"} left alone.`;
+  if (unverified === n) return `${plural(n, "file")} ${n === 1 ? "has" : "have"} changed since and ${n === 1 ? "was" : "were"} left alone.`;
   return `${plural(n, "file")} ${n === 1 ? "was" : "were"} left alone: ${n - unverified} changed since the command, ${unverified} differ from what it left (newer work, or its own output).`;
 }
 
@@ -33,7 +33,7 @@ function leftAlonePhrase(paths: string[], plan: RestoreChange[]) {
 function StagedRemovals({ paths }: { paths: string[] }) {
   if (paths.length === 0) return null;
   return <section aria-label="Removals still staged" data-slot="restore-staged" className="flex flex-col gap-1.5">
-    <p>Git staged the removal of {plural(paths.length, "of these file")}. Restoring puts {paths.length === 1 ? "it" : "them"} back in the work tree and leaves the removal staged, so git lists {paths.length === 1 ? "it" : "them"} as deleted and untracked. To unstage: <code className="rounded bg-muted px-1 font-mono text-xs">git restore --staged -- &lt;path&gt;</code></p>
+    <p>Git still has {plural(paths.length, "of these file")} marked for deletion. Catalyst has put {paths.length === 1 ? "it" : "them"} back, but you’ll need to undo the deletion in Git as well. (Technical details: <code className="rounded bg-muted px-1 font-mono text-xs">git restore --staged</code>.)</p>
     <Paths label="Staged removals" paths={paths} />
   </section>;
 }
@@ -65,7 +65,7 @@ export function RestoreDialog({ snapshot, part, onClose }: { snapshot: { id: str
     void cli.run(["restore", snapshot.id, "--dry-run"]).then((out) => {
       if (out?.kind !== "document") return;
       if (isRestore(out.body)) setPreview(out.body);
-      else setProblem("OpenBox answered in a form this app does not understand. Update OpenBox and try again.");
+      else setProblem("This version of Catalyst can’t restore these files. Update Catalyst and try again.");
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one dry run per open
   }, []);
@@ -77,7 +77,7 @@ export function RestoreDialog({ snapshot, part, onClose }: { snapshot: { id: str
     const out = await cli.run(["restore", snapshot.id, ...(overwrite && digest ? ["--overwrite-changed", "--conflicts-digest", digest] : [])]);
     if (out?.kind !== "document") return;
     if (!isRestore(out.body)) {
-      setProblem("OpenBox answered in a form this app does not understand. Update OpenBox and try again.");
+      setProblem("This version of Catalyst can’t restore these files. Update Catalyst and try again.");
     } else if (out.body.result?.stale_preview) {
       // The changed files are not the ones that were shown: nothing was written. Show the new list.
       setPreview(out.body);
@@ -107,17 +107,17 @@ export function RestoreDialog({ snapshot, part, onClose }: { snapshot: { id: str
   const count = back.length + removed.length + (overwrite ? changed.length : 0);
 
   if (preview.plan.length === 0) return <Modal label={title} title={title} icon="check" actions={close}>
-    <p className="text-sm text-secondary-foreground">Nothing to restore. Every file already matches what OpenBox saved.</p>
+    <p className="text-sm text-secondary-foreground">Nothing to restore. Every file already matches what Catalyst saved.</p>
   </Modal>;
 
   return <Modal label={title} title={title} icon="camera" wide actions={<>
     {close}
     <Button key="restore" variant="primary" onClick={() => void restore()} disabled={busy || count === 0}>
-      {busy ? <><Spinner />Restoring…</> : `Restore ${plural(count, "File")}`}
+      {busy ? <><Spinner />Restoring…</> : `Restore ${plural(count, "file")}`}
     </Button>
   </>}>
     <div className="flex flex-col gap-4 text-sm text-secondary-foreground">
-      <p>OpenBox saved {plural(preview.snapshot.files, "file")} before the command ran. Restoring puts files back as they were then; it does not move the branch or what is staged.</p>
+      <p>Catalyst saved {plural(preview.snapshot.files, "file")} before the command ran. Restoring puts the files back as they were then. It doesn’t change anything in Git.</p>
       {stale && <p role="alert" data-slot="restore-stale" className="rounded-lg bg-tint-warning px-3 py-2 text-tint-warning-foreground">
         The changed files are not the ones you were shown, so nothing was written. Check this list and choose again.
       </p>}
@@ -127,7 +127,7 @@ export function RestoreDialog({ snapshot, part, onClose }: { snapshot: { id: str
       </section>}
       {removed.length > 0 && <section aria-label="Files that would be removed" className="flex flex-col gap-1.5">
         <h3 className="font-semibold text-foreground">Would be removed ({removed.length})</h3>
-        <p className="text-xs text-muted-foreground">These were not in your work tree when OpenBox saved it, so restoring takes them out again.</p>
+        <p className="text-xs text-muted-foreground">These files didn’t exist when Catalyst saved a copy, so restoring removes them.</p>
         <Paths label="Removed" paths={removed} />
       </section>}
       {changed.length > 0 && <section aria-label="Files changed since the command" className="flex flex-col gap-1.5">
@@ -138,7 +138,7 @@ export function RestoreDialog({ snapshot, part, onClose }: { snapshot: { id: str
         </>}
         {unverified.length > 0 && <>
           <h3 className="font-semibold text-foreground">Differ from what the command left ({unverified.length})</h3>
-          <p className="text-xs text-muted-foreground">OpenBox could not tell whether these are newer work or the command's own output. They are left alone unless you choose to replace them.</p>
+          <p className="text-xs text-muted-foreground">Catalyst could not tell whether these are newer work or the command's own output. They are left alone unless you choose to replace them.</p>
           <Paths label="Differ from what the command left" paths={unverified} />
         </>}
         <Label className="mt-1 cursor-pointer items-start font-normal">
@@ -168,6 +168,6 @@ function Result({ result: r, plan, stagedRemovals }: { result: RestoreResult; pl
     </section>}
     <StagedRemovals paths={stagedRemovals.filter((p) => r.restored.includes(p))} />
     {r.head_was && <p data-slot="restore-head">The branch was at <code className="rounded bg-muted px-1 font-mono text-xs">{r.head_was.slice(0, 12)}</code> when the files were saved. Restoring puts the files back, not the branch.</p>}
-    {r.safety_snapshot && <p data-slot="restore-safety">The replaced files, as they were, are saved as snapshot <code className="rounded bg-muted px-1 font-mono text-xs">{r.safety_snapshot}</code>. To undo this restore, restore that snapshot.</p>}
+    {r.safety_snapshot && <p data-slot="restore-safety">Catalyst saved the files you replaced, so you can undo this from the timeline.</p>}
   </div>;
 }

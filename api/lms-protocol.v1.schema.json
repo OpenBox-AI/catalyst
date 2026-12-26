@@ -222,13 +222,35 @@
                 "type": "object",
                 "required": ["checkpoint", "content", "rule_ids"],
                 "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {"properties": {"checkpoint": {"not": {"const": "tool_call"}}}},
+                    "then": {"properties": {"rule_ids": {"minItems": 1}}}
+                  },
+                  {
+                    "if": {"required": ["structural"], "properties": {"structural": {"const": true}}},
+                    "then": {
+                      "properties": {
+                        "content": {"const": ""},
+                        "windowed": {"const": false},
+                        "tool": {"enum": ["tool", "Bash", "exec_command", "shell", "shell_command", "command", "PowerShell", "Read", "Edit", "Write", "apply_patch", "MultiEdit", "WebFetch", "WebSearch"]}
+                      }
+                    }
+                  }
+                ],
                 "properties": {
                   "checkpoint": {"enum": ["ai_request", "tool_call", "tool_result", "inventory"]},
                   "tool": {"type": "string", "maxLength": 128},
                   "content": {"type": "string", "maxLength": 8192},
+                  "structural": {"type": "boolean"},
+                  "windowed": {"type": "boolean"},
+                  "proofs": {
+                    "type": "array",
+                    "maxItems": 24,
+                    "items": {"type": "string", "maxLength": 64, "pattern": "^proof[.][a-z][a-z0-9_.]*/[a-z][a-z0-9_-]+$"}
+                  },
                   "rule_ids": {
                     "type": "array",
-                    "minItems": 1,
                     "maxItems": 24,
                     "items": {"type": "string", "pattern": "^ATR-[0-9]{4}-[0-9]{5}$"}
                   }

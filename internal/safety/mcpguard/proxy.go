@@ -22,9 +22,12 @@ const (
 )
 
 type Check struct {
-	Tool     string
-	Content  string
-	Response bool
+	// Arguments is the validated original object for shell-bearing calls.
+	// Keep the pre-existing evidence rendering independent of its formatting.
+	Arguments string
+	Tool      string
+	Content   string
+	Response  bool
 }
 
 // Decide returns whether to forward a request or result. The two directions
@@ -137,7 +140,7 @@ func (p *proxy) fromClient(msg message, line []byte) error {
 		if !ok {
 			return errors.New("MCP tools/call requires a string or integer request ID")
 		}
-		tool, content, err := callContent(msg["params"])
+		check, err := callCheck(msg["params"])
 		if err != nil {
 			return err
 		}
@@ -151,11 +154,11 @@ func (p *proxy) fromClient(msg message, line []byte) error {
 		if full {
 			return errors.New("MCP stdio outstanding tool call limit reached")
 		}
-		if !p.decide(p.context, Check{Tool: tool, Content: content}) {
+		if !p.decide(p.context, check) {
 			return p.block(msg["id"], "OpenBox blocked this MCP tool call.")
 		}
 		p.callsMu.Lock()
-		p.calls[key] = tool
+		p.calls[key] = check.Tool
 		p.callsMu.Unlock()
 	}
 	_, err := p.server.Write(line)
@@ -231,19 +234,20 @@ func requestKey(raw json.RawMessage) (string, bool) {
 	return "n:" + id.Num().String(), true
 }
 
-func callContent(raw json.RawMessage) (string, string, error) {
+func callCheck(raw json.RawMessage) (Check, error) {
 	var params message
 	var tool string
 	if json.Unmarshal(raw, &params) != nil || json.Unmarshal(params["name"], &tool) != nil || tool == "" {
-		return "", "", errors.New("MCP tools/call requires a tool name")
+		return Check{}, errors.New("MCP tools/call requires a tool name")
 	}
 	var content strings.Builder
+	var args string
 	content.WriteString(tool)
 	content.WriteByte(' ')
 	if raw := params["arguments"]; len(raw) != 0 {
 		arguments := json.NewDecoder(bytes.NewReader(raw))
 		if start, err := arguments.Token(); err != nil || start != json.Delim('{') {
-			return "", "", errors.New("MCP tools/call arguments must be an object")
+			return Check{}, errors.New("MCP tools/call arguments must be an object")
 		}
 		seen := make(map[string]bool)
 		// The input is already valid JSON. Read in wire order so checks that
@@ -252,22 +256,28 @@ func callContent(raw json.RawMessage) (string, string, error) {
 			token, err := arguments.Token()
 			key, ok := token.(string)
 			if err != nil || !ok || seen[key] {
-				return "", "", errors.New("invalid or duplicate MCP tools/call argument")
+				return Check{}, errors.New("invalid or duplicate MCP tools/call argument")
 			}
 			var value json.RawMessage
 			if arguments.Decode(&value) != nil {
-				return "", "", errors.New("invalid MCP tools/call argument")
+				return Check{}, errors.New("invalid MCP tools/call argument")
 			}
 			if len(seen) != 0 {
 				content.WriteByte('\n')
 			}
 			seen[key] = true
+			switch key {
+			case "command", "cmd", "command_line":
+				if args == "" {
+					args = string(raw)
+				}
+			}
 			content.WriteString(key)
 			content.WriteString(": ")
 			content.WriteString(evidenceValue(value))
 		}
 	}
-	return tool, content.String(), nil
+	return Check{Tool: tool, Content: content.String(), Arguments: args}, nil
 }
 
 func resultContent(raw json.RawMessage) (string, error) {

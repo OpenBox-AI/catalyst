@@ -36,12 +36,12 @@ export function CompilationStatus({ operation }: { operation: CompilationControl
       disabled={!operation.canCancel || operation.cancelling}
       onClick={operation.cancel}
     >
-      {operation.cancelling ? "Stopping…" : "Cancel compilation"}
+      {operation.cancelling ? "Stopping…" : "Stop checking rules"}
     </Button>
   );
 
   return (
-    <Card title={operation.reference ? operation.running ? "Rechecking rule" : operation.error ? "Recheck incomplete" : "Check preview ready" : "Rule recovery"} right={cancelButton}>
+    <Card title={operation.reference ? operation.running ? "Rechecking rule" : operation.error ? "Some rules weren’t checked" : "Preview ready" : "Restoring rules"} right={cancelButton}>
       <CardBody>
         <Stack gap="sm">
           <p className="font-mono text-xs text-muted-foreground wrap-anywhere">{operation.repo}</p>
@@ -50,14 +50,14 @@ export function CompilationStatus({ operation }: { operation: CompilationControl
               <p className="flex items-center gap-2">
                 <Spinner />
                 <span>
-                  {operation.cancelling ? "Stopping compilation and cleaning up…" : humanize(String(progress?.state ?? "waiting"))}
+                  {operation.cancelling ? "Stopping…" : humanize(String(progress?.state ?? "waiting"))}
                   {currentRule}
                 </span>
               </p>
             )}
-            {operation.running && files.length > 0 && <p>{completed} saved so far · {files.some(f => f.remaining_unknown) ? "unchecked count unavailable" : `${remaining} unchecked in processed sources`}</p>}
+            {operation.running && files.length > 0 && <p>{completed} saved so far · {files.some(f => f.remaining_unknown) ? "count unavailable" : `${remaining} ${remaining === 1 ? "rule" : "rules"} still to check`}</p>}
             {!operation.running && files.length > 0 && (
-              <p>{completed} compiled · {files.some(f => f.remaining_unknown) ? "unchecked count unavailable" : `${remaining} still unchecked`}{cancelled ? " · Cancelled" : ""}</p>
+              <p>{completed} checked · {files.some(f => f.remaining_unknown) ? "count unavailable" : `${remaining} ${remaining === 1 ? "rule" : "rules"} still to check`}{cancelled ? " · Cancelled" : ""}</p>
             )}
           </div>
           {model && <Note>Model: {model}</Note>}

@@ -5,10 +5,10 @@ import { useScanController } from "../app-context";
 import type { ScanEvidence, ScanFinding, ScanLocation, ScanProviderName } from "../cli/scan";
 import { Callout } from "../ui/callout";
 import { Button } from "../ui/controls";
-import { Disclosure } from "../ui/disclosure";
+import { Disclosure, TechnicalDetails } from "../ui/disclosure";
 import { DataTable, FIT_CELL, Heading, Note, Row, Stack, Sub } from "../ui/layout";
 import { Badge, Card, humanize, toolName } from "../ui/parts";
-import { scanGuidance } from "./scan-guidance";
+import { categoryName, scanGuidance } from "./scan-guidance";
 
 type Occurrence = {
   location: ScanLocation;
@@ -80,7 +80,7 @@ function CopyButton({ text, children }: { text: string; children: string }) {
       await navigator.clipboard.writeText(text);
       setStatus("Copied");
     } catch {
-      setStatus("Could not copy. Select and copy the text manually.");
+      setStatus("Couldn’t copy. Select the text and copy it yourself.");
     }
   }
   return <span className="inline-flex flex-col items-start gap-1">
@@ -95,8 +95,8 @@ function Evidence({ evidence }: { evidence?: ScanEvidence }) {
     {evidence?.excerpt
       ? <blockquote className="border-l-3 border-ring bg-secondary p-3 whitespace-pre-wrap wrap-anywhere text-foreground select-text">{evidence.excerpt}</blockquote>
       : <p>{evidence?.redacted ? "Matched text is hidden because it contains sensitive content." : "This report does not include a matched excerpt. Inspect the source in your editor."}</p>}
-    {evidence?.mapping === "normalized" && <Note>Matched after text normalization or decoding. An exact source line could not be verified.</Note>}
-    {evidence?.mapping === "extracted" && <Note>Matched in extracted text, or text repeated in the source. An exact source line could not be verified.</Note>}
+    {evidence?.mapping === "normalized" && <Note>Found after Catalyst tidied up the text, so it can’t point to the exact line.</Note>}
+    {evidence?.mapping === "extracted" && <Note>Catalyst can’t point to the exact line for this one.</Note>}
     {evidence?.redacted && <Note>Detected secrets were hidden before this evidence was displayed.</Note>}
     {evidence?.truncated && <Note>The evidence excerpt was shortened.</Note>}
   </Stack>;
@@ -109,8 +109,11 @@ export function ScanFindings({ findings, reviewed, onReview }: {
   const uid = useId();
   if (!findings.length) return null;
   const busy = scan.status === "running";
-  return <Card title="Findings" label="Scan findings">
-    {groupFindings(findings).map((group, index) => {
+  const groups = groupFindings(findings);
+  // What needs a look first (critical, high, medium); low and informational findings fold into "Probably fine".
+  const needsLook = groups.filter((group) => severityRank.indexOf(group.finding.severity) <= 2);
+  const probablyFine = groups.filter((group) => severityRank.indexOf(group.finding.severity) > 2);
+  const article = (group: (typeof groups)[number], index: number) => {
       const { finding } = group;
       const advice = scanGuidance(finding);
       const isReviewed = reviewed.has(group.key);
@@ -122,15 +125,15 @@ export function ScanFindings({ findings, reviewed, onReview }: {
           <Badge tone={severityRank.indexOf(finding.severity) < 2 ? "err" : finding.severity === "medium" ? "warn" : "gray"}>{humanize(finding.severity)}</Badge>
           {isReviewed && <Badge tone="gray">Reviewed</Badge>}
         </Row>
-        <Note>{humanize(finding.category || finding.kind)} · {finding.rule_id}</Note>
+        <Note>{finding.category ? categoryName(finding.category, humanize) : humanize(finding.kind)}</Note>
         <p>Affects {providerNames(group.providers)} · {count} {count === 1 ? "location" : "locations"}</p>
         <Callout tone="neutral" title="Why this matters">{advice.why}</Callout>
-        <Note>A pattern match needs review. It does not prove the instruction ran or that data was disclosed.</Note>
+        <Note>This text looks risky. It doesn’t mean anything ran or that data leaked.</Note>
         <Heading level={5} id={`${uid}-${index}`}>Where it was found</Heading>
         {/* Full-bleed in the card: the table's cells carry the card inset themselves. */}
         <div className="-mx-6 border-y">
           <DataTable aria-labelledby={`${uid}-${index}`}>
-            <TableHeader><TableRow><TableHead>Location</TableHead><TableHead>Providers</TableHead><TableHead>Kind</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>Location</TableHead><TableHead>Agents</TableHead><TableHead>Kind</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
             <TableBody>{[...group.occurrences.entries()].map(([id, { location, providers, finding: occurrence }]) => <Fragment key={id}>
               {/* The evidence takes a full-width row under its location, unruled between the two. */}
               <TableRow className="border-b-0 hover:bg-transparent">
@@ -138,7 +141,7 @@ export function ScanFindings({ findings, reviewed, onReview }: {
                   <code className="font-mono text-sm whitespace-pre-wrap wrap-anywhere text-foreground select-text">{location.path || location.label}</code>
                   {location.selector && <code className="block font-mono text-xs whitespace-pre-wrap wrap-anywhere">{location.selector}</code>}
                   <Sub className="tabular-nums">{humanize(location.scope)}{lineRange(occurrence.evidence)}</Sub>
-                  {!location.path && location.scope !== "inventory" && <Note>{location.details_unavailable ? "The exact path could not be safely displayed." : "This report has no exact file path. Run a fresh scan with the updated CLI."}</Note>}
+                  {!location.path && location.scope !== "inventory" && <Note>{location.details_unavailable ? "Catalyst couldn’t safely show the exact path." : "This report has no exact file path. Update Catalyst and run Security Check again."}</Note>}
                 </TableCell>
                 <TableCell className="min-w-28">{providerNames(providers)}</TableCell>
                 <TableCell className={FIT_CELL}>{humanize(occurrence.kind)}</TableCell>
@@ -148,7 +151,7 @@ export function ScanFindings({ findings, reviewed, onReview }: {
                 <TableCell colSpan={4}>
                   {/* Mounted while closed, like the disclosure it replaces: the evidence stays in the page, hidden. */}
                   <Disclosure summary="View evidence" forceMount><Evidence evidence={occurrence.evidence} /></Disclosure>
-                  {(occurrence.truncated || occurrence.unavailable) && <Note>{occurrence.truncated && "Only part of this artifact was checked. "}{occurrence.unavailable && "Some checks were unavailable."}</Note>}
+                  {(occurrence.truncated || occurrence.unavailable) && <Note>{occurrence.truncated && "Only part of this file was checked. "}{occurrence.unavailable && "Some checks were unavailable."}</Note>}
                 </TableCell>
               </TableRow>
             </Fragment>)}</TableBody>
@@ -159,18 +162,28 @@ export function ScanFindings({ findings, reviewed, onReview }: {
           {kinds.map((kind) => <p key={kind}>{scanGuidance({ ...finding, kind }).action}</p>)}
           <p>{advice.repair}</p>
           <Heading level={5}>Prevent this from returning</Heading>
-          <p>Review changes to agent instructions, skills, hooks, and MCP definitions before enabling them. Keep examples separate from active instructions and grant only the access each task needs.</p>
+          <p>Check new agent instructions, skills and connected tools before you turn them on. Give each one only the access it needs.</p>
           <Heading level={5}>Verify your change</Heading>
-          <p>Save your changes, then scan again. Check that the finding is absent and that the affected source was scanned. Missing files, skipped checks, or a failed scan do not prove a fix.</p>
-          {kinds.includes("mcp-tool-definition") && <p>Stored tool evidence is a snapshot. A new scan checks that snapshot; it cannot verify an upstream correction until OpenBox observes the updated definition.</p>}
+          <p>Save your changes and run Security Check again. The fix worked if the finding has gone and the file was checked.</p>
+          {kinds.includes("mcp-tool-definition") && <p>Catalyst checks a saved copy of this tool’s details. If the tool’s maker fixes it, Catalyst will see the fix the next time your agent uses the tool.</p>}
         </div>
         <Row wrap className="items-start">
-          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void scan.start()}>Rescan to verify</Button>
-          <CopyButton text={`${humanize(finding.severity)} severity: ${finding.title} (${finding.rule_id})\n${advice.why}\n${advice.repair}\nRun a fresh scan to verify. Reviewed does not mean fixed.`}>Copy finding summary</CopyButton>
-          <Button variant="secondary" size="sm" disabled={busy || isReviewed || scan.stale} onClick={() => onReview(group.key)}>{isReviewed ? "Marked Reviewed" : "Mark Reviewed"}</Button>
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void scan.start()}>Check again</Button>
+          <CopyButton text={`${humanize(finding.severity)} severity: ${finding.title} (${finding.rule_id})\n${advice.why}\n${advice.repair}\nRun Security Check again to confirm. Reviewed doesn’t mean fixed.`}>Copy finding summary</CopyButton>
+          <Button variant="secondary" size="sm" disabled={busy || isReviewed || scan.stale} onClick={() => onReview(group.key)}>{isReviewed ? "Marked reviewed" : "Mark reviewed"}</Button>
         </Row>
-        <Note>Reviewed means acknowledged, not fixed. It does not change protection or hide this finding from future scans.</Note>
+        <Note>Reviewed means you’ve seen it, not that it’s fixed. It will still show up in later checks.</Note>
+        <TechnicalDetails items={[{ label: "Rule ID", value: finding.rule_id, mono: true }]} />
       </article>;
-    })}
+  };
+  return <Card title={needsLook.length ? "Needs a look" : "Findings"} label="Security Check findings">
+    {needsLook.map(article)}
+    {probablyFine.length > 0 && (
+      <div className={cn("px-6 py-4", needsLook.length > 0 && "border-t")}>
+        <Disclosure summary={`Probably fine (${probablyFine.length})`}>
+          <div className="-mx-6 mt-2 border-t">{probablyFine.map((group, index) => article(group, needsLook.length + index))}</div>
+        </Disclosure>
+      </div>
+    )}
   </Card>;
 }

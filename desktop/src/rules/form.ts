@@ -92,30 +92,30 @@ const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1) + (s.ends
  * much could be replayed come first, and an empty result is never read as safe.
  */
 export function historyLines(h: ReplayHistory): string[] {
-  const lines = [`${h.window.from.slice(0, 10)} to ${h.until.slice(0, 10)}: ${plural(h.replayable, "replayable recorded action")}, ${h.not_replayable.total} not replayable.`];
+  const lines = [`From ${h.window.from.slice(0, 10)} to ${h.until.slice(0, 10)}, Catalyst could test this rule on ${plural(h.replayable, "past action")} (${h.not_replayable.total} couldn’t be tested).`];
   if (h.status !== "replayed") lines.push(sentence(h.message));
   if (h.status === "unsupported" || h.status === "not_checked_per_action") return lines;
   if (h.diff?.scope_compared && h.diff.scope_compared === h.replayable && h.in_scope !== undefined) {
     lines.push(`Actions in scope: ${h.diff.previous_in_scope ?? 0} before, ${h.in_scope} proposed.`);
   }
   if (h.judged?.sampled === 0 && h.replayable > 0) {
-    const count = h.in_scope === undefined ? "Decisions unknown" : `${h.in_scope} unknown`;
-    lines.push(`${count}. Preview checks scope only. No model judged the recorded actions.`);
+    const count = h.in_scope === undefined ? "Covered actions unknown" : `${plural(h.in_scope, "action")} covered`;
+    lines.push(`${count}. This preview only shows which actions the rule covers, not whether it would stop them.`);
   } else if (h.undecided) {
-    lines.push(`${h.undecided} unknown. Recorded facts were insufficient to decide these actions. Confirmed matches: ${h.matched}.`);
+    lines.push(`${h.undecided} couldn’t be decided from what was recorded. ${h.matched} matched.`);
   } else if (h.replayable > 0) {
     lines.push(h.matched === 0
-      ? `The check matched none of the ${plural(h.replayable, "replayable action")}. That says nothing about actions that were not recorded or not replayable.`
-      : `The check matched ${h.matched} of the ${plural(h.replayable, "replayable action")}, on ${plural(h.days.length, "day")}; ${h.not_held_then} of them nothing held at the time.`);
+      ? `This rule wouldn’t have stopped any of ${plural(h.replayable, "past action")}. Actions Catalyst didn’t record aren’t included.`
+      : `This rule would have matched ${h.matched} of ${plural(h.replayable, "past action")} over ${plural(h.days.length, "day")}. ${h.not_held_then} of those weren’t stopped at the time.`);
   }
   const d = h.diff;
   if (d) {
     if (d.note) lines.push(d.note);
-    if (d.compared) lines.push(`Compared with the saved rule: ${d.newly_held_count} newly held, ${d.newly_passed_count} newly passed.`);
-    if (d.evidence) lines.push(`Actions you marked real for this rule: ${d.evidence}.`);
-    else if (d.marked_real_passed_count > 0) lines.push(`The change lets through ${d.marked_real_passed_count} of the ${plural(d.marked_real, "action")} you marked real for this rule.`);
+    if (d.compared) lines.push(`Compared with the current rule: ${d.newly_held_count} more would stop, ${d.newly_passed_count} more would go through.`);
+    if (d.evidence) lines.push(`Actions you said it should have stopped: ${d.evidence}.`);
+    else if (d.marked_real_passed_count > 0) lines.push(`The change lets through ${d.marked_real_passed_count} of the ${plural(d.marked_real, "action")} you said it should have stopped.`);
   }
-  if (h.counts_only) lines.push("Counts only: recorded actions are not shown in an agent session.");
+  if (h.counts_only) lines.push("Only the numbers are shown here, not the actions themselves.");
   return lines;
 }
 
@@ -205,21 +205,22 @@ export function flip(e: Example): Example {
 export type RuleAction = "warn" | "acknowledge" | "block" | "approve";
 
 /** The choices Edit Rule offers, least strict first. */
-export const RULE_ACTIONS: readonly RuleAction[] = ["warn", "acknowledge", "block"];
+/** In the order the editor offers them: the strongest first, as Block is the default for a clear rule. */
+export const RULE_ACTIONS: readonly RuleAction[] = ["block", "acknowledge", "warn"];
 
-/** A new rule warns: the agent goes on, is told, and the developer is notified. */
-export const NEW_RULE_ACTION: RuleAction = "warn";
+/** A new rule blocks; a rule that turns out to need judgement asks instead, since it can't block. */
+export const NEW_RULE_ACTION: RuleAction = "block";
 
-const ACTION_LABEL: Record<RuleAction, string> = { warn: "Warn", acknowledge: "Ask", block: "Block", approve: "Approval Required" };
+const ACTION_LABEL: Record<RuleAction, string> = { warn: "Warn", acknowledge: "Ask", block: "Block", approve: "Approval required" };
 const ACTION_HINT: Record<RuleAction, string> = {
-  warn: "The agent continues and is told; you get a notification.",
-  acknowledge: "An eligible agent may review this request in autonomous mode. Ask does not require a human.",
-  block: "The change is refused.",
-  approve: "The agent waits until the rule’s approver answers.",
+  warn: "Show a warning and let the action continue.",
+  acknowledge: "Pause the action until you decide. If you let your agent decide, it can answer instead.",
+  block: "Stop the action. No retry can be approved.",
+  approve: "Paused until someone approves it.",
 };
 
 /** A model's judgement never refuses a change outright. */
-export const JUDGED_ACTIONS_HINT = "AI-judged rules can warn or ask; only exact checks can block.";
+export const JUDGED_ACTIONS_HINT = "This rule needs judgement and we could get it wrong, so it can’t block on its own.";
 
 /** Whether an AI-judged rule may take this action; the CLI refuses Block and Approval Required on one. */
 export const judgedAllows = (a: RuleAction): boolean => a === "warn" || a === "acknowledge";

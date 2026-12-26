@@ -32,7 +32,7 @@ import (
 // answers call noisy. It reads the local store's copy of the trace and
 // sends nothing anywhere.
 
-const checksUsage = "usage: openbox checks report [--since 7d|48h|YYYY-MM-DD] [--json] [--export-corpus <file>] [--no-ingest]\n       openbox checks wrong <occurrence-id> [--reason <text>] [--json]"
+const checksUsage = "usage: openbox checks report [--since 7d|48h|YYYY-MM-DD] [--json] [--export-corpus <file>] [--no-ingest]\n       openbox checks review [--json] [--no-ingest]\n       openbox checks wrong <occurrence-id> [--reason <text>] [--json]"
 
 // The fixed flag rule: a rule or detector with at least checksFlagMinAnswers
 // answers, checksFlagWrongPercent percent or more of them "wrong", is
@@ -127,6 +127,9 @@ type checksEvidenceRow struct {
 
 // checksMain is `openbox checks <verb>`.
 func checksMain(args []string, stdout, stderr io.Writer, now time.Time) int {
+	if len(args) > 0 && args[0] == "review" {
+		return checksReviewMain(args[1:], stdout, stderr, now)
+	}
 	if len(args) > 0 && args[0] == "wrong" {
 		return checksWrongMain(args[1:], stdout, stderr, now)
 	}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -220,6 +221,12 @@ func (a *app) buildStatusProjection(now time.Time, db *readindex.DB, includeQues
 	v.Analytics = analyticsAnswer(readAnalyticsConsent())
 	invalidConfigs := map[string]bool{}
 	if v.Relay.Active {
+		if since, err := time.Parse(time.RFC3339Nano, v.Relay.activatedAt); err == nil && db != nil {
+			if last, source, err := db.LatestRelayActivity(since); err == nil && !last.IsZero() {
+				v.Relay.LastSource = source
+				v.Relay.LastCapture = last.Format(time.RFC3339Nano)
+			}
+		}
 		if a.codexPaths().proxy().Observed {
 			v.Relay.Seen = append(v.Relay.Seen, string(provider.Codex))
 		}
@@ -324,13 +331,19 @@ func (a *app) buildStatusProjection(now time.Time, db *readindex.DB, includeQues
 				Action:  statusHealthAction{Type: "cli", Argv: initFixArgv(t.Provider)}})
 		}
 		if t.HooksState == hookStateNeedsMigration {
-			summary := t.Provider + "'s OpenBox hooks are still in your own settings; move them to the administrator-owned file (one administrator prompt)"
+			summary := t.Provider + "’s OpenBox hooks are still in your own settings; move them to the administrator-owned file (one administrator prompt)"
 			if t.hooksFile == devconfig.ManagedHooksFileHere(t.Provider).Path {
 				summary = t.Provider + "'s OpenBox hooks do not run the administrator-owned engine, so the agent could change what they run; " +
 					"reinstall them (one administrator prompt)"
 			}
 			addReason(statusHealthReason{Code: "provider." + t.Provider + ".hooks_needs_admin_install", Severity: "attention", Subject: t.Provider,
 				Summary: summary, Action: statusHealthAction{Type: "cli", Argv: initFixArgv(t.Provider)}})
+		}
+	}
+	if unreachable, err := policyUnreachableTools(db, now); err == nil {
+		for _, tool := range unreachable {
+			addReason(statusHealthReason{Code: "provider." + tool + ".policy_unreachable", Severity: "danger", Subject: tool,
+				Summary: policyUnreachableSummary, Action: statusHealthAction{Type: "navigate", Destination: "settings"}})
 		}
 	}
 	for _, l := range v.Lanes {
@@ -358,7 +371,7 @@ func (a *app) buildStatusProjection(now time.Time, db *readindex.DB, includeQues
 		}
 	} else {
 		addReason(statusHealthReason{Code: "protection.connection_required", Severity: "attention", Subject: "protection",
-			Summary: "Connect coding tools to use protection on this device", Action: statusHealthAction{Type: "navigate", Destination: "protection"}})
+			Summary: "Set up your agents so Catalyst can check them on this " + deviceWord() + ".", Action: statusHealthAction{Type: "navigate", Destination: "protection"}})
 	}
 	v.Health = "ok"
 	for _, reason := range v.HealthReasons {
@@ -419,7 +432,7 @@ func storeSoftLimitWarning(r trace.RetentionProjection) string {
 		r.StoreBytes>>20, r.SoftLimitBytes>>20, r.RetainDays)
 }
 
-// statusFromIndex counts today's findings and rule blocks and lists the
+// statusFromIndex counts today's findings, rule and Catalyst blocks and lists the
 // recent blocks from the store: the counts come from SQL and only the newest
 // blocks are decoded, so status stays fast however busy the day was. The
 // recent list is safety blocks before rule blocks before warnings (WARN,
@@ -464,8 +477,15 @@ func statusFromIndex(v *statusView, home string, db *readindex.DB, midnight, sin
 		return err
 	}
 
+	// Catalyst's own refusals are counted, not listed: the app notifies from the
+	// recent list, and the agent's chat has already shown each of these.
+	local, err := readLocalBlocks(db, midnight, time.Time{})
+	if err != nil {
+		return err
+	}
+
 	v.Counts.FindingsToday += total
-	v.Counts.BlockedToday += blockedN + ruleToday
+	v.Counts.BlockedToday += blockedN + ruleToday + len(local)
 	personal := map[string]bool{}
 	anySelected, organizationSelected := false, false
 	for _, tool := range v.Tools {
@@ -632,4 +652,15 @@ func userBinDirs(home string) []string {
 		dirs = append([]string{filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin")}, dirs...)
 	}
 	return dirs
+}
+
+// deviceWord is this computer's word in a sentence: "Mac", "PC", or "computer".
+func deviceWord() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "Mac"
+	case "windows":
+		return "PC"
+	}
+	return "computer"
 }

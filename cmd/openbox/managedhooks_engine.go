@@ -63,18 +63,22 @@ func selectEngineSourceWithCompanions(source, executable string) (string, error)
 	}
 	// A direct Terminal invocation runs the staged CLI, outside the app.
 	// Only use the app's resources when its engine is the same build.
-	var packaged string
+	// On macOS the app is Catalyst.app; OpenBox.app is its name before that, which an in-place
+	// update keeps.
+	var packages []string
 	switch runtime.GOOS {
 	case "darwin":
-		packaged = "/Applications/OpenBox.app/Contents/MacOS/openbox"
+		packages = []string{"/Applications/Catalyst.app/Contents/MacOS/openbox", "/Applications/OpenBox.app/Contents/MacOS/openbox"}
 	case "windows":
 		programFiles := filepath.Dir(filepath.Dir(devconfig.AdminEnginePath()))
-		packaged = filepath.Join(programFiles, "OpenBox Desktop", "openbox.exe")
+		packages = []string{filepath.Join(programFiles, "OpenBox Desktop", "openbox.exe")}
 	}
-	if packaged != "" && source == executable && matchesDesktopPackage(executable, packaged) {
-		return packaged, nil
+	for _, packaged := range packages {
+		if source == executable && matchesDesktopPackage(executable, packaged) {
+			return packaged, nil
+		}
 	}
-	return "", errors.New("cannot find the matching OpenBox Desktop Jev-Style bundle; run setup from the installed OpenBox app")
+	return "", errors.New("cannot find the matching OpenBox Desktop Jev-Style bundle; run setup from the installed Catalyst app")
 }
 
 func matchesDesktopPackage(executable, packaged string) bool {
@@ -293,6 +297,11 @@ func installAdminEngineChecked(source string, ap activation.AdminPlan, verifyCan
 				}
 			}
 			continue
+		}
+		if it.dst == dest {
+			if err := requireRelayDetached(); err != nil {
+				return "", "", err
+			}
 		}
 		note, err := copyEngineItem(it, it.dst == dest, ap, srcCheck, &budget, verifyCandidate)
 		if err != nil {
@@ -646,6 +655,9 @@ func removeAdminEngine() (status, detail string, err error) {
 		return "skipped", "no administrator-owned engine", nil
 	}
 	if err := checkAdminEngineDir(dir); err != nil {
+		return "", "", err
+	}
+	if err := requireRelayDetached(); err != nil {
 		return "", "", err
 	}
 	var removed []string

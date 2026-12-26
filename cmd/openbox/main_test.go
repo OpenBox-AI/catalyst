@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"io/fs"
 	"math/rand/v2"
 	"os"
@@ -72,9 +71,10 @@ func (f *fakeReg) FindByName(context.Context, string) (*backend.AgentSummary, er
 func testApp(env map[string]string) (*app, *bytes.Buffer, *bytes.Buffer) {
 	var out, errb bytes.Buffer
 	a := &app{
-		stdout: &out,
-		stderr: &errb,
-		getenv: func(k string) string { return env[k] },
+		transportCA: transport.LoadOrCreateCA,
+		stdout:      &out,
+		stderr:      &errb,
+		getenv:      func(k string) string { return env[k] },
 		newRegistrar: func(_, _, _ string) devinit.Registrar {
 			panic("newRegistrar should not be called in this path")
 		},
@@ -402,6 +402,27 @@ func fakeSupervisor(t *testing.T, openboxHome string) {
 	caPath, _ := transport.CAPaths(openboxHome)
 	if err := os.WriteFile(caPath, []byte("-----BEGIN CERTIFICATE-----\nstub\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The clean status goldens model a machine that never enabled Relay.
+// fakeSupervisor seeds a placeholder PEM and standalone setup can also
+// leave a launch agent. Both files are real cleanup signals on macOS.
+func cleanStatusRelayFixture(t *testing.T, config string) {
+	t.Helper()
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	cert, _ := transport.CAPaths(config)
+	agent := laneservice.Transport(transport.DefaultAddr, "", false).LaunchdPath(os.Getenv("HOME"))
+	for _, path := range []string{cert, agent} {
+		rel, err := filepath.Rel(os.TempDir(), path)
+		if err != nil || !filepath.IsLocal(rel) {
+			t.Fatalf("expected an isolated fixture: %s", path)
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -1049,34 +1070,14 @@ func TestSessionStartReachesCoreFirstWithALiveFlusher(t *testing.T) {
 		sessionID := fmt.Sprintf("session-start-race-%d", i)
 		// Every hook leaves detached children writing into dir after it
 		// returns: the FinOps worker each hook starts, and the realtime flusher
-		// when one is spawned. A child that has started but has not yet taken
-		// its shared home lease holds no lock this test could wait on, so dir
-		// is removed only after the last of them has exited. Each hook inherits
-		// alive's write end as an extra descriptor, and its children inherit it
-		// from the hook, so reading alive reaches EOF exactly when the hooks and
-		// every process they started have exited. The deadline only turns a
-		// child that never exits into a failure instead of a hung test.
-		alive, aliveWriter, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			aliveWriter.Close()
-			defer alive.Close()
-			if err := alive.SetReadDeadline(time.Now().Add(2 * time.Minute)); err != nil {
-				t.Errorf("iteration %d: %v", i, err)
-				return
-			}
-			if _, err := io.Copy(io.Discard, alive); err != nil {
-				t.Errorf("iteration %d: a process its hooks started did not exit: %v", i, err)
-			}
-		})
+		// when one is spawned.
+		children := awaitHookChildren(t)
 		runHook := func(hook, payload string) time.Duration {
 			t.Helper()
 			cmd := exec.Command(bin, "hook", "claude-code", hook)
 			cmd.Stdin = strings.NewReader(payload)
 			cmd.Env = env
-			cmd.ExtraFiles = []*os.File{aliveWriter}
+			children.track(cmd)
 			var stdout, stderr strings.Builder
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			start := time.Now()
@@ -1308,9 +1309,9 @@ func TestAuth_PersistsBaseURLForASelfHostedCore(t *testing.T) {
 		t.Errorf("ResolveCoordinates() base = %q, want the self-hosted core", got)
 	}
 
-	// The variable prefills the prompt, and a blank answer keeps it.
-	if cfg := run(t, map[string]string{"OPENBOX_BASE_URL": "http://core.internal:8086"},
-		"http://core.internal:8086"); !strings.Contains(cfg, `"base_url": "http://core.internal:8086"`) {
+	// Explicit self-hosted HTTPS endpoints retain their ports.
+	if cfg := run(t, map[string]string{"OPENBOX_BASE_URL": "https://core.internal:8086"},
+		"https://core.internal:8086"); !strings.Contains(cfg, `"base_url": "https://core.internal:8086"`) {
 		t.Errorf("the self-hosted core was not persisted:\n%s", cfg)
 	}
 

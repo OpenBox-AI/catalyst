@@ -39,7 +39,7 @@ func TestCatalystPrivateWriteDispatch(t *testing.T) {
 				AutonomousRules: func() (string, []orgconstraints.Rule, error) { return root, tc.rules, nil },
 			}
 			var out bytes.Buffer
-			r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, safety.CatalystSecurity)
+			r := reviewAfterCorrection(t.Context(), &out, discard(), in, safety.CatalystSecurity)
 			if r == nil || out.Len() != 0 || !r.validate(t.Context(), nil) {
 				t.Fatal("original input did not pass review and revalidation")
 			}

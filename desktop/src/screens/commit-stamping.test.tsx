@@ -15,14 +15,14 @@ const state = (ready: boolean) => ({
   hooks: ["prepare-commit-msg", "post-commit"].map((name) => ({ name, state: ready ? "ready" : "missing", detail: ready ? "Installed and executable." : "Not installed." })),
 });
 const identity = (provider: string, attribution: Record<string, string>) => ({ lines: [doc({ ...state(true), attribution: { provider, mode: "standalone", ...attribution } })] });
-const card = () => screen.getByRole("region", { name: "Commit Stamping" });
+const card = () => screen.getByRole("region", { name: "Link commits to chats" });
 
 describe("commit stamping for a repository", () => {
   it("says Ready when both hooks are installed", async () => {
     renderWith(<CommitStamping repo={repo} providers={[]} />, fakeCli({ [statusKey]: { lines: [doc(state(true))] } }));
     expect(await within(card()).findByText("Ready")).toBeTruthy();
-    expect(within(card()).getByText("Stamp commits with their session")).toBeTruthy();
-    expect(within(card()).queryByRole("button", { name: "Set Up" })).toBeNull();
+    expect(within(card()).getByText("Adds a note to each commit saying which chat made it.")).toBeTruthy();
+    expect(within(card()).queryByRole("button", { name: "Set up" })).toBeNull();
   });
 
   it("sets up both hooks with one click, without a provider or init, and verifies them", async () => {
@@ -31,7 +31,7 @@ describe("commit stamping for a repository", () => {
       [installKey]: { lines: [doc(state(true))] },
     });
     renderWith(<CommitStamping repo={repo} providers={[]} />, cli);
-    fireEvent.click(await within(card()).findByRole("button", { name: "Set Up" }));
+    fireEvent.click(await within(card()).findByRole("button", { name: "Set up" }));
     expect(await within(card()).findByText("Ready")).toBeTruthy();
     expect(cli.argsOf()).toEqual([statusKey, installKey, statusKey]);
   });
@@ -39,7 +39,7 @@ describe("commit stamping for a repository", () => {
   it("reports a failed setup and reads the hooks again", async () => {
     const cli = fakeCli({ [statusKey]: { lines: [doc(state(false))] }, [installKey]: fail("permissions", "Setup could not write hooks.") });
     renderWith(<CommitStamping repo={repo} providers={[]} />, cli);
-    fireEvent.click(await within(card()).findByRole("button", { name: "Set Up" }));
+    fireEvent.click(await within(card()).findByRole("button", { name: "Set up" }));
     await screen.findByText("Setup could not write hooks.");
     await waitFor(() => expect(cli.argsOf().filter((x) => x === statusKey)).toHaveLength(2));
     expect(within(card()).queryByText("Ready")).toBeNull();
@@ -47,21 +47,21 @@ describe("commit stamping for a repository", () => {
 
   it("keeps a conflicting hook and says why setup is unavailable", async () => {
     const conflict = { ...state(false), can_install: false, hooks: [
-      { name: "prepare-commit-msg", state: "conflict", detail: "Existing hook preserved. Use your hook manager to integrate OpenBox." },
+      { name: "prepare-commit-msg", state: "conflict", detail: "Existing hook preserved. Use your hook manager to integrate Catalyst." },
       state(false).hooks[1],
     ] };
     renderWith(<CommitStamping repo={repo} providers={[]} />, fakeCli({ [statusKey]: { lines: [doc(conflict)] } }));
-    expect(await within(card()).findByText("Needs Attention")).toBeTruthy();
+    expect(await within(card()).findByText("Needs attention")).toBeTruthy();
     expect(screen.getByText(/Existing hook preserved/)).toBeTruthy();
-    expect(within(card()).queryByRole("button", { name: "Set Up" })).toBeNull();
+    expect(within(card()).queryByRole("button", { name: "Set up" })).toBeNull();
   });
 
-  it("shows a failed read, and reads again on Check Again without keeping an old success", async () => {
+  it("shows a failed read, and reads again on Check again without keeping an old success", async () => {
     const cli = fakeCli({ [statusKey]: [fail("unavailable", "Cannot read repository."), { lines: [doc(state(true))] }] });
     renderWith(<CommitStamping repo={repo} providers={[]} />, cli);
     await screen.findByText("Cannot read repository.");
     expect(within(card()).queryByText("Ready")).toBeNull();
-    fireEvent.click(within(card()).getByRole("button", { name: "Check Again" }));
+    fireEvent.click(within(card()).getByRole("button", { name: "Check again" }));
     expect(await within(card()).findByText("Ready")).toBeTruthy();
   });
 
@@ -73,7 +73,7 @@ describe("commit stamping for a repository", () => {
       [identityKey("muse")]: identity("codex", { state: "local_ready", detail: "Recorded on this Mac, without cloud verification." }),
     }));
     expect(await screen.findByText("Start a new session to restore local identity.")).toBeTruthy();
-    expect(await screen.findByText(/did not report whether Muse Code can record commits/)).toBeTruthy();
+    expect(await screen.findByText(/can’t tell whether Muse Code can record commits/)).toBeTruthy();
     expect(within(card()).getByText("Codex")).toBeTruthy();
     expect(within(card()).queryByText("Claude Code")).toBeNull();
   });
@@ -88,7 +88,7 @@ describe("commit stamping for a repository", () => {
     renderWith(<Switch />, cli);
     await within(card()).findByText("Ready");
     fireEvent.click(screen.getByText("Switch"));
-    expect(await within(card()).findByRole("button", { name: "Set Up" })).toBeTruthy();
+    expect(await within(card()).findByRole("button", { name: "Set up" })).toBeTruthy();
   });
 
   it("rejects contradictory or incomplete success documents", () => {

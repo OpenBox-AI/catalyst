@@ -43,17 +43,15 @@ func ProviderRuntimeManifest() (providerruntime.Manifest, error) {
 // Callers must not fall back to unverified external tools.
 func HasBundledProviderRuntimes() bool { return ProviderRuntimeManifestSHA256 != "" }
 
-// BundledProviderRuntime verifies an installed runtime before it is used:
-// OpenBox's own download, else the developer's install that a user action
-// selected and that still passes the pinned signer and version checks.
+// BundledProviderRuntime rechecks the developer's selected install without
+// searching PATH, then falls back to OpenBox's verified download.
 // Standalone builds have no pinned downloads and return a zero runtime.
 func BundledProviderRuntime(name string) (ProviderRuntime, error) {
 	return bundledProviderRuntime(name, true)
 }
 
-// BundledProviderRuntimeMetadata reads the pinned manifest and checks the
-// entrypoint's presence, or reads a selected install's cached verdict. It
-// does not authorize running OpenBox's copy.
+// BundledProviderRuntimeMetadata checks the saved install first. For a
+// download it checks only entrypoint presence and cannot authorize execution.
 func BundledProviderRuntimeMetadata(name string) (ProviderRuntime, error) {
 	return bundledProviderRuntime(name, false)
 }
@@ -74,16 +72,17 @@ func bundledProviderRuntime(name string, verifyFiles bool) (ProviderRuntime, err
 	if err != nil {
 		return ProviderRuntime{}, err
 	}
-	path, err := verifyProviderRuntime(home, manifest.Target, name, rec, verifyFiles)
-	if _, absent := errors.AsType[ProviderNotInstalledError](err); absent {
-		// Without OpenBox's copy, the install a user action chose (see
-		// SelectInstalledProvider) stands in for it while it still passes
-		// the signer and version checks. A damaged copy is not replaced.
-		if rt, ok, reason := savedProviderRuntime(manifest.Target, name, rec); ok {
-			return rt, nil
-		} else if reason != "" {
-			return ProviderRuntime{}, ProviderNotInstalledError("the installed " + name + " OpenBox was using can no longer be used: " + reason)
-		}
+	return savedOrDownloadedRuntime(home, manifest.Target, name, rec, verifyFiles)
+}
+
+func savedOrDownloadedRuntime(home, target, name string, rec providerruntime.Record, verifyFiles bool) (ProviderRuntime, error) {
+	rt, ok, reason := savedProviderRuntime(target, name, rec)
+	if ok {
+		return rt, nil
+	}
+	path, err := verifyProviderRuntime(home, target, name, rec, verifyFiles)
+	if _, absent := errors.AsType[ProviderNotInstalledError](err); absent && reason != "" {
+		return ProviderRuntime{}, ProviderNotInstalledError("the installed " + name + " OpenBox was using can no longer be used: " + reason)
 	}
 	if err != nil {
 		return ProviderRuntime{}, err

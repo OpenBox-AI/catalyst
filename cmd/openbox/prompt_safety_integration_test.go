@@ -67,6 +67,7 @@ func TestPromptSafetyHookBinary(t *testing.T) {
 					if tc.locked {
 						cmd.Env = append(append([]string{}, env...), "OPENBOX_MANAGED_CONFIG="+managed)
 					}
+					trackHookChildren(t, cmd)
 					var stderr strings.Builder
 					cmd.Stderr = &stderr
 					out, err := cmd.Output()

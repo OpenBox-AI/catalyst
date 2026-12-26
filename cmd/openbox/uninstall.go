@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -121,6 +122,7 @@ func (a *app) runUninstall(args []string) int {
 	_ = fs.Bool("purge-rules", false, "deprecated: uninstall deletes your rule file with the rest of the OpenBox home")
 	_ = fs.Bool("purge-home", false, "deprecated: uninstall deletes the whole OpenBox home")
 	yes := fs.Bool("yes", false, "do not ask for confirmation (still needs an interactive terminal; refused with --json)")
+	dryRun := fs.Bool("dry-run", false, "list what uninstall would remove, and change nothing")
 	var desktop bool
 	if runtime.GOOS == "windows" {
 		fs.BoolVar(&desktop, "desktop", false, "finish removal from the Windows uninstaller, including the installed command-line tools")
@@ -139,6 +141,11 @@ func (a *app) runUninstall(args []string) int {
 		return code
 	}
 	var warning uninstallWarning
+	if *dryRun && desktop {
+		return a.errorf("--dry-run cannot be combined with --desktop")
+	}
+	a.uninstallItems = newUninstallItems()
+	defer func() { a.uninstallItems = nil }()
 	if desktop {
 		stderr := a.stderr
 		a.stderr = io.MultiWriter(stderr, &warning)
@@ -193,14 +200,37 @@ func (a *app) runUninstall(args []string) int {
 	} else {
 		inv.wipeHome = true
 	}
-	if !desktop && len(st.tasks) == 0 && inv.empty() {
+	empty := !desktop && len(st.tasks) == 0 && inv.empty()
+	if empty && a.managedRelay {
+		orphan, err := orphanRelayEntry(home)
+		if err != nil {
+			return a.errorf("Cannot verify Relay cleanup: %v", err)
+		}
+		empty = orphan == nil
+		if !empty {
+			a.row("Relay", "residual Relay trust or service requires administrator cleanup")
+		}
+	}
+	if empty {
 		fmt.Fprintf(a.stdout, "\nOpenBox is not installed on this machine; nothing to remove.\n")
 		a.setResult("changed", false)
+		if *dryRun {
+			a.setResult("dry_run", true)
+		}
 		return exitOK
 	}
 	a.printInventory(inv)
 	for _, task := range st.tasks {
 		a.row("scheduled task", "%s", task.path)
+	}
+	a.uninstallItems.planning = false
+	// Everything above only read the machine: a dry run stops here, before the confirmation and
+	// before any step that changes something.
+	if *dryRun {
+		fmt.Fprintf(a.stdout, "\nDry run: nothing was changed. Run `openbox uninstall` to remove what is listed.\n")
+		a.setResult("changed", false)
+		a.setResult("dry_run", true)
+		return exitOK
 	}
 	if !desktop {
 		if proceed, code := a.confirmUninstall(*yes, nil); !proceed {
@@ -214,7 +244,7 @@ func (a *app) runUninstall(args []string) int {
 			return a.errorf("%v", err)
 		}
 	}
-	if err := removePausedProtectionUnits(openboxHome, home); err != nil {
+	if err := a.protection.beginUninstall(openboxHome, home); err != nil {
 		return a.errorf("could not remove the paused OpenBox services: %v", err)
 	}
 	// Confirmed: the scanner's hook guard lets go of every tool's hooks
@@ -232,6 +262,11 @@ func (a *app) runUninstall(args []string) int {
 		st.failed = true
 	}
 	a.removeLanes(st, home)
+	if s := a.protection; s != nil && s.Phase == "uninstalling" && s.AdminPlan != "" {
+		if err := s.save(openboxHome); err != nil {
+			return a.errorf("Could not save the administrator step. Retry removal: %v", err)
+		}
+	}
 	// --keep-data keeps only the store, so whatever the journals still hold
 	// goes into it now: after the lane daemons that ingest are down, before
 	// anything holding history is deleted.
@@ -425,6 +460,7 @@ type uninstallInventory struct {
 	// removed (the org dev.json goes with posture, ahead of the credentials),
 	// and set only when a login is stored: it is where that login is revoked.
 	loginBackendURL string
+	loginDigest     [sha256.Size]byte
 	hookSurfaces    []hookSurface
 	pluginDir       string
 	lanes           []activation.Lane
@@ -575,12 +611,11 @@ func (inv uninstallInventory) homeHasRemovable() bool {
 
 func (a *app) uninstallInventory(home string) uninstallInventory {
 	inv := uninstallInventory{home: home}
-	if refresh, err := devconfig.ReadLoginRefreshToken(); err == nil && refresh != "" {
-		var orgCfg devconfig.DevConfig
-		if p, perr := devconfig.DevConfigPathFor(""); perr == nil {
-			orgCfg, _ = devconfig.Load(p)
+	if d, err := devconfig.CurrentDeployment(); err == nil {
+		if _, refresh, err := devconfig.LoginFor(d.Backend, d.Organization); err == nil && refresh != "" {
+			inv.loginBackendURL = d.Backend
+			inv.loginDigest = sha256.Sum256([]byte(refresh))
 		}
-		inv.loginBackendURL = firstNonEmptyStr(a.getenv(devconfig.EnvBackendURL), orgCfg.BackendURL, devconfig.DefaultBackendURL)
 	}
 
 	// Every surface unconditionally, rather than branching on a detected
@@ -592,8 +627,13 @@ func (a *app) uninstallInventory(home string) uninstallInventory {
 		{provider: string(provider.Codex), path: providers.CodexHooksPath()},
 		{provider: string(provider.Muse), path: providers.MuseSettingsPath(), restoreSettings: true},
 	} {
+		project := !filepath.IsAbs(s.path)
 		if abs, err := filepath.Abs(s.path); err == nil {
 			s.path = abs
+		}
+		// The desktop app runs from the filesystem root, which is no project.
+		if root := filepath.Dir(filepath.Dir(s.path)); project && root == filepath.Dir(root) {
+			continue
 		}
 		s.present = carriesHookRegistration(s.provider, s.path)
 		inv.hookSurfaces = append(inv.hookSurfaces, s)
@@ -713,8 +753,12 @@ func (a *app) uninstallInventory(home string) uninstallInventory {
 	// a live token in the store directory with nothing else there to trigger
 	// the credential step at all.
 	for _, name := range provider.Supported() {
-		if p, err := devconfig.WorkloadTokenCachePathFor(name); err == nil && fileExists(p) {
-			inv.tokenCaches = appendUnique(inv.tokenCaches, p)
+		if p, err := devconfig.WorkloadTokenCachePathFor(name); err == nil {
+			for _, path := range []string{p, p + devconfig.CICacheSuffix} {
+				if fileExists(path) {
+					inv.tokenCaches = appendUnique(inv.tokenCaches, path)
+				}
+			}
 		}
 	}
 	lmsPosture, sessionDirs := lmsInventory(home)
@@ -827,6 +871,8 @@ func (a *app) printInventory(inv uninstallInventory) {
 		state := "absent"
 		if s.present {
 			state = "present"
+		} else if a.uninstallItems != nil {
+			a.uninstallItems.skipNext = true // nothing there to remove
 		}
 		a.row("hooks", "%s (%s, %s)", s.path, s.provider, state)
 	}
@@ -1643,8 +1689,10 @@ func (a *app) removeCredentials(st *uninstallState, inv uninstallInventory) {
 // never blocking: an unrevoked login still expires on its own, and uninstall
 // must work offline.
 func (a *app) revokeStoredLogin(inv uninstallInventory) {
+	// Posture and approval keys may already be gone. Only revoke the
+	// exact token verified before teardown, never a concurrent replacement.
 	refresh, err := devconfig.ReadLoginRefreshToken()
-	if err != nil || refresh == "" || inv.loginBackendURL == "" || a.newRevoke == nil {
+	if err != nil || refresh == "" || inv.loginBackendURL == "" || a.newRevoke == nil || sha256.Sum256([]byte(refresh)) != inv.loginDigest {
 		return
 	}
 	backendURL := inv.loginBackendURL

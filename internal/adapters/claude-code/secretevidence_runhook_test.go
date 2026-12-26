@@ -10,10 +10,12 @@ import (
 	"testing"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/client/fakecore"
 	"github.com/openbox-ai/openbox-shift-left/internal/conformance"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/assemble"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/session"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/settings/settingstest"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/store"
@@ -211,17 +213,23 @@ func TestATRSecretFormatVerdicts(t *testing.T) {
 			} {
 				out := evRun(t, call)
 				wantPrivacyDenial := name == "URL userinfo" && call["tool_name"] == "Bash"
-				if evDenied(out) != (wantATRDenial || wantPrivacyDenial) {
-					t.Fatalf("%s: expected ATR denial=%v, privacy denial=%v, output: %q", call["tool_name"], wantATRDenial, wantPrivacyDenial, out)
+				// A key that one shell command sends to another computer is held.
+				wantOutboundDenial := name == "AWS key id" && call["tool_name"] == "Bash"
+				if evDenied(out) != (wantATRDenial || wantPrivacyDenial || wantOutboundDenial) {
+					t.Fatalf("%s: expected ATR denial=%v, privacy denial=%v, outbound denial=%v, output: %q", call["tool_name"], wantATRDenial, wantPrivacyDenial, wantOutboundDenial, out)
+				}
+				if wantOutboundDenial {
+					if _, reason := denyOf(t, out); strings.Contains(reason, "ATR-") || !strings.Contains(reason, assemble.OutboundSecret) {
+						t.Fatalf("%s: expected only the outbound secret hold: %s", call["tool_name"], out)
+					}
 				}
 				if wantPrivacyDenial {
 					_, reason := denyOf(t, out)
-					// With agent review on, the acting agent reviews the
-					// privacy finding: it sees the kind of data and the
-					// destination, never the value, and no human prompt opens.
+					// The first hold gives a correction: the agent sees the kind
+					// of data and the destination, never the value.
 					if strings.Contains(reason, "ATR-") || !strings.Contains(reason, "Email address") || !strings.Contains(reason, "untrusted destination: api.example.invalid") ||
-						strings.Contains(reason, "Human approval") || !strings.Contains(reason, ": catalyst-review ") {
-						t.Fatalf("%s: expected only the agent-reviewed privacy hold: %s", call["tool_name"], out)
+						strings.Contains(reason, "Human approval") || !strings.Contains(reason, hookflowtest.OnlyCorrected) {
+						t.Fatalf("%s: expected only the privacy hold and its correction: %s", call["tool_name"], out)
 					}
 				}
 				if wantATRDenial {

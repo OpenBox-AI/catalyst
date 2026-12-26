@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -132,8 +133,121 @@ func TestJevGPURejectsChangedBinary(t *testing.T) {
 	}
 }
 
-// Hold the completion until a real CPU score has returned, regardless of
-// whether the host has cached shaders. Only the handover timing is controlled.
+func TestJevGPURequestBoundaryRecovery(t *testing.T) {
+	path := jevGPUFixture(t, "echo '"+jevGPUResponse+"'\nread -r next")
+	dir := filepath.Dir(path)
+	available := uint64(3)
+	memory := func() (uint64, uint64) { return 16 << 30, available << 30 }
+	g := newJevGPU(dir, filepath.Join(dir, jevExecutableName()), memory, warmJevGPU, func() bool { return true })
+	defer g.close()
+	now := time.Now()
+	g.now = func() time.Time { return now }
+	var active *jevNativeSession
+	defer func() {
+		if active != nil {
+			active.close()
+		}
+	}()
+	if g.ready != nil {
+		t.Fatal("warm-up started under pressure")
+	}
+	available = 5
+	g.prepare(&active)
+	if g.ready != nil {
+		t.Fatal("warm-up started below overlap floor")
+	}
+	available = 6
+	g.prepare(&active)
+	if g.ready != nil {
+		t.Fatal("retried without sustained recovery")
+	}
+	now = now.Add(jevPressureCooldown)
+	g.prepare(&active)
+	pending := g.ready
+	g.prepare(&active)
+	if pending == nil || (g.ready != pending && active == nil) {
+		t.Fatal("missing or duplicate warm-up")
+	}
+	if active == nil {
+		g.promote(<-pending, &active)
+	}
+	if active == nil || active.executable != path {
+		t.Fatal("startup pressure prevented later promotion")
+	}
+	available = 4
+	g.prepare(&active)
+	if active == nil {
+		t.Fatal("dropped GPU at steady-state floor")
+	}
+	available = 3
+	g.prepare(&active)
+	if active != nil || g.cancel != nil {
+		t.Fatal("GPU retained under pressure")
+	}
+	available = 6
+	g.prepare(&active)
+	if g.ready != nil {
+		t.Fatal("retried without sustained recovery")
+	}
+	now = now.Add(jevPressureCooldown)
+	g.prepare(&active)
+	if g.ready == nil {
+		t.Fatal("no retry after pressure")
+	}
+	// Queue a completed candidate before the next request, as when Accept
+	// wins the race while the worker is serving back-to-back frames.
+	ready := make(chan *jevNativeSession, 1)
+	ready <- <-g.ready
+	g.ready = ready
+	g.prepare(&active)
+	if active == nil || active.executable != path || g.ready != nil {
+		t.Fatal("busy worker missed completed retry")
+	}
+}
+
+func TestJevGPUPressureDuringWarmup(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, JevGPUExecutableName()), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	available := uint64(6)
+	memory := func() (uint64, uint64) { return 16 << 30, available << 30 }
+	// Keep the attempt outstanding until the owner signals cancellation.
+	warm := func(ctx context.Context, _ string, _ time.Duration) *jevNativeSession {
+		<-ctx.Done()
+		return nil
+	}
+	g := newJevGPU(dir, filepath.Join(dir, jevExecutableName()), memory, warm, func() bool { return true })
+	defer g.close()
+	now := time.Now()
+	g.now = func() time.Time { return now }
+	var active *jevNativeSession
+	if g.ready == nil {
+		t.Fatal("missing initial warm-up")
+	}
+	available = 3
+	g.prepare(&active)
+	if g.cancel != nil {
+		t.Fatal("pressure did not cancel the candidate")
+	}
+	g.promote(<-g.ready, &active)
+	if !g.canTry() {
+		t.Fatal("pressure marked as GPU failure")
+	}
+	available = 6
+	g.prepare(&active)
+	if g.ready != nil {
+		t.Fatal("retried without sustained recovery")
+	}
+	now = now.Add(jevPressureCooldown)
+	g.prepare(&active)
+	if g.ready == nil {
+		t.Fatal("cancelled warm-up blocked retry")
+	}
+}
+
+// Control the available memory and hold each warm-up until a real CPU
+// score has returned, regardless of whether the host has cached shaders.
 func TestJevGPUNativeRecovery(t *testing.T) {
 	assets := os.Getenv("OPENBOX_TEST_JEV_GPU_BUNDLE")
 	if assets == "" {
@@ -168,14 +282,27 @@ func TestJevGPUNativeRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	ready := make(chan *jevNativeSession)
-	g := &jevGPU{ready: ready, cancel: cancel, healthy: func() bool { return ctx.Err() == nil }, marker: filepath.Join(dir, "gpu-failed")}
+	ctx := t.Context()
+	var available atomic.Uint64
+	available.Store(6)
+	memory := func() (uint64, uint64) { return 16 << 30, available.Load() << 30 }
+	warmed := make(chan *os.Process)
+	warm := func(ctx context.Context, path string, timeout time.Duration) *jevNativeSession {
+		candidate := warmJevGPU(ctx, path, timeout)
+		var process *os.Process
+		if candidate != nil {
+			process = candidate.worker.cmd.Process
+		}
+		select {
+		case warmed <- process:
+		case <-ctx.Done():
+		}
+		return candidate
+	}
+	g := newJevGPU(dir, filepath.Join(bundle, jevExecutableName()), memory, warm, func() bool { return true })
 	done := make(chan error, 1)
 	go func() { done <- serveJevRequests(l, filepath.Join(bundle, jevExecutableName()), true, time.Minute, g) }()
 	defer func() {
-		close(ready)
 		_ = l.Close()
 		if err := <-done; err != nil {
 			t.Error(err)
@@ -194,36 +321,50 @@ func TestJevGPUNativeRecovery(t *testing.T) {
 		}
 		t.Logf("%s %v", stage, time.Since(start))
 	}
-	warmed := make(chan *jevNativeSession, 1)
-	go func() { warmed <- warmJevGPU(ctx, filepath.Join(bundle, JevGPUExecutableName()), jevWarmTimeout) }()
-	defer func() {
-		cancel()
-		if s := <-warmed; s != nil {
-			s.close()
+	promote := func() *os.Process {
+		t.Helper()
+		var process *os.Process
+		select {
+		case process = <-warmed:
+			if process == nil {
+				t.Fatal("native GPU warm-up failed")
+			}
+		case <-time.After(jevWarmTimeout + time.Second):
+			t.Fatal("missing GPU warm-up")
 		}
-	}()
+		check, stop := context.WithTimeout(ctx, time.Second)
+		defer stop()
+		release, err := acquireJevSlot(check)
+		if err != nil {
+			t.Fatal("CPU retained after promotion")
+		}
+		release()
+		score("promoted GPU", true)
+		return process
+	}
 	score("CPU during warm-up", true)
 	wantSlotTimeout(t, 40*time.Millisecond)
-	candidate := <-warmed
-	close(warmed)
-	if candidate == nil {
-		t.Fatal("native GPU warm-up failed")
+	first := promote()
+	available.Store(3)
+	score("CPU under pressure", true)
+	wantSlotTimeout(t, 40*time.Millisecond)
+	available.Store(5)
+	score("CPU below overlap budget", true)
+	available.Store(6)
+	recovered := time.Now()
+	score("CPU while confirming recovery", true)
+	time.Sleep(max(0, jevPressureCooldown-time.Since(recovered)))
+	score("CPU during recovery warm-up", true)
+	wantSlotTimeout(t, 40*time.Millisecond)
+	process := promote()
+	elapsed := time.Since(recovered)
+	t.Logf("healthy headroom to GPU response %s", elapsed)
+	if elapsed > 10*time.Second {
+		t.Error("GPU recovery exceeded ten seconds")
 	}
-	process := candidate.worker.cmd.Process
-	select {
-	case ready <- candidate:
-	case <-time.After(time.Second):
-		candidate.close()
-		t.Fatal("candidate not accepted")
+	if process == first {
+		t.Fatal("expected a fresh GPU process")
 	}
-	score("promoted GPU", true)
-	check, stop := context.WithTimeout(ctx, time.Second)
-	defer stop()
-	release, err := acquireJevSlot(check)
-	if err != nil {
-		t.Fatal("CPU retained after promotion")
-	}
-	release()
 	if err := process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -254,34 +395,103 @@ func TestJevGPUShutdownReapsUnclaimedCandidate(t *testing.T) {
 }
 
 func TestJevGPUStaleCompletionPreservesCPU(t *testing.T) {
-	dir := jevTestDir(t)
-	l, err := listenJev(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
 	cpu, candidate := &jevNativeSession{}, &jevNativeSession{}
 	active := cpu
-	ready := make(chan *jevNativeSession)
-	g := jevGPU{ready: ready, healthy: func() bool { return false }}
-	done := make(chan error, 1)
-	go func() {
-		conn, err := g.accept(l, &active)
-		if conn != nil {
-			_ = conn.Close()
-		}
-		done <- err
-	}()
-	select {
-	case ready <- candidate:
-	case <-time.After(time.Second):
-		t.Fatal("worker did not consume completion")
-	}
-	_ = l.Close()
-	if err := <-done; err == nil {
-		t.Fatal("expected listener closure")
-	}
+	ready := make(chan *jevNativeSession, 1)
+	ready <- candidate
+	g := jevGPU{ready: ready}
+	g.prepare(&active)
 	if active != cpu || cpu.err != nil || candidate.err == nil {
 		t.Fatal("stale GPU displaced CPU after pressure or replacement")
+	}
+}
+
+func TestJevGPUResidentPressure(t *testing.T) {
+	now := time.Now()
+	available := uint64(6 << 30)
+	safe := true
+	g := jevGPU{
+		now:          func() time.Time { return now },
+		memory:       func() (uint64, uint64) { return 16 << 30, available },
+		overflowSafe: func() bool { return safe },
+		cancel:       func() {},
+	}
+	if !g.canOverflow(false) {
+		t.Fatal("healthy overflow blocked")
+	}
+	g.overflowDisabled = true
+	if g.canOverflow(false) {
+		t.Fatal("disabled overflow available")
+	}
+	g.overflowDisabled = false
+	available = 4 << 30
+	if g.canOverflow(false) || !g.canRetain() {
+		t.Fatal("did not release overflow first")
+	}
+	available = 3<<30 + 1
+	if !g.canRetain() {
+		t.Fatal("evicted on transient dip")
+	}
+	now = now.Add(jevDipGrace - time.Millisecond)
+	if !g.canRetain() {
+		t.Fatal("grace ended early")
+	}
+	available = 4 << 30
+	if !g.canRetain() {
+		t.Fatal("did not recover from dip")
+	}
+	now = now.Add(time.Second)
+	available = 3<<30 + 1
+	if !g.canRetain() {
+		t.Fatal("new dip inherited old timer")
+	}
+	now = now.Add(jevDipGrace)
+	if g.canRetain() {
+		t.Fatal("retained GPU under sustained low memory")
+	}
+	available = 6 << 30
+	safe = false
+	if !g.canRetain() || g.canOverflow(false) {
+		t.Fatal("thermal pressure should suppress overflow and retain the GPU")
+	}
+	available = 0
+	if g.canRetain() || g.canOverflow(false) {
+		t.Fatal("ignored OS memory pressure")
+	}
+}
+
+func TestJevGPUWorkerRetriesAfterFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, JevGPUExecutableName())
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	warm := func(context.Context, string, time.Duration) *jevNativeSession { return nil }
+	g := newJevGPU(dir, filepath.Join(dir, jevExecutableName()), func() (uint64, uint64) { return 16 << 30, 6 << 30 }, warm, func() bool { return true })
+	defer g.close()
+	now := time.Now()
+	g.now = func() time.Time { return now }
+	var active *jevNativeSession
+	if g.ready == nil {
+		t.Fatal("missing warm-up")
+	}
+	g.promote(<-g.ready, &active)
+	g.prepare(&active)
+	if g.ready != nil || g.canTry() {
+		t.Fatal("missing failure backoff")
+	}
+	old := time.Now().Add(-jevRetryDelay)
+	if err := os.Chtimes(g.marker, old, old); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(jevRetryDelay - time.Second)
+	g.prepare(&active)
+	if g.ready != nil {
+		t.Fatal("early retry")
+	}
+	now = now.Add(time.Second)
+	g.prepare(&active)
+	if g.ready == nil {
+		t.Fatal("worker permanently disabled GPU")
 	}
 }

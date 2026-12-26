@@ -11,8 +11,8 @@ function namesOf(providers: string[]): string {
 
 /**
  * What a rolled-back setup left. Setup restores only the settings the developer owns, so it says
- * "restored" only when nothing else remains; administrator-owned hooks it installed are named, with
- * Remove to take them out (which asks an administrator to approve again).
+ * "restored" only when nothing else remains; checks it installed with an administrator's approval are
+ * named, with Remove checks to take them out (which asks an administrator to approve again).
  */
 export function SetupRollbackNote({ adminCleanup, busy, onRemove }: { adminCleanup: string[]; busy: boolean; onRemove: () => void }) {
   if (adminCleanup.length === 0) {
@@ -20,12 +20,12 @@ export function SetupRollbackNote({ adminCleanup, busy, onRemove }: { adminClean
   }
   const names = namesOf(adminCleanup);
   return (
-    <Callout tone="warn" icon="lock" label="Administrator-owned hooks left by setup"
-      title={`Administrator-owned hooks for ${names} are still installed`}
-      action={<Button size="sm" disabled={busy} onClick={onRemove}>{busy && <Spinner />}Remove Hooks</Button>}>
+    <Callout tone="warn" icon="lock" label="Checks left behind by setup"
+      title={`Catalyst’s checks for ${names} are still installed`}
+      action={<Button size="sm" disabled={busy} onClick={onRemove}>{busy && <Spinner />}Remove checks</Button>}>
       <p>
-        Setup didn’t finish. It restored your own settings, but an administrator approved these hooks and setup can’t take
-        them out by itself. Remove Hooks asks an administrator to approve their removal. You can also try setup again.
+        Setup didn’t finish. Your own settings are back as they were, but some of Catalyst’s checks are still installed.
+        Remove them (needs an administrator), or try setup again.
       </p>
     </Callout>
   );

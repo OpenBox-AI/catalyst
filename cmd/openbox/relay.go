@@ -51,8 +51,9 @@ type relayStatus struct {
 	// Consent is granted, declined or not_asked.
 	Consent string `json:"consent"`
 	// Available is whether this OS has a system proxy the relay can be reached by.
-	Available bool `json:"available"`
-	// Active is whether the system proxy points at the relay (a committed record).
+	Available bool  `json:"available"`
+	VPNActive *bool `json:"vpn_active,omitempty"`
+	// Active requires a committed route, trusted CA and matching live PAC script.
 	Active bool `json:"active"`
 	// Providers are the tools the relay serves.
 	Providers []string `json:"providers"`
@@ -60,16 +61,44 @@ type relayStatus struct {
 	// since the system proxy was pointed at it: a tool listed in Providers
 	// but not here does not follow the system proxy (yet), and keeps hooks
 	// and telemetry.
-	Seen []string `json:"seen"`
+	Seen        []string `json:"seen"`
+	Pending     bool     `json:"pending,omitempty"`
+	Problem     string   `json:"problem,omitempty"`
+	LastSource  string   `json:"last_source,omitempty"`
+	LastCapture string   `json:"last_capture,omitempty"`
+	activatedAt string
 }
 
 func currentRelayStatus(home string) relayStatus {
 	st := relayStatus{Consent: readRelayConsent(home), Available: systemPACSupportedFn(), Providers: []string{}, Seen: []string{}}
-	if entry, err := activation.LoadSystemEntry(home); err == nil && entry != nil {
-		st.Active = !entry.Pending && entry.AdminPlan == "" && !entry.Failed
-		if entry.Providers != nil {
-			st.Providers = entry.Providers
+	if st.Available {
+		st.VPNActive = relayVPNState()
+	}
+	entry, err := activation.LoadSystemEntry(home)
+	if err != nil {
+		st.Problem = "Cannot read the relay setup record."
+		return st
+	}
+	if entry != nil {
+		st.Providers = append(st.Providers, entry.Providers...)
+		st.Pending = entry.AdminPlan != ""
+		st.activatedAt = entry.ActivatedAt
+	}
+	if st.Available && st.Consent != relayGranted && !st.Pending && legacyRelayFilesPresent(home) {
+		st.Problem = "Legacy Relay files remain. Run openbox relay disable to verify trust and finish cleanup."
+		return st
+	}
+	if st.Consent == relayGranted && st.VPNActive != nil && *st.VPNActive {
+		st.Problem = relayVPNProblem
+		return st
+	}
+	if st.Consent == relayGranted && !st.Pending {
+		if entry == nil {
+			st.Problem = "Setup did not finish. Connect Claude Code or Codex in Protection, then repair the relay."
+		} else {
+			st.Problem = relayProblem(entry)
 		}
+		st.Active = st.Problem == ""
 	}
 	return st
 }
@@ -86,6 +115,11 @@ func (a *app) runRelay(args []string) int {
 	if len(args) == 0 {
 		st := currentRelayStatus(a.homeDir())
 		fmt.Fprintf(a.stdout, "relay: consent %s, active %v, serves %v\n", st.Consent, st.Active, st.Providers)
+		if st.Problem != "" {
+			fmt.Fprintln(a.stdout, st.Problem)
+		} else if st.Pending {
+			fmt.Fprintln(a.stdout, "Waiting for administrator approval.")
+		}
 		return exitOK
 	}
 	if len(args) > 1 {
@@ -113,6 +147,9 @@ func (a *app) relayEnable() int {
 		return a.errorf("the relay is reached through the system proxy, which OpenBox can set on macOS only; " +
 			"hooks and telemetry keep recording here")
 	}
+	if problem := relayEnableProblem(); problem != "" {
+		return a.errorf("%s", problem)
+	}
 	if err := writeRelayConsent(relayGranted); err != nil {
 		return a.errorf("recording your answer: %v", err)
 	}
@@ -129,8 +166,10 @@ func (a *app) relayEnable() int {
 		a.row("", "no coding agent is protected yet; the relay is set up with the first one")
 		return exitOK
 	}
-	if err := a.reissueLegacyCAIfNeeded(); err != nil {
-		fmt.Fprintf(a.stderr, "warning: could not re-issue the legacy CA: %v\n", err)
+	if !a.managedRelay {
+		if err := a.reissueLegacyCAIfNeeded(); err != nil {
+			fmt.Fprintf(a.stderr, "warning: could not re-issue the legacy CA: %v\n", err)
+		}
 	}
 	report := a.setupLanes(laneRequest{
 		telemetry:     true,
@@ -163,8 +202,17 @@ func (a *app) relayDisable() int {
 	a.row("relay", "turned off by you; hooks and telemetry keep recording")
 	home := a.homeDir()
 	if a.deactivateSystemPAC(home) {
+		if a.managedRelay && !a.adminPending {
+			return a.errorf("%s", a.relayCleanupMessage("openbox relay disable"))
+		}
 		a.row("", "the relay keeps running until the system proxy is restored; run `openbox relay disable` "+
 			"again after the administrator step")
+		return exitOK
+	}
+	if a.managedRelay {
+		if err := a.reportDeactivation("transport", home, claudeSettingsPath(home), activation.LaneTransport, false); err != nil {
+			return a.errorf("Relay environment cleanup pending. Retry openbox relay disable: %v", err)
+		}
 		return exitOK
 	}
 	if !transportInstalled(home) {

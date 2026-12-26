@@ -2,7 +2,11 @@
 // the wire format and the on-disk format, so field names are stable.
 package model
 
-import "time"
+import (
+	"time"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/resources/runaway"
+)
 
 // Resource kinds the sweeper knows how to find and act on.
 const (
@@ -96,14 +100,17 @@ type Resource struct {
 	FirstSeen   time.Time  `json:"first_seen"`
 	LeaseID     string     `json:"lease_id,omitempty"`
 	OrphanSince *time.Time `json:"orphan_since,omitempty"`
-	Pinned      bool       `json:"pinned,omitempty"`
-	Ports       []string   `json:"ports,omitempty"`       // host TCP ports it listens on or publishes
-	CPU         float64    `json:"cpu,omitempty"`         // percent, where measured
-	NetBytes    float64    `json:"net_bytes,omitempty"`   // cumulative network bytes, for containers
-	LastActive  time.Time  `json:"last_active,omitempty"` // last sign of use seen by the sweeper
-	StartedBy   string     `json:"started_by,omitempty"`  // session that started it, when known
-	PausedAt    *time.Time `json:"paused_at,omitempty"`   // frozen since then, not yet stopped
-	Urgent      bool       `json:"urgent,omitempty"`      // a blocked request needs its memory: stop, do not freeze
+	// Unasked is an unclaimed spell that began in dry run: nobody was asked about it, so turning
+	// automatic stops on starts its question and its grace period again.
+	Unasked    bool       `json:"unasked,omitempty"`
+	Pinned     bool       `json:"pinned,omitempty"`
+	Ports      []string   `json:"ports,omitempty"`       // host TCP ports it listens on or publishes
+	CPU        float64    `json:"cpu,omitempty"`         // percent, where measured
+	NetBytes   float64    `json:"net_bytes,omitempty"`   // cumulative network bytes, for containers
+	LastActive time.Time  `json:"last_active,omitempty"` // last sign of use seen by the sweeper
+	StartedBy  string     `json:"started_by,omitempty"`  // session that started it, when known
+	PausedAt   *time.Time `json:"paused_at,omitempty"`   // frozen since then, not yet stopped
+	Urgent     bool       `json:"urgent,omitempty"`      // a blocked request needs its memory: stop, do not freeze
 	// PreparedFor is the prediction it was paused ahead of (an ID the daemon keeps), and
 	// PreparedUntil when it is resumed if that does not change. A pause made on a prediction is
 	// never followed by a stop on the same prediction (see manager/prepare.go).
@@ -419,6 +426,8 @@ type State struct {
 	// Trees is, per live session, every process its agent started, so a daemon restart does
 	// not forget what has detached.
 	Trees map[string]map[int]TreeProc `json:"trees,omitempty"`
+	// Incidents are the runaways Catalyst ended, newest last (bounded).
+	Incidents []*runaway.Incident `json:"incidents,omitempty"`
 	// Yields are recent answers to "what would giving it up cost you?" (the newest 200).
 	Yields []*Yield `json:"yields,omitempty"`
 	// BypassUntil: you let everything through until then (openbox resources bypass): every request is

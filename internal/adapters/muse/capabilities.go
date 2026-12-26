@@ -31,8 +31,9 @@ func Capabilities() []providerspi.Capability {
 
 		{Key: "telemetry.tokens", Supported: false, How: "NOT REPORTED by this adapter; usage is taken from no hook payload onto the wire, and PostLLMCall's usage stays in the local trace. Token counts reach core on the telemetry lane's :otel: model-call row, from Muse's own export"},
 
-		{Key: "enforce.rewrite", Supported: true, How: "local secret redaction of a write/edit body -> updatedInput alone on the proceed path (never paired with an allow, never on PermissionRequest); gated on content posture. Unverified on a Muse binary: if Muse rejects updatedInput without a permissionDecision the answer is discarded and the call runs with its original input"},
+		{Key: "enforce.rewrite", Supported: true, How: "local secret redaction of a write/edit body -> updatedInput alone on the proceed path (never paired with an allow, never on PermissionRequest); gated on content posture. Muse 1.5.5 applies updatedInput without a permissionDecision (measured with a Bash command; not repeated with a file body)"},
 
 		{Key: "commit.binding", Supported: false, How: "NOT REPORTED; Muse's shell-tool environment is undocumented, so no session marker reaches a commit hook and no commit is attributed to a Muse session"},
+		{Key: "resources.runaway", Supported: true, How: "macOS and Linux, with the resource service running: STOP ONLY. A command that runs away is ended, the agent is told before the next model call (PreLLMCall) or on the next prompt, and an unchanged retry is refused on PreToolUse. There is no process limit: it could only be added to the command itself, and Muse then asks about the added part separately (measured on 1.5.5). Windows: not supported yet"},
 	}
 }

@@ -2,10 +2,14 @@ package workloadauth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -22,6 +26,7 @@ type Authenticator struct {
 	apiKey     string
 	key        *rsa.PrivateKey
 	thumb      string
+	binding    string
 	http       *http.Client
 	baseURL    string
 	sdkVersion string
@@ -64,6 +69,7 @@ func NewAuthenticator(apiKey, privateKey, cachePath, baseURL string, hc *http.Cl
 		apiKey:     apiKey,
 		key:        key,
 		thumb:      thumb,
+		binding:    CacheBinding(baseURL, apiKey, thumb),
 		http:       hc,
 		baseURL:    baseURL,
 		sdkVersion: SDKVersion,
@@ -72,6 +78,23 @@ func NewAuthenticator(apiKey, privateKey, cachePath, baseURL string, hc *http.Cl
 
 		renewTimeout: refreshAheadTimeout,
 	}, nil
+}
+
+// CacheBinding scopes both tokens and bootstrap failures to the exact Core
+// prefix and credential pair without persisting the API key. It separates
+// cache entries, not malicious writers with access to the credentials.
+func CacheBinding(baseURL, apiKey, thumb string) string {
+	mac := hmac.New(sha256.New, []byte(apiKey))
+	mac.Write([]byte(strings.TrimRight(baseURL, "/") + "\x00" + thumb))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (a *Authenticator) loadBoundEntry() (Entry, bool) {
+	entry, ok := a.cache.Load()
+	if !ok || entry.Binding == "" || entry.Binding != a.binding || entry.KeyThumbprint != a.thumb {
+		return Entry{}, false
+	}
+	return entry, true
 }
 
 // Token returns a bearer token: from cache when fresh (fromCache=true), or
@@ -101,7 +124,7 @@ func (a *Authenticator) Token(ctx context.Context) (token string, fromCache bool
 		return "", false, cerr
 	}
 
-	entry, has := a.cache.Load()
+	entry, has := a.loadBoundEntry()
 	if !has || !entry.fresh(a.now(), a.thumb) {
 		tok, ferr := a.fetch(ctx)
 		return tok, false, ferr
@@ -119,7 +142,7 @@ func (a *Authenticator) Warm(ctx context.Context) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	entry, has := a.cache.Load()
+	entry, has := a.loadBoundEntry()
 	now := a.now()
 	if has && entry.negative(now) {
 		return nil
@@ -164,8 +187,10 @@ func (a *Authenticator) fetch(ctx context.Context) (string, error) {
 		if errors.As(berr, &werr) && isNegativeCacheStatus(werr.Status) {
 			now := a.now()
 			_ = a.cache.Store(Entry{
-				NegUntil:  now.Add(negativeCacheTTL),
-				NegReason: werr.Reason,
+				Binding:       a.binding,
+				KeyThumbprint: a.thumb,
+				NegUntil:      now.Add(negativeCacheTTL),
+				NegReason:     werr.Reason,
 			})
 		}
 		return "", berr
@@ -183,6 +208,7 @@ func (a *Authenticator) fetch(ctx context.Context) (string, error) {
 
 	now := a.now()
 	entry := Entry{
+		Binding:           a.binding,
 		AccessToken:       result.AccessToken,
 		ExpiresAt:         now.Add(cappedLifetime(result.ExpiresIn)),
 		ClientID:          doc.ClientID,
@@ -210,7 +236,7 @@ func (a *Authenticator) Invalidate() error {
 // err=nil), a live negative-cache error (ok=false, err!=nil), or neither
 // (ok=false, err=nil) meaning the caller must renew or go cold.
 func (a *Authenticator) checkCache() (string, bool, error) {
-	entry, has := a.cache.Load()
+	entry, has := a.loadBoundEntry()
 	if !has {
 		return "", false, nil
 	}

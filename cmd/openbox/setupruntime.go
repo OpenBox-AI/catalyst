@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/providerruntime"
 )
 
@@ -40,7 +41,7 @@ func readSetupRuntime(input io.Reader) (setupRuntimeInput, error) {
 		return in, errors.New("unknown agent")
 	}
 	switch in.Action {
-	case "status", "install", "cancel":
+	case "status", "install", "cancel", "inspect":
 	default:
 		return in, errors.New("unknown agent download action")
 	}
@@ -56,6 +57,9 @@ func (a *app) setupRuntime() int {
 		if code, stop := a.refuseInAgentSession("openbox setup runtime"); stop {
 			return code
 		}
+	}
+	if in.Action == "inspect" {
+		return a.inspectWorkspaceRuntime(in.Provider)
 	}
 	manifest, err := devconfig.ProviderRuntimeManifest()
 	if err != nil {
@@ -86,4 +90,21 @@ func (a *app) setupRuntime() int {
 		return a.errorf("%v", err)
 	}
 	return a.printDocument(manifest.Status(home, name))
+}
+
+// Resolve the same pinned executable as an explicit terminal launch without
+// selecting an installation or modifying the developer's provider settings.
+func (a *app) inspectWorkspaceRuntime(provider string) int {
+	rt, err := devconfig.PreferredProviderRuntime(providerruntime.Binary(provider))
+	if err != nil || !rt.Pinned() || rt.Path == "" {
+		return a.errorf("verified agent runtime unavailable")
+	}
+	if state, _, _ := toolHookState(provider); state != hookStateManaged && !(provider == "muse" && state == hookStateUserLevel) {
+		return a.errorf("agent protection unavailable")
+	}
+	mode, generation := lms.WorkspaceAccount(context.Background(), provider, rt)
+	return a.printDocument(map[string]any{
+		"provider": provider, "surface": "bundled", "executable": rt.Path, "runtime_source": rt.Source,
+		"version": rt.Version, "auth_mode": mode, "account_generation": generation,
+	})
 }

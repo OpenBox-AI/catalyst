@@ -13,15 +13,15 @@ type Action = "export" | "import";
 
 const errors: Record<string, string> = {
   invalid_request: "Check the passphrase and try again.",
-  invalid_backup: "OpenBox couldn’t unlock or verify this backup. Check the passphrase and make sure you selected a supported OpenBox backup.",
-  protected_destination: "Choose a location outside OpenBox’s managed data folders.",
-  busy: "Wait for the current OpenBox operation to finish and try again.",
-  protection_transition: "Finish pausing or resuming OpenBox, then try again.",
-  pending_recovery: "OpenBox needs to finish recovering an interrupted restore. Choose Retry Recovery.",
+  invalid_backup: "Catalyst couldn’t unlock or verify this backup. Check the passphrase and make sure you selected a supported Catalyst backup.",
+  protected_destination: "Choose a folder Catalyst doesn’t use itself, such as Documents.",
+  busy: "Catalyst is busy. Wait a moment and try again.",
+  protection_transition: "Finish pausing or resuming Catalyst, then try again.",
+  pending_recovery: "Catalyst needs to finish recovering an interrupted restore. Choose Retry recovery.",
   preview_changed: "The backup preview expired or the destination changed. Choose the backup again and review the new preview.",
-  transfer_failed: "OpenBox couldn’t complete the transfer. Try again.",
-  governed_session: "OpenBox was opened from a coding agent’s session, so it won’t change anything. Quit OpenBox and open it again yourself.",
-  rules_loosening_unconfirmed: "The restore wasn’t confirmed, so nothing was changed. Choose Restore Data to be asked again.",
+  transfer_failed: "Catalyst couldn’t complete the transfer. Try again.",
+  governed_session: "Catalyst was opened by a coding agent, so it won’t change anything. Quit Catalyst and open it again yourself.",
+  rules_loosening_unconfirmed: "The restore wasn’t confirmed, so nothing was changed. Choose Restore data to be asked again.",
 };
 
 const RULE_CHANGE: { key: "removed" | "changed" | "added"; label: string; tone: Tone }[] = [
@@ -53,10 +53,27 @@ function RuleChanges({ rules, systemConfirm }: { rules: BackupRuleChanges; syste
         </li>)}
       </ul>
     </div>}
+    {(rules.added.length > 0 || rules.changed.length > 0) && <p data-slot="rules-probation">
+      Restored Block rules go back into testing: Catalyst checks them but stops nothing until you activate them again on the Rules page.
+    </p>}
     {rules.loosening && <Callout tone="warn">
       <p>Restoring removes or weakens rules that protect your work{rows.length > 0 && <>, including <span data-user-content="">{looseningNames(rules)}</span></>}. Nothing changes until you confirm. {systemConfirm}</p>
     </Callout>}
   </>;
+}
+
+/** What a restore replaces on a device that already holds OpenBox data: the backup's own contents. */
+const REPLACED = ["Chat history, usage and costs", "Saved records", "Personal rules", "Settings you can move"];
+/** What no backup carries: it stays with the machine it was made on (the backup ADR's allowlist). */
+const excluded = (device: string) => ["Login credentials", `Security keys for this ${device}`, "Activity not yet sent", "Activity not yet stored when the backup was made", "Your agents’ own chat history and sign-ins"];
+
+function PlainList({ label, items }: { label: string; items: string[] }) {
+  return <div className="grid gap-1">
+    <p>{label}</p>
+    <ul aria-label={label} className="list-disc pl-5 text-muted-foreground">
+      {items.map((item) => <li key={item}>{item}</li>)}
+    </ul>
+  </div>;
 }
 
 export function useBackupStatus(enabled: boolean) {
@@ -84,19 +101,19 @@ export function BackupRecovery({ onRecovered }: { onRecovered: (status: BackupSt
     try {
       const status = await transfer.recover();
       if (status.recoveryRequired) {
-        setError("OpenBox couldn’t finish recovery. Close any active coding sessions and try again.");
+        setError("Catalyst couldn’t finish recovering. Close any open agent chats and try again.");
       } else {
         onRecovered(status);
       }
     } catch {
-      setError("Recovery is unavailable while another OpenBox operation is in progress.");
+      setError("Recovery is unavailable while another Catalyst operation is in progress.");
     } finally {
       setBusy(false);
     }
   }
   return <>
-    <Callout tone="warn" action={<Button size="sm" disabled={busy} onClick={() => void retry()}>{busy && <Spinner />}Retry Recovery</Button>}>
-      OpenBox couldn’t verify backup recovery. Finish recovery before exporting, restoring or changing setup.
+    <Callout tone="warn" action={<Button size="sm" disabled={busy} onClick={() => void retry()}>{busy && <Spinner />}Retry recovery</Button>}>
+      A restore was interrupted. Choose Retry recovery before doing anything else.
     </Callout>
     <ErrorNote message={error} />
   </>;
@@ -134,7 +151,7 @@ export function BackupButton({ action, onRestored, size, canPauseProtection }: {
   const canApply = !lifecycle || paused || (state?.phase === "active" && !state.eligible && !state.busy && !state.pending_admin);
 
   if (!transfer) return null;
-  const title = action === "export" ? "Export Backup" : "Restore Backup";
+  const title = action === "export" ? "Export backup" : "Restore backup";
   const clear = () => {
     if (passphrase.current) passphrase.current.value = "";
     if (confirm.current) confirm.current.value = "";
@@ -164,7 +181,7 @@ export function BackupButton({ action, onRestored, size, canPauseProtection }: {
       }
       setError(typeof problem === "string" && Object.hasOwn(errors, problem)
         ? errors[problem]!
-        : "OpenBox couldn’t complete the transfer. Try again.");
+        : "Catalyst couldn’t complete the transfer. Try again.");
     } finally {
       setPending(null);
       running.current = false;
@@ -212,18 +229,18 @@ export function BackupButton({ action, onRestored, size, canPauseProtection }: {
   const changeProtection = (action: "pause" | "resume") => {
     if (!lifecycle || state?.busy) return;
     const pausingNow = action === "pause";
-    void run(pausingNow ? "Pausing OpenBox…" : "Resuming OpenBox…", async () => {
+    void run(pausingNow ? "Pausing Catalyst…" : "Resuming Catalyst…", async () => {
       try {
         protection.setState(await lifecycle.change(action));
       } catch {
-        setError(pausingNow ? "OpenBox couldn’t pause. Try again." : "OpenBox couldn’t resume. Try again.");
+        setError(pausingNow ? "Catalyst couldn’t pause. Try again." : "Catalyst couldn’t resume. Try again.");
         protection.recheck();
       }
     });
   };
   const apply = () => {
     if (!canApply || !preview || (preview.populated && !acknowledged)) return;
-    void run("Restoring OpenBox data…", async () => {
+    void run("Restoring Catalyst data…", async () => {
       const outcome = await transfer.apply({
         handle: preview.handle,
         keepRetention: preview.populated && keepRetention,
@@ -251,23 +268,23 @@ export function BackupButton({ action, onRestored, size, canPauseProtection }: {
   const outsideRetention = preview && (preview.populated && keepRetention ? preview.sessionsOutsideDestinationRetention : preview.sessionsOutsideSourceRetention);
   const completed = step === "saved" || step === "restored";
   const progress = step === "review" && state?.busy
-    ? state.message || pending || "Waiting for OpenBox…"
-    : pending ?? (step === "review" && checkingProtection ? "Checking OpenBox protection…" : null);
-  const protectionMessage = state?.message === "Pause OpenBox was cancelled." ? null : state?.message;
+    ? state.message || pending || "Waiting for Catalyst…"
+    : pending ?? (step === "review" && checkingProtection ? "Checking Catalyst protection…" : null);
+  const protectionMessage = state?.message === "Pause Catalyst was cancelled." ? null : state?.message;
   let reviewAction;
   if (step === "review") {
     if (canApply) {
       reviewAction = <Button variant={preview?.populated || preview?.rules?.loosening ? "danger" : "primary"} disabled={!!pending || (preview?.populated && !acknowledged)} onClick={apply}>
-        {paused ? "Replace Data" : "Restore Data"}
+        {paused ? "Replace data" : "Restore data"}
       </Button>;
     } else if (needsPause || pausing) {
       reviewAction = <Button variant="primary" disabled={!!pending || !!state?.busy} onClick={() => changeProtection("pause")}>
-        {pausing ? "Retry Pause" : "Pause OpenBox"}
+        {pausing ? "Retry pause" : "Pause Catalyst"}
       </Button>;
     } else if (resuming || state?.pending_admin) {
-      reviewAction = <Button variant="primary" disabled={!!pending || !!state?.busy} onClick={() => changeProtection("resume")}>Retry Resume</Button>;
+      reviewAction = <Button variant="primary" disabled={!!pending || !!state?.busy} onClick={() => changeProtection("resume")}>Retry resume</Button>;
     } else if (protection.statusError) {
-      reviewAction = <Button variant="secondary" onClick={protection.recheck}>Check Again</Button>;
+      reviewAction = <Button variant="secondary" onClick={protection.recheck}>Check again</Button>;
     }
   }
 
@@ -275,59 +292,62 @@ export function BackupButton({ action, onRestored, size, canPauseProtection }: {
     <Button ref={trigger} variant="secondary" size={size} onClick={enter}>{title}</Button>
     {open && <Modal label={title} title={title} actions={<>
       <Button variant="secondary" onClick={close} disabled={!!pending}>{completed ? "Done" : "Cancel"}</Button>
-      {step === "choose" && <Button variant="primary" disabled={!!pending} onClick={choose}>Choose Backup…</Button>}
-      {step === "unlock" && <Button variant="primary" disabled={!!pending} onClick={unlock}>{action === "export" ? "Save Backup…" : "Review Backup"}</Button>}
+      {step === "choose" && <Button variant="primary" disabled={!!pending} onClick={choose}>Choose backup…</Button>}
+      {step === "unlock" && <Button variant="primary" disabled={!!pending} onClick={unlock}>{action === "export" ? "Save backup…" : "Review backup"}</Button>}
       {reviewAction}
-      {step === "recovery" && <Button variant="primary" disabled={!!pending} onClick={() => void run("Recovering OpenBox data…", async () => {
+      {step === "recovery" && <Button variant="primary" disabled={!!pending} onClick={() => void run("Recovering Catalyst data…", async () => {
         const status = await transfer.recover();
         if (status.recoveryRequired) throw "pending_recovery";
         setStep(action === "export" ? "unlock" : "choose");
-      })}>Retry Recovery</Button>}
+      })}>Retry recovery</Button>}
     </>}>
-      {step === "choose" && <p className="text-sm">Select an encrypted OpenBox backup. You’ll review its contents and what will change before restoring.</p>}
+      {step === "choose" && <p className="text-sm">Select an encrypted Catalyst backup. You’ll review its contents and what will change before restoring.</p>}
       {step === "unlock" && <>
         {action === "export" && <>
-          <p className="text-sm">Save committed session history and FinOps data, personal rules, portable settings and retained evidence in one encrypted backup. You can keep coding. Recent activity still waiting to be stored may be missing.</p>
+          <p className="text-sm">Save your chat history, costs, personal rules and settings in one encrypted file. You can keep working while it saves; the last few minutes may be missing.</p>
           <p className="text-sm">Keep this passphrase somewhere safe. You’ll need it to restore the backup.</p>
         </>}
         {fields(action === "export" ? "Recovery passphrase" : "Backup passphrase", action === "export")}
       </>}
       {step === "review" && preview && <div className="grid gap-3 text-sm">
         <p>{preview.sessions} sessions · {preview.entries} backup entries</p>
-        <p>Created {new Date(preview.createdAt).toLocaleString()} · OpenBox {preview.sourceVersion}</p>
+        <p>Created {new Date(preview.createdAt).toLocaleString()} · Catalyst {preview.sourceVersion}</p>
         {preview.repositories && preview.repositories.length > 0 && <div className="grid gap-1">
-          <p>Original repository locations</p>
+          <p>Original project folders</p>
           <ul className="max-h-28 overflow-auto text-muted-foreground">
             {preview.repositories.map((repository) => <li className="wrap-anywhere" key={repository} data-user-content="">{repository}</li>)}
           </ul>
         </div>}
         {preview.sourceMode && <p>{preview.sourceMode === "cloud" ? "Organization setup" : "Personal setup"}{preview.sourceOrganization && <span data-user-content=""> · {preview.sourceOrganization}</span>}</p>}
+        {preview.populated && <PlainList label={`Replaced on this ${platform.strings.device}`} items={REPLACED} />}
+        <PlainList label="Not in this backup" items={excluded(platform.strings.device)} />
         {preview.rules && <RuleChanges rules={preview.rules} systemConfirm={platform.strings.systemConfirm} />}
         {!!outsideRetention && <p>{outsideRetention} {outsideRetention === 1 ? "session falls" : "sessions fall"} outside the selected retention window and may expire after restore.</p>}
-        <p>After restoring, you can reconnect coding tools and review permissions for this device in Protection.</p>
-        {(needsPause || pausing) && <Callout tone="warn">Pause OpenBox before replacing data. Coding agents run directly while protection is paused.</Callout>}
-        {paused && <Callout>OpenBox is paused. Resume protection in Settings after you finish restoring.</Callout>}
-        {resuming && <Callout tone="warn">Finish resuming OpenBox before continuing.</Callout>}
-        {protection.statusError && <ErrorNote title="Couldn’t check protection" message="Check OpenBox protection again before restoring." />}
-        {protectionMessage && !state?.busy && !pending && <ErrorNote title="OpenBox protection" message={protectionMessage} />}
+        <p>After restoring, set up your agents again in Protection. The backup doesn’t change your agents’ own settings. Catalyst lists them afterward so you can choose which to apply.</p>
+        {(needsPause || pausing) && <Callout tone="warn">Pause Catalyst before replacing data. Your agents run without checks while it’s paused.</Callout>}
+        {paused && <Callout>Catalyst is paused. Resume it in Settings when you’ve finished restoring.</Callout>}
+        {resuming && <Callout tone="warn">Finish resuming Catalyst before continuing.</Callout>}
+        {protection.statusError && <ErrorNote title="Couldn’t check protection" message="Check Catalyst protection again before restoring." />}
+        {protectionMessage && !state?.busy && !pending && <ErrorNote title="Catalyst protection" message={protectionMessage} />}
 
         {preview.populated ? <>
-          <Callout tone="warn">Restoring replaces this device’s current OpenBox history and portable setup.</Callout>
+          <Callout tone="warn">Restoring replaces this {platform.strings.device}’s current Catalyst history and settings.</Callout>
           <label className="grid gap-1">
-            History retention
-            <PopUp label="History retention" value={keepRetention ? "keep" : "adopt"} onChange={(value) => setKeepRetention(value === "keep")}
+            How long to keep history
+            <PopUp label="How long to keep history" value={keepRetention ? "keep" : "adopt"} onChange={(value) => setKeepRetention(value === "keep")}
               disabled={!!pending} items={[
-                { value: "keep", label: `Keep current preference · ${preview.destinationRetentionDays} days` },
-                { value: "adopt", label: `Use backup preference · ${preview.retentionDays} days` },
+                { value: "keep", label: `Keep ${preview.destinationRetentionDays} days (current)` },
+                { value: "adopt", label: `Use ${preview.retentionDays} days (from backup)` },
               ]} />
           </label>
           {canApply && <label className="flex items-start gap-2">
             <Checkbox checked={acknowledged} onCheckedChange={(checked) => setAcknowledged(checked === true)} disabled={!!pending} />
-            I understand that restoring replaces the current history and portable setup.
+            I understand restoring replaces my current history and settings.
           </label>}
         </> : <p>History retention in the backup is {preview.retentionDays} days.</p>}
+        <p className="text-muted-foreground">Cancel keeps this {platform.strings.device}’s current history and settings. Nothing changes until you restore.</p>
       </div>}
-      {step === "saved" && <p className="text-sm">Your encrypted backup was saved. Keep it and its recovery passphrase available for reinstall or transfer.</p>}
+      {step === "saved" && <p className="text-sm">Backup saved. Keep it and its passphrase somewhere safe; you’ll need both to restore.</p>}
       {step === "restored" && <p className="text-sm">Your restored history is ready to browse.</p>}
       {progress && <p className="flex items-center gap-2 text-sm" role="status"><Spinner />{progress}</p>}
       <ErrorNote message={error} />

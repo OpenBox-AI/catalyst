@@ -20,6 +20,18 @@ export function cx(...names: (string | false | null | undefined)[]): string {
 export type ButtonVariant = "primary" | "secondary" | "tertiary" | "link" | "danger" | "danger-secondary";
 export type ButtonSize = "sm" | "md" | "lg";
 
+/** A short hint over one control, on hover and keyboard focus: what pressing it will do or cost. */
+export function Hint({ text, children, side = "top" }: { text: string; children: ReactNode; side?: "top" | "right" | "bottom" }) {
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>{children}</TooltipTrigger>
+        <TooltipContent side={side}>{text}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+
 /** The wrapper receives hover and keyboard focus because the disabled control cannot. */
 export function Upcoming({ label, children, side = "top", className }: { label: string; children: ReactNode; side?: "top" | "right" | "bottom"; className?: string }) {
   return (
@@ -248,7 +260,7 @@ const OTHER = "openbox:other";
 
 /**
  * A pop-up button (stock shadcn Select, small) for a filter or a choice, named by `label`. Items are
- * strings or {value, label}. `other` adds a last item after a separator, such as "Add Repository…",
+ * strings or {value, label}. `other` adds a last item after a separator, such as "Add repository…",
  * that calls `onOther` instead of choosing.
  */
 export function PopUp({ value, onChange, items, label, other, onOther, className, disabled, tour }: { value: string; onChange: (value: string) => void; items: readonly (PopUpItem | string)[]; label: string; other?: string; onOther?: () => void; className?: string; disabled?: boolean; /** The product tour's name for it (`data-tour`). */ tour?: string }) {

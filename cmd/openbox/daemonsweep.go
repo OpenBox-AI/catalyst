@@ -27,13 +27,13 @@ func traceRawCapture(c gateway.RawCapture) {
 	if sessionRecordingExcluded(p, session) {
 		return
 	}
-	if !attributed {
-		if _, chat := sessionkey.ResolveChat(hostOf(c.URL), pathOf(c.URL)); chat {
-			p = sessionkey.ClaudeCode
-		}
+	if _, chat := sessionkey.BrowserKey(hostOf(c.URL), pathOf(c.URL), c.RequestBody, c.ConversationKey); chat {
+		p = sessionkey.ChatProvider(session)
+	} else if !attributed {
+		p = ""
 	}
 	capture := timelineCaptureFor(string(p))
-	trace.Emit(trace.Record{
+	record := trace.Record{
 		Provider:  string(p),
 		Stage:     trace.StageCapture,
 		Outcome:   "raw",
@@ -49,7 +49,11 @@ func traceRawCapture(c gateway.RawCapture) {
 			"request_body":     trace.BodyWithCapture(c.RequestBody, capture),
 			"response_body":    trace.BodyWithCapture(c.ResponseBody, capture),
 		},
-	})
+	}
+	if c.CaptureFailure != "" {
+		record.Detail["capture_failure"] = c.CaptureFailure
+	}
+	trace.Emit(record)
 }
 
 // upstreamRequestIDHeader is the upstream's own id for a relayed call, the
@@ -64,11 +68,12 @@ const upstreamRequestIDHeader = "Request-Id"
 // which leaves the record findable only by time.
 func rawSessionKey(c gateway.RawCapture) (session, run string) {
 	host, path := hostOf(c.URL), pathOf(c.URL)
+	if key, ok := sessionkey.BrowserKey(host, path, c.RequestBody, c.ConversationKey); ok {
+		key = sessionkey.CompletedChatKey(key, c.ResponseBody)
+		return key, key
+	}
 	if _, sessionID, ok := attributeRelayed(host, c.RequestHeaders); ok {
 		return sessionID, haltDecoratorRunID(sessionID)
-	}
-	if key, ok := sessionkey.ResolveChat(host, path); ok {
-		return key, key
 	}
 	return "", ""
 }

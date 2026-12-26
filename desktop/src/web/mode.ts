@@ -44,14 +44,11 @@ export async function openFromUrl(query: URLSearchParams): Promise<void> {
   await wait(100);
   await openSection(query.get("section") ?? "Overview");
   if (query.get("session")) {
-    await wait(1500);
-    document.querySelector<HTMLElement>("[data-session-row], main tbody tr[tabindex='0']")?.click();
+    await openFirstSession();
   }
   const tab = query.get("tab");
   if (tab) {
-    await wait(1500);
-    const names = tab.split("|");
-    [...document.querySelectorAll<HTMLElement>("[role='tab']")].find((t) => names.includes(t.textContent?.trim() ?? ""))?.click();
+    await openView(tab);
   }
 }
 
@@ -59,11 +56,29 @@ export async function openFromUrl(query: URLSearchParams): Promise<void> {
 export async function openSection(names: string): Promise<boolean> {
   const nav = await waitFor(() => document.querySelector<HTMLElement>('nav[aria-label="Sections"]'));
   for (const name of names.split("|")) {
-    const item = nav?.querySelector<HTMLButtonElement>(`button[aria-label="${CSS.escape(name)}"]`);
+    const item = nav?.querySelector<HTMLButtonElement>(`button[aria-label="${CSS.escape(name === "Sessions" ? "Workspace" : name === "Protection" ? "Agents" : name)}"]`);
     if (item) {
       item.click();
       return true;
     }
   }
   return false;
+}
+
+/** Use the same rows and More menu as the recorded history view. */
+export async function openFirstSession() {
+  await wait(100);
+  (await waitFor(() => document.querySelector<HTMLElement>("[data-session-row], main tbody tr[tabindex='0']")))?.click();
+}
+
+export async function openView(tab: string) {
+  const names = tab.split("|");
+  const match = (role: string) => [...document.querySelectorAll<HTMLElement>(`[role="${role}"]`)]
+    .find((item) => names.includes(item.textContent?.trim() ?? "")) ?? null;
+  const control = await waitFor(() => match("tab") ?? document.querySelector<HTMLElement>('button[aria-label="More actions"]'));
+  if (control?.getAttribute("aria-label") === "More actions") {
+    // Radix opens a menu on keydown or pointerdown, not a synthetic click.
+    control.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    (await waitFor(() => match("menuitem")))?.click();
+  } else control?.click();
 }

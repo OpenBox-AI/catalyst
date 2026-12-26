@@ -82,10 +82,10 @@ export function desktopOnlyStandIns(inner: CliTransport): CliTransport {
   return {
     async run(args, stdin, onLine, signal) {
       if (!DESKTOP_ONLY.has(args[0] ?? "")) return inner.run(args, stdin, onLine, signal);
-      standIn("Uninstall OpenBox", "Desktop only: nothing ran in the browser.");
+      standIn("Remove Catalyst", "Desktop only: nothing ran in the browser.");
       clearUninstallPending();
       const { device } = stringsFor(navigator.userAgent);
-      onLine(JSON.stringify({ schema_version: 1, event: "error", code: "desktop_only", message: `Uninstall runs only in the OpenBox app. Nothing on this ${device} was changed.` }));
+      onLine(JSON.stringify({ schema_version: 1, event: "error", code: "desktop_only", message: `Uninstall runs only in the Catalyst app. Nothing on this ${device} was changed.` }));
       return { code: 1, stderr: "" };
     },
   };

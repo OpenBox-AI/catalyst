@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The name people see: the menu bar, the Dock, About and macOS's own prompts. On macOS the
+	     bundle is Catalyst.app too (tauri.macos.conf.json); the engine trusts it and the older
+	     OpenBox.app (see appid_darwin.go). -->
+	<key>CFBundleName</key>
+	<string>Catalyst</string>
+	<key>CFBundleDisplayName</key>
+	<string>Catalyst</string>
+</dict>
+</plist>

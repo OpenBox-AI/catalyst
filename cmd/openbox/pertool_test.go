@@ -24,7 +24,7 @@ import (
 // perToolHookEnv is setHookEnv's isolation without the two things that would
 // make a per-tool assertion vacuous: an exported DID (which outranks every
 // store) and an OPENBOX_CONFIG pin (which points every store at one file).
-func perToolHookEnv(t *testing.T) string {
+func perToolHookEnv(t *testing.T, tools ...string) string {
 	t.Helper()
 	dir := t.TempDir()
 	spool := filepath.Join(dir, "spool")
@@ -35,16 +35,16 @@ func perToolHookEnv(t *testing.T) string {
 	t.Setenv(devconfig.EnvPendingApprovalDir, filepath.Join(dir, "pending-approvals"))
 	t.Setenv("OPENBOX_ADVISORY_FILE", filepath.Join(dir, "advisories.jsonl"))
 	t.Setenv(devconfig.EnvContentCapture, "0")
-	// SessionStart now drains its own WorkflowStarted event inline, so a
-	// SessionStart hook fired without this would otherwise try a real
-	// client.New/network round trip against devconfig.DefaultBaseURL (a live
-	// SaaS host). This deliberately exercises inlineAttempt's client-init-
-	// failed branch instead: an invalid scheme fails client.New's own
-	// validation before any dial (forceFlusher no-ops here too, since a
-	// `.test` binary refuses to spawn), so these per-tool tests stay
-	// network-free the way they always have -- a caller wanting to exercise
-	// real delivery overrides this after calling perToolHookEnv.
-	t.Setenv(devconfig.EnvBaseURL, "not-a-url")
+	// Keep inline delivery offline in the stored configuration itself.
+	for _, tool := range tools {
+		path, err := devconfig.DevConfigPathFor(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := devconfig.WriteConfig(path, devconfig.Update{BaseURL: "not-a-url"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return spool
 }
 
@@ -61,7 +61,7 @@ func TestTwoToolsTwoDIDs(t *testing.T) {
 	if got := os.Getenv(devconfig.EnvConfigPath); got != "" {
 		t.Fatalf("OPENBOX_CONFIG = %q; this case is vacuous under the pin", got)
 	}
-	perToolHookEnv(t)
+	perToolHookEnv(t, "claude-code", "codex")
 	seedCredentials(t, "claude-code", "codex")
 
 	for _, tool := range []string{"claude-code", "codex"} {
@@ -134,7 +134,7 @@ func (g *gatedReader) Read(p []byte) (int, error) {
 // snapshot.
 func TestRewakeBindsItsProvider(t *testing.T) {
 	isolateHomeOnly(t)
-	perToolHookEnv(t)
+	perToolHookEnv(t, "claude-code")
 	seedCredentials(t, "claude-code")
 	// Bind something else first, so "claude-code is bound" cannot be the
 	// fixture's own doing.
@@ -268,7 +268,7 @@ func TestWarnNamesLegacyStore(t *testing.T) {
 // must not see the notice on every tool call.
 func TestHookWithAnIdentityDoesNotWarn(t *testing.T) {
 	isolateHomeOnly(t)
-	perToolHookEnv(t)
+	perToolHookEnv(t, defaultTestProvider)
 	seedCredentials(t)
 
 	a, _, errb := testApp(nil)
@@ -336,7 +336,7 @@ func TestPostCommitWritesNoAttestationNote(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := isolateHomeOnly(t)
-			perToolHookEnv(t)
+			perToolHookEnv(t, "claude-code", "codex")
 			t.Setenv(devconfig.EnvHaltDir, filepath.Join(home, "halted-sessions"))
 			seedCredentials(t, "claude-code", "codex")
 			repo := gitRepoWithACommit(t)
@@ -1091,12 +1091,8 @@ func TestUninstallRefusesAHomeItCannotResolve(t *testing.T) {
 	}
 }
 
-// TestDoctorDoesNotFlagDriftAnEnvVarOverrides the drift line tells an operator
-// to re-run `init` so a tool picks up the organization's URL. With that URL
-// exported, neither file's value is what the runtime uses, so the advice is
-// wrong and the finger points at a file nothing reads. A warning that fires on
-// a healthy machine is one people learn to skip.
-func TestDoctorDoesNotFlagDriftAnEnvVarOverrides(t *testing.T) {
+// An exported URL alone cannot suppress drift for a stored identity.
+func TestDoctorReportsDriftDespiteAnExportedURL(t *testing.T) {
 	home := isolateHomeUnbound(t)
 	requireUnbound(t)
 	t.Setenv(devconfig.EnvDID, "")
@@ -1115,20 +1111,15 @@ func TestDoctorDoesNotFlagDriftAnEnvVarOverrides(t *testing.T) {
 
 	t.Setenv(devconfig.EnvBaseURL, "https://core.exported")
 	out, code := runDoctorHere(t)
-	if code != exitOK {
-		t.Fatalf("doctor exit = %d:\n%s", code, out)
+	if code != exitOK || !strings.Contains(out, "core URL differs from org") || strings.Contains(out, "https://core.exported") {
+		t.Errorf("exported URL masked stored drift:\n%s", out)
 	}
-	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "core URL differs from org") {
-			t.Errorf("doctor flagged a file drift an exported variable overrides:\n%s", line)
-		}
-	}
-	// The drift is still real once the override is gone, so the line must come
-	// back rather than have been deleted.
-	t.Setenv(devconfig.EnvBaseURL, "")
+	t.Setenv(devconfig.EnvAPIKeyDirect, "test-key")
+	t.Setenv(devconfig.EnvWorkloadPrivateKey, "test-workload-key")
+	t.Setenv(devconfig.EnvAgentID, testAgentIDFor(t, "codex"))
 	out, _ = runDoctorHere(t)
-	if !strings.Contains(out, "core URL differs from org") {
-		t.Errorf("doctor stopped reporting a real drift:\n%s", out)
+	if strings.Contains(out, "core URL differs from org") || !strings.Contains(out, "CI Core https://core.exported") {
+		t.Errorf("explicit CI identity did not select its own deployment:\n%s", out)
 	}
 }
 

@@ -330,14 +330,25 @@ func Seal(scope Scope, reason string) error {
 		return err
 	}
 	if !hasContent(s) {
-		return nil
+		return endActions(scope, s)
 	}
 	_, err = Update(scope, func(s *State) error {
+		s.clearActions()
 		s.SealedAt = nowFn().UTC()
 		expireProtection(s, s.SealedAt)
 		s.SealedReason = cleanText(reason, 40)
 		return nil
 	})
+	return err
+}
+
+// endActions clears the action history of a session that has nothing else to
+// record at its end.
+func endActions(scope Scope, s State) error {
+	if s.Actions.empty() {
+		return nil
+	}
+	_, err := Update(scope, func(s *State) error { s.clearActions(); return nil })
 	return err
 }
 

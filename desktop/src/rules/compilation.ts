@@ -47,11 +47,11 @@ function compilationArgs(repo: string, reference?: RuleReference): string[] {
 
 function compilationError(outcome: CliOutcome, reference?: RuleReference): string | null {
   if (outcome.kind === "error") {
-    if (/unknown command|unknown flag|flag provided but not defined|usage:/i.test(outcome.message)) return "Update the OpenBox CLI to use rule recovery.";
-    return outcome.message || "Rule compilation failed. Check the selected model in Settings.";
+    if (/unknown command|unknown flag|flag provided but not defined|usage:/i.test(outcome.message)) return "Update Catalyst to restore rules.";
+    return outcome.message || "Catalyst couldn’t check your rules. Make sure your default model is signed in (Settings › General).";
   }
   const isBatchResult = outcome.kind === "result" && outcome.body.kind === "rule_compilation";
-  return !reference && !isBatchResult ? "Update the OpenBox CLI to use rule recovery." : null;
+  return !reference && !isBatchResult ? "Update Catalyst to restore rules." : null;
 }
 
 /** Owned by AppSession so navigating away never starts a duplicate or loses results. */

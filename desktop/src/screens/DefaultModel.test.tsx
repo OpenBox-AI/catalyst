@@ -14,7 +14,7 @@ describe("model labels", () => {
 
   it.each([
     ["default", "Default"],
-    ["xhigh", "XHigh"],
+    ["xhigh", "Extra high"],
     ["minimal", "Minimal"],
   ])("names the %s effort %s", (effort, label) => {
     expect(effortLabel(effort)).toBe(label);
@@ -43,6 +43,19 @@ describe("model labels", () => {
       { value: "codex:gpt-6-codex", label: "GPT 6 Codex · Codex" },
       { value: "codex:gpt-5-codex", label: "GPT 5 Codex · Codex", disabled: true },
     ]);
+  });
+
+  it("labels the first agent's first model as recommended when asked", () => {
+    const options = [
+      { provider: "claude-code", available: true, models: [{ model: "claude-sonnet-5-5", efforts: ["default"] }, { model: "claude-opus-5-5", efforts: ["default"] }] },
+      { provider: "codex", available: true, models: [{ model: "gpt-6-codex", efforts: ["default"] }] },
+    ];
+    expect(modelItems(options, { first: "claude-code", recommend: true }).map((i) => i.label)).toEqual([
+      "Claude Sonnet 5.5 · Claude Code (recommended)",
+      "Claude Opus 5.5 · Claude Code",
+      "GPT 6 Codex · Codex",
+    ]);
+    expect(modelItems(options, { first: "claude-code" })[0]!.label).toBe("Claude Sonnet 5.5 · Claude Code");
   });
 
   it("splits a choice at its first colon, so a model id may hold one", () => {

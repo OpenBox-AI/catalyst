@@ -30,21 +30,22 @@ const screenshot = () => screen.getByRole("checkbox", { name: "Include a screens
 describe("Feedback", () => {
   it("shows the available Windows feedback options", async () => {
     open({ strings: windowsStrings, screenCaptureAllowed: vi.fn(async () => false) });
-    expect(screen.getByLabelText("Include OpenBox version")).toBeTruthy();
+    expect(screen.getByLabelText("Include Catalyst version")).toBeTruthy();
     expect(screen.queryByText(/Screen Recording/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Capture an Area…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Capture an area…" })).toBeNull();
     expect(screen.getByRole("button", { name: "Send" }).title).toBe("Ctrl+Enter");
   });
 
-  it("is the Send Feedback form: the message, a screenshot choice, Attach Image…, an optional email, then Cancel and Send", () => {
+  it("is the Send feedback form: the message, the note, a screenshot choice, Attach Image…, an optional email, then Cancel and Send", () => {
     open();
-    const dialog = screen.getByRole("dialog", { name: "Send Feedback" });
-    expect(within(dialog).getByRole("heading", { name: "Send Feedback" })).toBeTruthy();
+    const dialog = screen.getByRole("dialog", { name: "Send feedback" });
+    expect(within(dialog).getByRole("heading", { name: "Send feedback" })).toBeTruthy();
     const message = screen.getByLabelText("Feedback") as HTMLTextAreaElement;
-    expect(message.placeholder).toBe("What happened? Or what would you like to change?");
+    expect(message.placeholder).toBe("What happened, and what did you expect?");
     expect(document.activeElement).toBe(message);
+    expect(dialog.textContent).toContain("It goes straight to the team. Never include passwords or project contents.");
     expect(screenshot().getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByRole("button", { name: "Attach Image…" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Attach image…" })).toBeTruthy();
     expect((screen.getByLabelText("Email (optional)") as HTMLInputElement).placeholder).toBe("So we can reply");
     const footer = dialog.querySelector('[data-slot="dialog-footer"]')!;
     expect(within(footer as HTMLElement).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Send"]);
@@ -58,9 +59,8 @@ describe("Feedback", () => {
     type("Email (optional)", "dev@example.com");
     fireEvent.click(send);
     await waitFor(() => expect(platform.sendFeedback).toHaveBeenCalledWith({ message: "The Rules page is great", email: "dev@example.com", images: [SHOT], mode: "standalone" }));
-    expect(await screen.findByRole("heading", { name: "Feedback Sent" })).toBeTruthy();
+    expect(await screen.findByText("Thanks. We read every piece of feedback.")).toBeTruthy();
     expect(platform.track).toHaveBeenCalledExactlyOnceWith("feedback_sent");
-    expect(screen.getByText("Thank you. The OpenBox team reads every message.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(onClose).toHaveBeenCalled();
   });
@@ -126,7 +126,7 @@ describe("Feedback", () => {
     fireEvent.change(screen.getByLabelText("Choose images"), { target: { files: ["1", "2", "3", "4", "5", "6"].map((n) => png(`${n}.png`)) } });
     await waitFor(() => expect(attached()).toHaveLength(5));
     expect(screen.getByRole("alert").textContent).toContain("up to 5 images");
-    expect((screen.getByRole("button", { name: "Attach Image…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Attach image…" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screenshot().hasAttribute("disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(platform.sendFeedback).toHaveBeenCalledWith(expect.objectContaining({ images: ["1", "2", "3", "4", "5"].map((n) => asUrl(`${n}.png`)) })));
@@ -137,13 +137,13 @@ describe("Feedback", () => {
     const { platform } = open();
     type("Feedback", "Keep this");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("couldn't take a screenshot");
+    expect((await screen.findByRole("alert")).textContent).toContain("couldn’t take a screenshot");
     expect(platform.sendFeedback).not.toHaveBeenCalled();
     expect((screen.getByLabelText("Feedback") as HTMLTextAreaElement).value).toBe("Keep this");
   });
 
   it("keeps the window and the text when sending fails", async () => {
-    const { onClose, platform } = open({ sendFeedback: vi.fn(async () => Promise.reject(new Error("OpenBox couldn't send your feedback."))) });
+    const { onClose, platform } = open({ sendFeedback: vi.fn(async () => Promise.reject(new Error("Catalyst couldn't send your feedback."))) });
     type("Feedback", "Draft that must not be lost");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect((await screen.findByRole("alert")).textContent).toContain("couldn't send your feedback");
@@ -156,7 +156,7 @@ describe("Feedback", () => {
     mocks.imageFromFile.mockRejectedValueOnce(new Error("not an image"));
     open();
     fireEvent.change(screen.getByLabelText("Choose images"), { target: { files: [png("broken.png")] } });
-    expect((await screen.findByRole("alert")).textContent).toContain("couldn't read one of the images");
+    expect((await screen.findByRole("alert")).textContent).toContain("couldn’t read one of the images");
     expect(screen.queryByRole("list", { name: "Attached images" })).toBeNull();
   });
 
@@ -208,14 +208,14 @@ describe("Feedback", () => {
 
     it("captures an area from Help too, with Capture an Area…", async () => {
       open({ captureScreenArea: vi.fn(async () => AREA) });
-      fireEvent.click(await screen.findByRole("button", { name: "Capture an Area…" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Capture an area…" }));
       expect(await screen.findByRole("img", { name: "Your capture" })).toBeTruthy();
     });
 
     it("says how to allow capturing other apps when macOS has not, and offers no area capture", async () => {
       open({ screenCaptureAllowed: vi.fn(async () => false) });
-      expect(await screen.findByText(/allow OpenBox in System Settings → Privacy & Security → Screen Recording/)).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "Capture an Area…" })).toBeNull();
+      expect(await screen.findByText(/allow Catalyst in System Settings › Privacy & Security › Screen Recording/)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Capture an area…" })).toBeNull();
       expect(screenshot().getAttribute("aria-checked")).toBe("true");
     });
   });
@@ -225,7 +225,7 @@ describe("Feedback", () => {
     type("Feedback", "Confusing wording");
     fireEvent.click(screen.getByRole("radio", { name: "Confusing" }));
     fireEvent.click(screenshot());
-    fireEvent.click(screen.getByRole("checkbox", { name: "Include OpenBox and macOS versions" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include Catalyst and macOS versions" }));
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(platform.sendFeedback).toHaveBeenCalledWith({ message: "Confusing wording", email: undefined, images: undefined, mode: "standalone", kind: "confusing", include_versions: false }));
   });
@@ -237,7 +237,7 @@ describe("Feedback", () => {
     fireEvent.keyDown(screen.getByLabelText("Feedback"), { key: "Enter", metaKey: true });
     await waitFor(() => expect(platform.sendFeedback).toHaveBeenCalled());
     expect(await screen.findByText("Press ⇧⌘F any time you spot something else.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Send Another" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send another" }));
     expect(((await screen.findByLabelText("Feedback")) as HTMLTextAreaElement).value).toBe("");
     expect(screenshot().getAttribute("aria-checked")).toBe("true");
   });

@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+// detachedStart is a seam: tests count the start instead.
+var detachedStart = (*exec.Cmd).Start
+
 // SpawnDetached starts `<own binary> args...` in its own session, so it
 // outlives the hook, at most once per window: lock is an mtime-debounced
 // lockfile shared by every caller of the same job. The child gets no stdin,
@@ -23,7 +26,7 @@ func SpawnDetached(logger *log.Logger, what, lock string, window time.Duration, 
 	cmd := exec.Command(self, args...)
 	cmd.Env = os.Environ()
 	cmd.SysProcAttr = detachAttr()
-	if err := cmd.Start(); err != nil {
+	if err := detachedStart(cmd); err != nil {
 		logger.Printf("%s: spawn failed: %v", what, err)
 		_ = os.Remove(lock)
 		return false

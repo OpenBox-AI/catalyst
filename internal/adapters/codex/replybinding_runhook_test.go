@@ -38,8 +38,10 @@ func TestOnlyATypedPromptAnswersADriftQuestion_Codex(t *testing.T) {
 	for name, prompt := range map[string]string{
 		"hand-back in a reminder": "<system-reminder>\nAnother Claude session sent a message while you were working:\n<agent-message from=\"a8e76368278588d39\">\n[Subagent hand-back] " +
 			filler + "\n" + reply + "\n</agent-message>\n</system-reminder>",
-		"task notification": "<task-notification>\n<task-id>a5eb10d186febfbab</task-id>\n<result>" + reply + "</result>\n</task-notification>",
-		"reminders only":    "<system-reminder>\n" + reply + "\n</system-reminder>",
+		"session message, no header": "<cross-session-message from=\"peer\">\n" + reply + "\n</cross-session-message>",
+		"hand-back, no header":       "<agent-message from=\"a1\">\n" + reply + "\n</agent-message>",
+		"task notification":          "<task-notification>\n<task-id>a5eb10d186febfbab</task-id>\n<result>" + reply + "</result>\n</task-notification>",
+		"reminders only":             "<system-reminder>\n" + reply + "\n</system-reminder>",
 	} {
 		out := send("delivered-"+strings.ReplaceAll(name, " ", "-"), prompt)
 		if strings.Contains(out, "too long") || strings.Contains(out, "no extra developer message") {

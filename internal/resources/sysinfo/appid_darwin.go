@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -29,7 +30,8 @@ const (
 //     agrees with the process table (the PID was not reused in between);
 //   - its parent's real executable is <bundle>/Contents/MacOS/openbox-desktop. Running the helper
 //     detached, or from a shell, does not make it the app;
-//   - the bundle is /Applications/OpenBox.app or the bundle this daemon itself runs from;
+//   - the bundle is /Applications/Catalyst.app, /Applications/OpenBox.app (its name before
+//     Catalyst; an install updated in place keeps it) or the bundle this daemon itself runs from;
 //   - both executables are validly signed by the team that signed this daemon. An unsigned
 //     daemon (a development build) cannot check this, and trusts the paths alone.
 func AppCaller(procs map[int]*Proc, pid int) bool {
@@ -62,15 +64,16 @@ var liveExe = func(pid int) (path string, ppid int, ok bool) {
 	return path, int(kp.Eproc.Ppid), path != ""
 }
 
-// appBundles are the OpenBox.app bundles whose helper speaks for the app: the one in
-// /Applications, and the one this daemon runs from, if it runs from one.
+// appBundles are the app bundles whose helper speaks for the app: Catalyst.app in /Applications,
+// OpenBox.app (the same app under its former name, which an in-place update keeps), and the one
+// this daemon runs from, if it runs from one. Each must still be signed by this daemon's team.
 var appBundles = sync.OnceValue(func() []string {
-	out := []string{"/Applications/OpenBox.app"}
+	out := []string{"/Applications/Catalyst.app", "/Applications/OpenBox.app"}
 	if exe, err := os.Executable(); err == nil {
 		if real, err := filepath.EvalSymlinks(exe); err == nil {
 			exe = real
 		}
-		if i := strings.Index(exe, ".app/Contents/"); i >= 0 && exe[:i+4] != out[0] {
+		if i := strings.Index(exe, ".app/Contents/"); i >= 0 && !slices.Contains(out, exe[:i+4]) {
 			out = append(out, exe[:i+4])
 		}
 	}

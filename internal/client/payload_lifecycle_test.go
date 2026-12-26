@@ -155,14 +155,14 @@ func TestLifecycle_SpanLess(t *testing.T) {
 // through metadata blob (FR-5).
 func TestLifecycle_CommitLineageSurvivesSignal(t *testing.T) {
 	ev := lifecycleEvent(EventCommitCreated)
-	ev.Metadata = map[string]any{"commit_sha": "abc123", "repo": "openbox-shift-left", "branch": "main"}
+	ev.Metadata = map[string]any{"commit_sha": "abc123", "repo": "example-workspace", "branch": "main"}
 
 	p := decodePayload(t, ev)
 	if p.EventType != "SignalReceived" || p.SignalName != "commit_created" {
 		t.Fatalf("commit mapping = (%q,%q), want SignalReceived/commit_created", p.EventType, p.SignalName)
 	}
 	m := rawMeta(t, p)
-	for k, want := range map[string]string{"commit_sha": "abc123", "repo": "openbox-shift-left", "branch": "main"} {
+	for k, want := range map[string]string{"commit_sha": "abc123", "repo": "example-workspace", "branch": "main"} {
 		if m[k] != want {
 			t.Errorf("metadata[%q] = %v, want %q (lineage must survive the Signal mapping)", k, m[k], want)
 		}
@@ -178,7 +178,7 @@ func TestLifecycle_DeployLineageSurvivesSignal(t *testing.T) {
 		"deploy_id":   "dep-9",
 		"commit_sha":  "abc123",
 		"deploy_did":  "did:aip:deploy-x",
-		"repo":        "openbox-shift-left",
+		"repo":        "example-workspace",
 		"environment": "production",
 	}
 

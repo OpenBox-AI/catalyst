@@ -71,7 +71,7 @@ pub const SECTIONS: [(Section, &str, &str, &str); 10] = [
         "Decisions",
         "Cmd+2",
     ),
-    (Section::Sessions, "section:sessions", "Sessions", "Cmd+3"),
+    (Section::Sessions, "section:sessions", "Workspace", "Cmd+3"),
     (Section::Activity, "section:activity", "Activity", "Cmd+4"),
     (Section::Finops, "section:finops", "FinOps", "Cmd+5"),
     (Section::Rules, "section:rules", "Rules", "Cmd+6"),
@@ -100,7 +100,7 @@ pub struct MenuState {
     pub section: Section,
     /// A session page is open: the Session menu exists.
     pub session_open: bool,
-    /// The open session is released: Release… is disabled.
+    /// The open session is released: Stop Checking Goal… is disabled.
     pub session_released: bool,
     /// "Show Sidebar" rather than "Hide Sidebar".
     pub sidebar_hidden: bool,
@@ -170,7 +170,7 @@ impl Native {
     pub fn label(self) -> &'static str {
         match self {
             Native::Services => "Services",
-            Native::Hide => "Hide OpenBox",
+            Native::Hide => "Hide Catalyst",
             Native::HideOthers => "Hide Others",
             Native::ShowAll => "Show All",
             Native::CloseWindow => "Close Window",
@@ -302,11 +302,11 @@ pub fn spec(state: &MenuState, features: Features, window_open: bool) -> Vec<Sub
     let on = |s: Section| window_open && !state.session_open && state.section == s;
 
     let mut app_items = vec![
-        command("about", "About OpenBox", None),
+        command("about", "About Catalyst", None),
         Entry::Separator,
         command("settings", "Settings…", Some("Cmd+Comma")),
         #[cfg(windows)]
-        command("uninstall", "Uninstall OpenBox…", None),
+        command("uninstall", "Remove Catalyst…", None),
     ];
     if features.updates {
         app_items.push(command(
@@ -323,12 +323,12 @@ pub fn spec(state: &MenuState, features: Features, window_open: bool) -> Vec<Sub
         Entry::Native(Native::HideOthers),
         Entry::Native(Native::ShowAll),
         Entry::Separator,
-        command(QUIT_ID, "Quit OpenBox", Some("Cmd+Q")),
+        command(QUIT_ID, "Quit Catalyst", Some("Cmd+Q")),
     ]);
 
     let file = vec![
         command("new-rule", "New Rule…", Some("Cmd+N")),
-        command("choose-repository", "Choose Repository…", Some("Cmd+O")),
+        command("choose-repository", "Choose Project…", Some("Cmd+O")),
         command_if("recheck-rules", "Recheck All Rules", on(Section::Rules)),
         Entry::Separator,
         Entry::Native(Native::CloseWindow),
@@ -364,7 +364,10 @@ pub fn spec(state: &MenuState, features: Features, window_open: bool) -> Vec<Sub
     view.extend([
         Entry::Separator,
         command_if("finops-filters", "Filters…", finops),
-        Entry::Submenu(SubmenuSpec {
+    ]);
+    // Columns appear only while a page publishes some; FinOps' task list has none.
+    if !state.finops_columns.is_empty() {
+        view.push(Entry::Submenu(SubmenuSpec {
             id: "finops-columns".into(),
             title: "Columns".into(),
             enabled: finops,
@@ -380,7 +383,9 @@ pub fn spec(state: &MenuState, features: Features, window_open: bool) -> Vec<Sub
                     )
                 })
                 .collect(),
-        }),
+        }));
+    }
+    view.extend([
         Entry::Separator,
         command("refresh", "Refresh", Some("Cmd+R")),
         Entry::Separator,
@@ -393,15 +398,15 @@ pub fn spec(state: &MenuState, features: Features, window_open: bool) -> Vec<Sub
         Entry::Separator,
         Entry::Native(Native::BringAllToFront),
         Entry::Separator,
-        checkbox(SHOW_WINDOW_ID, "OpenBox", None, window_open),
+        checkbox(SHOW_WINDOW_ID, "Catalyst", None, window_open),
     ];
 
-    // The tours: Show Onboarding replays the onboarding from anywhere; Tour This Page
+    // The tours: Show Welcome Tour replays the onboarding from anywhere; Tour This Page
     // tours the page shown (a page with no steps of its own shows its section's
     // introduction), so it is dimmed only while there is no window to tour.
     let mut help = vec![
-        command(HELP_ID, "OpenBox Help", None),
-        command("tour:product", "Show Onboarding", None),
+        command(HELP_ID, "Catalyst Help", None),
+        command("tour:product", "Show Welcome Tour", None),
         command_if("tour:page", "Tour This Page", window_open),
     ];
     if features.feedback {
@@ -413,7 +418,7 @@ pub fn spec(state: &MenuState, features: Features, window_open: bool) -> Vec<Sub
     }
 
     let mut menus = vec![
-        menu("openbox", "OpenBox", app_items),
+        menu("openbox", "Catalyst", app_items),
         menu("file", "File", file),
         menu("edit", "Edit", edit),
         menu("view", "View", view),
@@ -422,13 +427,13 @@ pub fn spec(state: &MenuState, features: Features, window_open: bool) -> Vec<Sub
     if window_open && state.session_open {
         menus.push(menu(
             "session",
-            "Session",
+            "Chat",
             vec![
                 command("session:edit-goal", "Edit Goal…", None),
-                command("session:add-rule", "Add Rule…", None),
+                command("session:add-rule", "New Rule…", None),
                 command("session:protect-files", "Protect Files…", None),
                 Entry::Separator,
-                command_if("session:release", "Release…", !state.session_released),
+                command_if("session:release", "Stop Checking Goal…", !state.session_released),
             ],
         ));
     }
@@ -658,7 +663,7 @@ fn on_menu_event(app: &AppHandle, id: &str) {
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = crate::uninstaller::launch_uninstaller(app.clone()).await {
                     use tauri_plugin_dialog::DialogExt;
-                    app.dialog().message(error).title("Uninstall OpenBox").show(|_| {});
+                    app.dialog().message(error).title("Remove Catalyst").show(|_| {});
                 }
             });
         }
@@ -816,6 +821,13 @@ fn update_submenu(handles: &HashMap<String, Handle>, spec: &SubmenuSpec) -> taur
         }
     }
     Ok(())
+}
+
+/// Quits the app from the page, as the Quit menu item does: the window's last
+/// step after Catalyst has been removed.
+#[tauri::command]
+pub fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
 }
 
 #[cfg(test)]
@@ -1020,7 +1032,7 @@ mod tests {
             [
                 ("section:overview", "Overview", Some("Cmd+1")),
                 ("section:attention", "Decisions", Some("Cmd+2")),
-                ("section:sessions", "Sessions", Some("Cmd+3")),
+                ("section:sessions", "Workspace", Some("Cmd+3")),
                 ("section:activity", "Activity", Some("Cmd+4")),
                 ("section:finops", "FinOps", Some("Cmd+5")),
                 ("section:rules", "Rules", Some("Cmd+6")),
@@ -1066,15 +1078,15 @@ mod tests {
         let mut state = MenuState::default();
         assert_eq!(
             titles(&open(&state)),
-            ["OpenBox", "File", "Edit", "View", "Window", "Help"]
+            ["Catalyst", "File", "Edit", "View", "Window", "Help"]
         );
         state.session_open = true;
         assert_eq!(
             titles(&open(&state)),
-            ["OpenBox", "File", "Edit", "View", "Session", "Window", "Help"]
+            ["Catalyst", "File", "Edit", "View", "Chat", "Window", "Help"]
         );
         assert!(
-            !titles(&spec(&state, Features::default(), false)).contains(&"Session"),
+            !titles(&spec(&state, Features::default(), false)).contains(&"Chat"),
             "no Session menu without the window"
         );
     }
@@ -1087,7 +1099,7 @@ mod tests {
             ..MenuState::default()
         };
         let menus = open(&state);
-        let session = submenu(&menus, "Session");
+        let session = submenu(&menus, "Chat");
         let ids: Vec<&str> = session
             .entries
             .iter()
@@ -1105,7 +1117,7 @@ mod tests {
                 "session:release"
             ]
         );
-        assert_eq!(label(&menus, "session:release"), "Release…");
+        assert_eq!(label(&menus, "session:release"), "Stop Checking Goal…");
         assert!(enabled(&menus, "session:release"));
         state.session_released = true;
         let released = open(&state);
@@ -1143,9 +1155,9 @@ mod tests {
     #[test]
     fn tour_this_page_is_enabled_while_the_window_is_open() {
         let menus = open(&MenuState::default());
-        assert_eq!(label(&menus, "tour:product"), "Show Onboarding");
+        assert_eq!(label(&menus, "tour:product"), "Show Welcome Tour");
         assert_eq!(label(&menus, "tour:page"), "Tour This Page");
-        // Show Onboarding works from anywhere; Tour This Page on every page and session.
+        // Show Welcome Tour works from anywhere; Tour This Page on every page and session.
         assert!(enabled(&menus, "tour:product"));
         assert!(enabled(&menus, "tour:page"));
         let in_session = MenuState {
@@ -1153,7 +1165,7 @@ mod tests {
             ..rich_state()
         };
         assert!(enabled(&open(&in_session), "tour:page"));
-        // With the window closed there is no page to tour; Show Onboarding still opens it.
+        // With the window closed there is no page to tour; Show Welcome Tour still opens it.
         let closed = spec(&MenuState::default(), Features::default(), false);
         assert!(!enabled(&closed, "tour:page"));
         assert!(enabled(&closed, "tour:product"));
@@ -1267,7 +1279,7 @@ mod tests {
         let menus = spec(&inner.state, inner.features, true);
         assert_eq!(checked(&menus, "section:overview"), Some(true));
         assert_eq!(checked(&menus, "section:finops"), Some(false));
-        assert!(!titles(&menus).contains(&"Session"));
+        assert!(!titles(&menus).contains(&"Chat"));
     }
 
     #[test]
@@ -1298,29 +1310,29 @@ mod tests {
                 .collect()
         };
         assert_eq!(
-            lines("OpenBox"),
+            lines("Catalyst"),
             [
-                "About OpenBox",
+                "About Catalyst",
                 "-",
                 "Settings… Cmd+Comma",
                 #[cfg(windows)]
-                "Uninstall OpenBox…",
+                "Remove Catalyst…",
                 "Check for Updates…",
                 "-",
                 "Services",
                 "-",
-                "Hide OpenBox",
+                "Hide Catalyst",
                 "Hide Others",
                 "Show All",
                 "-",
-                "Quit OpenBox Cmd+Q",
+                "Quit Catalyst Cmd+Q",
             ]
         );
         assert_eq!(
             lines("File"),
             [
                 "New Rule… Cmd+N",
-                "Choose Repository… Cmd+O",
+                "Choose Project… Cmd+O",
                 "Recheck All Rules",
                 "-",
                 "Close Window",
@@ -1347,7 +1359,7 @@ mod tests {
                 "-",
                 "Overview Cmd+1",
                 "Decisions Cmd+2",
-                "Sessions Cmd+3",
+                "Workspace Cmd+3",
                 "Activity Cmd+4",
                 "FinOps Cmd+5",
                 "Rules Cmd+6",
@@ -1365,8 +1377,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            lines("Session"),
-            ["Edit Goal…", "Add Rule…", "Protect Files…", "-", "Release…"]
+            lines("Chat"),
+            ["Edit Goal…", "New Rule…", "Protect Files…", "-", "Stop Checking Goal…"]
         );
         assert_eq!(
             lines("Window"),
@@ -1376,14 +1388,14 @@ mod tests {
                 "-",
                 "Bring All to Front",
                 "-",
-                "OpenBox"
+                "Catalyst"
             ]
         );
         assert_eq!(
             lines("Help"),
             [
-                "OpenBox Help",
-                "Show Onboarding",
+                "Catalyst Help",
+                "Show Welcome Tour",
                 "Tour This Page",
                 "-",
                 "Send Feedback… Shift+Cmd+F"

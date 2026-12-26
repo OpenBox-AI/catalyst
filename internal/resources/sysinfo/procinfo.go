@@ -21,10 +21,16 @@ type ProcInfo struct {
 	Agent    string // "claude", or "" when nothing says
 	Session  string // the agent's session ID
 	AgentPID int    // the agent process
+	// Run is the marker of the one agent command that started it (RunEnv), or "".
+	Run string
 	// vaultVars are the variables `openbox vault run` set (OPENBOX_VAULT_VARS): they carry
 	// access whatever their names, so they are never kept.
 	vaultVars []string
 }
+
+// RunEnv marks what one agent command started. Everything it starts inherits it, detached or
+// not. macOS hides it on Apple's own programs.
+const RunEnv = "OPENBOX_RUN"
 
 // VaultVarsEnv names the variables `openbox vault run` gave a command.
 const VaultVarsEnv = "OPENBOX_VAULT_VARS"
@@ -77,6 +83,9 @@ func (p *ProcInfo) addEnv(k, v string) {
 	case "CLAUDE_PID":
 		p.AgentPID, _ = strconv.Atoi(v)
 		p.Agent = "claude"
+		return
+	case RunEnv:
+		p.Run = v
 		return
 	case VaultVarsEnv:
 		p.vaultVars = strings.Split(v, ",")

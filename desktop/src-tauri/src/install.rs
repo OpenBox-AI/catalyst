@@ -1,8 +1,7 @@
 //! Installs the CLI bundled in the app to the one stable path hooks record
 //! (`~/.local/bin/openbox`, the same path as install.sh), and the signed confirmation
-//! helper beside it on macOS. Every other module runs the CLI from
-//! [`cli_path`], never from inside the app bundle, so moving or deleting the
-//! app cannot break a hook.
+//! helper beside it on macOS. Hooks use the stable path. Desktop commands
+//! requiring a matching bundle are selected by [`requires_bundled_cli`].
 
 use std::fmt;
 use std::fs;
@@ -46,15 +45,15 @@ impl fmt::Display for InstallError {
         match self {
             InstallError::NoHome => write!(f, "cannot find your home folder (HOME is not set)"),
             InstallError::BundledMissing(p) => {
-                write!(f, "this app has no bundled OpenBox CLI at {}", p.display())
+                write!(f, "this app has no bundled Catalyst CLI at {}", p.display())
             }
             InstallError::BundledUnreadable(p) => write!(
                 f,
-                "the bundled OpenBox CLI at {} did not report its version",
+                "the bundled Catalyst CLI at {} did not report its version",
                 p.display()
             ),
             InstallError::ProtectionCompatibility => write!(f,
-                "OpenBox kept its CLI and confirmation helper: this replacement cannot prove session-protection compatibility. Use a build that supports session protection; incompatible downgrades are not supported, even when no presets are currently active."),
+                "Catalyst kept its CLI and confirmation helper: this replacement cannot prove session-protection compatibility. Use a build that supports session protection; incompatible downgrades are not supported, even when no presets are currently active."),
             InstallError::Io {
                 action,
                 path,
@@ -419,10 +418,10 @@ fn provider_runtime_manifest(bin: &Path) -> Option<String> {
 
 fn assert_provider_runtime_compatible(paths: &Paths) -> Result<(), String> {
     let expected = provider_runtime_manifest(&paths.bundled_cli)
-        .ok_or("This OpenBox app has no compatible bundled runtime manifest.")?;
+        .ok_or("This Catalyst app has no compatible bundled runtime manifest.")?;
     let stable = stable_dir(&paths.home).join(CLI_NAME);
     if provider_runtime_manifest(&stable).as_deref() != Some(expected.as_str()) {
-        return Err("Update the OpenBox command-line helper to use bundled agents.".into());
+        return Err("Update the Catalyst command-line helper to use bundled agents.".into());
     }
     Ok(())
 }
@@ -763,7 +762,7 @@ fn replace_binaries(
     })();
     if let Err(error) = result {
         if let Err(rollback) = rollback_binaries(dir) {
-            return Err(io_err("recover prior OpenBox binaries", dir)(
+            return Err(io_err("recover prior Catalyst binaries", dir)(
                 io::Error::other(format!("{error}. Rollback needs a retry: {rollback}")),
             ));
         }
@@ -956,7 +955,7 @@ pub(crate) async fn verify_lanes(
 ) -> Result<(), String> {
     if crate::setup::lanes_need_reconcile(app, runner, program).await? {
         return Err(
-            "Could not verify OpenBox background services after updating. Try again.".into(),
+            "Could not verify Catalyst background services after updating. Try again.".into(),
         );
     }
     Ok(())
@@ -989,7 +988,7 @@ fn removable(status: &serde_json::Value) -> Result<(), String> {
         .and_then(|v| v.as_array())
         .ok_or("status lists no lanes")?;
     if !lanes.is_empty() {
-        return Err("an OpenBox lane is still configured".into());
+        return Err("an Catalyst lane is still configured".into());
     }
     if status
         .get("relay")
@@ -1088,7 +1087,7 @@ pub async fn update_provider_cli(
     let view = install_and_report(app.clone(), runner.inner().clone(), false).await;
     if view.report.as_ref().is_some_and(|report| report.decision == Decision::InstalledNewer) {
         let _ = observe_provider_runtime_update(&app).await;
-        return Err("A newer command-line helper is installed. Use a matching or newer OpenBox app.".into());
+        return Err("A newer command-line helper is installed. Use a matching or newer Catalyst app.".into());
     }
     if let Some(error) = &view.error {
         return Err(error.clone());
@@ -1168,9 +1167,19 @@ fn select_program_for(
 }
 
 pub(crate) fn requires_bundled_cli(argv: &[String]) -> bool {
-    // The macOS vault verifies the caller is the app's bundled CLI.
+    // The macOS vault authenticates its caller. The relay controls and the
+    // notification poller need the same VPN preflight and status contract,
+    // even when a separate hook engine is retained during an upgrade.
     (cfg!(windows) && windows_bundled_command(argv))
-        || (cfg!(target_os = "macos") && argv.first().is_some_and(|verb| verb == "vault"))
+        || (cfg!(target_os = "macos") && macos_bundled_command(argv))
+}
+
+fn macos_bundled_command(argv: &[String]) -> bool {
+    match argv.first().map(String::as_str) {
+        Some("vault" | "relay") => true,
+        Some("status") => argv.iter().any(|arg| arg == "--summary"),
+        _ => false,
+    }
 }
 
 // The Windows service checks the calling process image for readiness, consent,
@@ -1193,8 +1202,24 @@ fn windows_bundled_command(argv: &[String]) -> bool {
     )
 }
 
-// An internal rebuild can have the same version as the CLI left by a failed
-// uninstall. Run the cleanup implementation delivered by this app in place.
+// After partial removal no agent may be configured, so startup skips the
+// installed CLI upgrade. Use the app's cleanup code for both uninstall and
+// its administrator readback, even for a same-version rebuild. Respect a
+// newer installed helper just as startup does.
+pub(crate) fn uninstall_program(
+    paths: &Paths,
+    probe: &dyn Fn(&Path) -> Probed,
+) -> Result<PathBuf, String> {
+    let stable = stable_dir(&paths.home).join(CLI_NAME);
+    let Probed::Version(bundled, 1) = probe(&paths.bundled_cli) else {
+        return Err("Use a current Catalyst app to finish removal.".into());
+    };
+    if matches!(probe(&stable), Probed::Version(installed, _) if installed.cmp_precedence(&bundled).is_gt())
+    {
+        return Ok(stable);
+    }
+    Ok(paths.bundled_cli.clone())
+}
 
 fn select_program(
     paths: &Paths,
@@ -1207,18 +1232,33 @@ fn select_program(
     }
     if !recovery {
         return Err(
-            "The installed OpenBox CLI is unavailable. Finish setup or uninstall to recover."
+            "The installed Catalyst CLI is unavailable. Finish setup or uninstall to recover."
                 .into(),
         );
     }
     match probe(&paths.bundled_cli) {
         Probed::Version(_, 1) => Ok(paths.bundled_cli.clone()),
-        _ => Err("This app's bundled CLI cannot safely recover this installation; use a current OpenBox app.".into()),
+        _ => Err("This app's bundled CLI cannot safely recover this installation; use a current Catalyst app.".into()),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn macos_relay_and_background_summary_share_the_bundled_engine() {
+        for (words, bundled) in [
+            (&["relay", "enable"][..], true),
+            (&["relay", "disable"], true),
+            (&["status", "--summary"], true),
+            (&["status"], false),
+            (&["today"], false),
+        ] {
+            let args: Vec<String> = words.iter().map(|s| s.to_string()).collect();
+            let cmd = crate::argv::validate(&args).unwrap();
+            assert_eq!(super::macos_bundled_command(&cmd.argv), bundled, "{words:?}");
+        }
+    }
+
     use super::*;
     use serde_json::json;
     use std::collections::HashMap;
@@ -1380,6 +1420,25 @@ mod tests {
     }
 
     #[test]
+    fn removal_uses_the_bundled_fix_without_replacing_the_installed_cli() {
+        let f = Fixture::new();
+        let paths = f.paths(false);
+        let probe = f.probe(&[
+            (b"bundled-cli", Probed::Version(ver("1.0.0"), 1)),
+            (b"prior-build", Probed::Version(ver("1.0.0"), 1)),
+            (b"newer-cli", Probed::Version(ver("2.0.0"), 1)),
+        ]);
+        f.install_existing(b"prior-build");
+        assert_eq!(
+            uninstall_program(&paths, &probe).unwrap(),
+            paths.bundled_cli
+        );
+        assert_eq!(fs::read(f.dest()).unwrap(), b"prior-build");
+        f.install_existing(b"newer-cli");
+        assert_eq!(uninstall_program(&paths, &probe).unwrap(), f.dest());
+    }
+
+    #[test]
     fn desktop_hook_commands_use_the_cli_with_the_required_companions() {
         let f = Fixture::new();
         let paths = f.paths(false);
@@ -1448,7 +1507,9 @@ mod tests {
             let cmd = crate::argv::validate(&args).unwrap();
             assert_eq!(windows_bundled_command(&cmd.argv), approval, "{words:?}");
             let program = select_program_for(&paths, &cmd.argv, false, &probe).unwrap();
-            let expected = if cfg!(windows) && approval {
+            let expected = if (cfg!(windows) && approval)
+                || (cfg!(target_os = "macos") && words == ["status", "--summary"])
+            {
                 paths.bundled_cli.clone()
             } else {
                 f.dest()

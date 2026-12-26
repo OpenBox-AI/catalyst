@@ -65,6 +65,7 @@ type Check struct {
 	// limited to. Both are optional: an older engine ignores them and a
 	// check without them is not classified.
 	Applicability   string   `json:"applicability,omitempty"`
+	Subject         string   `json:"subject,omitempty"`
 	CommandTriggers []string `json:"command_triggers,omitempty"`
 }
 

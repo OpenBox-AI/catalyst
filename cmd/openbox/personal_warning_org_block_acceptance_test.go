@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/client/fakecore"
 	"github.com/openbox-ai/openbox-shift-left/internal/client/memhttptest"
 	"github.com/openbox-ai/openbox-shift-left/internal/timeline"
@@ -143,7 +144,7 @@ rules:
 			}
 			for _, id := range []string{"initial", "repeat"} {
 				reason := wireDenial(t, call(id, provider.personalTool, provider.personalInput))
-				if !strings.Contains(reason, "keep-draft") || !strings.Contains(reason, "CEL rule matched") || strings.Contains(reason, "catalyst-review") || !strings.Contains(reason, "Revise the proposed action or stop") {
+				if !strings.Contains(reason, "keep-draft") || !strings.Contains(reason, "CEL rule matched") || strings.Contains(reason, "catalyst-review") || !strings.Contains(reason, "Do this instead: ") && !strings.Contains(reason, "Revise the proposed action or stop") {
 					t.Fatalf("expected an actionable repo rule denial, got %q", reason)
 				}
 			}
@@ -171,6 +172,9 @@ rules:
 			approvalInput := make(map[string]string, len(provider.personalInput))
 			for key, value := range provider.personalInput {
 				approvalInput[key] = strings.ReplaceAll(value, "draft.txt", "restricted.txt")
+			}
+			if first := wireDenial(t, call("corrected", provider.personalTool, approvalInput)); !strings.Contains(first, hookflowtest.OnlyCorrected) {
+				t.Fatalf("the first hold is not a correction: %q", first)
 			}
 			if reason := wireDenial(t, call("requires-human", provider.personalTool, approvalInput)); !(strings.Contains(reason, "require-human") && strings.Contains(reason, "catalyst-review")) {
 				t.Fatalf("the approval rule did not return a reason to the acting agent: %q", reason)

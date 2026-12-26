@@ -58,6 +58,10 @@ func (d *DB) sealTransferHistory(ctx context.Context, requireComplete bool) erro
 			return wrap(err)
 		}
 	}
+	// Local review observations do not travel with transferred history.
+	if err := deleteAudits(ctx, tx, ""); err != nil {
+		return wrap(err)
+	}
 	for _, statement := range []string{`DELETE FROM cursors`, `DELETE FROM doc_cache`, `DELETE FROM doc_failures`} {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return wrap(err)
@@ -76,6 +80,7 @@ func (d *DB) sealTransferHistory(ctx context.Context, requireComplete bool) erro
 func checkSealedTransferHistory(ctx context.Context, db *sql.DB) error {
 	var unsafe bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cursors)
+		OR EXISTS(SELECT 1 FROM security_audits)
 		OR EXISTS(SELECT 1 FROM retired_sources WHERE typeof(base)<>'integer' OR base<0 OR base>?1)
 		OR COALESCE((SELECT value FROM meta WHERE key='timeline_trace_truncated'),'0')<>'0'`, int64(math.MaxInt64-(1<<30))).Scan(&unsafe); err != nil {
 		return wrap(err)

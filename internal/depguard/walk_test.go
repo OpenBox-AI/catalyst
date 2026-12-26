@@ -38,9 +38,10 @@ const repoPrefix = "github.com/openbox-ai/openbox-shift-left"
 // would let internal/gateway import the package that reads ~/.openbox/.env while
 // staying green.
 type imports struct {
-	external  []string
-	repoLocal []string
-	repoEdges map[repoEdge]bool
+	external      []string
+	repoLocal     []string
+	repoEdges     map[repoEdge]bool
+	externalEdges map[repoEdge]bool
 }
 
 type repoEdge struct {
@@ -63,6 +64,7 @@ func subtreeImports(root, selfPrefix string) (imports, error) {
 	}
 	ext, local := map[string]bool{}, map[string]bool{}
 	out.repoEdges = make(map[repoEdge]bool)
+	out.externalEdges = make(map[repoEdge]bool)
 	files := 0
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -91,6 +93,14 @@ func subtreeImports(root, selfPrefix string) (imports, error) {
 		if perr != nil {
 			return fmt.Errorf("depguard: parse %s: %w", path, perr)
 		}
+		rel, err := filepath.Rel(root, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		importer := selfPrefix
+		if rel != "." {
+			importer += "/" + filepath.ToSlash(rel)
+		}
 		for _, spec := range f.Imports {
 			p, uerr := strconv.Unquote(spec.Path.Value)
 			if uerr != nil {
@@ -101,20 +111,13 @@ func subtreeImports(root, selfPrefix string) (imports, error) {
 				// the subtree's own packages
 			case under(p, repoPrefix):
 				local[p] = true
-				rel, err := filepath.Rel(root, filepath.Dir(path))
-				if err != nil {
-					return err
-				}
-				importer := selfPrefix
-				if rel != "." {
-					importer += "/" + filepath.ToSlash(rel)
-				}
 				out.repoEdges[repoEdge{importer, p}] = true
 			case strings.Contains(firstSegment(p), "."):
 				// Go's own rule: a stdlib import path has no dot in its first
 				// segment. gateway's credential guard uses the same test, so the
 				// two agree by construction.
 				ext[p] = true
+				out.externalEdges[repoEdge{importer, p}] = true
 			}
 		}
 		return nil
@@ -132,8 +135,12 @@ func subtreeImports(root, selfPrefix string) (imports, error) {
 // reviewRepoEdges preserves the subtree allowlist and permits narrowly
 // reviewed direct imports only from their exact importing package.
 func reviewRepoEdges(got imports, general map[string]bool, exact []repoEdge) (unexpected, unused []repoEdge) {
-	targets := unallowed(got.repoLocal, general)
-	for edge := range got.repoEdges {
+	return reviewEdges(got.repoLocal, got.repoEdges, general, exact)
+}
+
+func reviewEdges(paths []string, edges map[repoEdge]bool, general map[string]bool, exact []repoEdge) (unexpected, unused []repoEdge) {
+	targets := unallowed(paths, general)
+	for edge := range edges {
 		if slices.Contains(targets, edge.target) && !slices.Contains(exact, edge) {
 			unexpected = append(unexpected, edge)
 		}
@@ -146,7 +153,7 @@ func reviewRepoEdges(got imports, general map[string]bool, exact []repoEdge) (un
 		return a.importer < b.importer
 	})
 	for _, edge := range exact {
-		if !got.repoEdges[edge] {
+		if !edges[edge] {
 			unused = append(unused, edge)
 		}
 	}

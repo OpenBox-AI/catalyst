@@ -8,12 +8,12 @@ describe("probation figures", () => {
   it("reads the CLI's figures and words the counter and the offer", () => {
     const p = probationOf(base)!;
     expect(probationLine(p)).toBe("In probation; evaluated 20 times, would have stopped 0.");
-    expect(probationAdvice(p)).toBe("Ready to arm: 7 days and 20 evaluations, and nothing it would have stopped that you did not confirm.");
+    expect(probationAdvice(p)).toBe("Ready to activate: tested for 7 days on 20 actions, and everything it would have stopped, you agreed with.");
   });
 
   it("reminds about a rule in probation for the whole window", () => {
     const p = probationOf({ ...base, offer: false, reminder: true, would_have_stopped: 1, actions: [{ id: "a", at: "2026-12-05T10:12:00Z" }, { id: "b", at: "2026-12-05T10:13:00Z", confirmed_real: true }, { at: "x" }] })!;
-    expect(probationAdvice(p)).toMatch(/whole retained window \(7 days\)/);
+    expect(probationAdvice(p)).toMatch(/testing for 7 days without being ready/);
     expect(p.actions.map((a) => a.id)).toEqual(["a", "b"]);
     expect(unconfirmed(p).map((a) => a.id)).toEqual(["a"]);
   });
@@ -27,7 +27,7 @@ describe("probation figures", () => {
 
   it("says why there is no offer when the trace keeps too few days", () => {
     expect(probationAdvice(probationOf({ ...base, offer: false, offer_not_measured: "the trace keeps 3 days; arming is offered after 7 days" })!))
-      .toBe("Arming is not offered: the trace keeps 3 days; arming is offered after 7 days.");
+      .toBe("Not ready to activate yet: the trace keeps 3 days; arming is offered after 7 days.");
   });
 
   it("refuses what is not the figures", () => {
@@ -36,7 +36,7 @@ describe("probation figures", () => {
   });
 });
 
-describe("arming offers put off with Not Now", () => {
+describe("arming offers put off with Not now", () => {
   const rev = { rule_uid: "r1", rule_revision_uid: "rev1" };
 
   it("puts off that revision only, and a new revision is offered again", () => {

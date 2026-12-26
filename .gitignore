@@ -36,6 +36,8 @@ bin/
 # The ATR oracle container's build file and generator script are source too.
 !/tools/**/Dockerfile
 !/tools/**/*.mjs
+# The measurement tasks are reviewed text that the runners read.
+!/tools/guidance-tasks/*.jsonl
 # Local model benchmarks, datasets and results.
 /tools/model-eval/
 /tools/local-goal-helper/eval/

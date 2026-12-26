@@ -151,15 +151,29 @@
           ],
           "kind": "one_of",
           "name": "--dry-run"
+        },
+        {
+          "choices": [
+            "true",
+            "false"
+          ],
+          "kind": "one_of",
+          "name": "--runaway-stop"
         }
       ],
       "path": [
         "resources",
         "config"
       ],
-      "required": [
-        "--dry-run"
-      ]
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "resources",
+        "incident"
+      ],
+      "required": []
     },
     {
       "flags": [],
@@ -302,10 +316,42 @@
       "required": []
     },
     {
+      "flags": [],
+      "path": [
+        "storage",
+        "preview"
+      ],
+      "required": []
+    },
+    {
+      "flags": [],
+      "path": [
+        "storage",
+        "apply"
+      ],
+      "required": []
+    },
+    {
       "flags": [
         {
           "kind": "retention_days",
           "name": "--retention-days"
+        },
+        {
+          "kind": "storage_gib",
+          "name": "--session-gib"
+        },
+        {
+          "kind": "storage_gib",
+          "name": "--total-gib"
+        },
+        {
+          "kind": "storage_gib",
+          "name": "--critical-gib"
+        },
+        {
+          "kind": "free_percent",
+          "name": "--free-percent"
         },
         {
           "choices": [
@@ -439,6 +485,15 @@
           ],
           "kind": "one_of",
           "name": "--source"
+        },
+        {
+          "choices": [
+            "asked",
+            "corrected",
+            "stopped"
+          ],
+          "kind": "one_of",
+          "name": "--outcome"
         }
       ],
       "path": [
@@ -849,6 +904,19 @@
     {
       "flags": [
         {
+          "kind": "switch",
+          "name": "--no-ingest"
+        }
+      ],
+      "path": [
+        "checks",
+        "review"
+      ],
+      "required": []
+    },
+    {
+      "flags": [
+        {
           "kind": "text",
           "name": "--reason"
         }
@@ -1036,6 +1104,38 @@
       ],
       "required": [
         "--repo"
+      ]
+    },
+    {
+      "flags": [
+        {
+          "kind": "abs_path",
+          "name": "--repo"
+        },
+        {
+          "kind": "switch",
+          "name": "--personal"
+        },
+        {
+          "kind": "rule_about",
+          "name": "--about"
+        },
+        {
+          "kind": "switch",
+          "name": "--preview"
+        },
+        {
+          "kind": "digest",
+          "name": "--expected-text-hash"
+        }
+      ],
+      "path": [
+        "rules",
+        "scope"
+      ],
+      "required": [
+        "--repo",
+        "--expected-text-hash"
       ]
     },
     {
@@ -1274,6 +1374,25 @@
           "name": "--state"
         },
         {
+          "choices": [
+            "chats",
+            "unconfirmed",
+            "background",
+            "all"
+          ],
+          "kind": "one_of",
+          "name": "--workspace-view"
+        },
+        {
+          "choices": [
+            "claude-code",
+            "codex",
+            "muse"
+          ],
+          "kind": "provider",
+          "name": "--workspace-agent"
+        },
+        {
           "kind": "switch",
           "name": "--query-stdin"
         },
@@ -1295,6 +1414,26 @@
         "peers"
       ],
       "required": []
+    },
+    {
+      "flags": [
+        {
+          "kind": "session_id",
+          "name": "--from"
+        },
+        {
+          "kind": "session_id",
+          "name": "--to"
+        }
+      ],
+      "path": [
+        "session",
+        "handoff"
+      ],
+      "required": [
+        "--from",
+        "--to"
+      ]
     },
     {
       "flags": [

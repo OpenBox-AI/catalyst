@@ -19,7 +19,7 @@ export async function liveMode(query: URLSearchParams): Promise<WebMode> {
     const result = await bridge.runCli(["setup", "prerequisites"]).done;
     if (result.kind !== "document") throw new Error("Could not check setup prerequisites.");
     const document = result.body as unknown as SetupPrerequisites;
-    return { ...document, setup_blocked_reason: document.setup_blocked_reason ?? "Finish setup in the OpenBox desktop app. This browser view only checks prerequisites." };
+    return { ...document, setup_blocked_reason: document.setup_blocked_reason ?? "Finish setup in the Catalyst desktop app. This browser view only checks prerequisites." };
   };
   const setupStep = STEPS.find((s) => s === query.get("onboarding"));
   // A governed hook can belong to a partial installation. Preserve existing completion evidence;

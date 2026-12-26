@@ -4,6 +4,8 @@ import { createIndexRefresher, readsIndex } from "./cli/index-freshness";
 import { isScan, type ScanDoc } from "./cli/scan";
 import { isAttention, isSession, isStatus, type AttentionGroup, type AttentionItem, type EventLine, type PageInfo, type Versioned } from "./cli/types";
 import type { Platform } from "./platform/types";
+import { WorkspaceStore } from "./screens/workspace/store";
+import { disabledWorkspace } from "./platform/workspace";
 import { clearScanSummary, persistScanSummary, readScanSummary, type LastScanSummary } from "./scan-summary";
 import { hasPendingUninstall, markUninstallPending } from "./desktop-reset";
 import { windowStorage } from "./memory-storage";
@@ -15,6 +17,7 @@ export type RunCli = (args: string[], stdin?: Record<string, unknown>) => CliRun
 export const STATUS_SUMMARY_ARGS = ["status", "--summary"];
 
 interface AppServices {
+  workspace: WorkspaceStore;
   runCli: RunCli;
   platform: Platform;
   documents: ReturnType<typeof createDocumentStore>;
@@ -27,7 +30,7 @@ interface AppServices {
   uninstallPending: boolean;
   beginUninstall: () => void;
   resetSession: () => void;
-  /** Where the session's screens keep their own choices (appearance, FinOps columns, the last scan's
+  /** Where the session's screens keep their own choices (appearance, Costs columns, the last scan's
    *  summary): this Mac's localStorage, or a tour's example session's memory. */
   storage: Storage;
 }
@@ -67,7 +70,7 @@ const nothing = () => undefined;
  * data is shown this way; it ends when this unmounts.
  */
 export function NestedSession({ runCli, platform, storage, children }: Pick<AppServices, "runCli" | "platform" | "storage"> & { children: ReactNode }) {
-  const practicePlatform = useMemo(() => ({ ...platform, track: nothing }), [platform]);
+  const practicePlatform = useMemo(() => ({ ...platform, track: nothing, workspaceSimulation: false, workspaceSession: disabledWorkspace }), [platform]);
   return <AppSession runCli={runCli} platform={practicePlatform} resetSession={nothing} storage={storage} nested>{children}</AppSession>;
 }
 
@@ -82,6 +85,17 @@ function AppSession({ runCli: cli, platform, resetSession, storage, nested, chil
   const runCli = index.runCli;
   // A nested session's data (the tours' example) never changes on its own, so nothing in it is read again on
   // a timer: a re-read would only redraw the same page under the tour.
+  const workspace = useMemo(() => new WorkspaceStore(platform.workspaceSession), [platform.workspaceSession]);
+  useEffect(() => {
+    const verify = () => {
+      if (!platform.workspaceSimulation && document.visibilityState === "visible") void workspace.verifyAccounts();
+    };
+    window.addEventListener("focus", verify);
+    return () => {
+      window.removeEventListener("focus", verify);
+      workspace.dispose();
+    };
+  }, [workspace, platform.workspaceSimulation]);
   const documents = useMemo(() => createDocumentStore(runCli, { timed: !nested }), [runCli, nested]);
   const [indexRevision, setIndexRevision] = useState(0);
   useEffect(() => index.onRefreshed(() => {
@@ -107,7 +121,7 @@ function AppSession({ runCli: cli, platform, resetSession, storage, nested, chil
     };
   }, [documents, index, nested]);
 
-  return <Ctx.Provider value={{ runCli, platform, documents, scan, compilation, attention, indexRevision, setIndexRefreshEnabled: index.setEnabled, uninstallPending, beginUninstall, resetSession, storage }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ workspace, runCli, platform, documents, scan, compilation, attention, indexRevision, setIndexRefreshEnabled: index.setEnabled, uninstallPending, beginUninstall, resetSession, storage }}>{children}</Ctx.Provider>;
 }
 
 export function useApp(): AppServices {
@@ -121,6 +135,10 @@ export function useDevice(): string {
   return useApp().platform.strings.device;
 }
 export type ScanRunStatus = "idle" | "running" | "complete" | "error";
+/** Which kind of scan last started: the standard scan, a deep scan or one with model review. */
+export type ScanMode = "standard" | "model" | "deep";
+/** Why the last run produced no report: it failed, or this app and CLI cannot check at all. */
+export type ScanFailure = "failed" | "unavailable";
 
 export interface ScanController {
   runId: number;
@@ -130,7 +148,13 @@ export interface ScanController {
   summary: LastScanSummary | null;
   events: EventLine[];
   error: string | null;
+  /** Set with `error`: whether the run failed or the check is unavailable here. */
+  failure: ScanFailure | null;
   stale: boolean;
+  /** The kind of scan last started, so a retry runs the same check. */
+  mode: ScanMode;
+  /** A report that arrived after a newer one was already shown, by its own `scanned_at`; it was not used. */
+  ignoredOlder: string | null;
   reviewedGroups: ReadonlySet<string>;
   start: (mode?: "model" | "deep") => Promise<void>;
   clear: () => void;
@@ -145,7 +169,10 @@ interface ScanState {
   summary: LastScanSummary | null;
   events: EventLine[];
   error: string | null;
+  failure: ScanFailure | null;
   stale: boolean;
+  mode: ScanMode;
+  ignoredOlder: string | null;
   reviewedGroups: ReadonlySet<string>;
 }
 
@@ -157,17 +184,34 @@ const EMPTY_SCAN: ScanState = {
   summary: null,
   events: [],
   error: null,
+  failure: null,
   stale: false,
+  mode: "standard",
+  ignoredOlder: null,
   reviewedGroups: new Set(),
 };
-const SCAN_FATAL = "The system scan could not produce a report.";
-const SCAN_MISMATCH = "The OpenBox CLI returned a document this app does not understand.";
+const SCAN_FATAL = "Security Check couldn’t finish. Try again.";
+const SCAN_MISMATCH = "Something in Catalyst is out of date. Update Catalyst and try again.";
+/** CLI error codes that mean the check cannot run here at all, rather than that one run failed. */
+const SCAN_UNAVAILABLE_CODES = new Set(["upgrade_required", "unsupported_platform", "unsupported"]);
+
+/** Whether `next` was produced before `current`, by the reports' own run numbers (when both have one)
+ *  or times, rather than arrival order. */
+export function scanIsOlder(next: ScanDoc, current: ScanDoc | null): boolean {
+  if (!current) return false;
+  if (next.run !== undefined && current.run !== undefined) return next.run < current.run;
+  const a = Date.parse(next.scanned_at);
+  const b = Date.parse(current.scanned_at);
+  return Number.isFinite(a) && Number.isFinite(b) && a < b;
+}
 
 function useCreateScanController(runCli: RunCli, storage: Storage, track: Platform["track"]): ScanController {
   const [state, setState] = useState<ScanState>(() => ({ ...EMPTY_SCAN, summary: readScanSummary(storage) }));
   const runningToken = useRef<number | null>(null);
   const nextRunId = useRef(0);
   const generation = useRef(0);
+  /** The report on screen, for ordering a late arrival against it. */
+  const shown = useRef<ScanDoc | null>(null);
   useEffect(() => () => { generation.current += 1; }, []);
 
   const start = useCallback(async (mode?: "model" | "deep") => {
@@ -178,7 +222,8 @@ function useCreateScanController(runCli: RunCli, storage: Storage, track: Platfo
     const update = (change: (current: ScanState) => ScanState) => {
       if (generation.current === token) setState(change);
     };
-    update((current) => ({ ...current, runId, status: "running", activeStep: null, events: [], error: null, reviewedGroups: new Set() }));
+    const kind: ScanMode = mode ?? "standard";
+    update((current) => ({ ...current, runId, mode: kind, status: "running", activeStep: null, events: [], error: null, failure: null, ignoredOlder: null, reviewedGroups: new Set() }));
     try {
       const args = ["scan"];
       if (mode === "model") args.push("--with-checker");
@@ -200,14 +245,21 @@ function useCreateScanController(runCli: RunCli, storage: Storage, track: Platfo
         if (generation.current !== token) return;
         const report = outcome.body;
         track("protection_scan_completed");
+        // A delayed older report never replaces the one shown: it keeps its own time and is set aside.
+        if (scanIsOlder(report, shown.current)) {
+          update((current) => ({ ...current, status: "complete", activeStep: null, ignoredOlder: report.scanned_at }));
+          return;
+        }
+        shown.current = report;
         const summary = persistScanSummary(report, storage);
-        update((current) => ({ ...current, status: "complete", activeStep: null, report, summary, error: null, stale: false }));
+        update((current) => ({ ...current, status: "complete", activeStep: null, report, summary, error: null, failure: null, stale: false }));
       } else {
+        const unavailable = outcome.kind === "document" || (outcome.kind === "error" && SCAN_UNAVAILABLE_CODES.has(outcome.code));
         const error = outcome.kind === "document" ? SCAN_MISMATCH : SCAN_FATAL;
-        update((current) => ({ ...current, status: "error", activeStep: null, error, stale: current.report !== null }));
+        update((current) => ({ ...current, status: "error", activeStep: null, error, failure: unavailable ? "unavailable" : "failed", stale: current.report !== null }));
       }
     } catch {
-      update((current) => ({ ...current, status: "error", activeStep: null, error: SCAN_FATAL, stale: current.report !== null }));
+      update((current) => ({ ...current, status: "error", activeStep: null, error: SCAN_FATAL, failure: "failed", stale: current.report !== null }));
     } finally {
       if (runningToken.current === token) runningToken.current = null;
     }
@@ -217,6 +269,7 @@ function useCreateScanController(runCli: RunCli, storage: Storage, track: Platfo
     generation.current += 1;
     runningToken.current = null;
     nextRunId.current = 0;
+    shown.current = null;
     let failure: unknown;
     try {
       clearScanSummary(storage);
@@ -458,7 +511,7 @@ function createDocumentStore(runCli: RunCli, { timed = true }: { timed?: boolean
     try {
       const out = await runCli(args, stdin).done;
       if (out.kind === "document" && guard(out.body)) doc = out.body;
-      else error = out.kind === "error" ? out.message || out.code : "The OpenBox CLI returned a document this app does not understand.";
+      else error = out.kind === "error" ? out.message || out.code : "Something in Catalyst is out of date. Update Catalyst and try again.";
     } catch (cause) {
       error = messageOf(cause);
     }

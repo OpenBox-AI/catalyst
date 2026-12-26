@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
-	"github.com/openbox-ai/openbox-shift-left/internal/cli/sessionkey"
+
 	"github.com/openbox-ai/openbox-shift-left/internal/client"
 	"github.com/openbox-ai/openbox-shift-left/internal/provider"
 )
@@ -37,6 +40,31 @@ type providerIdentity struct {
 	Client *client.Client
 }
 
+// Check immediately before each bootstrap, exchange and evaluation, including
+// attempts that reuse a warm token. Never retarget an existing client.
+type laneTransport struct {
+	tool    string
+	startup devconfig.Credentials
+}
+
+func laneHTTP(tool string, creds devconfig.Credentials) *http.Client {
+	return &http.Client{Timeout: 30 * time.Second, Transport: laneTransport{tool, creds}}
+}
+
+func (tr laneTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	mode, modeErr := devconfig.ResolveModeFor(tr.tool)
+	now, err := devconfig.ResolveCredentialsFor(tr.tool)
+	// Capture posture is live and is evaluated separately on each event.
+	now.ContentCaptureEnabled = tr.startup.ContentCaptureEnabled
+	if modeErr != nil || mode != devconfig.ModeCloud || err != nil || now != tr.startup {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, errors.New("lane identity changed or unavailable; restart after verifying enrollment")
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
 // resolveProviderIdentities pre-resolves one identity+client per
 // provider.Supported() with a usable identity store. A provider with no
 // store yet (no credentials, never `init`-ed) is skipped and reported through
@@ -61,7 +89,8 @@ func resolveProviderIdentities(warn func(format string, args ...any)) map[string
 			}
 			continue
 		}
-		c, err := client.New(client.Config{
+		cfg := client.Config{
+			HTTP:               laneHTTP(tool, creds),
 			BaseURL:            creds.BaseURL,
 			APIKey:             creds.APIKey,
 			WorkloadPrivateKey: creds.WorkloadPrivateKey,
@@ -88,7 +117,9 @@ func resolveProviderIdentities(warn func(format string, args ...any)) map[string
 			// pass their NewClient(logger); this is the fourth site, brought to
 			// parity with the other three.
 			Logger: warnFn(warn),
-		})
+		}
+		hookflow.BindQueue(&cfg, tool, creds.DID)
+		c, err := client.New(cfg)
 		if err != nil {
 			if warn != nil {
 				warn("openbox: %s's identity could not build a client (%v); its lane records will not be sent", tool, err)
@@ -196,6 +227,9 @@ func laneQueues(identities map[string]providerIdentity, logger *log.Logger) map[
 		}
 		engine := hookflow.NewEngine(laneSpoolDir(subdir, logger))
 		engine.Log = logger.Printf
+		if id.Client != nil {
+			engine.Spool.DeliveryBinding = id.Client.QueueBinding()
+		}
 		out[tool] = hookflow.NewLaneQueue(engine, id.Client, logger.Printf)
 	}
 	return out
@@ -294,9 +328,9 @@ func newChatPool(identities map[string]providerIdentity, advisory *hookflow.Advi
 				logger.Printf("openbox transport: not sending chat event %s: its conversation is latched halted", ev.EventID)
 				return errChatLatched
 			}
-			id, ok := identities[string(provider.ClaudeCode)]
+			id, ok := identities[recordProvider(ev)]
 			if !ok {
-				logger.Printf("openbox transport: no resolved claude-code identity; dropping chat event %s "+
+				logger.Printf("openbox transport: no resolved provider identity; dropping chat event %s "+
 					"and every record queued behind it in its conversation", ev.EventID)
 				return errNoChatIdentity
 			}
@@ -335,7 +369,7 @@ func newChatPool(identities map[string]providerIdentity, advisory *hookflow.Advi
 
 // routeLaneRecord is the Deliver seam every gatewayemit.Emitter/
 // telemetryemit.Emitter this daemon builds shares: a claude.ai chat record
-// (sessionkey.IsChatKey) goes to chatDeliver (the bounded, spool-less
+// (chatRecord) goes to chatDeliver (the bounded, spool-less
 // DeliverPool this daemon keeps for chat only); every other record -- a
 // Claude Code or Codex model-call turn -- goes to that provider's own
 // LaneQueue. No queue for ev.Tool.Name means no resolved identity for that
@@ -344,7 +378,7 @@ func newChatPool(identities map[string]providerIdentity, advisory *hookflow.Advi
 // no run can be trusted without a signer to speak for it.
 func routeLaneRecord(queues map[string]*hookflow.LaneQueue, chatDeliver func(client.DevEvent) bool, logger *log.Logger, laneName string) func(ctx context.Context, ev client.DevEvent) bool {
 	return func(ctx context.Context, ev client.DevEvent) bool {
-		if chatDeliver != nil && sessionkey.IsChatKey(ev.SessionID) {
+		if chatDeliver != nil && chatRecord(ev) {
 			return chatDeliver(ev)
 		}
 		q, ok := queues[ev.Tool.Name]

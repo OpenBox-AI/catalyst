@@ -470,6 +470,14 @@ func (a *app) setupTransport(homeDir, addr string, verbose bool) (int, error) {
 // keys in Claude Code's settings.json; they are removed here, restoring the
 // developer's own earlier values.
 func (a *app) setupTransportFor(installing provider.Name, homeDir, addr string, verbose bool) (int, error) {
+	if a.managedRelay {
+		if addr != transport.DefaultAddr {
+			return 0, fmt.Errorf("protected relay requires its fixed address")
+		}
+		// The administrator starts the signed worker after the routing snapshot.
+		_, err := activation.Deactivate(homeDir, claudeSettingsPath(homeDir), activation.LaneTransport, false)
+		return 0, err
+	}
 	spec := a.transportSpec(homeDir, addr, verbose, derivedTransportProviders(homeDir, installing))
 	binPath, err := a.selfPath()
 	if err != nil {

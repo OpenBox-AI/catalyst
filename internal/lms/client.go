@@ -61,7 +61,13 @@ func (c *Client) Do(ctx context.Context, sess Session, op string, payload any) (
 		defer cancel()
 	}
 	if ctx.Value(privateKey{}) == true && op != OpStatus {
-		return nil, &Error{Code: CodeModelNotReady, Message: "evidence is private"}
+		// Only the typed, value-free action summary may cross this boundary.
+		// Prepare validates the tool category and rule identifiers before
+		// any transport or inference, including the in-process response seam.
+		ev, ok := payload.(ATRSecurityEvidence)
+		if op != OpATRSecurity || !ok || ev.Checkpoint != "tool_call" || !ev.Structural || ev.Content != "" || ev.Windowed {
+			return nil, &Error{Code: CodeModelNotReady, Message: "evidence is private"}
+		}
 	}
 	deadline, _ := ctx.Deadline()
 	raw, err := json.Marshal(payload)

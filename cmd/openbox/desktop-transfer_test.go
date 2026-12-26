@@ -477,3 +477,15 @@ func TestDesktopTransferNamesTheGovernedSessionRefusal(t *testing.T) {
 		t.Fatalf("the refusal touched the OpenBox home: %v %v", entries, err)
 	}
 }
+
+func TestPortableRestoreRejectsMachineRelayState(t *testing.T) {
+	for _, name := range []string{
+		"transport-ca.pem", "transport-ca.key", "activation.json",
+		"relay/authority.json", "relay/root.pem", "relay/transaction.json", "relay/retired.pem",
+		"authority.json", "transaction.json", "admin/plan.json",
+	} {
+		if transferAllowEntry(datatransfer.Entry{Path: name, Size: 512}) {
+			t.Errorf("accepted machine state %q from a portable archive", name)
+		}
+	}
+}

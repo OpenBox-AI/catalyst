@@ -80,7 +80,7 @@ type laneReport struct {
 func (a *app) row(label, format string, args ...any) {
 	text := fmt.Sprintf(format, args...)
 	a.printRow(label, text)
-	a.rowStep(label, text)
+	a.rowStepWith(label, text, a.uninstallItems.fields(label, text, args))
 }
 
 func (a *app) printRow(label, text string) {
@@ -121,7 +121,7 @@ func (a *app) wrapRow(label, format string, args ...any) {
 		a.printRow("", line)
 	}
 	// A desktop step carries the full value, including spaces in paths.
-	a.rowStep(label, text)
+	a.rowStepWith(label, text, a.uninstallItems.fields(label, text, args))
 }
 
 // rowValueWidth keeps a wrapped value inside 78 columns once the label column
@@ -431,7 +431,7 @@ func removedLaneLogs(home string, req removalRequest) []string {
 // transportInstalled reports whether the transport lane's unit is on disk.
 func transportInstalled(home string) bool {
 	unit := laneservice.Transport("", "", false).UnitPath(runtime.GOOS, home)
-	return unit != "" && fileExists(unit)
+	return unit != "" && fileExists(unit) || managedRelayInstalled()
 }
 
 // runRemovals backs lanes out, in the reverse of install order. It runs before
@@ -440,13 +440,24 @@ func transportInstalled(home string) bool {
 func (a *app) runRemovals(home string, req removalRequest) removalResult {
 	fmt.Fprintf(a.stdout, "\nRemoving OpenBox lane configuration\n")
 	var res removalResult
+	// A legacy worker may still carry the live system proxy. Only the
+	// privileged migration may stop it, after verified route restoration.
+	managedRemoval := a.managedRelay && req.transport
+	keepRelay := false
+	if managedRemoval {
+		keepRelay = a.deactivateSystemPAC(home)
+		if keepRelay && !a.adminPending {
+			res.failed = append(res.failed, a.relayCleanupMessage("removal"))
+			res.stillRouted = true
+		}
+	}
 
 	// First, before any daemon, PAC or unit is touched: commit the removal of
 	// Codex from the system-PAC record. The election reads that record, so
 	// from here Codex's model calls are telemetry's again, and nothing below
 	// (the relay stopping, the PAC being restored) can leave them with no
 	// recorder.
-	if req.transport {
+	if req.transport && !managedRemoval {
 		a.retireCodexProxyArm(home)
 	}
 
@@ -455,7 +466,12 @@ func (a *app) runRemovals(home string, req removalRequest) removalResult {
 		label  string
 		remove func() error
 	}{
-		{req.transport, "transport", func() error { return a.removeTransport(home, req.force, req.tasks...) }},
+		{req.transport, "transport", func() error {
+			if managedRemoval {
+				return a.reportDeactivation("transport", home, claudeSettingsPath(home), activation.LaneTransport, req.force)
+			}
+			return a.removeTransport(home, req.force, req.tasks...)
+		}},
 		{req.gateway, "gateway", func() error { return a.removeGateway(home, req.tasks...) }},
 		{req.telemetry, "telemetry", func() error { return a.removeTelemetry(home, req.force, req.tasks...) }},
 	} {
@@ -511,7 +527,10 @@ func (a *app) runRemovals(home string, req removalRequest) removalResult {
 			// trust-before-PAC ordering, reversed on the way out, requires
 			// untrusting a CA before its files are gone. A machine that never activated it has no record
 			// and this is a no-op.
-			keepRecord := a.deactivateSystemPAC(home)
+			keepRecord := keepRelay
+			if !managedRemoval {
+				keepRecord = a.deactivateSystemPAC(home)
+			}
 			if req.uninstall {
 				traceUninstallStep("system-pac-revert", nil, map[string]any{"kept_record": keepRecord})
 			}
@@ -558,11 +577,13 @@ func (a *app) purgeLaneData(home string, uninstalling, keepRecord bool) {
 		laneservice.Transport("", "", false).LogPath(home),
 		gatewayservice.LogPath(home),
 	}
-	if a.machine && a.adminPending {
+	if a.managedRelay || a.machine && a.adminPending {
 		// The administrator step still has to untrust this CA; its files go
 		// once admin-finalize confirms that.
 		paths = paths[2:]
-		a.row("kept", "%s: the CA stays until the administrator step is confirmed", caCert)
+		if keepRecord {
+			a.row("kept", "%s: the CA stays until the administrator step is confirmed", caCert)
+		}
 	}
 	if keepRecord {
 		a.row("kept", "%s: the system proxy and CA trust were not restored;", activation.RecordPath(home))

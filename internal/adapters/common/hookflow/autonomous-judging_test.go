@@ -137,6 +137,13 @@ func TestAutonomousLegacyPathRuleChecksShellRedirect(t *testing.T) {
 	if !ok || len(frame.apply) != 1 || frame.evalExact(frame.apply[0]).Outcome() != outcomeBreaks {
 		t.Fatalf("legacy rule did not match the shell redirect: %+v", frame)
 	}
+	// If cd fails the redirect still runs, this time in the protected root.
+	scratch := filepath.ToSlash(constraints.Canonical(t.TempDir()))
+	in.Input, _ = json.Marshal(map[string]string{"command": "export S='" + scratch + `'; cd "$S"; printf example > marker.txt`})
+	frame, ok = newPerCallFrame(in)
+	if !ok || len(frame.apply) != 1 || frame.evalExact(frame.apply[0]).Outcome() != outcomeBreaks {
+		t.Fatalf("protected fallback write escaped the path rule: %+v", frame)
+	}
 }
 
 func TestAutonomousRulesUseChangedCheckoutAndUserRulesOutsideRepos(t *testing.T) {
@@ -189,6 +196,40 @@ func TestAutonomousRulesUseChangedCheckoutAndUserRulesOutsideRepos(t *testing.T)
 	}, nil); err == nil {
 		t.Fatal("cross-checkout input assigned to one repository")
 	}
+	linked := filepath.Join(origin, "linked tree")
+	for _, args := range [][]string{
+		{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-q", "--allow-empty", "-m", "fixture"},
+		{"worktree", "add", "--detach", "-q", linked},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", other}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("linked checkout fixture: %v: %s", err, out)
+		}
+	}
+	// Linked worktrees share the primary checkout's private repository rules.
+	gate.Cwd, gate.Scope.Checkout = other, other
+	fs.RepoRoot = other
+	gate.Source = fs
+	for _, tc := range []struct {
+		dir, join, root, label string
+	}{
+		{origin, "; ", other, "target-rule"},
+		{linked, " && ", linked, "target-rule"},
+		{linked, "; ", "", ""},
+	} {
+		cmd := `export PATH="$HOME/.nvm/bin:$PATH" S='` + filepath.ToSlash(tc.dir) + `'; lsof -nP -iTCP:1430 -sTCP:LISTEN
+cd "$S"` + tc.join + "cat > marker.txt <<'EOF'\nexample\nEOF"
+		input, _ := json.Marshal(map[string]string{"command": cmd})
+		root, rules, err := gate.AutonomousRulesFor("Bash", input)()
+		if tc.root == "" {
+			if !errors.Is(err, errConflictingRoots) {
+				t.Fatalf("ambiguous checkout %q: %v", root, err)
+			}
+			continue
+		}
+		if err != nil || root != tc.root || len(rules) != 2 || rules[0].Label != tc.label || rules[1].Label != "user-rule" {
+			t.Fatalf("exported directory %q: root %q rules %+v err %v", tc.dir, root, rules, err)
+		}
+	}
 }
 
 // A write whose path is only known at run time (a redirect to a variable,
@@ -223,6 +264,7 @@ func TestAutonomousRulesPlaceUnresolvedWritesInTheRunDirectory(t *testing.T) {
 		name, command, root string
 		placed              bool
 	}{
+		{"exported directory", "export S='" + filepath.ToSlash(other) + "'; cd \"$S\" && echo hi > \"$OUT\"", other, true},
 		{"redirect to a variable", "cd " + other + " && echo hi > \"$OUT\"", other, true},
 		{"git apply of its input", "cd " + other + " && git apply < /dev/stdin", other, true},
 		{"loop with redirects", "cd " + other + " && for f in a b; do python3 -c 'print(1)' > \"$f.out\"; done", other, true},

@@ -32,7 +32,8 @@ const (
 // gateWarnings collects model messages for this hook. A prompt hook may also
 // produce goal context, so merge its answer into one JSON document.
 type gateWarnings struct {
-	text string
+	text    string
+	trimmed bool
 }
 
 func (w *gateWarnings) Add(note string) {
@@ -48,7 +49,7 @@ func (w *gateWarnings) write(stdout io.Writer, hook string, raw []byte, limit Wa
 	if w.text != "" {
 		warning := boundedWarningContext(redact(w.text))
 		if limit.MaxBytes > 0 {
-			line = fitWarningContext(line, hook, warning, limit)
+			line, w.trimmed = fitWarningContext(line, hook, warning, limit)
 			if line == nil {
 				return false
 			}
@@ -70,18 +71,18 @@ func (w *gateWarnings) write(stdout io.Writer, hook string, raw []byte, limit Wa
 // fitWarningContext budgets the actual encoded line, including the newline.
 // Warning text stays whole before we trim any existing goal context. Provider
 // output fields beside additionalContext are copied without modification.
-func fitWarningContext(raw []byte, hook, warning string, limit WarningOutputPolicy) []byte {
+func fitWarningContext(raw []byte, hook, warning string, limit WarningOutputPolicy) ([]byte, bool) {
 	maxBytes := limit.MaxBytes
 	var output map[string]json.RawMessage
 	if len(raw) > 0 && json.Unmarshal(raw, &output) != nil {
-		return nil
+		return nil, false
 	}
 	if output == nil {
 		output = map[string]json.RawMessage{}
 	}
 	var fields map[string]json.RawMessage
 	if original := output["hookSpecificOutput"]; len(original) > 0 && json.Unmarshal(original, &fields) != nil {
-		return nil
+		return nil, false
 	}
 	if fields == nil {
 		hookName, _ := json.Marshal(hook)
@@ -105,7 +106,7 @@ func fitWarningContext(raw []byte, hook, warning string, limit WarningOutputPoli
 	}
 	line := encode(JoinNotes(warning, existing))
 	if len(line)+1 < maxBytes {
-		return line
+		return line, false
 	}
 	best := encode(warning)
 	if len(best)+1 >= maxBytes {
@@ -113,14 +114,14 @@ func fitWarningContext(raw []byte, hook, warning string, limit WarningOutputPoli
 		// warning contains unusually escape-heavy text.
 		replacement := limit.Activity.DeliverAgentNotices(AgentNotice{Kind: NoticeGap, Source: "delivery", Ref: "advisory-output-limit", Subject: hook, Reason: "The warning details exceed the harness's output limit.", Next: checkUnavailableNext, ReasonCode: "output_limit"})
 		if replacement == "" && len(raw)+1 < maxBytes {
-			return append([]byte{}, raw...)
+			return append([]byte{}, raw...), false
 		}
 		best = encode(replacement)
 		if replacement == "" {
 			warning = ""
 		}
 		if len(best)+1 >= maxBytes {
-			return nil
+			return nil, false
 		}
 	}
 	runes := []rune(existing)
@@ -133,7 +134,7 @@ func fitWarningContext(raw []byte, hook, warning string, limit WarningOutputPoli
 			high = mid - 1
 		}
 	}
-	return best
+	return best, existing != ""
 }
 
 func marshalContextJSON(value any) []byte {
@@ -272,6 +273,7 @@ type sessionWarningOutput struct {
 	afterWrite          func(bool)
 	finish              func()
 	finished, delivered bool
+	contextTrimmed      bool
 }
 
 // WarningOutputPolicy describes the native receiver's context and size limits.
@@ -300,6 +302,7 @@ func WithSessionWarnings(stdout io.Writer, logger *log.Logger, hook, provider, s
 			combined.Add(warnings.Text())
 			combined.Add(pending)
 			written = combined.write(stdout, hook, body.Bytes(), limit)
+			body.contextTrimmed = combined.trimmed
 			return written
 		}
 		if limit.AcceptsContext != nil && !limit.AcceptsContext(body.Bytes()) {

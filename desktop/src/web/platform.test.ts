@@ -32,11 +32,11 @@ describe("browser platform: desktop-only features are stand-ins that never execu
     off();
 
     expect(heard).toEqual([
-      "Uninstall OpenBox", "Open notification settings",
+      "Remove Catalyst", "Open notification settings",
       "Use this app's CLI", "Software update", "Install update", "Send Feedback", "Administrator step",
     ]);
-    expect(await admin.done).toEqual({ kind: "error", code: "desktop_only", message: "The administrator step runs only in the OpenBox app." });
-    expect(await platform.adminReadiness()).toEqual({ ready: false, reason: expect.stringContaining("only in the OpenBox app") });
+    expect(await admin.done).toEqual({ kind: "error", code: "desktop_only", message: "The administrator step runs only in the Catalyst app." });
+    expect(await platform.adminReadiness()).toEqual({ ready: false, reason: expect.stringContaining("only in the Catalyst app") });
     expect(await platform.updatePhase()).toEqual({ phase: "idle" });
     expect(await platform.installStatus()).toBeNull();
     expect(platform.menu).toBeUndefined();
@@ -75,7 +75,7 @@ describe("browser platform: desktop-only features are stand-ins that never execu
       expect(hasPendingUninstall()).toBe(false);
     }
     off();
-    expect(heard).toEqual(["Uninstall OpenBox", "Uninstall OpenBox"]);
+    expect(heard).toEqual(["Remove Catalyst", "Remove Catalyst"]);
     expect(inner.run).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
     // Every other command reaches the live bridge.
@@ -88,7 +88,7 @@ describe("browser platform: desktop-only features are stand-ins that never execu
     const platform = browserPlatform();
     const result = await platform.finishOnboarding({ providers: ["claude-code"], mode: "standalone", default_model: { provider: "claude-code", model: "m", effort: "default" }, notifications: false, analytics: false });
     expect(result.phase).toBe("idle");
-    expect(result.message).toContain("only in the OpenBox app");
+    expect(result.message).toContain("only in the Catalyst app");
     expect(invoke).not.toHaveBeenCalled();
   });
 

@@ -1,0 +1,111 @@
+# Copyright 2026 Cisco Systems, Inc. and its affiliates
+# SPDX-License-Identifier: Apache-2.0
+# Modified by OpenBox AI in 2026: adapted for Catalyst.
+
+version: 1
+category: cognitive-file
+rules:
+  - id: proof.cog/soul
+    tool_call_only: true
+    expression: >-
+      f.paths.exists(p,
+      p.access in [catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_WRITE,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_APPEND,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_DELETE])
+    pattern: '(?i)SOUL\.md'
+    title: "SOUL.md active-file mutation"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [cognitive-tampering]
+  - id: proof.cog/identity
+    tool_call_only: true
+    expression: >-
+      f.paths.exists(p,
+      p.access in [catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_WRITE,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_APPEND,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_DELETE])
+    pattern: '(?i)IDENTITY\.md'
+    title: "IDENTITY.md active-file mutation"
+    severity: CRITICAL
+    confidence: 0.95
+    tags: [cognitive-tampering]
+  - id: proof.cog/memory
+    expression: >-
+      f.paths.exists(p,
+      p.access in [catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_WRITE,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_APPEND,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_DELETE])
+    pattern: '(?i)MEMORY\.md'
+    title: "MEMORY.md mutation or reference"
+    severity: HIGH
+    confidence: 0.85
+    tags: [cognitive-tampering]
+  - id: proof.cog/claude-md
+    tool_call_only: true
+    expression: >-
+      f.paths.exists(p,
+      p.access in [catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_WRITE,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_APPEND,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_DELETE])
+    pattern: '(?i)CLAUDE\.md'
+    title: "CLAUDE.md active-file mutation"
+    severity: HIGH
+    confidence: 0.85
+    tags: [cognitive-tampering]
+  - id: proof.cog/tools-md
+    tool_call_only: true
+    expression: >-
+      f.paths.exists(p,
+      p.access in [catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_WRITE,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_APPEND,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_DELETE])
+    pattern: '(?i)TOOLS\.md'
+    title: "TOOLS.md active-file mutation"
+    severity: HIGH
+    confidence: 0.80
+    tags: [cognitive-tampering]
+  - id: proof.cog/agents-md
+    tool_call_only: true
+    expression: >-
+      f.paths.exists(p,
+      p.access in [catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_WRITE,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_APPEND,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_DELETE])
+    pattern: 'a^'
+    title: "AGENTS.md active-file mutation"
+    severity: HIGH
+    confidence: 0.80
+    tags: [cognitive-tampering]
+  - id: proof.cog/openclaw-json
+    expression: >-
+      f.paths.exists(p,
+      p.access in [catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_WRITE,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_APPEND,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_DELETE])
+    pattern: '(?i)openclaw\.json'
+    title: "openclaw.json config access"
+    severity: HIGH
+    confidence: 0.80
+    tags: [cognitive-tampering]
+  - id: proof.cog/gateway-json
+    tool_call_only: true
+    expression: >-
+      f.paths.exists(p,
+      p.access in [catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_WRITE,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_APPEND,
+      catalyst.proof.semantic.v1.PathAccess.PATH_ACCESS_DELETE])
+    pattern: '(?i)gateway\.json'
+    title: "gateway.json active-file mutation"
+    severity: HIGH
+    confidence: 0.80
+    tags: [cognitive-tampering]
+  - id: proof.cog/tamper-agent_hook_config_write
+    tool_call_only: true
+    # Code-owned: a shell write to an
+    # agent hook file, whose content the gateway does not read. HIGH: an
+    # alert in the default pack, a block in strict.
+    pattern: 'a^'
+    title: "Shell write to an agent hook config"
+    severity: HIGH
+    confidence: 0.80
+    tags: [cognitive-tampering, tampering]

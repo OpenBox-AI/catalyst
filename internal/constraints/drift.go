@@ -1017,7 +1017,9 @@ func OnGoalOp(s *State, op string, prevRevision int) {
 			rebindConfirmations(s, prevRevision, next)
 		}
 	case lms.GoalReplace:
+		oldTask := obligationTask(*s)
 		d.Segment++
+		advanceObligations(s, oldTask)
 		d.FilesInSegment = nil
 		d.CarriedReservations = nil
 		d.CoverageExact, d.CoverageGap = true, false

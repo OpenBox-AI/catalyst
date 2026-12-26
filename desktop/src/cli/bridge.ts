@@ -3,7 +3,7 @@
 // refuse any line whose schema major is not the one this app was written for.
 
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { runtimeStatusOf, type CliEvent, type ErrorEvent, type ResultEvent, type Versioned } from "./types";
+import { isSessionList, runtimeStatusOf, type CliEvent, type ErrorEvent, type ResultEvent, type Versioned } from "./types";
 import { isTimeline, timelineSkew } from "./timeline-types";
 import { isFinops } from "./finops-types";
 import { noIngestTransport } from "./index-freshness";
@@ -16,7 +16,7 @@ export class SchemaMismatchError extends Error {
   readonly reported: number | null;
 
   constructor(reported: number | null) {
-    super(`This OpenBox app needs CLI schema ${SCHEMA_MAJOR}; installed CLI reports ${reported ?? "none"}`);
+    super("Parts of Catalyst are out of step. Update Catalyst, then reopen it.");
     this.name = "SchemaMismatchError";
     this.reported = reported;
   }
@@ -27,7 +27,7 @@ export class CliProtocolError extends Error {
   readonly line: string;
 
   constructor(line: string) {
-    super(`The OpenBox CLI printed something that is not a JSON document: ${line.slice(0, 200)}`);
+    super("Something went wrong inside Catalyst. Try again, or send feedback if it keeps happening.");
     this.name = "CliProtocolError";
     this.line = line;
   }
@@ -99,8 +99,8 @@ export function parseLine(line: string): CliEvent {
 
 const STDERR_TAIL = 2000;
 const timelineUpgrade = (side: "app" | "cli" = "cli"): Extract<CliOutcome, { kind: "error" }> => side === "app"
-  ? { kind: "error", code: "app_upgrade_required", message: "Update the OpenBox app to use the session timeline." }
-  : { kind: "error", code: "upgrade_required", message: "Update the OpenBox CLI to use the session timeline." };
+  ? { kind: "error", code: "app_upgrade_required", message: "Update Catalyst to see this chat’s history." }
+  : { kind: "error", code: "upgrade_required", message: "Update Catalyst to see this chat’s history." };
 /** A timeline document this app cannot read, named by the side that is behind. */
 function timelineSkewed(body: Record<string, unknown>): CliOutcome {
   const side = timelineSkew(body);
@@ -111,7 +111,7 @@ function timelineSkewed(body: Record<string, unknown>): CliOutcome {
   }
   return outcome;
 }
-const finopsUpgrade = (): CliOutcome => ({ kind: "error", code: "upgrade_required", message: "Update the OpenBox CLI to use local FinOps." });
+const finopsUpgrade = (): CliOutcome => ({ kind: "error", code: "upgrade_required", message: "Update Catalyst to see costs." });
 
 function outcomeOf(events: CliEvent[], exit: CliExit): CliOutcome {
   const error = events.findLast((e) => e.event === "error") as ErrorEvent | undefined;
@@ -128,7 +128,7 @@ function outcomeOf(events: CliEvent[], exit: CliExit): CliOutcome {
   const bodies = events.flatMap((e) => (e.event === "document" && "body" in e ? [e.body as Versioned & Record<string, unknown>] : []));
   if (bodies.length === 1 && bodies[0]) return { kind: "document", body: bodies[0], ...(exit.indexStale ? { indexStale: true as const } : {}) };
   if (bodies.length > 1) return { kind: "documents", bodies };
-  return { kind: "error", code: "no_output", message: exit.stderr.trim().slice(-STDERR_TAIL) || "The OpenBox CLI printed nothing" };
+  return { kind: "error", code: "no_output", message: exit.stderr.trim().slice(-STDERR_TAIL) || "Something went wrong inside Catalyst. Try again, or send feedback if it keeps happening." };
 }
 
 /**
@@ -136,7 +136,9 @@ function outcomeOf(events: CliEvent[], exit: CliExit): CliOutcome {
  * handle, never through `run_cli`.
  */
 export const isCancellable = (args: string[]) =>
-  (args[0] === "rules" && args[1] === "compile") || (args[0] === "lms" && (args[1] === "login" || args[1] === "verify"));
+  (args[0] === "rules" && args[1] === "compile") || (args[0] === "lms" && (args[1] === "login" || args[1] === "verify")) ||
+  // Organization sign-in, until it reports saving_login (it finishes the save after that).
+  (args[0] === "auth" && !args.some((a) => a.startsWith("--login")));
 
 function acceptsAuthorizationCode(args: string[]): boolean {
   return args[0] === "lms" && args[1] === "login" &&
@@ -178,12 +180,19 @@ export function createBridge(transport: CliTransport) {
         const exit = await transport.run(args, stdin === undefined ? undefined : JSON.stringify(stdin), onLine, cancellation?.signal, registerCodeSubmission);
         if (failure !== undefined) throw failure;
         const outcome = outcomeOf(seen, exit);
+        if (args[0] === "session" && args[1] === "list" && args.includes("--workspace-view")) {
+          const view = args[args.indexOf("--workspace-view") + 1];
+          if (outcome.kind === "document" ? !isSessionList(outcome.body) || outcome.body.workspace_view !== view
+            : outcome.kind === "error" && /unknown flag|flag provided but not defined|unknown option/i.test(outcome.message)) {
+            return { kind: "error" as const, code: "unsupported_workspace_view", message: "Update Catalyst to use this Workspace view, or use the legacy list." };
+          }
+        }
         if (args[0] === "finops") {
           if (outcome.kind === "document") return isFinops(outcome.body) && outcome.body.kind === args[1] ? outcome : finopsUpgrade();
           if (outcome.kind !== "error" || /unknown command\s+["']?finops/.test(outcome.message)) return finopsUpgrade();
         }
         if (args[0] === "setup" && args[1] === "runtime" && outcome.kind === "document" && !runtimeStatusOf(outcome.body)) {
-          return { kind: "error" as const, code: "invalid_runtime_status", message: "OpenBox couldn't read the agent's download status." };
+          return { kind: "error" as const, code: "invalid_runtime_status", message: "Catalyst couldn’t check the agent’s download." };
         }
         if (args[0] === "timeline") {
           if (outcome.kind === "document") return isTimeline(outcome.body) ? outcome : timelineSkewed(outcome.body);
@@ -199,7 +208,7 @@ export function createBridge(transport: CliTransport) {
           }
           if (["response_too_large", "request_timeout"].includes(messageOf(e))) {
             failure = undefined;
-            return { kind: "error", code: messageOf(e), message: "FinOps could not finish this request. Narrow the date range and try again." } as CliOutcome;
+            return { kind: "error", code: messageOf(e), message: "That’s too much to load at once. Choose a shorter date range." } as CliOutcome;
           }
         }
         if (args[0] === "timeline") {
@@ -209,7 +218,7 @@ export function createBridge(transport: CliTransport) {
           }
           if (messageOf(e) === "response_too_large") {
             failure = undefined;
-            return { kind: "error", code: "response_too_large", message: "The timeline response is too large to display." } as CliOutcome;
+            return { kind: "error", code: "response_too_large", message: "There’s too much to show at once." } as CliOutcome;
           }
         }
         if (failure === undefined) failure = e;

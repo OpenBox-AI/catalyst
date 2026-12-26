@@ -1,52 +1,48 @@
 import { useEffect, useRef, useState } from "react";
+import { WhatIsSent } from "../ui/what-is-sent";
+import { Explain } from "../ui/explain";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { useApp, useScanController } from "../app-context";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useApp } from "../app-context";
 import { Icon } from "../ui/icons";
 import { messageOf } from "../cli/bridge";
-import { pinnedRuntime } from "../cli/types";
+import { isSessionList, pinnedRuntime } from "../cli/types";
 import { markBetaWelcomeSeen, showBetaWelcome } from "../beta";
 import { markOnboardingComplete, type OnboardingMode, type OnboardingStep } from "../onboarding-progress";
 import type { SetupRequest, SetupState } from "../platform/types";
-import { Button, PopUp } from "../ui/controls";
+import { Button } from "../ui/controls";
 import { Note, SettingRow } from "../ui/layout";
 import { useMenuCommand } from "../ui/menu";
-import { Badge, Card, ErrorNote, Spinner, StepList, Toggle, ToolLogo, toolName } from "../ui/parts";
+import { Card, ErrorNote, Modal, Spinner, StepList, ToolLogo, toolName } from "../ui/parts";
 import type { Section } from "../ui/sections";
 import { useRecheckOnFocus } from "./AgentSignIn";
-import { analyticsDescription } from "./Analytics";
-import { BundledAccountRow, modelChoice, useBundledModelCheck } from "./BundledAgent";
-import { choiceOf, modelItems, modelName, splitChoice } from "./DefaultModel";
+import { AgentStatus, AgentTitle, BundledAccountRow, modelChoice, useBundledModelCheck } from "./BundledAgent";
+import { choiceOf, modelItems } from "./DefaultModel";
 import type { LiveMonitorSummary } from "./Scan";
 import { BrowserWait } from "./SignIn";
 import { useSetupPrerequisites } from "./setup-prerequisites";
-import { AdminStepBody, AdminStepFailure, adminFailureKind, adminStepDetailOf, offerable } from "./AdminStep";
-import { FirstScanBody, MultiplayerBody, ReadyBody, VaultBody, secretFindings } from "./SetupAfter";
+import { AdminStepFailure, WhatChanges, adminFailureKind, adminStepDetailOf } from "./AdminStep";
 import { SetupRollbackNote } from "./SetupRollback";
-import Welcome, { BetaWelcome, ModeChoice, SetupPage, SetupProgress, type Start } from "./Welcome";
+import { requestStart } from "./workspace/start-request";
+import { OpenInTerminal } from "./open-agent";
+import { AgentNotSupported, useAgentSupport } from "./workspace/support";
+import { SUGGESTIONS } from "./workspace/NewSession";
+import { BETA_WELCOME_LEDE, BetaWelcome, SETUP_STEPS, SetupPage, SetupProgress, type Start } from "./Welcome";
+import { cn } from "cn";
 import { Disclosure } from "../ui/disclosure";
+import { Callout } from "../ui/callout";
 
 export type Step = OnboardingStep;
-/** Each step's place on the setup rail (SETUP_RAIL); Welcome and the beta welcome come before it. */
-const RAIL: Partial<Record<Step, number>> = { admin: 0, account: 1, agents: 2, settings: 3, done: 3, scan: 4, vault: 5, multiplayer: 6, ready: 7 };
-/** The steps after protection is on, which a first run walks through before setup is finished. */
-const AFTER: Step[] = ["scan", "vault", "multiplayer", "ready"];
+/** Setup's first screen, Choose agents, under every name an earlier build or a restored setup used for its steps. */
+const CHOOSE: Step[] = ["welcome", "admin", "account", "agents", "settings"];
 const active = (state: SetupState) => ["running", "awaiting_browser", "rolling_back"].includes(state.phase);
 const idle: SetupState = { phase: "idle", message: "" };
-const setupProgressDetail = (state: SetupState, adminWaiting: string) => {
-  if (state.phase === "complete") return "OpenBox now checks what your agents do before it runs.";
-  if (state.jev) {
-    if (state.jev.received === state.jev.total) return "Verifying Jev model…";
-    return `Downloading Jev model · ${Math.floor(state.jev.received / 1e6)} of ${Math.ceil(state.jev.total / 1e6)} MB`;
-  }
-  if (state.progress?.label === "Installing protection") return adminWaiting;
-  return "You can leave this window open while setup runs.";
-};
 const https = (value: string) => {
   try { return new URL(value).protocol === "https:"; } catch { return false; }
 };
 
-/** Choices remain in memory; native owns installation and recovery after Protect My Agents. */
+/** Choices remain in memory; native owns installation and recovery after Turn on Catalyst. */
 export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSettings, initialStep = "welcome", initialMode = "standalone", initialOrganization = "", initialAnalytics = false, onBackFromAgents }: {
   discovery?: ReturnType<typeof useSetupPrerequisites>;
   onFinish: (section: Section | undefined, mode: OnboardingMode) => void;
@@ -63,32 +59,42 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
   // A beta build opens on the private beta's welcome, once, before Welcome.
   const [step, setStep] = useState<Step>(() => (initialStep === "welcome" && showBetaWelcome() ? "beta" : initialStep));
   const [feedback, setFeedback] = useState(false);
-  const [mode, setMode] = useState<Start>(initialMode);
+  // Setup asks nothing about an organization: a reconnect in organization mode keeps that mode.
+  const [mode] = useState<Start>(initialMode);
   const [picked, setPicked] = useState<string[] | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
   // On unless turned off: being told when an agent waits on you is most of what OpenBox is for.
-  const [notifications, setNotifications] = useState(true);
-  const [analytics, setAnalytics] = useState(initialAnalytics);
+  const [notifications] = useState(true);
+  // Analytics is not asked in setup: it is one switch in Settings, off unless already granted.
+  const [analytics] = useState(initialAnalytics);
   const [organization, setOrganization] = useState(initialOrganization);
   const [selfHosted, setSelfHosted] = useState(false);
   const [backend, setBackend] = useState("");
   const [core, setCore] = useState("");
   const [state, setState] = useState<SetupState>(idle);
   const [error, setError] = useState<string | null>(null);
+  // What the bridge said about the error above, shown under its Details.
+  const [errorDetail, setErrorDetail] = useState<string | null>(null);
+  // Turn on Catalyst was pressed with no agent or no model chosen: both are outlined in red.
+  const [tried, setTried] = useState(false);
   const [observing, setObserving] = useState(true);
   const [actionBusy, setActionBusy] = useState(false);
   const [checkingAgents, setCheckingAgents] = useState(false);
-  const [agentInstruction, setAgentInstruction] = useState(false);
+  // The screen after Choose your agents, before anything is installed: Allow background checks, or
+  // its decline. Setup's native state decides every screen after that.
+  const [gate, setGate] = useState<"approval" | "declined" | null>(null);
+  const [help, setHelp] = useState(false);
+  // The local checks' download speed, in bytes a second, measured from the first progress seen.
+  const [rate, setRate] = useState<number | null>(null);
+  const jevStart = useRef<{ at: number; bytes: number } | null>(null);
+  // Cancel setup asked to go back to the agents: the phase it ends in must not move setup on again.
+  const cancelled = useRef(false);
+
   const [verifiedSetup, setVerifiedSetup] = useState<string | null>(null);
-  const [selectionConfirmed, setSelectionConfirmed] = useState(false);
-  // What the Vault and Multiplayer steps did, for the closing page.
-  const [vaultAdded, setVaultAdded] = useState<string[]>([]);
-  const [multiplayer, setMultiplayer] = useState(true);
   // The furthest the progress bar has got: a stage found on the way (an administrator step) raises
   // the total, and the bar must not move backwards when it does.
   const furthest = useRef(0);
-  const scan = useScanController();
-  // A first run walks through the scan, the Vault and Multiplayer; a setup reopened at the agents
+  // A first run stays on Catalyst is on until the developer moves on; a setup reopened at the agents
   // (switching who OpenBox is for) finishes as soon as protection is on.
   const firstRun = initialStep !== "agents";
   const submitting = useRef(false);
@@ -132,17 +138,29 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
       if (live && !heard) setState(current);
     }).catch((e: unknown) => {
       if (live) {
-        setError(`Couldn't check setup recovery: ${messageOf(e)}`);
-        setState({ phase: "recovery_required", message: "Check recovery before starting setup." });
+        setError("Couldn’t check whether an earlier setup needs finishing.");
+        setErrorDetail(messageOf(e));
+        setState({ phase: "recovery_required", message: "Choose Recover setup before you start setup." });
       }
     }).finally(() => { if (live) setObserving(false); });
     return () => { live = false; mounted.current = false; off?.(); };
   }, [platform]);
 
   useEffect(() => {
-    if (state.phase === "complete" && firstRun) setStep((current) => AFTER.includes(current) ? current : "scan");
-    else if (state.phase !== "idle") setStep("done");
-  }, [state.phase, firstRun]);
+    if (state.phase === "running") setGate(null);
+    if (cancelled.current && (state.phase === "idle" || state.phase === "rolled_back")) { cancelled.current = false; return; }
+    if (state.phase !== "idle") setStep("done");
+  }, [state.phase]);
+  useEffect(() => {
+    const jev = state.jev;
+    if (!jev) { jevStart.current = null; setRate(null); return; }
+    const now = performance.now();
+    const start = jevStart.current;
+    if (!start || jev.received < start.bytes) { jevStart.current = { at: now, bytes: jev.received }; return; }
+    const seconds = (now - start.at) / 1000;
+    if (seconds >= 0.5 && jev.received > start.bytes) setRate((jev.received - start.bytes) / seconds);
+  }, [state.jev?.received, state.jev?.total]); // eslint-disable-line react-hooks/exhaustive-deps -- the two numbers stand for the download
+  // Turning Catalyst on never starts a Security Check: the developer runs one from Protection when they choose.
 
   function finish(section?: Section) {
     if (finished.current) return;
@@ -152,61 +170,42 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
       finished.current = true;
       onFinish(section ?? (bundled ? "protection" : undefined), completedMode);
     } catch (e) {
-      setError(`Installation finished, but setup could not be saved: ${messageOf(e)}`);
+      setError("Catalyst is installed, but your setup choices weren’t saved. Try again.");
+      setErrorDetail(messageOf(e));
     }
   }
   useEffect(() => { if (state.phase === "complete" && !firstRun) finish(); }, [state.phase]);
 
   const tools = checks.doc?.tools ?? [];
-  const selected = picked ?? tools.filter((t) => t.selected).map((t) => t.provider);
+  // Every signed-in agent is ticked until the developer changes the list.
+  const selected = picked ?? tools.filter((t) => t.selected || (t.installed && t.sign_in === "signed_in")).map((t) => t.provider);
   const chosen = tools.filter((t) => selected.includes(t.provider));
   const agentsReady = chosen.length > 0 && chosen.length === selected.length && chosen.every((t) => t.installed && t.sign_in === "signed_in");
   const missingAgents = selected.filter((provider) => !tools.some((tool) => tool.provider === provider && tool.installed)).map(toolName);
   const signedOutAgents = chosen.filter((tool) => tool.installed && tool.sign_in !== "signed_in").map((tool) => toolName(tool.provider));
-  const agentBlockers = [
-    missingAgents.length ? `Download ${missingAgents.join(", ")}.` : "",
-    signedOutAgents.length ? `Sign in to ${signedOutAgents.join(", ")}.` : "",
-    "Then choose Continue to check again.",
-  ].filter(Boolean).join(" ");
   const offered = (checks.doc?.checker_options ?? []).filter((o) => selected.includes(o.provider) && o.available);
-  const items = modelItems(offered, { first: selected[0] });
+  const items = modelItems(offered, { first: selected[0], recommend: true });
   const bundled = tools.some((t) => pinnedRuntime(t.runtime_source));
-  const canLeaveAgents = agentsReady || (!!platform.agentDownloads && chosen.some((t) => pinnedRuntime(t.runtime_source) && !t.installed));
   const saved = checks.doc?.default_model;
   const savedChoice = saved ? choiceOf(saved.provider, saved.model) : "";
-  const value = choice ?? (items.some((i) => i.value === savedChoice) ? savedChoice : "");
+  // The saved model, else the recommended one (the list's first), is chosen until the developer picks another.
+  const value = choice ?? (items.some((i) => i.value === savedChoice) ? savedChoice : items.find((i) => !i.disabled)?.value ?? "");
   const modelReady = items.some((i) => i.value === value && !i.disabled);
   const orgReady = mode !== "org" || (selfHosted ? https(backend.trim()) && https(core.trim()) : organization.trim() !== "");
   const blocked = checks.doc?.setup_blocked_reason;
   const selection = modelReady ? modelChoice(value, offered) : null;
   const requiresModelCheck = chosen.some((t) => t.provider === selection?.provider && pinnedRuntime(t.runtime_source));
-  const modelCheck = useBundledModelCheck(requiresModelCheck ? selection : null, checks.revision, step === "settings" || step === "done", () => void checkModel());
-  useRecheckOnFocus(!busy && !checkingAgents && !modelCheck.busy && (step === "admin" || step === "agents" || step === "settings"), checks.reload);
+  const choosing = CHOOSE.includes(step);
+  const modelCheck = useBundledModelCheck(requiresModelCheck ? selection : null, checks.revision, choosing || step === "done", () => void checkModel());
+  useRecheckOnFocus(!busy && !checkingAgents && !modelCheck.busy && choosing, checks.reload);
   const setupSelection = JSON.stringify({ selected, selection, revision: checks.revision });
   const modelConfirmed = !requiresModelCheck || (modelCheck.verified && verifiedSetup === setupSelection);
   const ready = !blocked && agentsReady && modelReady && orgReady && !checks.loading && !checks.error && !observing;
-
-  useEffect(() => {
-    if (!checkingAgents || checks.loading) return;
-    setCheckingAgents(false);
-    if (step !== "agents" || checks.error || blocked) return;
-    if (canLeaveAgents) {
-      setStep("settings");
-    } else {
-      setAgentInstruction(true);
-    }
-  }, [checkingAgents, checks.loading, checks.error, blocked, step, canLeaveAgents, mode]);
-
-  function continueFromAgents() {
-    setError(null);
-    if (canLeaveAgents && !checks.error) {
-      setStep("settings");
-      return;
-    }
-    setAgentInstruction(false);
-    setCheckingAgents(true);
-    checks.reload();
-  }
+  const pendingNames = [...missingAgents, ...signedOutAgents];
+  // No agent ticked, or no model chosen: Turn on Catalyst stays pressable and says what is missing.
+  const choiceMissing = !checks.loading && !blocked && !checks.error && !observing
+    && (selected.length === 0 || (pendingNames.length === 0 && !modelReady));
+  const invalid = tried && choiceMissing;
 
   async function checkModel() {
     setVerifiedSetup(null);
@@ -217,7 +216,10 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
     if (submitting.current || active(state) || !ready || !modelConfirmed || state.phase === "recovery_required") return;
     if (!selection) return;
     submitting.current = true;
+    cancelled.current = false;
+    setGate(null);
     setError(null);
+    setErrorDetail(null);
     setState({ phase: "running", message: "Checking prerequisites…", mode });
     const request: SetupRequest = {
       providers: selected, mode,
@@ -230,266 +232,481 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
       if (mounted.current) setState(result);
     } catch (e) {
       // A disconnected channel is not proof that native setup stopped or rolled back.
-      if (mounted.current) setError(`Couldn't receive the setup result: ${messageOf(e)}`);
+      if (mounted.current) { setError("We couldn’t tell whether setup finished."); setErrorDetail(messageOf(e)); }
       try {
         const current = await platform.setupStatus();
         if (mounted.current) setState(current);
       } catch {
-        if (mounted.current) setState({ phase: "recovery_required", message: "Setup's state could not be confirmed. Check recovery before trying again." });
+        if (mounted.current) setState({ phase: "recovery_required", message: "We couldn’t tell whether setup finished. Choose Recover setup before trying again." });
       }
     } finally { submitting.current = false; }
   }
 
-  async function nativeAction(action: () => Promise<SetupState>) {
+  async function nativeAction(action: () => Promise<SetupState>, then?: (next: SetupState) => void) {
     if (actionBusy) return;
     setActionBusy(true);
     setError(null);
+    setErrorDetail(null);
     try {
       const next = await action();
-      if (mounted.current) setState(next);
+      if (mounted.current) { setState(next); then?.(next); }
     } catch (e) { if (mounted.current) setError(messageOf(e)); }
     finally { if (mounted.current) setActionBusy(false); }
   }
 
-  const move = (next: Step) => () => { setStep(next); setError(null); setCheckingAgents(false); setAgentInstruction(false); setVerifiedSetup(null); };
-  const rail = (failed = false) => RAIL[step] === undefined ? undefined : { at: RAIL[step]!, failed };
+  const move = (next: Step) => () => { setStep(next); setGate(null); setError(null); setErrorDetail(null); setCheckingAgents(false); setVerifiedSetup(null); };
   /** A failure setup reports: an administrator step in plain words, anything else under its title. */
   const failure = (message: string | null) => {
     const detail = message ? adminStepDetailOf(message) : null;
     return detail ? <AdminStepFailure kind={adminFailureKind(detail)} detail={detail} changed />
-      : <ErrorNote title="Setup couldn’t finish" message={message} />;
+      : <ErrorNote title="Setup couldn’t finish" message={message} details={message === error ? errorDetail : null} />;
   };
   /** Looks for agents and models again, from the row that needs it (an agent installed or signed in meanwhile). */
-  const checkAgain = (label = "Check Again") => (
+  const checkAgain = (label = "Check again") => (
     <Button size="sm" variant="secondary" onClick={checks.reload} disabled={checks.loading || busy || modelCheck.busy}>{checks.loading && <Spinner />}{label}</Button>
   );
   // Uninstall is a way out, not a step: a quiet button under the page's content, never in the footer.
   const uninstall = onUninstall && !busy && !observing && state.phase !== "complete"
-    ? <div className="flex justify-center"><Button size="sm" variant="tertiary" onClick={onUninstall}>Uninstall OpenBox…</Button></div>
+    ? <div className="flex justify-center"><Button size="sm" variant="tertiary" onClick={onUninstall}>Remove Catalyst…</Button></div>
     : null;
   const progress = state.progress && state.progress.total > 0 ? state.progress.done / state.progress.total : 0;
   if (state.phase === "idle") furthest.current = 0;
   else furthest.current = Math.max(furthest.current, progress);
-  const checkError = <><ErrorNote title="Couldn't check prerequisites" message={checks.error} /><ErrorNote title="Setup cannot continue" message={blocked ?? null} /></>;
-  const modelPicker = (
-    <Card>
-      <SettingRow className="items-center" title="Model" description="Extracts goals and rules from prompts, classifies new rules, and handles FinOps and Work Receipts." control={
-        <PopUp label="Default model" value={modelReady ? value : "openbox:unchosen"}
-          items={[...(!modelReady ? [{ value: "openbox:unchosen", label: items.length ? "Choose a Model" : "No Models Found", disabled: true }] : []), ...items]}
-          disabled={checks.loading || modelCheck.busy || items.length === 0} onChange={setChoice} />
-      } />
-      {chosen.filter((t) => !offered.some((o) => o.provider === t.provider && o.models.length)).map((t) => (
-        <SettingRow key={t.provider} className="items-center" title={toolName(t.provider)} description={t.sign_in !== "signed_in"
-          ? pinnedRuntime(t.runtime_source)
-            ? "Return to Agents to finish the download and connect your account."
-            : `Sign in using ${toolName(t.provider)} itself, then choose Check Again.`
-          : (checks.doc?.checker_options.find((o) => o.provider === t.provider)?.reason ?? "No models are available.")}
-          control={pinnedRuntime(t.runtime_source) ? undefined : checkAgain()} />
-      ))}
-      {modelCheck.row}
-    </Card>
-  );
+  const agentNames = listNames(chosen.map((t) => toolName(t.provider)));
+  const checkError = <><ErrorNote title={`Couldn’t check this ${platform.strings.device} is ready`} message={checks.error} /><ErrorNote title="Setup can’t continue" message={blocked ?? null} /></>;
+  const plan = toolName(selection?.provider ?? selected[0] ?? "claude-code");
 
-  const protect = (
-    <Button variant="primary" disabled={!ready || busy || modelCheck.busy || state.phase === "recovery_required"} onClick={() => void (modelConfirmed ? install() : checkModel())}>
+  const cancelRun = () => void nativeAction(platform.cancelSetup, (next) => {
+    // A cancelled run that put everything back returns to the agents; hooks it left keep the failure in view.
+    if (next.phase === "idle" || (next.phase === "rolled_back" && !next.admin_cleanup?.length)) { cancelled.current = true; setStep("agents"); }
+  });
+  /** From Choose your agents to Allow background checks: a bundled model answers a short prompt first. */
+  async function toApproval() {
+    setPicked(selected);
+    if (!modelConfirmed) {
+      setVerifiedSetup(null);
+      if (!await modelCheck.check() || !mounted.current) return;
+      setVerifiedSetup(setupSelection);
+    }
+    setError(null);
+    setStep("done");
+    setGate("approval");
+  }
+
+  // While the model is checked the button itself says so, with Cancel beside it: nothing else in the
+  // list starts loading.
+  const turnOn = (
+    <span className="flex items-center gap-2">
+      {modelCheck.busy && <Button variant="secondary" size="lg" onClick={modelCheck.cancel}>Cancel</Button>}
+      <Button variant="primary" size="lg" disabled={(!ready && !choiceMissing) || busy || modelCheck.busy || state.phase === "recovery_required"}
+        onClick={() => { if (choiceMissing) setTried(true); else void toApproval(); }}>
+        {modelCheck.busy && <Spinner />}
+        {modelCheck.busy ? "Checking the model…" : "Turn on Catalyst"}
+      </Button>
+    </span>
+  );
+  /** Allow background checks' Continue, and a failed setup's Try again: installs, checking a bundled model first when it hasn't answered yet. */
+  const install_ = (label: string) => (
+    <Button variant="primary" size="lg" disabled={!ready || busy || modelCheck.busy || state.phase === "recovery_required"} onClick={() => {
+      setPicked(selected);
+      void (modelConfirmed ? install() : checkModel());
+    }}>
       {modelCheck.busy && <Spinner />}
-      {modelCheck.busy ? "Verifying Model…" : requiresModelCheck && modelConfirmed ? "Confirm" : "Protect My Agents"}
+      {modelCheck.busy ? "Checking the model…" : label}
     </Button>
   );
 
-  const agentRows = (rowTools: typeof tools, choosing: boolean) => rowTools.map((t) => {
-    const choose = (checked: boolean) => {
-      setCheckingAgents(false);
-      setAgentInstruction(false);
-      setPicked(checked ? [...new Set([...selected, t.provider])] : selected.filter((p) => p !== t.provider));
-    };
-    if (pinnedRuntime(t.runtime_source)) return <BundledAccountRow key={t.provider} tool={t} onSignedIn={() => {
-      if (selected.length === 0) setPicked((current) => current?.length ? current : [t.provider]);
-      checks.reload();
-    }} selection={choosing ? { checked: selected.includes(t.provider), onChange: choose } : undefined} />;
-    return <SettingRow key={t.provider} className="items-center" icon={<ToolLogo provider={t.provider} />} title={toolName(t.provider)}
-      description={!t.installed ? `Not installed on this ${platform.strings.device}. Install ${toolName(t.provider)}, then choose Check Again.` : selected.includes(t.provider) && t.sign_in !== "signed_in" ? `Sign in using ${toolName(t.provider)} itself, then choose Continue.` : undefined}
-      control={!t.installed ? checkAgain() : <>
-        <Badge tone={t.sign_in === "signed_in" ? "ok" : "warn"}>{t.sign_in === "signed_in" ? "Signed in" : t.sign_in === "signed_out" ? "Needs sign-in" : "Not verified"}</Badge>
-        {choosing && <Checkbox aria-label={`Protect ${toolName(t.provider)}`} checked={selected.includes(t.provider)}
-          onCheckedChange={(on) => choose(on === true)} />}
-      </>} />;
-  });
-  const orgFields = <>
-          <Card>
-            <SettingRow title="Self-hosted" control={<Checkbox aria-label="Self-hosted" checked={selfHosted} onCheckedChange={(v) => setSelfHosted(v === true)} />} />
-            {selfHosted ? <>
-              <SettingRow title="Control plane URL" control={<Input aria-label="Control plane URL" placeholder="https://openbox.example.com" value={backend} onChange={(e) => setBackend(e.target.value)} />} />
-              <SettingRow title="Data plane URL" control={<Input aria-label="Data plane URL" placeholder="https://core.openbox.example.com" value={core} onChange={(e) => setCore(e.target.value)} />} />
-            </> : <SettingRow title="Organization" control={<Input aria-label="Organization" placeholder="acme" value={organization} onChange={(e) => setOrganization(e.target.value)} />} />}
-          </Card>
-          <Note>You’ll sign in when OpenBox turns on protection. These details aren’t saved yet.</Note>
-  </>;
-  const findingsCount = scan.status === "complete" && scan.report ? scan.report.findings.length : null;
-  const secretsCount = secretFindings(scan.report).length;
+  const agentRows = rowsFor(tools);
+  function rowsFor(rowTools: typeof tools) {
+    return rowTools.map((t) => {
+      const choose = (checked: boolean) => {
+        setCheckingAgents(false);
+        setPicked(checked ? [...new Set([...selected, t.provider])] : selected.filter((p) => p !== t.provider));
+      };
+      if (pinnedRuntime(t.runtime_source)) return <BundledAccountRow key={t.provider} tool={t} leading className={ROW} onSignedIn={() => {
+        if (selected.length === 0) setPicked((current) => current?.length ? current : [t.provider]);
+        checks.reload();
+      }} selection={{ checked: selected.includes(t.provider), onChange: choose }} />;
+      const name = toolName(t.provider);
+      const signedIn = t.installed && t.sign_in === "signed_in";
+      // One short line, as Catalyst's own copies read: what to do next is in it, not in a badge beside it.
+      const status = !t.installed ? <AgentStatus tone="muted">Not installed on this {platform.strings.device}</AgentStatus>
+        : signedIn ? <AgentStatus tone="ok">Signed in · Ready</AgentStatus>
+        : <AgentStatus tone="warn">{selected.includes(t.provider) ? `Sign in to ${name}, then come back here` : t.sign_in === "signed_out" ? "Signed out" : "Can’t confirm sign-in"}</AgentStatus>;
+      return <SettingRow key={t.provider} className={ROW}
+        icon={<span className="flex items-center gap-3.5">
+          <Checkbox aria-label={`Use with ${name}`} checked={selected.includes(t.provider)} onCheckedChange={(on) => choose(on === true)} />
+          <ToolLogo provider={t.provider} />
+        </span>}
+        title={<AgentTitle name={name} version={t.installed ? t.runtime_version : undefined} />} description={status} />;
+    });
+  }
 
-  switch (step) {
+  // Running, failed or finished, setup is past Choose your agents; before Turn on Catalyst, the
+  // approval screen (or its decline) is the step after it.
+  const failed = state.phase === "rolled_back" || state.phase === "recovery_required";
+  const running = active(state);
+  const adminCancelled = state.phase === "rolled_back" && !error && (state.admin_failure?.kind === "cancelled"
+    || (!state.admin_failure?.kind && !!state.error && adminStepDetailOf(state.error) !== null && adminFailureKind(adminStepDetailOf(state.error)!) === "cancelled"));
+  const view = state.phase === "complete" ? "on"
+    : running ? "turning"
+    : state.phase === "recovery_required" ? "recovery"
+    : step === "beta" ? "beta"
+    : CHOOSE.includes(step) ? "agents"
+    : gate === "declined" ? "declined"
+    : state.phase === "rolled_back" && gate !== "approval" ? (adminCancelled ? "declined" : "failed")
+    : "approval";
+  const steps = state.events ?? [];
+  const whatSetupDid = failed && steps.some((e) => e.event === "step") && (
+    <Disclosure summary="Show what setup did"><StepList events={steps} /></Disclosure>
+  );
+
+  switch (view) {
     case "beta": return (
-      <SetupPage title="Welcome to the OpenBox private beta"
-        actions={<Button variant="primary" onClick={() => { markBetaWelcomeSeen(); move("welcome")(); }}>Let’s Get Set Up</Button>}>
+      <SetupPage hero title="Welcome to the private beta" lede={BETA_WELCOME_LEDE}
+        actions={<Button variant="primary" size="lg" onClick={() => { markBetaWelcomeSeen(); move("welcome")(); }}>Let’s get set up</Button>}>
         <BetaWelcome feedback={feedback} />
         {uninstall}
       </SetupPage>
     );
-    case "welcome": return (
-      <SetupPage title="Set up OpenBox Catalyst" actions={<Button variant="primary" className="openbox-pulse" onClick={move("admin")}>Get Started</Button>}>
-        <Note className="text-center">Catalyst checks what your coding agents do before it runs. You’ll choose and connect your agents before installing protection.</Note>
-        <Welcome /><ErrorNote title="Couldn't check prerequisites" message={checks.error} />
-        {uninstall}
-      </SetupPage>
-    );
-    case "admin": return (
-      <SetupPage title="Choose the agents to protect" rail={rail()}
-        lede="During installation, OpenBox puts its engine in a system folder your agents can’t edit."
-        onBack={move("welcome")}
-        actions={<Button variant="primary" disabled={busy || selected.length === 0 || checks.loading || !!blocked || observing}
-          onClick={() => { setPicked(selected); setSelectionConfirmed(true); move("account")(); }}>Continue</Button>}>
-        {checkError}
-        <AdminStepBody tools={tools} selected={selected} busy={busy} onRecheck={checks.reload} checking={checks.loading} onSelect={(provider, on) => {
-          setPicked(on ? [...new Set([...selected, provider])] : selected.filter((p) => p !== provider));
-        }} />
-        <Note className="flex items-center gap-2"><Icon name="lock" size={16} />{platform.strings.adminStep.asksOnce}</Note>
-        {uninstall}
-      </SetupPage>
-    );
-    case "account": return (
-      <SetupPage title="Who is OpenBox for?" rail={rail()} onBack={move("admin")}
-        actions={<Button variant="primary" disabled={!orgReady} onClick={move("agents")}>Continue</Button>}>
-        <ModeChoice mode={mode} onMode={setMode} />
-        {mode === "org" && orgFields}
-      </SetupPage>
-    );
+    // Choose your agents: which agents, signed in, a model, and one button. Nothing about an
+    // organization here unless a reconnect keeps organization mode: teams connect from Settings.
     case "agents": {
-      // After the selection step the agents are chosen; this step only connects them.
-      const choosing = !selectionConfirmed;
-      const shown = choosing ? tools : tools.filter((t) => selected.includes(t.provider));
+      const readyChosen = chosen.filter((t) => t.installed && t.sign_in === "signed_in").map((t) => t.provider);
+      const hint = checks.loading ? "Looking for your agents…"
+        : choiceMissing ? (invalid ? "Choose at least one agent and a model to turn on Catalyst." : "Choose at least one agent and a model.")
+        : pendingNames.length ? `Finish connecting ${listNames(pendingNames)}, or deselect ${pendingNames.length === 1 ? "it" : "them"}.`
+        : !orgReady ? "Enter your organization ID."
+        : null;
+      const unmodelled = chosen.filter((t) => !offered.some((o) => o.provider === t.provider && o.models.length));
+      const placeholder = items.length ? "Choose a model" : "Tick an agent to see its models";
       return (
-        <SetupPage title={choosing ? "Which agents should OpenBox protect?" : "Connect your agents"} rail={rail()}
-          onBack={onBackFromAgents ? (busy || observing ? undefined : onBackFromAgents) : move("account")}
-          actions={<Button variant="primary" disabled={chosen.length === 0 || checks.loading || !!blocked || (choosing && !orgReady)}
-            onClick={continueFromAgents}>
-            {checkingAgents && <Spinner />}
-            {checkingAgents ? "Checking Agents…" : "Continue"}
-          </Button>}>
-          {choosing && <ModeChoice mode={mode} onMode={setMode} />}
-          {choosing && mode === "org" && orgFields}
+        <SetupPage title="Choose your agents" lede="Compatible agents are preselected. You can change this later." stage={0}
+          onBack={onBackFromAgents && !busy && !observing ? onBackFromAgents : undefined}
+          // What still stands between the developer and Turn on Catalyst, said quietly beside it.
+          secondary={hint && !busy ? <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+            {!checks.loading && <span aria-hidden="true" className={cn("size-1.5 flex-none rounded-full", invalid ? "bg-destructive" : "bg-badge-warning-fg")} />}
+            <span data-slot="turn-on-reason" role={invalid ? "alert" : undefined} className={cn(invalid && "text-destructive")}>{hint}</span>
+            {readyChosen.length > 0 && pendingNames.length > 0 && <Button variant="link" size="sm" className="h-auto px-0 py-0" onClick={() => { setCheckingAgents(false); setPicked(readyChosen); }}>Continue with signed-in agents only</Button>}
+          </span> : undefined}
+          actions={turnOn}>
           {checkError}
-          {agentInstruction && !agentsReady && <ErrorNote title="Finish connecting your agents" message={agentBlockers} />}
-          <Card>{agentRows(shown, choosing)}</Card>
-          <Note>{bundled ? "Download and connect each agent before turning on protection." : "An agent needs to be signed in so OpenBox can tell its sessions apart. Sign-in takes place in the agent’s own app or terminal."}</Note>
-          {blocked && uninstall}
+          <Card className={cn("gap-0 overflow-hidden py-0", invalid && "border-destructive ring-3 ring-destructive/20 dark:ring-destructive/40")}>
+            {tools.length ? agentRows : null}
+            {/* The model check runs on Turn on Catalyst, whose button says so while it runs: a row here
+                only when the check failed or could not confirm the model. */}
+            {!modelCheck.busy && (modelCheck.failed || modelCheck.unconfirmed) && modelCheck.row}
+            <div data-slot="setup-model" className="flex flex-col gap-1 bg-secondary px-4.5 py-3">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-semibold text-foreground">AI check</span>
+                <Select value={modelReady ? value : UNCHOSEN} disabled={checks.loading || modelCheck.busy || items.length === 0} onValueChange={setChoice}>
+                  <SelectTrigger size="sm" aria-label="Default model" aria-invalid={invalid && !modelReady ? true : undefined} className="min-w-0">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {!modelReady && <SelectItem value={UNCHOSEN} disabled>{placeholder}</SelectItem>}
+                    {items.map((i) => <SelectItem key={i.value} value={i.value} disabled={i.disabled}>{i.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Uses your {plan} plan. {mode === "org" ? "Your organization sees what your agents try to do and what Catalyst decided." : `History stays on this ${platform.strings.device}.`}{" "}
+                <Explain question="What is sent?" className="text-xs" wide><WhatIsSent provider={plan} organization={mode === "org"} /></Explain>
+              </p>
+              {/* A chosen agent with no model to offer says why here, in the Model section, not as a row of its own. */}
+              {unmodelled.map((t) => (
+                <div key={`model-${t.provider}`} data-slot="setup-model-gap" className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                  <span><span className="font-semibold text-foreground">{toolName(t.provider)}:</span> {t.sign_in !== "signed_in"
+                    ? pinnedRuntime(t.runtime_source)
+                      ? "finish the download and connect your account above."
+                      : `sign in to ${toolName(t.provider)}, then choose Check again.`
+                    : (checks.doc?.checker_options.find((o) => o.provider === t.provider)?.reason ?? "No models are available.")}</span>
+                  {!pinnedRuntime(t.runtime_source) && checkAgain()}
+                </div>
+              ))}
+            </div>
+          </Card>
+          {mode === "org" && <>
+            <Card>
+              <SettingRow title="Self-hosted" control={<Checkbox aria-label="Self-hosted" checked={selfHosted} onCheckedChange={(v) => setSelfHosted(v === true)} />} />
+              {selfHosted ? <>
+                <SettingRow title="Dashboard address" description="Your administrator has these." control={<Input aria-label="Dashboard address" placeholder="https://openbox.example.com" value={backend} onChange={(e) => setBackend(e.target.value)} />} />
+                <SettingRow title="Policy server address" control={<Input aria-label="Policy server address" placeholder="https://core.openbox.example.com" value={core} onChange={(e) => setCore(e.target.value)} />} />
+              </> : <SettingRow title="Organization ID" control={<Input aria-label="Organization ID" placeholder="acme" value={organization} onChange={(e) => setOrganization(e.target.value)} />} />}
+            </Card>
+            <Note>You’ll sign in when Catalyst turns on. These details aren’t saved yet.</Note>
+          </>}
+          {uninstall}
         </SetupPage>
       );
     }
-    case "settings": return (
-      <SetupPage title="Turn on protection" rail={rail()} onBack={move("agents")} actions={protect}>
-        {checkError}{modelPicker}
-        <Card>
-          <SettingRow className="items-center" title={mode === "org" ? "Notify me when an agent needs me" : "Notify me about connection health"} description={`${mode === "org" ? "OpenBox tells you when an agent is waiting for your decision." : "Catalyst policy warnings are sent to your coding harness."} ${platform.strings.notificationsSystem}`}
-            control={<Toggle label="Notifications" on={notifications} onChange={setNotifications} />} />
-          <SettingRow className="items-center" title="Share app analytics" description={analyticsDescription}
-            control={<Toggle label="App analytics" on={analytics} onChange={setAnalytics} />} />
-        </Card>
-        <Note>{requiresModelCheck && !modelConfirmed ? "Protect My Agents verifies the provider model first. Confirm then applies your choices." : selectionConfirmed ? platform.strings.adminStep.asksOnce : "OpenBox verifies and saves these when it sets up. Notification permission is asked for then."}</Note>
+    // Allow background checks: the last thing asked before setup changes anything. Continue starts
+    // the install, whose administrator prompt the system shows; Decline changes nothing.
+    case "approval": return (
+      <SetupPage title="Allow background checks?" lede={platform.strings.adminStep.asksOnce} stage={2}
+        onBack={!busy ? () => { setGate("declined"); setError(null); } : undefined} backLabel="Decline"
+        actions={install_("Continue")}>
+        {checkError}
+        {requiresModelCheck && modelConfirmed && <Callout tone="brand" icon="check">Everything’s ready to turn on.</Callout>}
+        <p className="text-secondary-foreground">
+          Catalyst installs a background service and connects it to {agentNames || "the agents you choose"}. Checks continue when you close the app.
+        </p>
+        {requiresModelCheck && !modelConfirmed && <Card>{modelCheck.row}</Card>}
+        <ErrorNote title="Setup couldn’t start" message={error} />
+        <p className="text-sm"><Explain question={`What changes on this ${platform.strings.device}?`}><WhatChanges agents={agentNames} /></Explain></p>
+        {uninstall}
       </SetupPage>
     );
-    case "done": {
-      const running = active(state);
-      const failed = state.phase === "rolled_back" || state.phase === "recovery_required";
-      const steps = state.events ?? [];
+    // Permission declined: declined here, or the administrator prompt closed during setup.
+    case "declined": {
+      const realFailure = gate !== "declined" && state.phase === "rolled_back";
+      const nothingEnabled = !realFailure || (!state.admin_failure?.may_have_applied && !state.admin_cleanup?.length);
       return (
-      // The left button is the way out of what runs now: Cancel Setup while it runs, Back before it.
-      <SetupPage rail={rail(failed)}
-        title={state.phase === "complete" ? "Your agents are protected" : running ? (state.phase === "rolling_back" ? "Restoring your settings" : "Protecting your agents") : state.phase === "recovery_required" ? "Setup needs recovery" : "Ready to protect your agents"}
-        lede={state.phase === "idle" ? (requiresModelCheck
-          ? "Protect My Agents verifies the provider model first. Confirm then applies your choices."
-          : bundled
-            ? "Protect My Agents installs OpenBox and applies your choices. Then run a fresh session from Protection to verify the hooks."
-            : "Protect My Agents installs OpenBox and applies the choices below. Your agents haven’t been changed by this setup.")
-          : running && state.phase !== "rolling_back" ? "We’re installing OpenBox and adding its checks to each agent you chose." : undefined}
-        // While setup runs, Back and Continue stay where they are, unavailable; Cancel Setup is in the progress card.
-        onBack={running
-          ? () => undefined
-          : !busy && state.phase !== "complete" && state.phase !== "recovery_required" ? move("settings") : undefined}
-        backDisabled={running}
-        actions={state.phase === "awaiting_browser" && state.browser?.url
-          ? <Button variant="primary" onClick={() => void platform.openUrl(state.browser!.url!).catch((e: unknown) => setError(messageOf(e)))}>Open Browser</Button>
-          : state.phase === "recovery_required"
-            ? <Button variant="primary" disabled={actionBusy} onClick={() => void nativeAction(platform.retrySetupRecovery)}>Retry Recovery</Button>
-            : state.phase === "complete"
-              ? <Button variant="primary" onClick={firstRun ? move("scan") : () => finish()}>Continue</Button>
-              : running ? <Button variant="primary" disabled>Continue</Button> : protect}>
-        {/* One bar for the whole run: what runs now and how far it has got. A rollback can't be
-            counted in stages, so its bar moves without a percentage. */}
-        {(running || state.phase === "complete") && (state.phase === "rolling_back"
-          ? <SetupProgress label="Putting your agents’ settings back as they were">Nothing OpenBox changed is kept.</SetupProgress>
-          : <SetupProgress label={state.phase === "complete" ? "Done" : state.phase === "awaiting_browser" ? "Waiting for you to sign in" : state.progress?.label || "Getting ready"}
-              value={state.phase === "complete" ? 1 : furthest.current}
-              action={running && <Button variant="tertiary" size="sm" disabled={actionBusy} onClick={() => void nativeAction(platform.cancelSetup)}>Cancel Setup</Button>}>
-              {setupProgressDetail(state, platform.strings.adminStep.waiting)}
-            </SetupProgress>)}
-        {state.browser && state.phase === "awaiting_browser" && <BrowserWait prompt={state.browser} />}
+        <SetupPage stage={2}
+          // Declined on Allow background checks: turning on needs the password. The prompt closed during setup: an administrator's approval.
+          title={realFailure ? "Permission declined" : "Catalyst is still not activated"}
+          lede={realFailure ? "Catalyst is still not activated. Ask an administrator to approve background checks when you’re ready." : `Turning it on needs your ${platform.strings.device} password.`}
+          onBack={!busy ? move("agents") : undefined} backLabel="Back to agents"
+          secondary={<Button variant="link" className="px-0" aria-expanded={help} onClick={() => setHelp(!help)}>Get help</Button>}
+          actions={<Button variant="primary" size="lg" disabled={busy} onClick={() => { setGate("approval"); setError(null); }}>{realFailure ? "Ask for approval again" : "Try again"}</Button>}>
+          {nothingEnabled && <Callout tone="warn" icon="lock">No background checks were enabled.</Callout>}
+          {realFailure && state.phase === "rolled_back" && state.admin_cleanup?.length ? <SetupRollbackNote adminCleanup={state.admin_cleanup} busy={actionBusy}
+            onRemove={() => void nativeAction(platform.removeSetupAdminHooks)} /> : null}
+          {realFailure && (state.admin_failure?.kind
+            ? <AdminStepFailure kind={state.admin_failure.kind} detail={state.admin_failure.detail} changed={state.admin_failure.may_have_applied} />
+            : failure(state.error ?? null))}
+          {help && <Callout tone="neutral" icon="help" label="Get help">
+            <p>{platform.strings.adminStep.cancelledBody}</p>
+            <p>If this account isn’t an administrator, ask one to approve the prompt, or ask IT to deploy Catalyst for you. You can remove everything later in Settings.</p>
+          </Callout>}
+          {whatSetupDid}
+          {uninstall}
+        </SetupPage>
+      );
+    }
+    // Preparing local checks, then Turning on Catalyst: one meter for what runs now, and the stages.
+    case "turning": {
+      const jev = state.jev;
+      const connecting = !!state.progress && CONNECTING.has(state.progress.label);
+      const admin = state.progress?.label === "Turning on checks" || state.progress?.label === "Installing protection";
+      const signingIn = state.phase === "awaiting_browser";
+      const rollingBack = state.phase === "rolling_back";
+      const left = jev && rate && rate > 0 ? timeLeft((jev.total - jev.received) / rate) : undefined;
+      // Cancel setup goes back to Choose your agents once native setup has stopped.
+      const cancel = <Button variant="secondary" size="lg" disabled={actionBusy} onClick={cancelRun}>Cancel setup</Button>;
+      return (
+        <SetupPage stage={2}
+          title={rollingBack ? "Restoring your settings" : signingIn ? `Sign in to ${mode === "org" ? "your organization" : agentNames || "your agent"} in your browser` : connecting ? "Turning on Catalyst" : "Preparing local checks"}
+          lede={rollingBack ? "Putting your agents’ settings back as they were. Nothing Catalyst changed is kept."
+            : signingIn ? "Come back here when you’re done."
+            : connecting ? `Catalyst is connecting ${agentNames || "your agents"}.`
+            : `Catalyst downloads a small AI model that checks actions on your ${platform.strings.device}. It runs locally.`}
+          onBack={state.phase === "awaiting_browser" && state.browser?.url ? cancelRun : undefined} backLabel="Cancel setup" backDisabled={actionBusy}
+          actions={state.phase === "awaiting_browser" && state.browser?.url
+            ? <Button variant="primary" size="lg" onClick={() => void platform.openUrl(state.browser!.url!).catch((e: unknown) => setError(messageOf(e)))}>Open browser</Button>
+            : rollingBack ? null : cancel}>
+          {rollingBack ? <SetupProgress label="Putting your agents’ settings back">Nothing Catalyst changed is kept.</SetupProgress>
+            : jev && jev.received < jev.total ? <SetupProgress label="Downloading local checks" value={jev.total ? jev.received / jev.total : 0} trailing={left ?? ""}
+                action={rate ? <strong className="font-heading font-semibold text-foreground tabular-nums">{Math.max(1, Math.round(rate / 1e6))} MB/s</strong> : undefined}>
+                {megabytes(jev.received, "floor")} MB of {megabytes(jev.total, "ceil")} MB
+              </SetupProgress>
+            : jev ? <SetupProgress label="Checking the download…" trailing="In progress" />
+            : <SetupProgress label={signingIn ? "Waiting for you to sign in" : stageLabel(state.progress?.label) || "Getting ready"}
+                value={furthest.current} trailing="In progress">
+                {admin ? platform.strings.adminStep.waiting : "We’ll check your settings before we finish."}
+              </SetupProgress>}
+          {!rollingBack && <ol aria-label="Setup stages" className="flex flex-col gap-2 text-sm">
+            {STAGES.map((label, index) => {
+              const at = connecting ? 1 : 0;
+              return <li key={label} aria-current={index === at ? "step" : undefined}
+                className={cn("flex items-center gap-2.5", index === at ? "font-semibold text-foreground" : index < at ? "text-secondary-foreground" : "text-muted-foreground")}>
+                <span aria-hidden="true" className={cn("size-2 flex-none rounded-full", index < at ? "bg-badge-success-fg" : index === at ? "bg-primary" : "border border-input")} />
+                {label}{index < at && <span className="sr-only">(done)</span>}
+              </li>;
+            })}
+          </ol>}
+          {state.browser && state.phase === "awaiting_browser" && <BrowserWait prompt={state.browser} />}
+          {!rollingBack && <Callout tone="neutral" icon="lock">{connecting ? "Stay here while Catalyst finishes." : "Catalyst will tell you before it asks for your password."}</Callout>}
+          <ErrorNote title="Setup couldn’t finish" message={error} details={errorDetail} />
+          {state.awaiting_admin && platform.answerAdminAccess && <AdminAccessDialog phase={state.awaiting_admin}
+            onAnswer={(allow) => void platform.answerAdminAccess!(allow).catch((e: unknown) => setError(messageOf(e)))} />}
+        </SetupPage>
+      );
+    }
+    // Setup didn't finish: what it left, why, and a way to try again or go back.
+    case "failed": case "recovery": return (
+      <SetupPage stage={2} title={view === "recovery" ? "Setup was interrupted" : "Setup couldn’t finish"}
+        lede={view === "recovery" ? "Catalyst will restore your last working settings." : "Catalyst is still not activated."}
+        onBack={!busy ? move("agents") : undefined} backLabel="Back to agents"
+        actions={view === "recovery"
+          ? <Button variant="primary" size="lg" disabled={actionBusy} onClick={() => void nativeAction(platform.retrySetupRecovery)}>Recover setup</Button>
+          : install_("Try again")}>
         {state.phase === "rolled_back" && <SetupRollbackNote adminCleanup={state.admin_cleanup ?? []} busy={actionBusy}
           onRemove={() => void nativeAction(platform.removeSetupAdminHooks)} />}
         {/* The note above names any hooks setup left; the message would say it twice. */}
-        {failed && state.message && !(state.phase === "rolled_back" && state.admin_cleanup?.length) && <Note>{state.message}</Note>}
-        {failed && state.admin_failure?.kind && !error
+        {state.message && !(state.phase === "rolled_back" && state.admin_cleanup?.length) && <Note>{state.message}</Note>}
+        {state.admin_failure?.kind && !error
           ? <AdminStepFailure kind={state.admin_failure.kind} detail={state.admin_failure.detail} changed={state.admin_failure.may_have_applied} />
           : failure(error ?? state.error ?? null)}
-        {!running && state.phase !== "complete" && checkError}
-        {/* What ran, step by step, only when something went wrong and someone wants to know where. */}
-        {failed && steps.some((e) => e.event === "step") && (
-          <Disclosure summary="Show what setup did"><StepList events={steps} /></Disclosure>
-        )}
-        {!running && state.phase !== "complete" && state.phase !== "recovery_required" && <Card>
-          <SettingRow title="Agents" description={chosen.map((t) => toolName(t.provider)).join(", ") || "Choose at least one agent."} />
-          <SettingRow title="Default model" description={modelReady ? modelName(splitChoice(value)![1]) : "Choose an available model."} />
-          {modelCheck.row}
-          <SettingRow title="For" description={mode === "org" ? "My organization" : "Just me"} />
-          <SettingRow title="Notifications" description={notifications ? "On" : "Off"} />
-          <SettingRow title="App analytics" description={analytics ? "Share" : "Don’t share"} />
-        </Card>}
-        {failed && uninstall}
-      </SetupPage>
-      );
-    }
-    // Every step from here has Back and Continue only. Vault and Multiplayer are optional: what they
-    // offer is done on the page, and Continue moves on whether or not it was.
-    case "scan": return (
-      <SetupPage title={scan.status === "complete" ? (findingsCount ? `Scan finished: ${findingsCount} ${findingsCount === 1 ? "thing" : "things"} to look at` : "Scan finished") : "Running your first scan"} rail={rail()}
-        actions={<Button variant="primary" onClick={move("vault")}>Continue</Button>}>
-        <FirstScanBody />
+        {view === "failed" && checkError}
+        {view === "failed" && requiresModelCheck && <Card>{modelCheck.row}</Card>}
+        {whatSetupDid}
+        {uninstall}
       </SetupPage>
     );
-    case "vault": return (
-      <SetupPage title="Keep keys out of your agents’ reach" rail={rail()} onBack={move("scan")}
-        lede={platform.strings.vault.unavailable ?? (secretsCount
-          ? `The first scan found ${secretsCount} ${secretsCount === 1 ? "key" : "keys"} in plain files. Add ${secretsCount === 1 ? "it" : "them"} to the Vault, or add new ones. Agents can still use them, but only with your OK.`
-          : "Put API keys in the Vault instead of in files. Agents can still use them, but only with your OK.")}
-        actions={<Button variant="primary" onClick={move("multiplayer")}>Continue</Button>}>
-        <VaultBody mode={mode} added={vaultAdded} onAdded={(name) => setVaultAdded((list) => [...new Set([...list, name])])} />
-      </SetupPage>
-    );
-    case "multiplayer": return (
-      <SetupPage title="Run agents side by side" rail={rail()} onBack={move("vault")}
-        lede="Useful when you have more than one agent session open in the same project."
-        actions={<Button variant="primary" onClick={move("ready")}>Continue</Button>}>
-        <MultiplayerBody mode={mode} on={multiplayer} onChange={setMultiplayer} />
-      </SetupPage>
-    );
-    case "ready": return (
-      <SetupPage title="You’re protected" rail={rail()} onBack={move("multiplayer")}
-        lede="OpenBox now checks what your agents do before it runs. You’ll hear from it when something needs you."
-        actions={<Button variant="primary" onClick={() => finish()}>Open OpenBox</Button>}>
-        <ReadyBody agents={selected} missing={tools.filter((t) => !offerable(t)).map((t) => t.provider)} findings={findingsCount}
-          vault={vaultAdded} multiplayer={multiplayer} onReview={() => finish("protection")} />
-        <ErrorNote message={error} />
+    // Catalyst is on: the first chat to try, and what runs now.
+    case "on": return (
+      <SetupPage stage={SETUP_STEPS.length} title="Catalyst is activated" lede="It warns about risky actions and asks you when a decision is needed."
+        actions={<Button variant="secondary" size="lg" onClick={() => finish()}>Go to Overview</Button>}>
+        <SetupDone agents={selected} onOpen={() => finish("sessions")} onWorkspace={() => finish("sessions")} />
+        <ErrorNote title="Setup couldn’t be saved" message={error} details={errorDetail} />
       </SetupPage>
     );
   }
+}
+
+/** The first chat setup suggests: the Workspace's first idea, so the two read the same. */
+const FIRST_PROMPT = SUGGESTIONS[0]!;
+const asWorkspaceProvider = (provider: string) => (["claude-code", "codex", "muse"].includes(provider) ? provider : "claude-code") as "claude-code" | "codex" | "muse";
+
+/**
+ * Allow administrator access?: setup has everything it needs and waits here, so the system's password
+ * prompt never appears unannounced. Continue brings the prompt up; Not now ends setup with nothing
+ * changed, as declining the prompt would. Why? explains what the access is for.
+ */
+function AdminAccessDialog({ phase, onAnswer }: { phase: "hooks" | "enrollment"; onAnswer: (allow: boolean) => void }) {
+  const { device } = useApp().platform.strings;
+  const system = device === "Mac" ? "macOS" : "Windows";
+  const [answered, setAnswered] = useState(false);
+  const answer = (allow: boolean) => { setAnswered(true); onAnswer(allow); };
+  return (
+    <Modal label="Allow administrator access" title="Allow administrator access" icon="lock"
+      actions={<>
+        <Button variant="secondary" disabled={answered} onClick={() => answer(false)}>Not now</Button>
+        <Button variant="primary" autoFocus disabled={answered} onClick={() => answer(true)}>Continue</Button>
+      </>}>
+      <div className="flex flex-col gap-3 text-sm text-secondary-foreground">
+        <p>{phase === "enrollment"
+          ? `To connect to your organization securely, Catalyst needs an administrator’s approval on this ${device}.`
+          : `The local checks are ready. To finish turning on Catalyst, it needs an administrator’s approval on this ${device}.`}{" "}
+          {system} asks for your password when you choose Continue.</p>
+        <p><Explain question="Why does Catalyst need administrator access?" wide>
+          <p>Catalyst’s checks are installed where only an administrator can change them, so an agent can’t switch them off or edit them while it works.</p>
+          <WhatChanges />
+          <p>{system} asks for the password once. Catalyst never sees or keeps it.</p>
+        </Explain></p>
+      </div>
+    </Modal>
+  );
+}
+
+/** The model picker's value while no model is chosen. */
+const UNCHOSEN = "openbox:unchosen";
+/** Every agent row in setup's list: denser than a settings row. */
+const ROW = "items-center gap-3.5 px-4.5 py-3";
+/** The stages a running setup shows. */
+const STAGES = ["Preparing local checks", "Connecting agents"] as const;
+/** The native stages that connect agents, after the local checks are ready, under their current and earlier names. */
+const CONNECTING = new Set(["Turning on checks", "Making sure your agents are checked", "Installing protection", "Checking your agents are protected", "Saving setup"]);
+/** A native stage's name as the page shows it: an older build's names in today's words. */
+const stageLabel = (label?: string) => label === "Installing protection" ? "Turning on checks"
+  : label === "Checking your agents are protected" ? "Making sure your agents are checked" : label;
+const megabytes = (bytes: number, round: "floor" | "ceil") => Math[round](bytes / 1e6).toLocaleString("en-US");
+/** "About 15s left", "About 3 min left". */
+const timeLeft = (seconds: number) => seconds < 60 ? `About ${Math.max(1, Math.ceil(seconds))}s left` : `About ${Math.ceil(seconds / 60)} min left`;
+
+/** "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Muse Code". */
+const listNames = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+/** Catalyst is on: the first chat to try, and what runs now. Nothing starts or moves on from here by
+ *  itself: no Security Check, no tour. */
+function SetupDone({ agents, onOpen, onWorkspace }: { agents: string[]; onOpen: () => void; onWorkspace: () => void }) {
+  const names = listNames(agents.map(toolName));
+  const first = toolName(agents[0] ?? "claude-code");
+  return <>
+    <section aria-labelledby="setup-next-step" className="flex flex-col gap-4 rounded-2xl border bg-card p-6 shadow-sm">
+      <div className="flex flex-col gap-1">
+        <span className="text-xs font-semibold text-primary">Next step</span>
+        <h2 id="setup-next-step" className="text-xl font-semibold text-foreground">See your first action</h2>
+        <p className="text-secondary-foreground">Open {first} in the Workspace, choose your project and send this prompt. Nothing runs until you send it.</p>
+      </div>
+      <div className="flex items-start gap-3 rounded-xl bg-secondary px-4 py-3.5">
+        <span className="mt-0.5 text-muted-foreground"><Icon name="chat" size={18} /></span>
+        <div className="min-w-0 flex-1">
+          <div className="text-xs text-muted-foreground">{first}</div>
+          <div className="font-medium text-foreground">{FIRST_PROMPT}</div>
+        </div>
+      </div>
+      {/* Whether the first action has arrived, directly under the way to send it. */}
+      <div className="flex flex-col items-start">
+        <OpenAgent provider={agents[0] ?? "claude-code"} onOpen={onOpen} />
+        <FirstAction agents={agents} onWorkspace={onWorkspace} />
+      </div>
+    </section>
+    <section aria-labelledby="setup-running" className="flex flex-col">
+      <h2 id="setup-running" className="mb-1 text-xs font-semibold text-muted-foreground">What’s running</h2>
+      <ul className="flex flex-col">
+        <li className="flex items-start gap-3 border-t py-3">
+          <span className="mt-0.5 flex-none text-badge-success-fg"><Icon name="check" size={18} /></span>
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold text-foreground">Checks are on for {names}.</div>
+            <div className="text-xs text-muted-foreground">Agents can’t change protected files. If an agent tries to send private data out, Catalyst asks you first.</div>
+          </div>
+        </li>
+      </ul>
+    </section>
+  </>;
+}
+
+/** Open {agent}: the Workspace, with that agent chosen and the first prompt written. Agents run in
+ *  the Workspace, not in a Terminal window; the developer picks the project there and sends. */
+function OpenAgent({ provider, onOpen }: { provider: string; onOpen: () => void }) {
+  const support = useAgentSupport();
+  const { platform } = useApp();
+  const open = (agent: string) => { requestStart({ provider: asWorkspaceProvider(agent), text: FIRST_PROMPT }); onOpen(); };
+  // A build that can't run live Workspace chats opens the agent itself, and this screen waits for its first action.
+  if (support.liveUnavailable && platform.bundledSessions) return <OpenInTerminal provider={provider} />;
+  // Checked before you go: an agent the Workspace can't run says so here, with what to use instead.
+  const blocked = support.blocked(provider);
+  if (blocked) return <AgentNotSupported support={blocked} others={support.others(provider)} checking={support.checking} onUse={open} onCheck={support.check} />;
+  return <div><Button variant="primary" size="lg" disabled={support.checking} onClick={() => open(provider)}>{support.checking && <Spinner />}Open {toolName(provider)}</Button></div>;
+}
+
+/** How long setup waits for a first action before it says what to do next. */
+export const FIRST_ACTION_WAIT_MS = 60_000;
+/** How often setup looks for that first action. */
+export const FIRST_ACTION_POLL_MS = 3_000;
+
+/** "We can see Claude Code" once a chosen agent's first session arrives; after a minute without one,
+ *  what to do, with the Workspace a button away. Reads the session list every few seconds until then. */
+function FirstAction({ agents, onWorkspace }: { agents: string[]; onWorkspace: () => void }) {
+  const { documents } = useApp();
+  const [seen, setSeen] = useState<string | null>(null);
+  const [late, setLate] = useState(false);
+  const key = agents.join(",");
+  useEffect(() => {
+    if (seen) return;
+    let stopped = false;
+    const look = () => {
+      documents.load(["session", "list", "--all"], isSessionList).then(
+        (list) => { const tool = list?.sessions.find((s) => agents.includes(s.tool))?.tool; if (tool && !stopped) setSeen(tool); },
+        () => undefined, // A failed read is tried again on the next tick.
+      );
+    };
+    look();
+    const timer = window.setInterval(look, FIRST_ACTION_POLL_MS);
+    return () => { stopped = true; window.clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for the agents
+  }, [seen, key, documents]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setLate(true), FIRST_ACTION_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const name = toolName(seen ?? agents[0] ?? "claude-code");
+  if (seen) return <Note role="status" className="mt-2"><span className="font-semibold text-foreground">We can see {name}.</span> Its first action reached Catalyst and was checked.</Note>;
+  if (late) return <>
+    <Note role="status" className="mt-2">Nothing yet. Send a message in {name}, or open the Workspace.</Note>
+    <Button variant="primary" className="mt-2" onClick={onWorkspace}>Open Workspace</Button>
+  </>;
+  return <Note role="status" className="mt-2">Waiting for {name}’s first action…</Note>;
 }

@@ -153,3 +153,16 @@ func TestValidateSpoolEventChecksPrivateIdentityWithoutChangingOriginal(t *testi
 		})
 	}
 }
+
+func TestDeliveryBindingIsPrivateToSpool(t *testing.T) {
+	for _, binding := range []string{strings.Repeat("a", 64), "", strings.Repeat("z", 64)} {
+		raw := spoolEvent(t, func(event map[string]any) { event["_openbox_delivery_binding"] = binding })
+		valid := binding == strings.Repeat("a", 64)
+		if err := ValidateSpoolEvent(raw, false); (err == nil) != valid {
+			t.Errorf("binding validity mismatch: %v", err)
+		}
+		if err := ValidateDevEvent(raw, false); err == nil {
+			t.Error("remote schema accepted local delivery binding")
+		}
+	}
+}

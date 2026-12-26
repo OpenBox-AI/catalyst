@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest";
 import { doc, ev, fail, fakeCli, mismatch, ok, renderWith } from "../testing/harness";
 import Health from "./Health";
+import { MOVE_HOOKS_NOTE } from "../ui/sections";
 
 const missing = {
   id: "hooks.codex_missing",
@@ -26,7 +27,7 @@ const pending = {
   state: "pending",
   area: "relay",
   summary: "Browser Chats setup is pending",
-  detail: "OpenBox has not seen a chat through the relay yet.",
+  detail: "Catalyst has not seen a chat through the relay yet.",
   fix: {
     needs_admin: false,
     needs_user: "Open a chat in Safari or Chrome, then check again.",
@@ -37,7 +38,7 @@ const quiet = {
   severity: "warn",
   area: "lanes",
   summary: "The telemetry lane has not received data in a recent session",
-  detail: "OpenBox did not observe telemetry after the lane started.",
+  detail: "Catalyst did not observe telemetry after the lane started.",
 };
 const unknown = {
   id: "report.lanes_unknown",
@@ -53,7 +54,7 @@ const toMove = {
   severity: "warn",
   state: "needs_migration",
   area: "hooks",
-  summary: "claude-code's OpenBox hooks are still in your own /Users/dev/agent/user-settings.json, from an older install. Open the OpenBox app " +
+  summary: "claude-code's Catalyst hooks are still in your own /Users/dev/agent/user-settings.json, from an older install. Open the Catalyst app " +
     "to move them to the administrator-owned /Library/Application Support/Agent/admin-settings.json with one administrator prompt",
   fix: { argv: ["init", "--json", "--provider", "claude-code"], needs_admin: false },
 };
@@ -65,7 +66,7 @@ describe("Health: a model provider signed out of its own CLI", () => {
   };
   const ready = { id: "inference.codex.ready", severity: "ok", area: "lms", summary: "codex: available" };
 
-  it("offers Sign In… in place of the instruction, and the finding turns ready once signed in", async () => {
+  it("offers Sign in… in place of the instruction, and the finding turns ready once signed in", async () => {
     let signedIn = false;
     const cli = fakeCli({
       doctor: () => ({ lines: [doc({ findings: [signedIn ? ready : signedOut, healthy] })] }),
@@ -75,17 +76,17 @@ describe("Health: a model provider signed out of its own CLI", () => {
       },
     });
     renderWith(<Health />, cli);
-    const card = await screen.findByRole("region", { name: "1 to Fix" });
+    const card = await screen.findByRole("region", { name: "1 to fix" });
     expect(within(card).queryByText("run codex login")).toBeNull();
     expect(within(card).queryByRole("button", { name: /^Fix/ })).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "Sign in to Codex" }));
-    expect(await screen.findByRole("region", { name: "All Checks Passed" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "All checks passed" })).toBeTruthy();
     expect(cli.argsOf()).toContain("lms login --provider codex");
   });
 
   it("keeps a finding with no sign-in fix as it was", async () => {
     renderWith(<Health />, fakeCli({ doctor: { lines: [doc({ findings: [lms] })] } }));
-    const card = await screen.findByRole("region", { name: "1 to Fix" });
+    const card = await screen.findByRole("region", { name: "1 to fix" });
     expect(within(card).getByText("Sign in with claude auth login.")).toBeTruthy();
     expect(within(card).queryByRole("button", { name: /^Sign in to/ })).toBeNull();
   });
@@ -98,13 +99,13 @@ describe("Health", () => {
       "init --provider codex": ok(),
     });
     renderWith(<Health />, cli);
-    const card = await screen.findByRole("region", { name: "2 to Fix" });
+    const card = await screen.findByRole("region", { name: "2 to fix" });
     expect(card.textContent).toContain("Codex hooks are not installed");
     expect(card.textContent).not.toContain("Hooks installed");
     expect(screen.getByText("Sign in with claude auth login.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Fix: Codex hooks are not installed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Fix it: Codex hooks are not installed" }));
     await waitFor(() => expect(screen.queryByText("Codex hooks are not installed")).toBeNull());
-    expect(screen.getByRole("heading", { name: "All Checks Passed" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "All checks passed" })).toBeTruthy();
     expect(cli.argsOf()).toEqual(["doctor", "init --provider codex", "doctor"]);
   });
 
@@ -112,12 +113,12 @@ describe("Health", () => {
     const gap = { id: "report.claude_desktop_app", severity: "info", area: "report", summary: "Claude desktop app: running and NOT routed through the relay" };
     const notSetUp = { id: "report.muse", severity: "info", area: "report", summary: "muse: ~/.openbox/muse/dev.json (absent)", detail: "not set up" };
     renderWith(<Health />, fakeCli({ doctor: { lines: [doc({ findings: [gap, notSetUp, healthy] })] } }));
-    const card = await screen.findByRole("region", { name: "All Checks Passed" });
+    const card = await screen.findByRole("region", { name: "All checks passed" });
     const info = (text: RegExp) => within(card).getByText(text).closest('[data-slot="setting-row"]')!;
     expect(info(/NOT routed/).textContent).not.toContain("✓");
     expect(info(/^muse$/).textContent).not.toContain("✓");
     expect(card.textContent).not.toContain("Hooks installed");
-    fireEvent.click(within(card).getByRole("button", { name: "Show 1 Passed Check" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Show 1 passed check" }));
     expect(within(card).getByText("Hooks installed").closest('[data-slot="setting-row"]')!.textContent).toContain("✓");
   });
 
@@ -125,7 +126,7 @@ describe("Health", () => {
     const state = { id: "report.state", severity: "info", area: "report", summary: "state: pending; the newest chat did not start after the hooks file changed (2026-11-19T16:40:14.619930999+07:00)" };
     const muse = { id: "report.muse", severity: "info", area: "report", summary: "muse: ~/.openbox/muse/dev.json (absent)", detail: "not set up; run `openbox init --provider muse --standalone`" };
     renderWith(<Health />, fakeCli({ doctor: { lines: [doc({ findings: [state, muse, healthy] })] } }));
-    const card = await screen.findByRole("region", { name: "All Checks Passed" });
+    const card = await screen.findByRole("region", { name: "All checks passed" });
     expect(card.textContent).not.toMatch(/\d{2}:\d{2}:\d{2}\.\d{3,}|openbox [a-z-]+ --/);
     expect(card.textContent).toContain("the hooks file changed (Nov 19");
     const row = within(card).getByText(/^muse$/).closest('[data-slot="setting-row"]') as HTMLElement;
@@ -138,13 +139,13 @@ describe("Health", () => {
     const checks = Array.from({ length: 40 }, (_, index) => ({ id: `hooks.pass.${index}`, severity: "ok", area: "hooks", summary: `Healthy check ${index}` }));
     const cli = fakeCli({ doctor: [{ lines: [doc({ findings: checks })] }, { lines: [doc({ findings: checks })] }] });
     renderWith(<Health />, cli);
-    const card = await screen.findByRole("region", { name: "All Checks Passed" });
+    const card = await screen.findByRole("region", { name: "All checks passed" });
     expect(card.textContent).not.toContain("Healthy check 0");
-    fireEvent.click(within(card).getByRole("button", { name: "Show 40 Checks" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Show 40 checks" }));
     expect(within(card).getByText("Healthy check 0")).toBeTruthy();
     expect(within(card).queryByText("Healthy check 10")).toBeNull();
     expect(within(card).getByRole("navigation", { name: "Pages" })).toBeTruthy();
-    fireEvent.click(within(card).getByRole("button", { name: "Check Again" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(cli.argsOf()).toEqual(["doctor", "doctor"]));
   });
 
@@ -158,34 +159,35 @@ describe("Health", () => {
       [`admin-finalize --plan ${plan}`]: ok({ confirmed: true }),
     });
     renderWith(<Health />, cli);
-    const card = await screen.findByRole("region", { name: "1 to Fix" });
-    const row = within(card).getByText("Claude Code's hooks are still in your own settings").closest('[data-slot="setting-row"]') as HTMLElement;
-    expect(row.textContent).toContain("takes one administrator prompt; the current hooks keep working until then.");
+    const card = await screen.findByRole("region", { name: "1 to fix" });
+    const row = within(card).getByText("Catalyst is still set up in Claude Code’s own settings").closest('[data-slot="setting-row"]') as HTMLElement;
+    expect(row.textContent).toContain(MOVE_HOOKS_NOTE);
     // The report, paths included, waits under Technical details.
     expect(within(row).queryByText(/admin-settings\.json/)).toBeNull();
     fireEvent.click(within(row).getByRole("button", { name: "Technical details" }));
     expect(row.textContent).toContain("/Library/Application Support/Agent/admin-settings.json");
-    fireEvent.click(within(row).getByRole("button", { name: `Fix: ${toMove.summary}` }));
+    fireEvent.click(within(row).getByRole("button", { name: `Fix it: ${toMove.summary}` }));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toContain("OpenBox's hooks go in settings only an administrator can change");
+    expect(dialog.textContent).toContain("Catalyst puts its checks where only an administrator can change them");
     expect(dialog.textContent).not.toMatch(/system proxy|keychain/i);
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
-    expect(await screen.findByRole("region", { name: "All Checks Passed" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "All checks passed" })).toBeTruthy();
     expect(cli.argsOf()).toEqual(["doctor", "init --provider claude-code", `admin-apply --plan ${plan}`, `admin-finalize --plan ${plan}`, "doctor"]);
   });
 
   it("does not count a warning without a real action as one to fix", async () => {
     renderWith(<Health />, fakeCli({ doctor: { lines: [doc({ findings: [quiet] })] } }));
-    const card = await screen.findByRole("region", { name: "Review Recommended" });
+    const card = await screen.findByRole("region", { name: "Worth a look" });
     expect(card.textContent).toContain("The telemetry lane has not received data in a recent session");
-    expect(within(card).getByText("Review recommended")).toBeTruthy();
+    // The card's title and the finding's own marker.
+    expect(within(card).getAllByText("Worth a look")).toHaveLength(2);
     expect(card.textContent).not.toContain("✓");
-    expect(screen.queryByText(/to Fix/)).toBeNull();
+    expect(screen.queryByText(/to fix/)).toBeNull();
   });
 
   it("shows pending setup as such, with the desktop instructions", async () => {
     renderWith(<Health />, fakeCli({ doctor: { lines: [doc({ findings: [pending, healthy] })] } }));
-    const setup = await screen.findByRole("region", { name: "Setup in Progress" });
+    const setup = await screen.findByRole("region", { name: "Setup in progress" });
     expect(setup.textContent).toContain("Browser Chats setup is pending");
     expect(setup.textContent).toContain("Open a chat in Safari or Chrome, then check again.");
     expect(screen.queryByText(/to Fix|All Checks Passed/)).toBeNull();
@@ -193,9 +195,9 @@ describe("Health", () => {
 
   it("shows unavailable verification neutrally without claiming all checks passed", async () => {
     renderWith(<Health />, fakeCli({ doctor: { lines: [doc({ findings: [unknown, healthy] })] } }));
-    const unavailable = await screen.findByRole("region", { name: "Verification Unavailable" });
+    const unavailable = await screen.findByRole("region", { name: "Couldn’t finish checking" });
     expect(unavailable.textContent).toContain("could not read the local lane evidence");
-    expect(screen.queryByText("All Checks Passed")).toBeNull();
+    expect(screen.queryByText("All checks passed")).toBeNull();
     expect(screen.queryByText(/to Fix/)).toBeNull();
   });
 
@@ -214,8 +216,8 @@ describe("Health", () => {
 
       await act(async () => vi.advanceTimersByTimeAsync(5_000));
       expect(cli.argsOf()).toEqual(["doctor", "doctor"]);
-      expect(screen.queryByRole("region", { name: "Setup in Progress" })).toBeNull();
-      expect(screen.getByText("All Checks Passed")).toBeTruthy();
+      expect(screen.queryByRole("region", { name: "Setup in progress" })).toBeNull();
+      expect(screen.getByText("All checks passed")).toBeTruthy();
 
       await act(async () => vi.advanceTimersByTimeAsync(60_000));
       expect(cli.argsOf()).toEqual(["doctor", "doctor"]);
@@ -268,7 +270,7 @@ describe("Health", () => {
   it("refreshes doctor when the app returns to the foreground", async () => {
     const cli = fakeCli({ doctor: { lines: [doc({ findings: [healthy] })] } });
     renderWith(<Health />, cli);
-    await screen.findByText("All Checks Passed");
+    await screen.findByText("All checks passed");
     await act(async () => window.dispatchEvent(new Event("focus")));
     await waitFor(() => expect(cli.argsOf()).toEqual(["doctor", "doctor"]));
   });
@@ -280,7 +282,7 @@ describe("Health", () => {
       "admin-finalize --plan /Users/dev/.openbox/admin/p.json": ok({ confirmed: true }),
     });
     renderWith(<Health />, cli);
-    fireEvent.click(await screen.findByRole("button", { name: "Fix: The system proxy change waits for an administrator" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fix it: The system proxy change waits for an administrator" }));
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     await waitFor(() => expect(cli.argsOf().at(-1)).toBe("doctor"));
     expect(cli.argsOf()).toContain("admin-finalize --plan /Users/dev/.openbox/admin/p.json");
@@ -296,7 +298,7 @@ describe("Health", () => {
       [`admin-finalize --plan ${fresh}`]: ok({ confirmed: true }),
     });
     renderWith(<Health />, cli);
-    fireEvent.click(await screen.findByRole("button", { name: "Fix: The system proxy change waits for an administrator" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fix it: The system proxy change waits for an administrator" }));
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     await waitFor(() => expect(cli.argsOf().at(-1)).toBe("doctor"));
     expect(cli.argsOf()).toEqual(["doctor", "init --provider claude-code", `admin-apply --plan ${fresh}`, `admin-finalize --plan ${fresh}`, "doctor"]);
@@ -305,22 +307,22 @@ describe("Health", () => {
   it("shows a fix that failed", async () => {
     const cli = fakeCli({ doctor: { lines: [doc({ findings: [missing] })] }, "init --provider codex": fail("failed", "codex is not installed") });
     renderWith(<Health />, cli);
-    fireEvent.click(await screen.findByRole("button", { name: "Fix: Codex hooks are not installed" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fix it: Codex hooks are not installed" }));
     expect((await screen.findByRole("alert")).textContent).toContain("codex is not installed");
   });
 
   it("explains a schema mismatch", async () => {
     renderWith(<Health />, fakeCli({ doctor: mismatch }));
-    expect((await screen.findByRole("alert")).textContent).toContain("installed CLI reports 2");
+    expect((await screen.findByRole("alert")).textContent).toContain("Parts of Catalyst are out of step. Update Catalyst, then reopen it.");
   });
 
   it("has no page header or subtitle of its own, and checks again", async () => {
     const cli = fakeCli({ doctor: [{ lines: [doc({ findings: [healthy] })] }, { lines: [doc({ findings: [healthy] })] }] });
     renderWith(<Health />, cli);
-    expect(await screen.findByRole("heading", { name: "All Checks Passed" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "All checks passed" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Health" })).toBeNull();
     expect(screen.queryByText(/Whether OpenBox is set up/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Check Again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(cli.argsOf()).toEqual(["doctor", "doctor"]));
   });
 
@@ -328,7 +330,7 @@ describe("Health", () => {
     const cli = fakeCli({ doctor: { lines: [doc({ findings: [missing] })] }, "init --provider codex": ok() });
     const release = cli.hold("init --provider codex");
     renderWith(<Health />, cli);
-    const fix = (await screen.findByRole("button", { name: "Fix: Codex hooks are not installed" })) as HTMLButtonElement;
+    const fix = (await screen.findByRole("button", { name: "Fix it: Codex hooks are not installed" })) as HTMLButtonElement;
     fireEvent.click(fix);
     await waitFor(() => expect(fix.disabled).toBe(true));
     release();

@@ -38,6 +38,12 @@ func (a *app) runAdminFinalize(args []string) int {
 	if err != nil {
 		return a.machineError("bad_plan", exitError, err.Error())
 	}
+	if s := a.protection; s != nil {
+		if ap.Path != s.AdminPlan || (s.Phase == "uninstalling" &&
+			ap.Purpose != activation.AdminPurposeRemoveHooks && ap.Purpose != activation.AdminPurposeDeactivate) {
+			return a.machineError("bad_plan", exitError, "This administrator step does not belong to the current protection operation.")
+		}
+	}
 	if a.desktopSetup != nil && (ap.SetupID != a.desktopSetup.ID || ap.Purpose != activation.AdminPurposeInstallHooks || ap.JevModel != a.desktopSetup.JevModel) {
 		return a.machineError("bad_plan", exitError, "administrator plan does not belong to this setup")
 	}
@@ -61,14 +67,35 @@ func (a *app) runAdminFinalize(args []string) int {
 		}
 		return exitOK
 	}
-	results, confirmed, err := activation.FinalizeAdminPlan(context.Background(), systemPACRunner, ap, ap.Home)
+	if a.managedRelay {
+		if err := checkUserRelayTrust(context.Background()); err != nil {
+			return a.machineError("not_confirmed", exitError, err.Error())
+		}
+	}
+	if a.managedRelay && ap.Purpose == activation.AdminPurposeActivate {
+		entry, err := activation.LoadSystemEntry(ap.Home)
+		cert, readErr := os.ReadFile(managedRootPEM())
+		if err != nil || entry == nil || !entry.ManagedRelay || entry.AdminPlan != ap.ID || readErr != nil || verifyRelayTLS(context.Background(), transport.DefaultAddr, cert, entry.Providers, true) != nil {
+			return a.machineError("not_confirmed", exitError, "The protected relay did not verify. Retry approval or disable Relay.")
+		}
+	}
+	var cleanup func() error
+	if a.managedRelay {
+		cleanup = func() error {
+			if err := cleanupLegacyRelay(context.Background(), ap); err != nil {
+				return fmt.Errorf("Relay cleanup pending. Retry administrator confirmation: %w", err)
+			}
+			return nil
+		}
+	}
+	results, confirmed, err := activation.FinalizeAdminPlanWithCleanup(context.Background(), systemPACRunner, ap, ap.Home, cleanup)
 	for _, r := range results {
 		a.step(r.Op.Kind, r.Status, r.Detail, adminOpFields(r.Op))
 	}
 	if err != nil {
 		return a.machineError("finalize_failed", exitError, err.Error())
 	}
-	if confirmed && ap.Purpose == activation.AdminPurposeDeactivate && !keepProtectionRelayCA(*planPath) {
+	if confirmed && !a.managedRelay && ap.Purpose == activation.AdminPurposeDeactivate && !keepProtectionRelayCA(*planPath) {
 		a.purgeHeldBackCA()
 	}
 	a.removeEmptyAdminDir(ap.Home)

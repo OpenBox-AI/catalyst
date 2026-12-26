@@ -24,8 +24,8 @@ const uninstallResult = { lines: [ev("result", { ok: true, changed: true, pendin
 beforeEach(clearUninstallPending);
 
 function start() {
-  fireEvent.click(screen.getByRole("button", { name: "Uninstall…" }));
   fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 }
 
 function UninstallWithScan({ onUninstalled }: { onUninstalled: () => void }) {
@@ -34,7 +34,7 @@ function UninstallWithScan({ onUninstalled }: { onUninstalled: () => void }) {
 }
 
 describe("macOS in-app uninstall", () => {
-  it("purges OpenBox state, keeps the app CLI, and reports completion", async () => {
+  it("purges Catalyst state, keeps the app CLI, and reports completion", async () => {
     const cli = fakeCli({ [purge]: uninstallResult, status: clean });
     const platform = fakePlatform(cli);
     const onUninstalled = vi.fn(() => expect(platform.uninstall.clearDesktopState).toHaveBeenCalledOnce());
@@ -60,17 +60,45 @@ describe("macOS in-app uninstall", () => {
     expect(cli.calls).toEqual([]);
     expect(platform.setupStatus).not.toHaveBeenCalled();
     start();
-    fireEvent.click(await screen.findByRole("button", { name: "Retry Recovery" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Recover setup" }));
     await waitFor(() => expect(platform.retrySetupRecovery).toHaveBeenCalledOnce());
-    expect(await screen.findByRole("button", { name: "Retry Uninstall" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Resume removal" })).toBeTruthy();
     expect(screen.getByText("Local settings restored. An organization registration still needs administrator review.")).toBeTruthy();
     expect(screen.getByText("Remote registration cleanup could not finish for Claude Code.")).toBeTruthy();
     expect(cli.argsOf()).toEqual([purge]);
     expect(onUninstalled).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Retry Uninstall" }));
+    fireEvent.click(screen.getByRole("button", { name: "Resume removal" }));
     await waitFor(() => expect(onUninstalled).toHaveBeenCalledOnce());
     expect(cli.argsOf()).toEqual([purge, purge, "status --summary"]);
     expect(platform.uninstall.clearDesktopState).toHaveBeenCalledOnce();
+  });
+
+  it("can finish a protection change from removal, then waits for an explicit retry", async () => {
+    markUninstallPending();
+    const cli = fakeCli({
+      [purge]: [fail("uninstall_protection_pending", "Protection change pending"), uninstallResult],
+      status: clean,
+    });
+    const active = { phase: "active", eligible: true, busy: false, message: "", reason: "" } as const;
+    const change = vi.fn(async () => active).mockRejectedValueOnce(new Error("Couldn’t restore the service."));
+    const platform = fakePlatform(cli, {
+      protectionLifecycle: { status: async () => active, subscribe: async () => () => undefined, change },
+    });
+    const onUninstalled = vi.fn();
+    renderWith(<Uninstall onUninstalled={onUninstalled} />, cli, platform);
+    fireEvent.click(await screen.findByRole("button", { name: "Resume removal" }));
+    const resume = await screen.findByRole("button", { name: "Resume protection" });
+    expect(change).not.toHaveBeenCalled();
+    fireEvent.click(resume);
+    expect(await screen.findByText("Couldn’t restore the service.")).toBeTruthy();
+    expect(platform.uninstall.clearDesktopState).not.toHaveBeenCalled();
+    fireEvent.click(resume);
+    const retry = await screen.findByRole("button", { name: "Resume removal" });
+    expect(change.mock.calls).toEqual([["resume"], ["resume"]]);
+    expect(cli.argsOf()).toEqual([purge]);
+    fireEvent.click(retry);
+    await waitFor(() => expect(onUninstalled).toHaveBeenCalledOnce());
+    expect(cli.argsOf()).toEqual([purge, purge, "status --summary"]);
   });
 
   it("offers retained setup recovery when reopening an unfinished uninstall", async () => {
@@ -81,12 +109,12 @@ describe("macOS in-app uninstall", () => {
       retrySetupRecovery: vi.fn<Platform["retrySetupRecovery"]>(async () => ({ phase: "recovery_required", message: "A changed file still needs attention.", error: "Recovery: Claude settings changed after setup; restore the conflicting file first." })),
     });
     renderWith(<Uninstall onUninstalled={vi.fn()} />, cli, platform);
-    fireEvent.click(await screen.findByRole("button", { name: "Retry Recovery" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Recover setup" }));
     expect(platform.setupStatus).toHaveBeenCalledWith(true);
     expect(await screen.findByText(/A changed file still needs attention/)).toBeTruthy();
     expect(screen.getByText("Recovery: Claude settings changed after setup; restore the conflicting file first.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Retry Recovery" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Retry Uninstall" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Recover setup" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Resume removal" })).toBeNull();
     expect(cli.calls).toEqual([]);
   });
 
@@ -97,10 +125,11 @@ describe("macOS in-app uninstall", () => {
       setupStatus: vi.fn<Platform["setupStatus"]>().mockRejectedValueOnce(new Error("Access is denied")).mockResolvedValue({ phase: "idle", message: "" }),
     });
     renderWith(<Uninstall onUninstalled={vi.fn()} />, cli, platform);
-    expect(await screen.findByText(/Could not check the setup journal.*Access is denied/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Retry Uninstall" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Check Again" }));
-    expect(await screen.findByRole("button", { name: "Retry Uninstall" })).toBeTruthy();
+    expect(await screen.findByText("Couldn’t check setup. Try again, or open Diagnostics.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Details/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Resume removal" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByRole("button", { name: "Resume removal" })).toBeTruthy();
     expect(cli.calls).toEqual([]);
   });
 
@@ -109,14 +138,14 @@ describe("macOS in-app uninstall", () => {
     const first = renderWith(<Uninstall onUninstalled={vi.fn()} />, fakeCli({ [purge]: fail("lane_cleanup_failed", reason) }));
     start();
     expect((await screen.findByRole("alert")).textContent).toContain(reason);
-    await screen.findByRole("button", { name: "Retry Uninstall" });
+    await screen.findByRole("button", { name: "Resume removal" });
     first.unmount();
     const onUninstalled = vi.fn();
     const cli = fakeCli({ [purge]: uninstallResult, status: clean });
     renderWith(<Uninstall onUninstalled={onUninstalled} />, cli);
     expect((await screen.findByRole("alert")).textContent).toContain(reason);
     expect(cli.calls).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "Retry Uninstall" }));
+    fireEvent.click(screen.getByRole("button", { name: "Resume removal" }));
     await waitFor(() => expect(onUninstalled).toHaveBeenCalledOnce());
     expect(cli.argsOf()).toEqual([purge, "status --summary"]);
   });
@@ -129,7 +158,7 @@ describe("macOS in-app uninstall", () => {
     });
     renderWith(<Uninstall onUninstalled={vi.fn()} />, cli, platform);
     start();
-    fireEvent.click(await screen.findByRole("button", { name: "Retry Recovery" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Recover setup" }));
     expect(await screen.findByText("The Claude settings file conflicts with its setup backup.")).toBeTruthy();
     expect(screen.queryByText("Choose Retry Recovery before uninstalling.")).toBeNull();
   });
@@ -144,7 +173,7 @@ describe("macOS in-app uninstall", () => {
     await waitFor(() => expect(platform.setupStatus).toHaveBeenCalledOnce());
     expect(await screen.findByText("The uninstall confirmation helper could not be found.")).toBeTruthy();
     expect(screen.queryByText("The earlier setup could not start telemetry.")).toBeNull();
-    expect(screen.getByRole("button", { name: "Retry Uninstall" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resume removal" })).toBeTruthy();
   });
 
   it("clears all desktop preferences and session storage before completion", async () => {
@@ -177,9 +206,11 @@ describe("macOS in-app uninstall", () => {
     renderWith(<Uninstall onOpenHealth={() => undefined} onUninstalled={onUninstalled} />, cli, platform);
     start();
 
-    expect((await screen.findByRole("alert")).textContent).toContain("notification state is locked");
+    expect((await screen.findByRole("alert")).textContent).toContain("Couldn’t finish clearing Catalyst’s history. Try again, or open Diagnostics.");
+    fireEvent.click(screen.getByRole("button", { name: /Details/ }));
+    expect(screen.getByRole("alert").textContent).toContain("notification state is locked");
     expect(onUninstalled).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Finish Cleanup" }));
+    fireEvent.click(screen.getByRole("button", { name: "Finish cleanup" }));
 
     await waitFor(() => expect(onUninstalled).toHaveBeenCalledOnce());
     expect(platform.uninstall.clearDesktopState).toHaveBeenCalledTimes(2);
@@ -205,9 +236,11 @@ describe("macOS in-app uninstall", () => {
       renderWith(<Uninstall onOpenHealth={() => undefined} onUninstalled={onUninstalled} />, cli);
       start();
 
-      expect((await screen.findByRole("alert")).textContent).toContain(`${key} is locked`);
+      expect((await screen.findByRole("alert")).textContent).toContain("Couldn’t finish clearing Catalyst’s history.");
+      fireEvent.click(screen.getByRole("button", { name: /Details/ }));
+      expect(screen.getByRole("alert").textContent).toContain(`${key} is locked`);
       expect(onUninstalled).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "Finish Cleanup" }));
+      fireEvent.click(screen.getByRole("button", { name: "Finish cleanup" }));
 
       await waitFor(() => expect(onUninstalled).toHaveBeenCalledOnce());
       expect(cli.argsOf().filter((args) => args === purge)).toEqual([purge]);
@@ -250,10 +283,42 @@ describe("macOS in-app uninstall", () => {
     });
     const { platform } = renderWith(<Uninstall onOpenHealth={() => undefined} onUninstalled={onUninstalled} />, cli);
     start();
+    const dialog = await screen.findByRole("dialog", { name: platform.strings.adminTitle });
+    expect(dialog.textContent).toContain(platform.strings.uninstallAdmin!.explain);
+    expect(dialog.textContent).not.toContain("trust its local certificate");
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     await waitFor(() => expect(onUninstalled).toHaveBeenCalledOnce());
     expect(cli.argsOf()).toEqual([purge, `admin-apply --plan ${plan}`, `admin-finalize --plan ${plan}`, purge, "status --summary"]);
     expect(platform.uninstall.clearDesktopState).toHaveBeenCalledOnce();
+  });
+
+  it("finishes removing paused agent checks after an interrupted approval without turning protection on", async () => {
+    markUninstallPending();
+    const needsAdmin = { lines: [ev("step", { name: "managed_hooks", status: "needs_admin", plan }), ev("result", { ok: true, pending_admin: true })] };
+    const cli = fakeCli({
+      [purge]: [needsAdmin, uninstallResult],
+      [`admin-apply --plan ${plan}`]: { lines: [ev("result", { ok: true })] },
+      [`admin-finalize --plan ${plan}`]: { lines: [ev("result", { ok: true, confirmed: true })] },
+      status: clean,
+    });
+    const paused = { phase: "paused", eligible: true, busy: false, reason: "", message: "" } as const;
+    const change = vi.fn();
+    const platform = fakePlatform(cli, {
+      protectionLifecycle: { status: async () => paused, subscribe: async () => () => undefined, change },
+    });
+    const onUninstalled = vi.fn();
+    renderWith(<Uninstall onUninstalled={onUninstalled} />, cli, platform);
+    fireEvent.click(await screen.findByRole("button", { name: "Resume removal" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    expect(await screen.findByText(/removing the checks for your agents/)).toBeTruthy();
+    expect(platform.uninstall.clearDesktopState).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Finish removal" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(onUninstalled).toHaveBeenCalledOnce());
+    expect(change).not.toHaveBeenCalled();
+    expect(cli.argsOf()).toEqual([purge, `admin-apply --plan ${plan}`, `admin-finalize --plan ${plan}`, purge, "status --summary"]);
   });
 
   const manual = ["sudo networksetup -setautoproxystate Wi-Fi off", "sudo security delete-certificate -Z ABC123 /Library/Keychains/System.keychain"];
@@ -273,12 +338,35 @@ describe("macOS in-app uninstall", () => {
     const dialog = await screen.findByRole("dialog", { name: platform.strings.adminUnavailableTitle });
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
     expect(dialog.textContent).toContain(reason);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Technical fix (for advanced users)" }));
     expect(dialog.textContent).toContain(manual[1]);
-    fireEvent.click(screen.getByRole("button", { name: "Check Again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(onUninstalled).toHaveBeenCalledOnce());
     expect(cli.argsOf()).not.toContain(`admin-apply --plan ${plan}`);
     expect(cli.argsOf()).toEqual([purge, `admin-finalize --plan ${plan}`, purge, "status --summary"]);
     expect(platform.uninstall.clearDesktopState).toHaveBeenCalledOnce();
+  });
+
+  it("offers a standalone uninstall command even with an older CLI and no stale plan recheck", async () => {
+    const cli = fakeCli({
+      [purge]: { lines: [ev("step", { name: "system PAC", status: "needs_admin", plan, manual: ["openbox uninstall   # rerun in a terminal; administrator approval is required"] }), ev("result", { ok: true, pending_admin: true })] },
+    });
+    const platform = fakePlatform(cli, { adminReadiness: vi.fn(async () => ({ ready: false, reason: "unavailable" })) });
+    const writeText = vi.fn(async () => undefined);
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      renderWith(<Uninstall onUninstalled={vi.fn()} />, cli, platform);
+      start();
+      fireEvent.click(await screen.findByRole("button", { name: "Technical fix (for advanced users)" }));
+      fireEvent.click(screen.getByRole("button", { name: "Copy commands" }));
+      expect(writeText).toHaveBeenCalledWith("openbox uninstall");
+      expect(screen.getByRole("dialog").textContent).toContain("Quit Catalyst");
+      expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
   });
 
   it("explains a closed password prompt and offers a way back in", async () => {
@@ -290,11 +378,12 @@ describe("macOS in-app uninstall", () => {
     });
     const { platform } = renderWith(<Uninstall onOpenHealth={() => undefined} onUninstalled={() => undefined} />, cli);
     start();
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Continue" }));
     expect((await screen.findByRole("alert")).textContent).toBe(platform.strings.adminCancelled);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Technical fix (for advanced users)" }));
     expect(screen.getByRole("dialog").textContent).toContain(manual[0]);
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Finish Uninstall" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Finish removal" }));
     expect(await screen.findByRole("button", { name: "Continue" })).toBeTruthy();
     expect(platform.uninstall.clearDesktopState).not.toHaveBeenCalled();
   });
@@ -316,6 +405,10 @@ describe("macOS in-app uninstall", () => {
       name: "administrator residue",
       status: { ...cleanStatus, admin_pending: true },
     },
+    {
+      name: "an unfinished protection removal",
+      status: { ...cleanStatus, protection_lifecycle: "uninstalling" },
+    },
     { name: "analytics consent", status: { ...cleanStatus, analytics: { consent: "granted" } } },
     { name: "Relay consent", status: { ...cleanStatus, relay: { ...cleanStatus.relay, consent: "declined" } } },
   ])("does not complete while $name remains", async ({ status }) => {
@@ -324,49 +417,119 @@ describe("macOS in-app uninstall", () => {
     const cli = fakeCli({ [purge]: uninstallResult, status: { lines: [doc(status)] } });
     const { platform } = renderWith(<Uninstall onOpenHealth={onOpenHealth} onUninstalled={onUninstalled} />, cli);
     start();
-    fireEvent.click(await screen.findByRole("button", { name: "Open Diagnostics" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open diagnostics" }));
     expect(onOpenHealth).toHaveBeenCalledOnce();
     expect(onUninstalled).not.toHaveBeenCalled();
     expect(platform.uninstall.clearDesktopState).not.toHaveBeenCalled();
   });
 
-  it("is one row with no explaining sentence, and the alert says it in one sentence", () => {
+  it("lists each item as removed, retained, failed or unknown, and keeps the counts across a restart", async () => {
+    const partial = { lines: [
+      ev("step", { name: "hooks", status: "done", detail: "/Users/dev/.claude/settings.json (claude, present)" }),
+      ev("step", { name: "Relay", status: "done", detail: "residual Relay trust or service requires administrator cleanup" }),
+      ev("step", { name: "removed", status: "done", detail: "Catalyst hooks from /Users/dev/.claude/settings.json" }),
+      ev("step", { name: "kept", status: "done", detail: "/Users/dev/.openbox (deleting the Catalyst home waits until every uninstall step succeeds)" }),
+      ev("step", { name: "NOT removed", status: "failed", detail: "the codex lane" }),
+      ev("error", { code: "lane_cleanup_failed", message: "Lane cleanup could not finish." }),
+    ] };
+    const first = renderWith(<Uninstall onUninstalled={vi.fn()} />, fakeCli({ [purge]: partial }));
+    start();
+    const receipt = await screen.findByRole("region", { name: "What was removed" });
+    const outcomes = [...receipt.querySelectorAll("[data-outcome]")].map((li) => li.getAttribute("data-outcome"));
+    expect(outcomes).toEqual(["failed", "unknown", "retained", "removed"]);
+    expect(within(receipt).getByText("the codex lane")).toBeTruthy();
+    expect(within(receipt).getByText(/Old browser chats setup/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resume removal" })).toBeTruthy();
+    first.unmount();
+
+    // Reopened after the window closed: the item details are gone, the counts are not, and nothing runs.
+    const cli = fakeCli({ [purge]: { lines: [ev("step", { name: "removed", status: "done", detail: "the codex lane" }), ev("result", { ok: true, pending_admin: false })] }, status: clean });
+    const onUninstalled = vi.fn();
+    renderWith(<Uninstall onUninstalled={onUninstalled} />, cli);
+    expect((await screen.findByText(/The last removal attempt reported/)).textContent).toContain("1 failed, 1 unknown, 1 kept, 1 removed");
+    expect(cli.calls).toEqual([]);
+    expect(onUninstalled).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Resume removal" }));
+    await waitFor(() => expect(onUninstalled).toHaveBeenCalledOnce());
+  });
+
+  it("links each planned item to its reported outcome and leaves out files that were never there", async () => {
+    const step = (name: string, item: string, outcome: string, status = "done") => ev("step", { name, status, item, kind: "hooks", outcome, detail: `${name} ${item}` });
+    const lines = [
+      ev("step", { name: "hooks", status: "done", detail: "/Users/dev/.codex/hooks.json (codex, absent)" }),
+      step("hooks", "/Users/dev/.claude/settings.json", "planned"),
+      step("history", "/Users/dev/trace", "planned"),
+      step("app data", "/Users/dev/app", "planned"),
+      step("home", "/Users/dev/.openbox", "planned"),
+      step("removed", "/Users/dev/.claude/settings.json", "removed"),
+      step("NOT removed", "/Users/dev/app", "failed", "failed"),
+      step("deleted", "/Users/dev/app", "removed"),
+      step("kept", "/Users/dev/.openbox", "retained"),
+      ev("error", { code: "lane_cleanup_failed", message: "Lane cleanup could not finish." }),
+    ];
+    renderWith(<Uninstall onUninstalled={vi.fn()} />, fakeCli({ [purge]: { lines } }));
+    start();
+    const receipt = await screen.findByRole("region", { name: "What was removed" });
+    expect([...receipt.querySelectorAll("[data-outcome]")].map((li) => [li.getAttribute("data-outcome"), li.querySelector("[data-user-content]")?.textContent])).toEqual([
+      ["failed", "NOT removed /Users/dev/app"],
+      ["unknown", "history /Users/dev/trace"],
+      ["retained", "kept /Users/dev/.openbox"],
+      ["removed", "removed /Users/dev/.claude/settings.json"],
+    ]);
+  });
+
+  it("names what is still left, the legacy browser relay on its own, instead of finishing", async () => {
+    const status = { ...cleanStatus, relay: { consent: "granted", available: true, active: true, providers: ["codex"] } };
+    const onUninstalled = vi.fn();
+    renderWith(<Uninstall onUninstalled={onUninstalled} />, fakeCli({ [purge]: uninstallResult, status: { lines: [doc(status)] } }));
+    start();
+    const left = await screen.findByRole("list", { name: "Still to remove" });
+    expect([...left.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["Old browser chats setup", "Browser chats choice cleared"]);
+    expect(onUninstalled).not.toHaveBeenCalled();
+  });
+
+  it("is one row that says what goes, and the alert says what stops, what goes and what stays", () => {
     renderWith(<Uninstall onOpenHealth={() => undefined} onUninstalled={() => undefined} />, fakeCli({}));
-    const row = screen.getByText("Uninstall OpenBox").closest('[data-slot="setting-row"]') as HTMLElement;
-    expect(row.querySelector("p")).toBeNull();
-    fireEvent.click(within(row).getByRole("button", { name: "Uninstall…" }));
-    const dialog = screen.getByRole("alertdialog", { name: "Uninstall OpenBox?" });
-    expect(dialog.textContent).toContain("Protection turns off for every agent, and OpenBox's settings, history and credentials are removed from this Mac.");
+    const row = screen.getByText("Uninstall Catalyst").closest('[data-slot="uninstall-row"]') as HTMLElement;
+    expect(row.textContent).toContain("Remove the app, its checks and local history.");
+    fireEvent.click(within(row).getByRole("button", { name: "Uninstall" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Uninstall Catalyst?" });
+    expect(dialog.textContent).toContain("Catalyst checks everything is gone before saying it’s done.");
+    expect(dialog.textContent).toContain("Your Mac will ask for your password.");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Continue" })).toBeTruthy();
     expect(dialog.textContent).not.toContain("the local trace included");
   });
 
-  it("lists what goes under Show Details: the history too, and the proxy only where this Mac has one", () => {
+  it("lists what goes under What else is removed?: the history too, and the proxy only where this Mac has one", () => {
     renderWith(<Uninstall onOpenHealth={() => undefined} onUninstalled={() => undefined} />, fakeCli({}));
-    fireEvent.click(screen.getByRole("button", { name: "Uninstall…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
     const dialog = screen.getByRole("alertdialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Show Details" }));
-    expect(dialog.textContent).toContain("history on this Mac, the local trace included");
-    expect(dialog.textContent).toContain("if this Mac has them");
+    fireEvent.click(within(dialog).getByRole("button", { name: "What else is removed?" }));
+    const removed = screen.getByRole("dialog", { name: "What else is removed?" });
+    expect(removed.textContent).toContain("Copies you exported separately stay where you saved them.");
+    expect(removed.textContent).toContain("findings and history on this Mac");
+    expect(removed.textContent).toContain("if this Mac has them");
   });
 
   it("says macOS asks for Touch ID or the password, which an agent cannot answer", () => {
     const { platform } = renderWith(<Uninstall onOpenHealth={() => undefined} onUninstalled={() => undefined} />, fakeCli({}));
-    fireEvent.click(screen.getByRole("button", { name: "Uninstall…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
     const dialog = screen.getByRole("alertdialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Show Details" }));
-    expect(dialog.textContent).toContain(platform.strings.systemConfirm);
+    fireEvent.click(within(dialog).getByRole("button", { name: "What else is removed?" }));
+    expect(screen.getByRole("dialog", { name: "What else is removed?" }).textContent).toContain(platform.strings.systemConfirm);
     expect(platform.strings.systemConfirm).toContain("Touch ID");
   });
 
-  it("closes the confirmation on Cancel without running anything", () => {
+  it("closes the confirmation on Keep Catalyst without running anything", () => {
     const cli = fakeCli({});
     renderWith(<Uninstall onOpenHealth={() => undefined} onUninstalled={() => undefined} />, cli);
-    fireEvent.click(screen.getByRole("button", { name: "Uninstall…" }));
-    expect(screen.getByRole("alertdialog", { name: "Uninstall OpenBox?" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
+    expect(screen.getByRole("alertdialog", { name: "Uninstall Catalyst?" })).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(screen.getByRole("button", { name: "Uninstall…" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Uninstall" })).toBeTruthy();
     expect(cli.calls).toHaveLength(0);
   });
 
@@ -376,7 +539,7 @@ describe("macOS in-app uninstall", () => {
     renderWith(<Uninstall onOpenHealth={() => undefined} onUninstalled={() => undefined} />, cli);
     start();
     expect((await screen.findByRole("alert")).textContent).toContain("governed agent session");
-    expect(await screen.findByRole("button", { name: "Retry Uninstall" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Resume removal" })).toBeTruthy();
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
@@ -385,10 +548,10 @@ describe("macOS in-app uninstall", () => {
     const release = cli.hold(purge);
     renderWith(<Uninstall onOpenHealth={() => undefined} onUninstalled={() => undefined} />, cli);
     start();
-    const button = screen.getByRole("button", { name: "Uninstall" }) as HTMLButtonElement;
+    const button = screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(true));
     release();
-    expect((await screen.findByRole("alert")).textContent).toContain("installed CLI reports 2");
+    expect((await screen.findByRole("alert")).textContent).toContain("Parts of Catalyst are out of step. Update Catalyst, then reopen it.");
   });
 });
 
@@ -397,7 +560,7 @@ describe("Windows external uninstall", () => {
     const cli = fakeCli({});
     const platform = fakePlatform(cli, { uninstall: { launch: vi.fn(async () => undefined) } });
     renderWith(<Uninstall onUninstalled={vi.fn()} />, cli, platform);
-    fireEvent.click(screen.getByRole("button", { name: "Uninstall…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
     await waitFor(() => expect(platform.uninstall.launch).toHaveBeenCalledOnce());
     expect(cli.calls).toEqual([]);
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -407,9 +570,9 @@ describe("Windows external uninstall", () => {
     const cli = fakeCli({});
     const launch = vi.fn().mockRejectedValueOnce(new Error("Could not open the installer")).mockResolvedValue(undefined);
     renderWith(<Uninstall onUninstalled={vi.fn()} />, cli, fakePlatform(cli, { uninstall: { launch } }));
-    fireEvent.click(screen.getByRole("button", { name: "Uninstall…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
     expect(await screen.findByText("Could not open the installer")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Retry Uninstall" }));
+    fireEvent.click(screen.getByRole("button", { name: "Resume removal" }));
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(2));
     expect(cli.calls).toEqual([]);
   });
@@ -419,7 +582,7 @@ describe("Windows external uninstall", () => {
     const cli = fakeCli({});
     const platform = fakePlatform(cli, { uninstall: { launch: vi.fn(async () => undefined) } });
     renderWith(<Uninstall onUninstalled={vi.fn()} />, cli, platform);
-    fireEvent.click(screen.getByRole("button", { name: "Retry Uninstall" }));
+    fireEvent.click(screen.getByRole("button", { name: "Resume removal" }));
     await waitFor(() => expect(platform.uninstall.launch).toHaveBeenCalledOnce());
     expect(cli.calls).toEqual([]);
   });

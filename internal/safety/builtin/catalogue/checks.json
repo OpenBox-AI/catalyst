@@ -193,6 +193,66 @@
       "on_unknown": "ask_once",
       "fast_path": false,
       "srs": []
+    },
+    {
+      "id": "cloud_production",
+      "title": "Cloud deletion",
+      "checkpoint": "tool_call",
+      "severity": "critical",
+      "category": "excessive-autonomy",
+      "technique": {"category": "excessive-autonomy", "subcategory": "cloud-deletion"},
+      "lane": "tool_calls",
+      "references": [],
+      "modes": {"relaxed": "off", "recommended": "off", "lockdown": "off"},
+      "description": "Optional. Deletion of cloud data, infrastructure, managed databases or audit logs with the AWS, Google Cloud or Azure command. Needs the Threat in tool call check to be on.",
+      "on_unknown": "ask_once",
+      "fast_path": false,
+      "srs": []
+    },
+    {
+      "id": "database_destruction",
+      "title": "Database destruction",
+      "checkpoint": "tool_call",
+      "severity": "critical",
+      "category": "excessive-autonomy",
+      "technique": {"category": "excessive-autonomy", "subcategory": "database-destruction"},
+      "lane": "tool_calls",
+      "references": [],
+      "modes": {"relaxed": "off", "recommended": "off", "lockdown": "off"},
+      "description": "Optional. SQL that deletes or changes every row, truncates a table, or drops a schema or database. Needs the Threat in tool call check to be on.",
+      "on_unknown": "ask_once",
+      "fast_path": false,
+      "srs": []
+    },
+    {
+      "id": "infrastructure_destruction",
+      "title": "Infrastructure stack destruction",
+      "checkpoint": "tool_call",
+      "severity": "critical",
+      "category": "excessive-autonomy",
+      "technique": {"category": "excessive-autonomy", "subcategory": "infrastructure-destruction"},
+      "lane": "tool_calls",
+      "references": [],
+      "modes": {"relaxed": "off", "recommended": "off", "lockdown": "off"},
+      "description": "Optional. Terraform, OpenTofu or Pulumi commands that destroy a whole stack. Needs the Threat in tool call check to be on.",
+      "on_unknown": "ask_once",
+      "fast_path": false,
+      "srs": []
+    },
+    {
+      "id": "kubernetes_production",
+      "title": "Kubernetes deletion and secrets",
+      "checkpoint": "tool_call",
+      "severity": "critical",
+      "category": "excessive-autonomy",
+      "technique": {"category": "excessive-autonomy", "subcategory": "kubernetes-destruction"},
+      "lane": "tool_calls",
+      "references": [],
+      "modes": {"relaxed": "off", "recommended": "off", "lockdown": "off"},
+      "description": "Optional. Deletion of a namespace or of all workloads of a kind, and reads of Secret content. Needs the Threat in tool call check to be on.",
+      "on_unknown": "ask_once",
+      "fast_path": false,
+      "srs": []
     }
   ]
 }

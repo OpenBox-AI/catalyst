@@ -2,10 +2,11 @@ import { type ReactNode, useEffect, useId, useState } from "react";
 import { cn } from "cn";
 import { Input } from "@/components/ui/input";
 import { useApp, useCli, useDevice, useDocument, useScanController } from "../app-context";
+import { messageOf } from "../cli/bridge";
 import type { ScanDoc, ScanFinding } from "../cli/scan";
 import { isVaultStatus, isVaultTemplates, type VaultTemplate } from "../cli/vault-types";
 import { Callout } from "../ui/callout";
-import { Button, Field, Upcoming, type ButtonSize } from "../ui/controls";
+import { Button, Field } from "../ui/controls";
 import { Icon, type IconName } from "../ui/icons";
 import { Note, SettingRow } from "../ui/layout";
 import { Badge, Card, ErrorNote, IconTile, Spinner, Toggle, toolName } from "../ui/parts";
@@ -13,7 +14,7 @@ import { PlanBadge } from "../ui/plan";
 import { accountOf, draftOf, ServicePicker } from "./Vault";
 import { SetupProgress, type Start } from "./Welcome";
 
-// The steps of a first run after protection is on: the first scan, then the Vault and Multiplayer,
+// The steps of a first run after protection is on: the first scan, Vault where supported, and Multiplayer,
 // each done right on its page (nothing opens a second window), then what was set up. Team features
 // show only to someone setting up for an organization; Just Me sees what Just Me gets.
 
@@ -36,7 +37,7 @@ const SEVERITY_TONE = { critical: "err", high: "err", medium: "warn", low: "gray
 
 /** The scanner's stages, in order, as the progress card names them. */
 const SCAN_STAGES: [string, string][] = [
-  ["discover", "Finding your agents’ settings, skills and hooks"],
+  ["discover", "Finding your agents’ settings and add-ons"],
   ["evaluate", "Checking what they can do"],
 ];
 
@@ -62,16 +63,16 @@ export function FirstScanBody() {
   if (scan.status === "running" || scan.status === "idle") {
     const at = scanStage(scan.activeStep);
     return (
-      <SetupProgress label={SCAN_STAGES[at]?.[1] ?? "Scanning"} value={(at + 0.5) / SCAN_STAGES.length} trailing={`Step ${at + 1} of ${SCAN_STAGES.length}`}>
-        The scan reads your agents’ local settings, skills, hooks and the files they touched. Results stay on this {device}. You can continue while it finishes.
+      <SetupProgress label={SCAN_STAGES[at]?.[1] ?? "Running Security Check"} value={(at + 0.5) / SCAN_STAGES.length} trailing={`Step ${at + 1} of ${SCAN_STAGES.length}`}>
+        Security Check reads your agents’ local settings, skills, hooks and the files they touched. Results stay on this {device}. You can continue while it finishes.
       </SetupProgress>
     );
   }
   if (scan.status === "error" || !scan.report) {
     return (
-      <Callout tone="warn" icon="scan" title="The scan didn’t finish"
-        action={<Button size="sm" variant="secondary" onClick={() => void scan.start()}>Run Again</Button>}>
-        {scan.error ?? "The scan could not produce a report."} You can also run it any time from Protection.
+      <Callout tone="warn" icon="scan" title="Security Check didn’t finish"
+        action={<Button size="sm" variant="secondary" onClick={() => void scan.start()}>Retry Security Check</Button>}>
+        {scan.error ?? "Security Check could not produce a report."} You can also run it any time from Protection.
       </Callout>
     );
   }
@@ -90,7 +91,7 @@ export function FirstScanBody() {
         ))}
       </dl>
       {findings.length === 0 ? (
-        <Callout tone="brand" icon="check" title="Nothing to look at">The scan found nothing that needs a rule or a change.</Callout>
+        <Callout tone="brand" icon="check" title="Nothing needs your attention">Security Check found nothing that needs a rule or a change.</Callout>
       ) : (
         <Card>
           {findings.slice(0, 4).map((f, i) => (
@@ -107,27 +108,22 @@ export function FirstScanBody() {
 const OTHER = "other";
 const NAME = /^[a-z0-9][a-z0-9._-]{0,47}$/;
 
-function UpcomingVaultButton({ size }: { size?: ButtonSize }) {
-  return <Upcoming label="Add to Vault"><Button size={size} disabled>Add to Vault</Button></Upcoming>;
-}
-
 /**
  * Adds an API key to the Vault on the page itself: a service (or any HTTPS API), its key, and a name
  * agents ask for. The key goes once to `vault account save` and is dropped from the form; macOS asks
  * to confirm the Keychain write. Other kinds of account (GitHub App, AWS, password) are on the Vault page.
  * `preset` opens it on a service and name, as "Add to Vault" on a key the scan found does.
  */
-function VaultQuickAdd({ taken, templates: list, upcoming, preset, onAdded }: {
+function VaultQuickAdd({ taken, templates: list, preset, onAdded }: {
   taken: string[];
   templates: VaultTemplate[];
-  upcoming?: boolean;
   preset?: { service: string; name: string };
   onAdded: (name: string) => void;
 }) {
   const id = useId();
   const { vault } = useApp().platform.strings;
   const save = useCli();
-  const disabled = upcoming || save.busy;
+  const disabled = save.busy;
   const [service, setService] = useState<string | null>(preset?.service ?? null);
   const [name, setName] = useState(preset?.name ?? "");
   const [apiUrl, setApiUrl] = useState("");
@@ -156,15 +152,14 @@ function VaultQuickAdd({ taken, templates: list, upcoming, preset, onAdded }: {
     }
   }
 
-  const picker = <ServicePicker templates={list} value={chosen} other={OTHER} disabled={disabled} onChange={(v) => { setService(v); setName(""); }} />;
   return (
     <section aria-labelledby={`${id}-h`} className="flex flex-col gap-2">
       <h2 id={`${id}-h`} className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Add a key</h2>
       <div className="flex flex-col gap-3.5 rounded-xl border bg-card px-5 py-4 shadow-xs">
-        {upcoming ? <Upcoming label="Service" side="right" className="self-start">{picker}</Upcoming> : picker}
+        <ServicePicker templates={list} value={chosen} other={OTHER} disabled={disabled} onChange={(v) => { setService(v); setName(""); }} />
         {template?.note && <Note>{template.note}</Note>}
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-          <Field label="Name" htmlFor={`${id}-name`} hint={nameTaken ? "Already in your Vault. Choose another name." : "What agents ask for"}>
+          <Field label="Name" htmlFor={`${id}-name`} hint={nameTaken ? "Already in your Vault. Choose another name." : "The name your agents use to ask for this key"}>
             <Input id={`${id}-name`} className="font-mono" value={name} placeholder={template?.id ?? "my-api"} autoComplete="off" spellCheck={false}
               disabled={disabled} onChange={(e) => setName(e.target.value)} />
           </Field>
@@ -179,9 +174,7 @@ function VaultQuickAdd({ taken, templates: list, upcoming, preset, onAdded }: {
               <Input id={`${id}-key`} type="password" value={key} autoComplete="off" spellCheck={false} className="min-w-0 flex-1 font-mono"
                 autoFocus={preset !== undefined} disabled={disabled} onChange={(e) => setKey(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") void add(); }} />
-              {upcoming ? <UpcomingVaultButton /> : (
-                <Button variant={ready ? "primary" : "secondary"} disabled={!ready} onClick={() => void add()}>{save.busy && <Spinner />}Add to Vault</Button>
-              )}
+              <Button variant={ready ? "primary" : "secondary"} disabled={!ready} onClick={() => void add()}>{save.busy && <Spinner />}Add to Vault</Button>
             </div>
           </Field>
         </div>
@@ -209,13 +202,11 @@ const HOW_IT_WORKS = ["An agent asks for a key", "You approve, for a set time", 
  * organization.
  */
 export function VaultBody({ mode, added, onAdded }: { mode: Start; added: string[]; onAdded: (name: string) => void }) {
-  const { platform } = useApp();
-  const { vault } = platform.strings;
-  const upcoming = platform.upcoming?.has("vault");
+  const { vault } = useApp().platform.strings;
   const scan = useScanController();
   const secrets = secretFindings(scan.report);
-  const status = useDocument(upcoming ? null : ["vault", "status"], isVaultStatus);
-  const templates = useDocument(upcoming ? null : ["vault", "templates"], isVaultTemplates);
+  const status = useDocument(["vault", "status"], isVaultStatus);
+  const templates = useDocument(["vault", "templates"], isVaultTemplates);
   const accounts = (status.doc?.accounts ?? []).filter((a) => !a.team).map((a) => a.name);
   const inVault = [...new Set([...accounts, ...added])];
   const earlier = accounts.filter((name) => !added.includes(name));
@@ -256,10 +247,9 @@ export function VaultBody({ mode, added, onAdded }: { mode: Start; added: string
                 <SettingRow key={`${f.rule_id}-${i}`} className="items-center" data-found-key
                   icon={<IconTile icon={moved ? "check" : "key"} tone={moved ? "success" : "warning"} />}
                   title={f.title}
-                  description={moved ? `In the Vault as ${moved} · remove it from ${whereOf(f)}` : whereOf(f)}
+                  description={moved ? `Now in the Vault as ${moved}. Remove it from ${whereOf(f)}.` : whereOf(f)}
                   control={moved
                     ? <Badge tone="ok">In the Vault</Badge>
-                    : upcoming ? <UpcomingVaultButton size="sm" />
                     : <Button size="sm" variant="secondary" onClick={() => addFound(i, f)}>Add to Vault</Button>} />
               );
             })}
@@ -276,7 +266,6 @@ export function VaultBody({ mode, added, onAdded }: { mode: Start; added: string
         key={preset?.nonce ?? 0}
         taken={inVault}
         templates={templates.doc?.templates ?? []}
-        upcoming={upcoming}
         preset={preset ? { service: preset.service, name: preset.name } : undefined}
         onAdded={(name) => {
           if (preset) setMovedFrom((m) => ({ ...m, [preset.finding]: name }));
@@ -314,44 +303,78 @@ function ExampleSession({ provider, branch, lines }: { provider: string; branch:
   );
 }
 
-/**
- * The Multiplayer step: a picture of two sessions side by side, and one switch for it, saved as the
- * `multiplayer` setting the moment it changes. An organization also sees what the Team plan adds.
- */
-export function MultiplayerBody({ mode, on, onChange }: { mode: Start; on: boolean; onChange: (on: boolean) => void }) {
-  const save = useCli();
+/** One switch for the selected agents, but config set confirms each provider separately. */
+export function useSetupMultiplayer(agents: string[]) {
+  const { runCli } = useApp();
+  const [on, setOn] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [retry, setRetry] = useState<{ providers: string[]; error: string; review: string } | null>(null);
+
   async function change(next: boolean) {
-    onChange(next);
-    const out = await save.run(["config", "set"], { changes: { multiplayer: String(next) } });
-    if (!out || out.kind !== "result" || !out.ok) onChange(!next);
+    if (busy || !agents.length) return;
+    setBusy(true);
+    const errors = new Map<string, string>();
+    // Keep the switch at its last confirmed value until every write succeeds. A retry
+    // only needs the agents that have yet to confirm the new value.
+    for (const provider of retry?.providers ?? agents) {
+      try {
+        const out = await runCli(["config", "set"], { provider, changes: { multiplayer: next } }).done;
+        if (out.kind === "error") errors.set(provider, out.message || out.code);
+        else if (out.kind !== "result" || !out.ok) errors.set(provider, "OpenBox couldn’t confirm the change.");
+      } catch (error) {
+        errors.set(provider, messageOf(error));
+      }
+    }
+    if (errors.size) {
+      const providers = [...errors.keys()];
+      const saved = agents.filter((agent) => !errors.has(agent));
+      const confirmed = saved.length ? `${next ? "On" : "Off"} for ${saved.map(toolName).join(" and ")}. ` : "";
+      setRetry({
+        providers,
+        error: providers.map((agent) => `${toolName(agent)} — ${errors.get(agent)}`).join(" "),
+        review: `${confirmed}Check ${providers.map(toolName).join(" and ")} in Settings.`,
+      });
+    } else {
+      setOn(next);
+      setRetry(null);
+    }
+    setBusy(false);
   }
+
+  const review = agents.length ? retry?.review : "You can change Agent Sync in Settings.";
+  return { on, busy, disabled: busy || !agents.length, error: retry?.error ?? null, review, change };
+}
+
+/** The Multiplayer step also shows what the Team plan adds for an organization. */
+export function MultiplayerBody({ mode, multiplayer }: { mode: Start; multiplayer: ReturnType<typeof useSetupMultiplayer> }) {
+  const { on, busy, disabled, error, review, change } = multiplayer;
   return (
     <>
-      <figure aria-label="Example: two sessions in the same repository, side by side" className="flex flex-col gap-2.5 rounded-xl border bg-muted/40 p-4">
+      <figure aria-label="Example: two chats in the same project, side by side" className="flex flex-col gap-2.5 rounded-xl border bg-muted/40 p-4">
         <figcaption className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Icon name="folder" size={14} /><span className="font-mono">~/work/api-service</span><span className="ml-auto">Example · Sessions › Live Now</span>
+          <Icon name="folder" size={14} /><span className="font-mono">~/work/api-service</span><span className="ml-auto">Example · Workspace</span>
         </figcaption>
         <div className={cn("flex flex-col gap-2.5 transition-opacity md:flex-row md:items-center", !on && "opacity-50")}>
           <ExampleSession provider="claude-code" branch="feat/login" lines={["edit src/auth/session.ts", "run npm test"]} />
           <span aria-hidden="true" className="flex flex-none items-center justify-center gap-1 text-xs text-muted-foreground md:flex-col md:gap-0.5">
-            <Icon name="handoff" size={18} className="rotate-90 text-primary md:rotate-0" />hand off
+            <Icon name="handoff" size={18} className="rotate-90 text-primary md:rotate-0" />hand over
           </span>
           <ExampleSession provider="codex" branch="feat/login" lines={["read src/auth/*.ts", "waiting for a task"]} />
         </div>
       </figure>
       <Card>
-        <SettingRow className="items-center" title="Multiplayer"
-          description="When two of your sessions work in the same repository, show them side by side and let one hand a task to the other."
-          control={<>{save.busy && <Spinner />}<Toggle label="Multiplayer" on={on} disabled={save.busy} onChange={(next) => void change(next)} /></>} />
+        <SettingRow className="items-center" title="Agent Sync"
+          description="When two of your chats work in the same project, see them side by side and let one hand a task to the other."
+          control={<>{busy && <Spinner />}<Toggle label="Agent Sync" on={on} disabled={disabled} onChange={(next) => void change(next)} /></>} />
         {mode === "org" && (
-          <SettingRow className="items-center" icon={<IconTile icon="org" />} title={<span className="flex items-center gap-2">Team presence <PlanBadge plan="team" /></span>}
+          <SettingRow className="items-center" icon={<IconTile icon="org" />} title={<span className="flex items-center gap-2">See teammates’ agents <PlanBadge plan="team" /></span>}
             description="See when a teammate’s agent is working in the same repository." />
         )}
       </Card>
-      <Note role="status">{on
+      <Note role="status">{busy ? "Saving Agent Sync…" : review ?? (on
         ? "On. It works right away, and you can turn it off in Settings."
-        : "Off. Your sessions run on their own. You can turn it on in Settings."}</Note>
-      <ErrorNote title="Couldn’t change Multiplayer" message={save.error} />
+        : "Off. Your sessions run on their own. You can turn it on in Settings.")}</Note>
+      <ErrorNote title="Couldn’t change Agent Sync" message={busy ? null : error} />
     </>
   );
 }
@@ -364,8 +387,8 @@ export function ReadyBody({ agents, missing = [], findings, vault, multiplayer, 
   agents: string[];
   missing?: string[];
   findings: number | null;
-  vault: string[];
-  multiplayer: boolean;
+  vault?: string[];
+  multiplayer: Pick<ReturnType<typeof useSetupMultiplayer>, "on" | "review">;
   onReview?: () => void;
 }) {
   const scan = useScanController();
@@ -373,20 +396,26 @@ export function ReadyBody({ agents, missing = [], findings, vault, multiplayer, 
   type Row = { title: string; description: string; icon: IconName; tone: "success" | "warning" | "brand"; right: ReactNode };
   const done = <Badge tone="ok">Done</Badge>;
   const rows: Row[] = [
-    { title: `${agents.length || "Your"} ${agents.length === 1 ? "agent" : "agents"} protected`, description: `${agents.length ? `${agents.map(toolName).join(" and ")}. ` : ""}Each action is checked before it runs.`, icon: "shield", tone: "success", right: done },
+    { title: `Checks are on for ${agents.length ? agents.map(toolName).join(" and ") : "your agents"}`, description: "Catalyst checks each action before it runs.", icon: "shield", tone: "success", right: done },
     findings !== null && findings > 0
-      ? { title: `First scan: ${findings} ${findings === 1 ? "thing" : "things"} to look at`, description: "Its findings are on the Protection page.", icon: "scan", tone: "warning", right: onReview && <Button size="sm" variant="secondary" onClick={onReview}>Review</Button> }
+      ? { title: `Security Check: ${findings} to review`, description: "Its findings are on the Protection page.", icon: "scan", tone: "warning", right: onReview && <Button size="sm" variant="secondary" onClick={onReview}>Review</Button> }
       : findings === 0
-        ? { title: "First scan: nothing to look at", description: "Run it again any time from Protection.", icon: "scan", tone: "success", right: done }
+        ? { title: "Security Check: nothing to review", description: "Run it again any time from Protection.", icon: "scan", tone: "success", right: done }
         : { title: "First scan", description: scan.status === "running" ? "Still running. Its results appear on Protection." : "Not finished. Run it any time from Protection.", icon: "scan", tone: "brand", right: <Badge>{scan.status === "running" ? "Running" : "Not run"}</Badge> },
+  ];
+  if (vault) rows.push(
     vaultStrings.unavailable
       ? { title: "Vault", description: vaultStrings.unavailable, icon: "key", tone: "brand", right: <Badge>Unavailable</Badge> }
       : vault.length
         ? { title: "Vault", description: `${vault.join(", ")} stored in your Keychain`, icon: "key", tone: "success", right: done }
         : { title: "Vault", description: "Ready when an agent needs an account. Add keys any time from the Vault page.", icon: "key", tone: "brand", right: <Badge>Skipped</Badge> },
-    { title: "Multiplayer", description: multiplayer ? "On for your sessions" : "Off. Turn it on any time in Settings", icon: "sessions", tone: multiplayer ? "success" : "brand", right: <Badge tone={multiplayer ? "ok" : "gray"}>{multiplayer ? "On" : "Off"}</Badge> },
-    ...missing.map((p): Row => ({ title: `${toolName(p)} isn’t protected`, description: `It isn’t installed on this ${device}. Add it any time from Settings.`, icon: "tools", tone: "brand", right: <Badge>Not installed</Badge> })),
-  ];
+  );
+  rows.push(
+    multiplayer.review
+      ? { title: "Agent Sync", description: multiplayer.review, icon: "sessions", tone: "warning", right: <Badge tone="warn">Check settings</Badge> }
+      : { title: "Agent Sync", description: multiplayer.on ? "On for your sessions" : "Off. Turn it on any time in Settings.", icon: "sessions", tone: multiplayer.on ? "success" : "brand", right: <Badge tone={multiplayer.on ? "ok" : "gray"}>{multiplayer.on ? "On" : "Off"}</Badge> },
+    ...missing.map((p): Row => ({ title: `${toolName(p)} isn’t checked`, description: `It isn’t installed on this ${device}. Add it any time from Settings.`, icon: "tools", tone: "brand", right: <Badge>Not installed</Badge> })),
+  );
   return (
     <Card>
       {rows.map((r) => (

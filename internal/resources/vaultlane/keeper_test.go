@@ -242,10 +242,11 @@ func TestAskApproveReuse(t *testing.T) {
 // Nothing secret reaches the record on disk, the logs, the status or the list.
 func TestSecretNeverStoredOrLogged(t *testing.T) {
 	var key string
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { key = r.Header.Get("Authorization") }))
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { key = r.Header.Get("Authorization") }))
 	defer up.Close()
 	api1 := model.VaultAccount{Name: "openai", Kind: model.VaultAPIKey, APIURL: up.URL + "/v1", KeyEnv: "OPENAI_API_KEY", BaseEnv: "OPENAI_BASE_URL"}
 	h := newHarness(t, loginAcct, api1)
+	h.k.client = up.Client()
 	h.grantFor(agent("s1"), api.Req{Account: "staging-admin"}, map[string]string{"password": "s3cr3t-value"})
 	g := h.grantFor(agent("s1"), api.Req{Account: "openai"}, map[string]string{"key": "sk-s3cr3t-key"})
 	req, _ := http.NewRequest("GET", g.Env["OPENAI_BASE_URL"]+"/models", nil)
@@ -389,7 +390,7 @@ func TestAccountChangeEndsGrants(t *testing.T) {
 func TestAPIKeyThroughProxy(t *testing.T) {
 	var mu sync.Mutex
 	var gotKey string
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		gotKey = r.Header.Get("Authorization")
 		mu.Unlock()
@@ -399,6 +400,7 @@ func TestAPIKeyThroughProxy(t *testing.T) {
 	acct := model.VaultAccount{Name: "openai", Kind: model.VaultAPIKey, APIURL: up.URL + "/v1",
 		KeyEnv: "OPENAI_API_KEY", BaseEnv: "OPENAI_BASE_URL", Scopes: []string{"read", "full"}}
 	h := newHarness(t, acct)
+	h.k.client = up.Client()
 	g := h.grantFor(agent("s1"), api.Req{Account: "openai", Scope: "read"}, map[string]string{"key": "sk-real-key"})
 	tok, base := g.Env["OPENAI_API_KEY"], g.Env["OPENAI_BASE_URL"]
 	if strings.Contains(tok, "sk-real") || !strings.HasPrefix(tok, "obxv_") || !strings.HasSuffix(base, "/v1") {
@@ -433,11 +435,12 @@ func TestAPIKeyThroughProxy(t *testing.T) {
 // raw_key: the key goes in Authorization with nothing before it (Linear, AssemblyAI).
 func TestAPIKeyRaw(t *testing.T) {
 	var gotKey string
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { gotKey = r.Header.Get("Authorization") }))
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { gotKey = r.Header.Get("Authorization") }))
 	defer up.Close()
 	acct := model.VaultAccount{Name: "linear", Kind: model.VaultAPIKey, APIURL: up.URL, RawKey: true,
 		KeyEnv: "LINEAR_API_KEY", BaseEnv: "LINEAR_API_URL", Scopes: []string{"full"}}
 	h := newHarness(t, acct)
+	h.k.client = up.Client()
 	g := h.grantFor(agent("s1"), api.Req{Account: "linear"}, map[string]string{"key": "lin_api_real"})
 	req, _ := http.NewRequest("POST", g.Env["LINEAR_API_URL"]+"/graphql", nil)
 	req.Header.Set("Authorization", g.Env["LINEAR_API_KEY"])
@@ -466,7 +469,7 @@ func TestGitHubRevokedOnEnd(t *testing.T) {
 	var mu sync.Mutex
 	revoked := map[string]int{}
 	n := 0
-	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	gh := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch r.Method {
@@ -482,6 +485,7 @@ func TestGitHubRevokedOnEnd(t *testing.T) {
 	defer gh.Close()
 	acct := model.VaultAccount{Name: "gh", Kind: model.VaultGitHub, AppID: "1", InstallationID: "2", APIURL: gh.URL}
 	h := newHarness(t, acct)
+	h.k.client = gh.Client()
 	g := h.grantFor(agent("s1"), api.Req{Account: "gh", Scope: "contents:write", Repos: []string{"widgets"}}, map[string]string{"private_key": pemKey})
 	if g.Env["GH_TOKEN"] != "ghs_live1" {
 		t.Fatalf("env %v", g.Env)
@@ -508,12 +512,13 @@ func TestGitHubRevokedOnEnd(t *testing.T) {
 }
 
 func TestMintFailureIsReported(t *testing.T) {
-	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	gh := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_, _ = io.WriteString(w, `{"message":"There is at least one repository that does not exist"}`)
 	}))
 	defer gh.Close()
 	h := newHarness(t, model.VaultAccount{Name: "gh", Kind: model.VaultGitHub, AppID: "1", InstallationID: "2", APIURL: gh.URL})
+	h.k.client = gh.Client()
 	a, _ := h.ask(agent("s1"), api.Req{Account: "gh", Repos: []string{"nope"}})
 	err := h.answer(a, true, map[string]string{"private_key": githubKey(t)})
 	if err == nil || !strings.Contains(err.Error(), "does not exist") || h.approval(a.ID).State != "failed" {
@@ -550,7 +555,7 @@ func TestNarrowedAccountFailsPending(t *testing.T) {
 
 // AWS: an STS session for the approved role, against a stand-in STS.
 func TestAWSSession(t *testing.T) {
-	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	sts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		if r.Form.Get("RoleArn") != "arn:aws:iam::1:role/read" || !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=AKIATEST/") {
 			w.WriteHeader(http.StatusForbidden)
@@ -562,6 +567,7 @@ func TestAWSSession(t *testing.T) {
 	}))
 	defer sts.Close()
 	h := newHarness(t, model.VaultAccount{Name: "aws", Kind: model.VaultAWS, APIURL: sts.URL, Scopes: []string{"arn:aws:iam::1:role/read"}})
+	h.k.client = sts.Client()
 	g := h.grantFor(agent("s1"), api.Req{Account: "aws", Scope: "read"}, map[string]string{"access_key_id": "AKIATEST", "secret_access_key": "long-lived"})
 	if g.Env["AWS_ACCESS_KEY_ID"] != "ASIASESSION" || strings.Contains(strings.Join(mapValues(g.Env), ","), "long-lived") {
 		t.Fatalf("env %v", g.Env)
@@ -634,7 +640,7 @@ func TestRestartEndsGrants(t *testing.T) {
 // A stream already flowing through the proxy is cut when its grant ends, not left to finish.
 func TestRevokeCutsAStream(t *testing.T) {
 	upstreamDone := make(chan struct{})
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(upstreamDone)
 		_, _ = io.WriteString(w, "data: first\n\n")
 		w.(http.Flusher).Flush()
@@ -646,6 +652,7 @@ func TestRevokeCutsAStream(t *testing.T) {
 	}))
 	defer up.Close()
 	h := newHarness(t, model.VaultAccount{Name: "openai", Kind: model.VaultAPIKey, APIURL: up.URL + "/v1"})
+	h.k.client = up.Client()
 	g := h.grantFor(agent("s1"), api.Req{Account: "openai"}, map[string]string{"key": "sk-real-key"})
 	req, _ := http.NewRequest("GET", g.Env["OPENBOX_VAULT_API_BASE"]+"/stream", nil)
 	req.Header.Set("Authorization", "Bearer "+g.Env["OPENBOX_VAULT_API_KEY"])
@@ -776,5 +783,93 @@ func TestCloseEndsEverything(t *testing.T) {
 	h.k.Close()
 	if gr := h.grant(g.Grant.ID); gr.Ended == nil || !strings.Contains(gr.EndReason, "stopped") {
 		t.Fatalf("a grant outlived the lane: %+v", gr)
+	}
+}
+
+func TestInvalidSavedAddressBlocksOnlyThatAccount(t *testing.T) {
+	h := newHarness(t, loginAcct)
+	h.k.mu.Lock()
+	h.k.accounts["old"] = &model.VaultAccount{Name: "old", Kind: model.VaultAPIKey, APIURL: "http://localhost.example"}
+	h.k.dirty = true
+	h.k.mu.Unlock()
+	h.k.Close()
+	h.k = h.open()
+	t.Cleanup(h.k.Close)
+	for _, provider := range []string{"claude", "codex", "muse"} {
+		c := agent(provider)
+		c.Agent, c.Session = provider, provider+":session"
+		if _, err := h.do(c, "/vault/request", api.Req{Account: "old", Purpose: "read"}); err == nil || !strings.Contains(err.Error(), "correct the API address in Vault") {
+			t.Fatalf("%s: %v", provider, err)
+		}
+		if a, _ := h.ask(c, api.Req{Account: loginAcct.Name}); a == nil {
+			t.Fatalf("%s: unrelated account blocked", provider)
+		}
+	}
+}
+
+// An ended GitHub grant records whether GitHub revoked its token, and when the token ends by
+// itself; a grant whose token the lane no longer holds says it could not be revoked.
+func TestGitHubRevocationIsRecorded(t *testing.T) {
+	pemKey := githubKey(t)
+	var mu sync.Mutex
+	refuse := false
+	gh := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method {
+		case http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"token":"ghs_live","expires_at":"2026-12-07T11:30:00Z"}`)
+		case http.MethodDelete:
+			if refuse {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer gh.Close()
+	acct := model.VaultAccount{Name: "gh", Kind: model.VaultGitHub, AppID: "1", InstallationID: "2", APIURL: gh.URL}
+	h := newHarness(t, acct)
+	h.k.client = gh.Client()
+	status := func(id string) model.VaultGrant {
+		h.k.mu.Lock()
+		defer h.k.mu.Unlock()
+		return *h.k.grant(id)
+	}
+
+	ok := h.grantFor(agent("s1"), api.Req{Account: "gh", Scope: "contents:read", TTLMinutes: 5}, map[string]string{"private_key": pemKey})
+	if g := status(ok.Grant.ID); g.CredentialExpires == nil || !g.CredentialExpires.Equal(time.Date(2026, 12, 7, 11, 30, 0, 0, time.UTC)) ||
+		g.RequestedMinutes != 5 || g.Revocation != "" {
+		t.Fatalf("live grant = %+v", g)
+	}
+	if _, err := h.do(agent("s1"), "/vault/revoke", api.Req{GrantID: ok.Grant.ID}); err != nil {
+		t.Fatal(err)
+	}
+	h.k.Wait()
+	if g := status(ok.Grant.ID); g.Revocation != model.RevocationConfirmed {
+		t.Fatalf("revoked grant = %q", g.Revocation)
+	}
+
+	mu.Lock()
+	refuse = true
+	mu.Unlock()
+	failed := h.grantFor(agent("s2"), api.Req{Account: "gh", Scope: "contents:read"}, map[string]string{"private_key": pemKey})
+	if _, err := h.do(agent("s2"), "/vault/revoke", api.Req{GrantID: failed.Grant.ID}); err != nil {
+		t.Fatal(err)
+	}
+	h.k.Wait()
+	if g := status(failed.Grant.ID); g.Revocation != model.RevocationFailed {
+		t.Fatalf("refused revocation = %q", g.Revocation)
+	}
+
+	// The lane dies without closing: the next one cannot revoke a token it never held.
+	lost := h.grantFor(agent("s3"), api.Req{Account: "gh", Scope: "contents:read"}, map[string]string{"private_key": pemKey})
+	next := h.open()
+	defer next.Close()
+	next.mu.Lock()
+	defer next.mu.Unlock()
+	if g := next.grant(lost.Grant.ID); g == nil || g.Ended == nil || g.Revocation != model.RevocationUnavailable || g.CredentialExpires == nil {
+		t.Fatalf("grant after a restart = %+v", g)
 	}
 }

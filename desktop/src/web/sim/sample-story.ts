@@ -1,9 +1,9 @@
 // The simulated Mac's history as one story, so every page agrees with every other: a developer's week
-// across four projects (the same ones the sample rules and FinOps tasks use), worked on by the two agents
+// across four projects (the same ones the sample rules and Costs tasks use), worked on by the two agents
 // OpenBox protects here, Claude Code and Codex (Muse Code is installed but Off, so it has no history).
 // Sessions, the decisions waiting, Activity's goal checks, today's findings and rule activity are all
 // derived from the rows below, so Overview's "Blocked today" is Activity's blocked count today, the
-// Decisions count is the sum of the groups, and a session's goal is its FinOps task's title. The app's
+// Decisions count is the sum of the groups, and a session's goal is its Costs task's title. The app's
 // rendering fixtures (src/testing) stay what they are: layout stress cases for the visual-acceptance page.
 import type { ActivityCounts, ActivityGroup, QualityItem, ReviewQuality, ReviewRule, TodayEntry } from "../../cli/types";
 import reviewWeek from "../../cli/__fixtures__/review__week.json.golden?raw";
@@ -130,7 +130,7 @@ const sum = (groups: ActivityGroup[]): ActivityCounts =>
 /** Overview's "Blocked today": the same count Activity's Goal Checks shows for today. */
 export const blockedToday = sum(CHECK_GROUPS).blocked;
 
-/** Today's safety findings: what OpenBox's built-in checks stopped, and one you allowed once. */
+/** Today's safety findings: what Catalyst's built-in checks stopped, and one you allowed once. */
 const FINDINGS_BLOCKED: TodayEntry[] = [
   { ts: at(27), finding_id: `finding-${id(201)}`, session_ref: sessionRef(2), rule_id: "sensitive_files/env", title: "Sensitive file read", category: "context-exfiltration", severity: "high", mode: "enforce", tool: "Read", path: "config/prod.env", outcome: "blocked" },
   { ts: at(64), finding_id: `finding-${id(202)}`, session_ref: sessionRef(1), rule_id: "dangerous_commands/git-reset-hard", title: "Discards uncommitted work", category: "excessive-autonomy", severity: "high", mode: "enforce", tool: "Bash", command: "git reset --hard origin/main", outcome: "blocked" },

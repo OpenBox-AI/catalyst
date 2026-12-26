@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -213,6 +214,12 @@ func TestAuthLoginPinsWithEachToolsAgentKey(t *testing.T) {
 
 	a, _, errb := testApp(nil)
 	d := cloudLoginDeps(a, srv.URL, "acme", false)
+	if _, err := d.signingKey(t.Context(), "claude-code"); !errors.Is(err, devconfig.ErrEnrollment) {
+		t.Fatal("accepted a foreign backend", err)
+	}
+	if err := devconfig.WriteConfig(filepath.Join(home, "claude-code", "dev.json"), devconfig.Update{BackendURL: srv.URL}); err != nil {
+		t.Fatal(err)
+	}
 	d.login = func(context.Context) (string, error) { return "user-jwt", nil }
 	d.nonce = func(context.Context, string) (string, error) { return "n", nil }
 	if code := a.claimAgents(context.Background(), d); code != exitOK {

@@ -6,7 +6,6 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/builtin"
-	"github.com/openbox-ai/openbox-shift-left/internal/safety/settings"
 )
 
 // Bind the pre-action verdict to the policy actually checked, including the
@@ -28,7 +27,7 @@ func (r *safetyRun) catalystPolicyValidator(team *TeamBlockList) func() bool {
 		if r.in.Personal {
 			return true
 		}
-		freshSettings, err := settings.Resolve(r.dir)
+		freshSettings, err := r.in.resolvePolicy(r.dir)
 		if err != nil || freshSettings.Mode(builtin.CheckOrgBlockList) != mode {
 			return false
 		}

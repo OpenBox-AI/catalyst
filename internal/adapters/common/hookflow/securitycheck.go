@@ -1,6 +1,7 @@
 package hookflow
 
 import (
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/decision"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/settings"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
@@ -22,17 +23,15 @@ const (
 	outcomeBlock checkOutcome = "block"
 )
 
-// outcomeFor maps a check's mode to its outcome. A mode the resolver did not
-// give (a check this build's catalogue does not name) enforces: the gate
-// never loosens because a setting is missing.
-func outcomeFor(mode string) checkOutcome {
-	switch mode {
-	case settings.Off:
-		return outcomeSkipped
-	case settings.Monitor:
+// checkTrace renders a table action in the existing trace vocabulary.
+func checkTrace(action decision.Action) checkOutcome {
+	if action.Stops() {
+		return outcomeBlock
+	}
+	if action == decision.Warn {
 		return outcomeWarn
 	}
-	return outcomeBlock
+	return outcomeSkipped
 }
 
 // hookCheckMode is a check's mode for one hook call. A Personal hook offers

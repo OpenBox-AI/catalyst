@@ -18,6 +18,7 @@ describe("last scan summary persistence", () => {
     const summary = persistScanSummary(withEvidence);
     expect(summary).toEqual({
       schema_version: 1,
+      run: report.run,
       scanned_at: report.scanned_at,
       outcome: report.outcome,
       counts: { scanned: 1, skipped: 0, truncated: 0, unavailable: 0, findings: 1 },
@@ -38,6 +39,22 @@ describe("last scan summary persistence", () => {
     window.localStorage.setItem(SCAN_SUMMARY_STORAGE_KEY, JSON.stringify(value));
     expect(readScanSummary()).toBeNull();
     expect(window.localStorage.getItem(SCAN_SUMMARY_STORAGE_KEY)).toBeNull();
+  });
+
+  it("keeps the summary of the scan that started last, whichever finished last", () => {
+    const later = { ...structuredClone(report), run: 200, scanned_at: "2026-11-11T00:00:00Z" };
+    const earlier = { ...structuredClone(report), run: 100, scanned_at: "2026-11-11T00:00:00Z" };
+    persistScanSummary(later);
+    // The earlier scan's report arrives after, with the same scanned_at: it does not replace the newer one.
+    expect(persistScanSummary(earlier).run).toBe(200);
+    expect(readScanSummary()?.run).toBe(200);
+  });
+
+  it("orders by finish time when either summary has no run number (an older CLI)", () => {
+    const { run: _run, ...unnumbered } = structuredClone(report);
+    persistScanSummary({ ...unnumbered, scanned_at: "2026-11-12T00:00:00Z" });
+    expect(persistScanSummary({ ...structuredClone(report), run: 5, scanned_at: "2026-11-11T00:00:00Z" }).scanned_at).toBe("2026-11-12T00:00:00Z");
+    expect(persistScanSummary({ ...structuredClone(report), run: 6, scanned_at: "2026-11-13T00:00:00Z" }).run).toBe(6);
   });
 
   it("clears the exact storage key", () => {

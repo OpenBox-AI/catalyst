@@ -64,6 +64,7 @@ func (a *app) runGateway(args []string) int {
 	logger := tracedLogger(a.stderr, "", 0)
 	settingsPath := a.laneSettingsPath(*settings)
 	spool := hookflow.Spool{Dir: devconfig.SpoolDir(gatewaySpoolSubdir)}
+	spool.DeliveryBinding, _ = devconfig.DeliveryBindingFor(gatewaySpoolProvider)
 	// The completeness net (see Sweeper); out here because probe-A mode still spools.
 	sweeper := hookflow.Sweeper{Spool: spool, Provider: gatewaySpoolProvider}
 	if !*refuseAll {

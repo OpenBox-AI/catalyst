@@ -30,6 +30,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/client/workloadauth"
 	"github.com/openbox-ai/openbox-shift-left/internal/provider"
 	"github.com/openbox-ai/openbox-shift-left/internal/readindex"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/store"
 	"github.com/openbox-ai/openbox-shift-left/internal/telemetry"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 	"github.com/openbox-ai/openbox-shift-left/internal/transport"
@@ -187,6 +188,11 @@ func (a *app) runDoctorReport() int {
 	a.reportSystemPAC()
 	a.reportBackupExclusion()
 	a.reportStoreSize()
+	if runtime.GOOS == "windows" {
+		if root, err := devconfig.Home(); err == nil {
+			a.row("storage schedule", "%s", windowsStorageSchedule(a.homeDir(), root))
+		}
+	}
 	a.reportSetAsideIndex()
 	a.reportCoverage()
 	if !standalone {
@@ -414,17 +420,20 @@ func (a *app) reportIdentities() {
 	fmt.Fprintln(a.stdout)
 }
 
-// reportLogin reports the saved OpenBox login by presence only: never its
+// reportLogin checks the saved login against its deployment locally: never its
 // value, a mask of it, or a trace of it, and without calling the identity
 // provider -- a report must not spend or rotate the login it describes.
 func (a *app) reportLogin() {
-	refresh, err := devconfig.ReadLoginRefreshToken()
-	alias, _, aerr := devconfig.ResolveOrganizationWithSource()
+	d, err := devconfig.CurrentDeployment()
+	if err != nil {
+		a.row("login", "deployment unavailable: %v", err)
+		return
+	}
+	d, refresh, err := devconfig.LoginFor(d.Backend, d.Organization)
+	alias := d.Organization
 	switch {
 	case err != nil:
-		a.row("login", "unreadable: %v", err)
-	case aerr != nil:
-		a.row("login", "organization unusable: %v", aerr)
+		a.row("login", "unavailable: %v", err)
 	case refresh != "" && alias != "":
 		a.row("login", "saved for %s  (used by `openbox init`; plaintext, enrols developer agents only)", alias)
 	case refresh != "":
@@ -454,8 +463,7 @@ func (a *app) reportLegacyIdentity(name, cfgPath string, ls devconfig.LegacyStor
 // "(derived)" everywhere it appears, never "DID", since a workload agent has
 // no developer_did on the backend at all -- the registered key's public
 // thumbprint, and the cached-token state. Nothing here ever reads or prints a
-// secret: the private key is parsed only to compute its public half's
-// thumbprint, and the cache is read for its expires_at field alone.
+// secret value into the output. Cache metadata must match this identity.
 func (a *app) reportV3Identity(name, cfgPath string, cfg devconfig.DevConfig) {
 	did, err := devconfig.AttributionDIDFor(cfg.AgentID)
 	if err != nil {
@@ -464,18 +472,21 @@ func (a *app) reportV3Identity(name, cfgPath string, cfg devconfig.DevConfig) {
 	}
 	a.row(name, "%s  agent %s (keycloak_workload), attribution %s (derived)", cfgPath, cfg.AgentID, did)
 
-	if kid, err := workloadKeyKid(name); err != nil {
+	creds, err := devconfig.ResolveCredentialsFor(name)
+	if err != nil {
 		a.row("", "key kid: unavailable; %v", err)
+		return
+	}
+	kid, err := workloadKeyKid(creds.WorkloadPrivateKey)
+	if err != nil {
+		a.row("", "key kid: unavailable; %v", err)
+		return
 	} else {
 		a.row("", "key kid %s", kid)
 	}
 
-	cachePath, err := devconfig.WorkloadTokenCachePathFor(name)
-	if err != nil {
-		a.row("", "token cache: unavailable; %v", err)
-		return
-	}
-	a.row("", "token cache: %s", tokenCacheState(cachePath, time.Now()))
+	binding := workloadauth.CacheBinding(creds.BaseURL, creds.APIKey, kid)
+	a.row("", "token cache: %s", tokenCacheState(creds.TokenCachePath, time.Now(), binding, kid))
 }
 
 // workloadKeyKid parses one tool's registered workload signing key -- from its
@@ -483,16 +494,7 @@ func (a *app) reportV3Identity(name, cfgPath string, cfg devconfig.DevConfig) {
 // thumbprint, the same kid value the backend holds. The private key itself is
 // parsed only long enough to reach its PublicKey field and is never returned,
 // logged, or otherwise retained.
-func workloadKeyKid(tool string) (string, error) {
-	envPath, err := devconfig.EnvFilePathFor(tool)
-	if err != nil {
-		return "", err
-	}
-	secrets, err := devconfig.ParseEnvFile(envPath)
-	if err != nil {
-		return "", err
-	}
-	raw := devconfig.FirstNonEmpty(os.Getenv(devconfig.EnvWorkloadPrivateKey), secrets[devconfig.EnvWorkloadPrivateKey])
+func workloadKeyKid(raw string) (string, error) {
 	if raw == "" {
 		return "", fmt.Errorf("no %s configured", devconfig.EnvWorkloadPrivateKey)
 	}
@@ -503,23 +505,22 @@ func workloadKeyKid(tool string) (string, error) {
 	return workloadauth.Thumbprint(&key.PublicKey)
 }
 
-// tokenCacheEntry reads only the one field this report ever needs. Decoding
-// into a struct that has no AccessToken field at all is the enforcement: the
-// bearer token bytes never enter this process's memory on the doctor path,
-// which is a stronger guarantee than "read but not printed".
+// Decode only non-secret metadata. Old and foreign records cannot be reused.
 type tokenCacheEntry struct {
-	ExpiresAt time.Time `json:"expires_at"`
+	ExpiresAt     time.Time `json:"expires_at"`
+	Binding       string    `json:"binding"`
+	KeyThumbprint string    `json:"key_thumbprint"`
 }
 
 // tokenCacheState answers absent | valid for Ns | expired Ns ago | unreadable
-// for one tool's workload-token cache, reading expires_at only. A missing
+// for one tool's workload-token cache, checking its binding first. A missing
 // file is "absent"; anything else this cannot parse -- corrupt JSON, a
 // permission error -- is "unreadable", since a cache is never load-bearing for
 // correctness (workloadauth.FileCache treats both the same way on the read
 // path this call is never sent to). A zero expires_at (a negative-cache-only
 // entry, with no live token) reads as "absent": there is no bearer to report
 // on.
-func tokenCacheState(path string, now time.Time) string {
+func tokenCacheState(path string, now time.Time, binding, kid string) string {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -534,55 +535,45 @@ func tokenCacheState(path string, now time.Time) string {
 	if entry.ExpiresAt.IsZero() {
 		return "absent"
 	}
+	if entry.Binding != binding || entry.KeyThumbprint != kid {
+		return "ignored (unbound or different deployment or identity)"
+	}
 	if now.Before(entry.ExpiresAt) {
 		return fmt.Sprintf("valid for %ds", int(entry.ExpiresAt.Sub(now).Seconds()))
 	}
 	return fmt.Sprintf("expired %ds ago", int(now.Sub(entry.ExpiresAt).Seconds()))
 }
 
-// reportURLDrift names a tool still pointing at coordinates the organization
-// has since changed. Called for a v3 identity (keyed on the tool having an
-// agent id, never on a legacy developer_did, which no store has held since
-// WriteWorkloadIdentity started clearing it): a legacy store's hooks already
-// send nothing, so a URL drift finding on top of that would be noise about a
-// store this binary cannot speak for regardless of which core it names.
-//
-// `auth` writes the organization's URLs once and `init` copies them into each
-// tool's own config, because one dev.json is loaded and never merged over
-// another. That copy is a second store for two fields, so an `auth` re-run
-// correcting a URL changes nothing for an already installed tool until that
-// tool re-runs `init`. Nothing else would ever say so: the tool keeps posting
-// to the old core, which answers 401, and a 401 never spends a delivery
-// attempt -- so the spool grows quietly and no message anywhere names a URL.
-//
-// Only a difference is printed. A line on every row, for every healthy
-// machine, is one people learn to skip.
+// An exported URL alone cannot hide a mismatch in a stored deployment.
 func (a *app) reportURLDrift(name string, org, tool devconfig.DevConfig) {
-	// Resolved values, not the stored strings. A config written before these
-	// fields existed, or by hand, carries no URL at all -- and an absent value
-	// resolves to the same built-in default the org may have written out in
-	// full, so comparing what is on disk calls that a drift and prints an empty
-	// string at the operator.
-	for _, f := range []struct{ label, env, org, tool string }{
-		{"core URL", devconfig.EnvBaseURL,
-			devconfig.FirstNonEmpty(org.BaseURL, devconfig.DefaultBaseURL),
-			devconfig.FirstNonEmpty(tool.BaseURL, devconfig.DefaultBaseURL)},
-		// No default for the backend: an unset one resolves to nothing, so an
-		// org value against an empty tool value is a real difference.
-		{"backend URL", devconfig.EnvBackendURL, org.BackendURL, tool.BackendURL},
-	} {
-		if f.org == "" || f.org == f.tool {
-			continue
-		}
-		// An exported value outranks both files, so neither is what the runtime
-		// uses and "re-run init" would change nothing. The environment is
-		// already named in the identity block above.
-		if a.getenv(f.env) != "" {
-			continue
-		}
-		a.row("", "%s differs from org (%s vs %s); re-run `openbox init --provider %s`",
-			f.label, f.tool, f.org, name)
+	actual, err := devconfig.ReportEndpoints(tool)
+	if err != nil {
+		a.row("", "deployment unavailable: %v", err)
+		return
 	}
+	if actual.Explicit {
+		return
+	}
+	expected, err := devconfig.StoredEndpoints(org)
+	if err != nil {
+		a.row("", "organization deployment unavailable: %v", err)
+		return
+	}
+	for _, f := range []struct{ label, org, tool string }{
+		{"core URL", expected.Core, actual.Core},
+		{"backend URL", expected.Backend, actual.Backend},
+	} {
+		if f.org != f.tool {
+			a.row("", "%s differs from org (%s vs %s); confirm with `openbox auth`, then re-run `openbox init --provider %s`", f.label, f.tool, f.org, name)
+		}
+	}
+	if devconfig.RequireEnrollment {
+		if _, err := devconfig.ResolveCredentialsFor(name); err != nil {
+			a.row("", "deployment unavailable: %v", err)
+			return
+		}
+	}
+	a.row("", "Core %s, backend %s", actual.Core, actual.Backend)
 }
 
 // retiredIdentityEnvNames are the v1 signing-identity exports: retired
@@ -594,29 +585,28 @@ var retiredIdentityEnvNames = []string{
 	devconfig.EnvDID, devconfig.EnvAgentPrivateKey, "OPENBOX_ED25519_SEED", "OPENBOX_SEED",
 }
 
-// reportIdentitySource names which source actually wins, because an exported
-// variable outranks every file above and a reader comparing a dashboard to a
-// dev.json would otherwise be comparing the wrong two things.
-//
-// The shadowing set is exactly the v3 credential sources
-// (resolveCredentialsFrom/EnvIdentityPresent): the obx_ key, the workload
-// signing key, and the agent id coordinate. The v1 exports
-// (retiredIdentityEnvNames) are a different question -- "is this set" rather
-// than "does this win" -- so they get their own line rather than joining the
-// shadowing sentence, which would otherwise claim a retired DID export still
-// outranks every file when nothing reads it any more.
+// Only a complete CI identity selects deployment URLs from the environment.
 func (a *app) reportIdentitySource() {
-	var shadowing []string
+	var supplied []string
 	for _, name := range []string{devconfig.EnvAPIKeyDirect, devconfig.EnvWorkloadPrivateKey, devconfig.EnvAgentID} {
 		if a.getenv(name) != "" {
-			shadowing = append(shadowing, name)
+			supplied = append(supplied, name)
 		}
 	}
-	if len(shadowing) == 0 {
-		a.row("in effect", "each tool's own files above")
+	if len(supplied) == 3 {
+		if d, err := devconfig.ReportEndpoints(devconfig.DevConfig{}); err != nil {
+			a.row("in effect", "CI deployment unavailable: %v", err)
+		} else {
+			a.row("in effect", "%s (environment); CI Core %s, backend %s", strings.Join(supplied, ", "), d.Core, d.Backend)
+		}
 	} else {
-		a.row("in effect", "%s (environment); this outranks every file above, for every tool",
-			strings.Join(shadowing, ", "))
+		a.row("in effect", "each tool's own files above")
+		if len(supplied) > 0 {
+			a.row("", "incomplete environment identity (%s); stored enrollment must still verify", strings.Join(supplied, ", "))
+		}
+		if a.getenv(devconfig.EnvBaseURL) != "" || a.getenv(devconfig.EnvBackendURL) != "" {
+			a.row("", "environment URL overrides ignored for stored identities")
+		}
 	}
 
 	var retired []string
@@ -831,7 +821,15 @@ func (a *app) reportLanes() {
 	// the certificate the intercepted handshakes are signed with, and nothing
 	// else prints it now that `init` reports lanes as a summary.
 	if openboxHome, err := devconfig.Home(); err == nil {
-		if caPath, _ := transport.CAPaths(openboxHome); fileExists(caPath) {
+		if a.managedRelay {
+			if fileExists(managedRootPEM()) {
+				a.row("relay CA", "%s", managedRootPEM())
+			}
+			cert, key := transport.CAPaths(openboxHome)
+			if fileExists(cert) || fileExists(key) {
+				a.row("WARNING", "Legacy Relay files remain. Run openbox relay disable to retire old trust or enable to migrate.")
+			}
+		} else if caPath, _ := transport.CAPaths(openboxHome); fileExists(caPath) {
 			a.row("relay CA", "%s", caPath)
 			if ca, err := transport.LoadOrCreateCA(openboxHome); err == nil && transport.CANeedsReissue(ca) {
 				a.row("WARNING", "legacy constrained CA: %s tunnelled, not intercepted, until it is "+
@@ -1701,4 +1699,34 @@ func (a *app) reportCodexContentSource() {
 		return
 	}
 	row("ok", "ok: Codex model-call content: the telemetry unit reads Codex's rollout from %s", sessions)
+}
+
+// Report the supervisor separately from whether any storage work succeeded.
+func windowsStorageSchedule(home, root string) string {
+	cfg, err := laneservice.ReadWindowsTaskConfig(laneservice.WindowsTaskPath(home, laneservice.ScannerLabel))
+	if err != nil || !protectionTaskMatchesHome(cfg, root) || !scannerTaskDirectory(cfg.Args, store.Dir(root)) {
+		return "scanner task descriptor missing or mismatched. Re-run init to repair"
+	}
+	task, err := inspectLaneTask(home, laneservice.ScannerLabel)
+	switch {
+	case err != nil:
+		return "cannot verify scanner task"
+	case !task.Exists:
+		return "scanner task missing. Re-run init to repair"
+	case !task.Enabled:
+		return "scanner task disabled"
+	case !task.Running:
+		return "scanner task stopped"
+	default:
+		return "scanner task running. Maintenance runs at startup and hourly"
+	}
+}
+
+func scannerTaskDirectory(args []string, dir string) bool {
+	for i, arg := range args {
+		if arg == "--safety-dir" && i+1 < len(args) {
+			return args[i+1] == dir
+		}
+	}
+	return false
 }

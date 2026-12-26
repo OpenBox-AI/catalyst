@@ -111,8 +111,10 @@ interface TimelineSnapshotBase extends TimelineBase { snapshot: string }
 interface TimelineV2Base extends TimelineProvenance { schema_version: 1; projection_version: 2; session_ref: string; snapshot: string }
 export interface TimelineListDoc extends TimelineV2Base {
   mode: "list"; recorded_as_of: string; items: TimelineItem[]; groups: TimelineGroup[]; page: TimelinePage;
-  session: { instruction_files: TimelineInstructionFile[] };
+  session: { instruction_files: TimelineInstructionFile[]; decisions?: TimelineDecisions };
 }
+/** What Catalyst did about the session's actions. A missing number was not recorded, which is not 0. */
+export interface TimelineDecisions { questions?: number; corrected?: number; stopped?: number; private?: boolean }
 export interface TimelineActivityDoc extends TimelineV2Base {
   mode: "activity"; activity: TimelineItem; content: Record<string, TimelineContent>; facts: TimelineFact[];
   checks: TimelineGovernance[]; evidence: string[]; usage: TimelineUsage[]; timing: TimelineTiming[]; representation_truncated?: Record<string, boolean>;
@@ -144,6 +146,7 @@ const instant = (v: unknown) => text(v, 64) && Number.isFinite(Date.parse(v));
 const completeness = (v: unknown) => member(v, ["complete", "partial", "unknown"]);
 const delivery = (v: unknown) => member(v, ["recorded_local", "accepted", "attempted", "queued", "failed", "unknown", "queue_refused"]);
 const label = (v: unknown) => text(v, 128) && /^[A-Za-z0-9][A-Za-z0-9_.:/-]*$/.test(v);
+const decisions = (v: unknown) => obj(v) && ["questions", "corrected", "stopped"].every((key) => optional(v, key, integer)) && optional(v, "private", boolean);
 const keys = (o: Obj, allowed: string[]) => Object.keys(o).every((key) => allowed.includes(key));
 
 function availability(v: unknown, withValue = false): boolean {
@@ -281,7 +284,7 @@ export function isTimeline(v: unknown): v is TimelineDoc {
   switch (v.mode) {
     case "list":
       return keys(v, [...common, "recorded_as_of", "items", "groups", "page", "session"]) && instant(v.recorded_as_of) && list(v.items, item) && v.items.length <= 25 &&
-        list(v.groups, group) && page(v.page) && obj(v.session) && list(v.session.instruction_files, instructionFile);
+        list(v.groups, group) && page(v.page) && obj(v.session) && list(v.session.instruction_files, instructionFile) && optional(v.session, "decisions", decisions);
     case "activity":
       return keys(v, [...common, "activity", "content", "facts", "checks", "evidence", "usage", "timing", "representation_truncated", "occurrences"]) && item(v.activity) &&
         dictionary(v.content, (c) => availability(c, true)) && list(v.facts, fact) && list(v.checks, governance) && list(v.evidence, evidenceID) &&

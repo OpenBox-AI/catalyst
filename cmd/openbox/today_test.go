@@ -24,8 +24,8 @@ var todayNow = time.Date(2026, 11, 9, 15, 4, 0, 0, time.UTC)
 
 // todaySeedFinding describes one finding to seed.
 type todaySeedFinding struct {
-	ref, rule, category, severity, mode, outcome, tool, path string
-	at                                                       time.Time
+	ref, rule, category, severity, mode, outcome, tool, path, invocation string
+	at                                                                   time.Time
 }
 
 // todaySeed writes findings through the local sink, as the hook does, and
@@ -54,7 +54,7 @@ func todaySeed(t *testing.T, home string, fs ...todaySeedFinding) []store.Record
 			safety["path"] = f.path
 		}
 		rec := store.Record{V: store.RecordVersion, TS: f.at, SessionRef: f.ref, Provider: "claude-code",
-			RequestID: req, Safety: safety, DedupeKey: store.DedupeKey(f.ref, f.rule, fp)}
+			RequestID: req, Safety: safety, DedupeKey: store.DedupeKey(f.ref, f.rule, fp), InvocationID: f.invocation}
 		if err := (sink.Local{Dir: store.Dir(home)}).Record(context.Background(), f.ref, []store.Record{rec}); err != nil {
 			t.Fatalf("seed finding %s: %v", f.rule, err)
 		}

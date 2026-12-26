@@ -1,6 +1,7 @@
 package hookflow
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,10 +30,12 @@ const (
 // limited to.
 type catalystClass struct {
 	proposal            rulechoice.Setting
-	class               string
+	class, subject      string
 	triggers            []string
 	moment, scope, from string
 	reconfirm           bool
+	// about is the subject the developer confirmed, if any.
+	about *rulechoice.Subject
 }
 
 // catalystClasses reads, for the Catalyst pass only, the class of each
@@ -42,20 +45,34 @@ type catalystClass struct {
 // most once per catalystClasses, which lives for one evaluation, so a class
 // compiled since is seen by the next one.
 type catalystClasses struct {
-	in      PerCallInput
-	state   constraints.State
-	home    string
-	homeErr error
-	sources map[string]string
-	store   *ruleclass.Snapshot
-	choices *rulechoice.Snapshot
+	evidence *RuntimeATRDecision
+	in       PerCallInput
+	state    constraints.State
+	home     string
+	homeErr  error
+	sources  map[string]string
+	store    *ruleclass.Snapshot
+	model    string
+	choices  *rulechoice.Snapshot
 	// runState caches runStateWrite for the one call under evaluation.
 	runState *string
+	// scopes is the use of rule scopes in this evaluation. The rest caches
+	// what is proven of its one action (scopeFacts), the files that proof
+	// stands on, and how many rules' paths were compared and would leave
+	// the rule out.
+	scopes                  ruleScopes
+	scope                   scopeFacts
+	scopeRead, scopeOK      bool
+	scopeBound              bool
+	facts                   []catalystFact
+	pathRules, pathExcluded int
+	// skipped is each rule's skip reason, which is asked for twice.
+	skipped map[string]string
 }
 
 func newCatalystClasses(in PerCallInput, state constraints.State) *catalystClasses {
 	home, err := devconfig.Home()
-	return &catalystClasses{in: in, state: state, home: home, homeErr: err, sources: map[string]string{}}
+	return &catalystClasses{in: in, state: state, home: home, homeErr: err, sources: map[string]string{}, scopes: currentRuleScopes()}
 }
 
 // of is a rule's class. An unclassified rule, an uncompiled one, and any
@@ -92,7 +109,11 @@ func (c *catalystClasses) session(uid string) (out catalystClass, developerSet b
 		case constraints.KindAdvisory:
 			return catalystClass{class: ruleclass.Workflow}, k.Check.Reason == constraints.DeveloperAdvisoryReason
 		case constraints.KindJudged:
-			return storedClass(k.Check.Applicability, k.Check.CommandTriggers), false
+			out = storedClass(k.Check.Applicability, k.Check.CommandTriggers)
+			if out.class == ruleclass.Workflow && k.Check.Subject == "ui" {
+				out.subject = k.Check.Subject
+			}
+			return out, false
 		}
 		return catalystClass{}, false
 	}
@@ -121,6 +142,7 @@ func (c *catalystClasses) file(rule constraints.ActiveRule) catalystClass {
 	if c.store == nil {
 		snap := ruleclass.Load(c.home)
 		c.store = &snap
+		c.model = lms.ResolveDefault(context.Background()).Identity()
 	}
 	if c.choices == nil {
 		snap := rulechoice.Load(c.home)
@@ -128,13 +150,17 @@ func (c *catalystClasses) file(rule constraints.ActiveRule) catalystClass {
 	}
 	id := ruleclass.RuleID(scope, r.Label)
 	entry, _ := c.store.Lookup(ruleclass.Key{Source: source, Rule: id, Text: r.Instruction, Version: lms.RuleCompilePromptVersion})
+	// An old model's subject hint must not narrow the current workflow.
+	if entry.Model != c.model {
+		entry.Subject = ""
+	}
 	// Compilation alone never turns a prohibition into a reminder.
 	if entry.Class == ruleclass.Workflow && constraints.StatesProhibition(rule.Text) {
 		entry.Class = ruleclass.Unclear
 	}
 	proposal := rulechoice.ProposalFromClass(entry.Class, entry.Triggers)
 	effective := c.choices.Resolve(source, id, ruleclass.TextHash(r.Instruction), proposal)
-	out := catalystClass{proposal: proposal, class: entry.Class, triggers: effective.Commands, moment: effective.Moment, scope: effective.Scope, from: effective.From, reconfirm: effective.Reconfirm}
+	out := catalystClass{subject: entry.Subject, proposal: proposal, class: entry.Class, triggers: effective.Commands, moment: effective.Moment, scope: effective.Scope, from: effective.From, reconfirm: effective.Reconfirm, about: effective.Subject}
 	switch effective.Mode {
 	case "reminder":
 		out.class = ruleclass.Workflow

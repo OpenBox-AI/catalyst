@@ -100,13 +100,34 @@ func TestResourcesVerbs(t *testing.T) {
 		t.Fatalf("a bad --auto-stop was sent: exit %d %q", code, errb.String())
 	}
 
+	for _, bad := range [][]string{{"config", "--runaway-stop", "maybe"}, {"incident", "ra07"}, {"incident", "ra07", "maybe"}} {
+		a, _, errb = testApp(nil)
+		if code := a.runResources(append(bad, "--dir", dir)); code != exitUsage {
+			t.Fatalf("%v was sent: exit %d %q", bad, code, errb.String())
+		}
+	}
+	for _, good := range [][]string{{"config", "--runaway-stop=false"}, {"incident", "ra07", "allow"}, {"incident", "ra07", "block"}} {
+		a, _, errb = testApp(nil)
+		if code := a.runResources(append(good, "--dir", dir)); code != exitOK {
+			t.Fatalf("%v: exit %d %q", good, code, errb.String())
+		}
+	}
+
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if got := strings.Join(l.paths, " "); got != "/acquire /release /review" {
+	if got := strings.Join(l.paths, " "); got != "/acquire /release /review /config /incident /incident" {
 		t.Fatalf("asked %s", got)
 	}
 	if q := l.asked[0]; q.Kind != "compose" || q.Purpose != "integration tests" || q.Via != "cli" {
 		t.Fatalf("acquire sent %+v", q)
+	}
+	if q := l.asked[3]; q.RunawayStop == nil || *q.RunawayStop {
+		t.Fatalf("config sent %+v", q)
+	}
+	for i, allow := range map[int]bool{4: true, 5: false} {
+		if q := l.asked[i]; q.IncidentID != "ra07" || q.Approve == nil || *q.Approve != allow {
+			t.Fatalf("incident sent %+v", q)
+		}
 	}
 	if q := l.asked[2]; q.DecisionID != "D1" || q.Verdict != "wrong" || q.Note != "I was using it" {
 		t.Fatalf("review sent %+v", q)

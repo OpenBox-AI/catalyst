@@ -23,6 +23,8 @@ export const timelineFilterChoices = {
   "evidence-state": ["complete", "partial", "unknown"],
   source: timelineSources,
 } as const;
+/** The records behind one number of the decision summary, as `--outcome` takes them. */
+export const timelineOutcomes = ["asked", "corrected", "stopped"] as const;
 export type TimelineFilterName = keyof typeof timelineFilterChoices;
 /** The flag names in the order the app sends them. */
 export const timelineFilterNames = Object.keys(timelineFilterChoices) as TimelineFilterName[];
@@ -38,7 +40,34 @@ export interface StepEvent extends Versioned {
   name: string;
   status: string;
   detail?: string;
+  /** An uninstall step's item (its path), shared by the plan's step and the removal's. */
+  item?: string;
+  /** What the item is: hooks, plugin, credentials, directory, app_data, home, ... */
+  kind?: string;
+  /** planned (the plan, `uninstall --dry-run` included), then removed, retained or failed. */
+  outcome?: "planned" | "removed" | "retained" | "failed";
   [extra: string]: unknown;
+}
+
+/** `openbox auth --review --json`: what the organization asks of this developer, read with their login before
+ *  any agent is linked. `available` is false (reason `not_supported_by_server`) until the server offers it; the
+ *  lists are then empty, not unknown entries. */
+export interface OrganizationReviewEvent extends Versioned {
+  event: "organization_review";
+  organization: string;
+  available: boolean;
+  reason?: string;
+  required_rules: { id: string; title: string; action: "block" | "warn" | "observe" | string }[];
+  reviewer: { name: string; email?: string } | null;
+  locks: { key: string; value: unknown }[];
+}
+
+export function isOrganizationReview(v: unknown): v is OrganizationReviewEvent {
+  if (!isObj(v) || v.event !== "organization_review" || typeof v.organization !== "string" || typeof v.available !== "boolean") return false;
+  const rules = Array.isArray(v.required_rules) && v.required_rules.every((r) => isObj(r) && typeof r.id === "string" && typeof r.title === "string" && typeof r.action === "string");
+  const locks = Array.isArray(v.locks) && v.locks.every((l) => isObj(l) && typeof l.key === "string");
+  const reviewer = v.reviewer === null || (isObj(v.reviewer) && typeof v.reviewer.name === "string");
+  return rules && locks && reviewer;
 }
 
 export interface ResultEvent extends Versioned {
@@ -93,7 +122,7 @@ export interface VersionDoc extends Versioned {
 
 /**
  * A coding tool's own CLI sign-in, the CLI OpenBox lists models and runs checks through. Absent when the
- * CLI is not installed or its sign-in cannot be read; only a signed-out CLI is offered Sign In….
+ * CLI is not installed or its sign-in cannot be read; only a signed-out CLI is offered Sign in….
  */
 export type SignInState = "signed_in" | "signed_out";
 
@@ -249,7 +278,13 @@ export interface RelayStatus {
   consent: "granted" | "declined" | "not_asked";
   /** This OS has a system proxy the relay can be reached by. */
   available: boolean;
-  /** The system proxy points at the relay. */
+  /** Absent when the platform or CLI cannot determine VPN state. */
+  vpn_active?: boolean;
+  pending?: boolean;
+  problem?: string;
+  last_capture?: string;
+  last_source?: string;
+  /** The live proxy, certificate and relay script were verified. */
   active: boolean;
   providers: string[];
   /** Tools whose calls the relay has actually recorded since the system proxy was set. */
@@ -375,7 +410,8 @@ export interface ConfigGetDoc extends Versioned {
 
 export interface TodayEntry {
   ts: string;
-  /** "rule" for an action one of your or your organization's rules stopped; absent for a safety finding. */
+  /** "rule" for an action one of your or your organization's rules stopped, "catalyst" for one
+   *  Catalyst's own checks stopped; absent for a safety finding. */
   kind?: string;
   finding_id: string;
   session_ref: string;
@@ -625,6 +661,23 @@ export interface RestoreDoc extends Versioned {
   result?: RestoreResult;
 }
 
+/** `openbox restore <id> --diff <path> --json`: what restoring would change in one planned file, from the file as
+ *  it is now to the snapshot's version. It only reads. `diff` is a unified diff ("-" what the current file loses,
+ *  "+" what comes back), absent when `binary` or `too_large` says why there is none, or when nothing differs. */
+export interface RestoreDiffDoc extends Versioned {
+  snapshot: RestoreDoc["snapshot"];
+  path: string;
+  action: RestoreChange["action"];
+  reason?: RestoreReason;
+  current_absent?: boolean;
+  snapshot_absent?: boolean;
+  binary?: boolean;
+  too_large?: boolean;
+  added: number;
+  removed: number;
+  diff?: string;
+}
+
 /** The session goal: the latest statement of intent, from a prompt (`extracted`) or set by you (`cli`). */
 export interface GoalView {
   source?: string;
@@ -692,6 +745,9 @@ export interface SessionDoc extends Versioned {
   transfer_review?: TransferReview;
   tracked_rules?: {ref: string; rule_uid: string; mode: string; outcome: string; acknowledged?: boolean; delivered?: boolean}[];
   pending_handoff?: string;
+  readiness_complete?: boolean;
+  readiness_checked_at?: string;
+  retired_violations?: { source: string; ref: string; checked_at?: string }[];
   rule_reviews?: RuleReview[];
   advisory_only?: boolean;
   archived?: boolean;
@@ -748,7 +804,19 @@ export interface OrgBlock {
   answer?: string;
 }
 
+export const WORKSPACE_VIEWS = ["chats", "unconfirmed", "background", "all"] as const;
+export type WorkspaceView = typeof WORKSPACE_VIEWS[number];
+const ORIGIN_REASONS = [
+  "provider_user", "verified_launch", "verified_adoption", "linked_child", "unlinked_child",
+  "provider_background", "missing_evidence", "conflict",
+] as const;
+
 export interface SessionListEntry {
+  /** Main Git checkout for display grouping only. Session actions use project_root. */
+  project_group_root?: string;
+  origin?: "subagent" | "background" | "user" | "unknown";
+  origin_reason?: typeof ORIGIN_REASONS[number];
+  parent_session_ref?: string;
   archived?: boolean;
   backup_id?: string;
   session_id: string;
@@ -767,11 +835,19 @@ export interface SessionListEntry {
 }
 
 export interface SessionListDoc extends Versioned {
+  workspace_view?: WorkspaceView;
+  origin_version?: 1;
+  ancestors?: SessionListEntry[];
   sessions: SessionListEntry[];
   page: PageInfo;
 }
 
 export interface RuleReview {
+  applicability?: "applies" | "not_applicable" | "uncertain";
+  verification?: "pending" | "verified" | "violated" | "unverified";
+  source?: string;
+  constraint_id?: string;
+  applies_because?: string;
   title: string;
   reason: string;
   next_step: string;
@@ -928,6 +1004,17 @@ export interface RuleModeSetting {
   reconfirm?: boolean;
   text_hash?: string;
   states_prohibition?: boolean;
+  /** Whether this version lets the developer confirm what a rule is about. */
+  scope_review?: boolean;
+  about?: string[];
+  suggested_about?: string[];
+}
+
+/** What a rule's scope would do, from `rules scope --preview`. */
+export interface RuleScopePreview {
+  checked: string;
+  skipped: string;
+  unmatched?: string[];
 }
 
 export interface LocalRuleEntry extends Rule, RuleModeSetting {
@@ -1120,8 +1207,24 @@ export function isRestore(v: unknown): v is RestoreDoc {
     (r.safety_snapshot === undefined || str(r, "safety_snapshot")) && (r.stale_preview === undefined || typeof r.stale_preview === "boolean");
 }
 
+export function isRestoreDiff(v: unknown): v is RestoreDiffDoc {
+  const flag = (k: string) => isObj(v) && (v[k] === undefined || typeof v[k] === "boolean");
+  return versioned(v) && isObj(v.snapshot) && str(v.snapshot, "id") && str(v, "path") &&
+    (v.action === "restore" || v.action === "delete" || v.action === "conflict") &&
+    typeof v.added === "number" && typeof v.removed === "number" && (v.diff === undefined || str(v, "diff")) &&
+    ["current_absent", "snapshot_absent", "binary", "too_large"].every(flag);
+}
+
 export function isSessionList(v: unknown): v is SessionListDoc {
-  return versioned(v) && every(v, "sessions", (s) => str(s, "session_id") && sessionRef(s.session_ref) && str(s, "tool") && isObj(s.goal)) && isPageInfo(v.page);
+  if (!versioned(v)) return false;
+  const projected = v.workspace_view !== undefined || v.origin_version !== undefined;
+  if (projected && (v.origin_version !== 1 || !WORKSPACE_VIEWS.some(view => view === v.workspace_view))) return false;
+  const entry = (s: Obj) => str(s, "session_id") && sessionRef(s.session_ref) && str(s, "tool") && isObj(s.goal) &&
+    (!projected || (["user", "subagent", "background", "unknown"].some(origin => s.origin === origin) &&
+      ORIGIN_REASONS.some(reason => s.origin_reason === reason) && bool(s, "pending_question"))) &&
+    (s.parent_session_ref === undefined || sessionRef(s.parent_session_ref));
+  return every(v, "sessions", entry) &&
+    (v.ancestors === undefined || every(v, "ancestors", entry)) && isPageInfo(v.page);
 }
 
 function isAttentionAction(value: unknown): value is AttentionAction {
@@ -1137,6 +1240,9 @@ function isAttentionAction(value: unknown): value is AttentionAction {
 function validRuleReviews(doc: Obj): boolean {
   return doc.rule_reviews === undefined || every(doc, "rule_reviews", (review) =>
     str(review, "title") && str(review, "reason") && str(review, "next_step") &&
+    ["source", "constraint_id", "applies_because"].every((key) => review[key] === undefined || str(review, key)) &&
+    (review.applicability === undefined || ["applies", "not_applicable", "uncertain"].some((v) => v === review.applicability)) &&
+    (review.verification === undefined || ["pending", "verified", "violated", "unverified"].some((v) => v === review.verification)) &&
     nonNegativeInt(review.count) && review.count > 0 && typeof review.outstanding === "boolean" &&
     Array.isArray(review.refs) && review.refs.length === review.count && review.refs.every((ref) => typeof ref === "string"));
 }
@@ -1171,6 +1277,10 @@ export function isSession(v: unknown): v is SessionDoc {
     optionalTransferReview(v.transfer_review) &&
     every(v, "constraints", (c) => str(c, "id") && str(c, "text")) &&
     (v.tracked_rules === undefined || every(v, "tracked_rules", (r) => str(r,"ref") && str(r,"rule_uid") && str(r,"mode") && str(r,"outcome"))) &&
+    (v.readiness_complete === undefined || typeof v.readiness_complete === "boolean") &&
+    (v.readiness_checked_at === undefined || str(v, "readiness_checked_at")) &&
+    (v.retired_violations === undefined || every(v, "retired_violations", (item) =>
+      str(item, "source") && str(item, "ref") && (item.checked_at === undefined || str(item, "checked_at")))) &&
     validRuleReviews(v) &&
     (v.pending_handoff === undefined || str(v, "pending_handoff")) &&
     (v.questions === undefined || every(v, "questions", isAttentionItem));

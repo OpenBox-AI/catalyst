@@ -215,15 +215,17 @@ func (f *fixture) handler() func(name string, args []string) ([]byte, error) {
 			f.enabled[cmdArgs[1]] = cmdArgs[2] == "on"
 			return nil, nil
 		case cmd == "security" && matchesPrefix(cmdArgs, "add-trusted-cert"):
-			return nil, nil
-		case cmd == "security" && matchesPrefix(cmdArgs, "trust-settings-export", "-d"):
-			raw := `<plist><dict><key>trustVersion</key><integer>1</integer><key>trustList</key><dict><key>` + f.sha1 + `</key><dict/></dict></dict></plist>`
-			return nil, os.WriteFile(cmdArgs[2], []byte(raw), 0o600)
-		case cmd == "security" && matchesPrefix(cmdArgs, "verify-cert"):
-			if f.sha1 == "" {
-				return nil, errors.New("certificate is not trusted")
+			if !matchesPrefix(cmdArgs, "add-trusted-cert", "-d", "-r", "trustRoot", "-p", "ssl", "-k", systemKeychainPath) {
+				return nil, errors.New("expected SSL-only trust")
 			}
 			return nil, nil
+		case cmd == "security" && matchesPrefix(cmdArgs, "trust-settings-export"):
+			entry := ""
+			if cmdArgs[1] == "-d" {
+				entry = `<key>` + f.sha1 + `</key><dict>` + sslSettings + `</dict>`
+			}
+			raw := `<plist><dict><key>trustVersion</key><integer>1</integer><key>trustList</key><dict>` + entry + `</dict></dict></plist>`
+			return nil, os.WriteFile(cmdArgs[len(cmdArgs)-1], []byte(raw), 0o600)
 		case cmd == "security" && matchesPrefix(cmdArgs, "find-certificate"):
 			var b strings.Builder
 			for _, h := range append([]string{f.sha1}, f.alsoPresent...) {
@@ -1089,11 +1091,7 @@ func TestActivateDoesNotTouchOldTrustWhenSHA1Matches(t *testing.T) {
 	}
 }
 
-// TestFailedPastPreflightCarriesManualCommands: a Failed outcome after the
-// preflight stage (here, the trust write itself) must still hand the
-// developer the commands to finish activation by hand, matching the
-// Declined/preflight-Failed paths.
-func TestFailedPastPreflightCarriesManualCommands(t *testing.T) {
+func TestFailedPastPreflightRequiresCheckedRetry(t *testing.T) {
 	withSeams(t, 501, true)
 	home := t.TempDir()
 	plan := testPlan(t, home)
@@ -1112,14 +1110,8 @@ func TestFailedPastPreflightCarriesManualCommands(t *testing.T) {
 	if len(outcome.Manual) == 0 {
 		t.Fatal("a Failed outcome past preflight carries no manual recovery commands")
 	}
-	var found bool
-	for _, cmd := range outcome.Manual {
-		if strings.Contains(cmd, "add-trusted-cert") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("Manual does not include the trust command: %v", outcome.Manual)
+	if !reflect.DeepEqual(outcome.Manual, []string{"openbox relay enable"}) {
+		t.Errorf("unsafe recovery commands: %v", outcome.Manual)
 	}
 }
 
@@ -1500,7 +1492,7 @@ func TestManualDeactivateAbsentURLRequiresTerminalRetry(t *testing.T) {
 	cmds := manualDeactivateCommandsDarwin(SystemEntry{
 		Scopes: []ProxyScope{{Service: "Wi-Fi", PriorURLPresent: false, PriorEnabled: true}},
 	})
-	if len(cmds) != 1 || !strings.Contains(cmds[0], "openbox uninstall") || !strings.Contains(cmds[0], "terminal") {
+	if len(cmds) != 1 || cmds[0] != "openbox uninstall" {
 		t.Fatalf("absent-URL manual recovery = %v, want a terminal retry through the exact restore path", cmds)
 	}
 	if strings.Contains(cmds[0], "setautoproxystate") {
@@ -1568,4 +1560,51 @@ func TestActivateTracesCATrustReadbackAndPACWriteSteps(t *testing.T) {
 
 func pemEncodeCert(der []byte) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+func TestActivateRejectsBroadTrustInAnyDomainBeforePAC(t *testing.T) {
+	for _, domain := range []string{"admin", "user", "system"} {
+		t.Run(domain, func(t *testing.T) {
+			withSeams(t, 501, true)
+			plan := testPlan(t, t.TempDir())
+			sha1, err := sha1Fingerprint(plan.CAPEM)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := newFixture(t, []string{"Wi-Fi"}, nil, sha1)
+			base := f.handler()
+			rec := &recorder{t: t, handle: func(name string, args []string) ([]byte, error) {
+				if name == "security" && matchesPrefix(args, "trust-settings-export") {
+					observed := "user"
+					switch args[1] {
+					case "-d":
+						observed = "admin"
+					case "-s":
+						observed = "system"
+					}
+					if observed == domain {
+						raw := `<plist><dict><key>trustVersion</key><integer>1</integer><key>trustList</key><dict><key>` + sha1 + `</key><dict/></dict></dict></plist>`
+						return nil, os.WriteFile(args[len(args)-1], []byte(raw), 0600)
+					}
+				}
+				return base(name, args)
+			}}
+			outcome, err := ActivateSystemPAC(context.Background(), rec.run, plan)
+			if err != nil || outcome.Class != Failed {
+				t.Fatalf("activation with broad override: %+v, %v", outcome, err)
+			}
+			removed := false
+			for _, call := range rec.calls {
+				if isCall(call, "networksetup", "-setautoproxyurl") || isCall(call, "networksetup", "-setautoproxystate") {
+					t.Fatal("PAC changed with broad trust")
+				}
+				if isCall(call, "security", "remove-trusted-cert", "-d", plan.CAPath) {
+					removed = true
+				}
+			}
+			if !removed {
+				t.Fatal("administrator trust was not rolled back")
+			}
+		})
+	}
 }

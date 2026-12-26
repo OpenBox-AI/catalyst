@@ -237,3 +237,19 @@ func TestChildAllowReasonReachesOnlyItsNextPermittedModelCall(t *testing.T) {
 		t.Fatalf("the child received the same decision twice: %q", out)
 	}
 }
+
+func TestRecordedSubagentUsesSavedParent(t *testing.T) {
+	t.Setenv(devconfig.EnvSpoolDir, t.TempDir())
+	l := lifecycle{Dir: lifecycleDir(DefaultSpoolDir())}
+	l.saveLink(subagentLink{ChildSessionID: "child", ParentSessionID: "parent"})
+	ev := HookEvent{SessionID: "child", ChildSessionID: "child", SubagentID: "verify-reminder"}
+	if child, parent, bg := ev.RecordedSubagent(); child != "child" || parent != "parent" || !bg {
+		t.Fatalf("got (%q,%q,%t)", child, parent, bg)
+	}
+	for _, parent := range []string{"child", "../invalid", ""} {
+		l.saveLink(subagentLink{ChildSessionID: "child", ParentSessionID: parent})
+		if got := RecordedParent("child"); got != "" {
+			t.Fatalf("accepted invalid parent %q", got)
+		}
+	}
+}

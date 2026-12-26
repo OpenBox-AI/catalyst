@@ -4,7 +4,6 @@ package main
 
 import (
 	"crypto/sha1"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"os"
@@ -93,7 +92,7 @@ func verifySelfForElevation(exe string) error {
 		return fmt.Errorf("%s is not under Program Files; only a copy there can be raised to administrator safely. "+
 			"Install OpenBox for all users, or use the OpenBox app", exe)
 	}
-	return evaluateSignature(verifySignature(exe), windowsSignerThumbprint, windowsAllowTestRoot == "1")
+	return verifyPinnedSigner(exe)
 }
 
 // HRESULTs WinVerifyTrust returns (winerror.h).
@@ -111,12 +110,16 @@ const (
 )
 
 var (
-	crypt32              = windows.NewLazySystemDLL("crypt32.dll")
-	procCryptMsgGetParam = crypt32.NewProc("CryptMsgGetParam")
-	procCryptMsgClose    = crypt32.NewProc("CryptMsgClose")
-	shell32              = windows.NewLazySystemDLL("shell32.dll")
-	procShellExecuteExW  = shell32.NewProc("ShellExecuteExW")
+	wintrust            = windows.NewLazySystemDLL("wintrust.dll")
+	procTrustProvider   = wintrust.NewProc("WTHelperProvDataFromStateData")
+	procTrustSigner     = wintrust.NewProc("WTHelperGetProvSignerFromChain")
+	shell32             = windows.NewLazySystemDLL("shell32.dll")
+	procShellExecuteExW = shell32.NewProc("ShellExecuteExW")
 )
+
+func verifyPinnedSigner(path string) error {
+	return evaluateSignature(verifySignature(path), windowsSignerThumbprint, windowsSelfSignedSHA256, windowsAllowTestRoot == "1")
+}
 
 // verifySignature asks Windows whether path carries a valid Authenticode
 // signature, checking revocation over the whole chain, then reads the signer
@@ -135,21 +138,25 @@ func verifySignature(path string) sigFacts {
 		RevocationChecks:                windows.WTD_REVOKE_WHOLECHAIN,
 		UnionChoice:                     windows.WTD_CHOICE_FILE,
 		FileOrCatalogOrBlobOrSgnrOrCert: unsafe.Pointer(fileInfo),
-		StateAction:                     windows.WTD_STATEACTION_IGNORE,
+		StateAction:                     windows.WTD_STATEACTION_VERIFY,
 	}
 	verr := windows.WinVerifyTrustEx(windows.InvalidHWND, &windows.WINTRUST_ACTION_GENERIC_VERIFY_V2, data)
-	runtime.KeepAlive(fileInfo)
-	runtime.KeepAlive(p16)
+	defer func() {
+		data.StateAction = windows.WTD_STATEACTION_CLOSE
+		_ = windows.WinVerifyTrustEx(windows.InvalidHWND, &windows.WINTRUST_ACTION_GENERIC_VERIFY_V2, data)
+		runtime.KeepAlive(fileInfo)
+		runtime.KeepAlive(p16)
+	}()
 	f.Status, f.Detail = classifyTrust(verr)
 	if f.Status == "trusted" || f.Status == "untrusted_root" {
-		if cert, der, err := signerCertificate(path); err == nil {
-			sum := sha1.Sum(der)
-			f.Thumbprint = strings.ToUpper(fmt.Sprintf("%x", sum[:]))
-			if cert != nil {
-				f.Subject = cert.Subject.String()
-			}
-		} else {
-			f.Status, f.Detail = "error", "signature verified but the signer certificate could not be read: "+err.Error()
+		der, selfSigned := signerCertificate(data.StateData, verr)
+		if len(der) == 0 {
+			f.Status, f.Detail = "error", "could not identify the Authenticode signer verified by Windows"
+			return f
+		}
+		f.Thumbprint = fmt.Sprintf("%X", sha1.Sum(der))
+		if selfSigned {
+			f.SelfSignedSHA256 = selfSignedCodeSigner(der)
 		}
 	}
 	return f
@@ -179,46 +186,57 @@ func classifyTrust(err error) (status, detail string) {
 	return "error", detail
 }
 
-// signerCertificate returns the certificate of the embedded signature's
-// first signer. WinVerifyTrust decides validity; this only reads which
-// certificate it was, for pinning.
-func signerCertificate(path string) (*x509.Certificate, []byte, error) {
-	p16, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	var encoding, contentType, formatType uint32
-	var store, msg windows.Handle
-	err = windows.CryptQueryObject(windows.CERT_QUERY_OBJECT_FILE, unsafe.Pointer(p16),
-		windows.CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED, windows.CERT_QUERY_FORMAT_FLAG_BINARY, 0,
-		&encoding, &contentType, &formatType, &store, &msg, nil)
-	if err != nil {
-		return nil, nil, fmt.Errorf("CryptQueryObject: %w", err)
-	}
-	defer windows.CertCloseStore(store, 0)
-	defer procCryptMsgClose.Call(uintptr(msg))
+// CRYPT_PROVIDER_SGNR from wintrust.h. The provider owns this structure
+// and the certificate chain until WTD_STATEACTION_CLOSE.
+type trustProviderSigner struct {
+	size               uint32
+	verifyAsOf         windows.Filetime
+	certCount          uint32
+	certs              uintptr
+	signerType         uint32
+	signerInfo         uintptr
+	signerError        uint32
+	counterSignerCount uint32
+	counterSigners     uintptr
+	chain              *windows.CertChainContext
+}
 
-	const cmsgSignerCertInfoParam = 7
-	var size uint32
-	if r, _, e := procCryptMsgGetParam.Call(uintptr(msg), cmsgSignerCertInfoParam, 0, 0, uintptr(unsafe.Pointer(&size))); r == 0 {
-		return nil, nil, fmt.Errorf("CryptMsgGetParam size: %w", e)
+// Read the signer from the same WinVerifyTrust operation that checked the
+// file digest. Reopening the file and looking up a certificate by serial
+// number can select a different certificate from the one Windows verified.
+func signerCertificate(state windows.Handle, trustErr error) ([]byte, bool) {
+	if state == 0 || procTrustProvider.Find() != nil || procTrustSigner.Find() != nil {
+		return nil, false
 	}
-	buf := make([]uint64, (size+7)/8)
-	if r, _, e := procCryptMsgGetParam.Call(uintptr(msg), cmsgSignerCertInfoParam, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size))); r == 0 {
-		return nil, nil, fmt.Errorf("CryptMsgGetParam: %w", e)
+	provider, _, _ := procTrustProvider.Call(uintptr(state))
+	if provider == 0 {
+		return nil, false
 	}
-	ctx, err := windows.CertFindCertificateInStore(store, windows.X509_ASN_ENCODING|windows.PKCS_7_ASN_ENCODING, 0,
-		windows.CERT_FIND_SUBJECT_CERT, unsafe.Pointer(&buf[0]), nil)
-	if err != nil {
-		return nil, nil, fmt.Errorf("CertFindCertificateInStore: %w", err)
+	addr, _, _ := procTrustSigner.Call(provider, 0, 0, 0)
+	signer := *(**trustProviderSigner)(unsafe.Pointer(&addr))
+	if signer == nil || uintptr(signer.size) < unsafe.Sizeof(*signer) || signer.chain == nil {
+		return nil, false
 	}
-	defer windows.CertFreeCertificateContext(ctx)
-	der := append([]byte(nil), unsafe.Slice(ctx.EncodedCert, ctx.Length)...)
-	cert, perr := x509.ParseCertificate(der)
-	if perr != nil {
-		cert = nil
+	chain := signer.chain
+	if chain.ChainCount == 0 || chain.Chains == nil || *chain.Chains == nil {
+		return nil, false
 	}
-	return cert, der, nil
+	primary := *chain.Chains
+	if primary.NumElements == 0 || primary.Elements == nil || *primary.Elements == nil {
+		return nil, false
+	}
+	leaf := (*primary.Elements).CertContext
+	if leaf == nil || leaf.EncodedCert == nil || leaf.Length == 0 {
+		return nil, false
+	}
+	// Only an otherwise valid, single-certificate chain can qualify for
+	// the self-signed release pin. Never accept a missing issuer, another
+	// trust failure, or an additional error hidden by the top-level status.
+	selfSigned := chain.ChainCount == 1 && primary.NumElements == 1 &&
+		((trustErr == nil && chain.TrustStatus.ErrorStatus == 0) ||
+			(trustErr == syscall.Errno(certEUntrustedRoot) &&
+				chain.TrustStatus.ErrorStatus == windows.CERT_TRUST_IS_UNTRUSTED_ROOT))
+	return unsafe.Slice(leaf.EncodedCert, leaf.Length), selfSigned
 }
 
 // underProgramFiles reports path below a Program Files folder, where only an
@@ -538,9 +556,7 @@ func checkAdminCopy(f *os.File, _ os.FileInfo) error {
 // verifyEngineCopy requires a copied engine to carry the pinned Authenticode
 // signature before it is put where the hooks, and the approval service, run
 // it. A seam so a test's unsigned stand-in can be copied.
-var verifyEngineCopy = func(path string) error {
-	return evaluateSignature(verifySignature(path), windowsSignerThumbprint, windowsAllowTestRoot == "1")
-}
+var verifyEngineCopy = verifyPinnedSigner
 
 // runAsPlanOwner leaves an engine's version run elevated, without a window:
 // an elevated step holds no token of the plan's owner to drop to. What it

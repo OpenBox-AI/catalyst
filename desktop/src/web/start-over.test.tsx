@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Start Over, on simulated data only: the simulated Mac and the page's storage go back to a Mac that has
+// Start over, on simulated data only: the simulated Mac and the page's storage go back to a Mac that has
 // never run OpenBox, wherever the page is, so setup opens at Welcome without a reload or a URL to edit.
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -14,7 +14,7 @@ async function governed(): Promise<string[]> {
   return (JSON.parse(lines[0]!) as { tools: { provider: string; governed: boolean }[] }).tools.filter((t) => t.governed).map((t) => t.provider);
 }
 
-describe("Start Over", () => {
+describe("Start over", () => {
   it.each([["windows", "PC"], ["macos", "Mac"]])("keeps the %s device label when setup restarts", async (os, device) => {
     const mode = simMode(new URLSearchParams({ os }));
     expect(mode.label).toContain(`this ${device}`);
@@ -33,7 +33,7 @@ describe("Start Over", () => {
     }
   });
 
-  it("puts a set-up simulated Mac back to one that has never run OpenBox, its setup forgotten", async () => {
+  it("puts a set-up simulated Mac back to one that has never run Catalyst, its setup forgotten", async () => {
     const mode = simMode(new URLSearchParams(""));
     expect(readOnboardingProgress()).not.toBeNull();
     expect(await governed()).toEqual(["claude-code", "codex"]);
@@ -44,10 +44,10 @@ describe("Start Over", () => {
 
   it("is offered only where the page can start over, and does so when clicked", () => {
     const { rerender } = render(<WebNote label="Live" live />);
-    expect(screen.queryByRole("button", { name: "Start Over" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
     const startOver = vi.fn();
     rerender(<WebNote label="Simulated data" live={false} onStartOver={startOver} />);
-    fireEvent.click(screen.getByRole("button", { name: "Start Over" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start over" }));
     expect(startOver).toHaveBeenCalledOnce();
   });
 });

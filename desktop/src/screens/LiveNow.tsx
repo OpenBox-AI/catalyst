@@ -1,8 +1,11 @@
-import { useDocument } from "../app-context";
-import { isSessionPeers, type PeerRepo, type PeerSession, type RoomMessage } from "../cli/types";
+import { Button } from "@/components/ui/button";
+import { useApp, useDocument } from "../app-context";
+import { TeamSuggestion } from "../ui/TeamSuggestion";
+import { isSessionPeers, type SessionPeersDoc, type PeerRepo, type PeerSession, type RoomMessage } from "../cli/types";
 import { Icon } from "../ui/icons";
-import { ToolLogo } from "../ui/parts";
-import { NeedsTeamPlan, PlanBadge } from "../ui/plan";
+import { Callout } from "../ui/callout";
+import { EmptyState, Loading, ToolLogo, toolName } from "../ui/parts";
+import { NeedsTeamPlan } from "../ui/plan";
 
 /** A session as the panel names it: tool and the start of its id. */
 export function peerName(s: Pick<PeerSession, "tool" | "session_id">): string {
@@ -17,6 +20,13 @@ export function activeAgo(ts: string, now = Date.now()): string {
   return `${Math.floor(minutes / 60)} h ago`;
 }
 
+/** A peer quiet this long may have ended without saying so: it is labelled, not hidden. */
+export const STALE_MINUTES = 30;
+export function isStale(ts: string, now = Date.now()): boolean {
+  const minutes = (now - new Date(ts).getTime()) / 60_000;
+  return Number.isFinite(minutes) && minutes >= STALE_MINUTES;
+}
+
 /** The folder a repository is shown by: the common git dir's parent. */
 export function repoName(repo: string): string {
   const folder = repo.endsWith("/.git") ? repo.slice(0, -5) : repo;
@@ -27,7 +37,7 @@ export function repoName(repo: string): string {
 function sessionLabel(repo: PeerRepo, id: string, tool?: string): string {
   const s = repo.sessions.find((x) => x.session_id === id);
   if (s) return peerName(s);
-  return id ? `${tool ?? "session"} ${id.slice(0, 8)}` : "an ended session";
+  return id ? `${tool ?? "session"} ${id.slice(0, 8)}` : "a chat that has ended";
 }
 
 function messageLine(repo: PeerRepo, m: RoomMessage): string {
@@ -37,45 +47,64 @@ function messageLine(repo: PeerRepo, m: RoomMessage): string {
   return from;
 }
 
+/** Sessions in one repository on the same file, holding a claim, or waiting on each other: what the
+ *  panel shows as an overlap. */
+export function hasOverlap(repo: PeerRepo): boolean {
+  if (repo.sessions.some((s) => (s.claims?.length ?? 0) > 0)) return true;
+  if (repo.messages?.some((m) => m.kind === "ask" && !m.answered)) return true;
+  const seen = new Set<string>();
+  for (const s of repo.sessions) {
+    for (const file of new Set(s.recent_edits)) {
+      if (seen.has(file)) return true;
+      seen.add(file);
+    }
+  }
+  return false;
+}
+
+/** Sessions still working (heard from in the last half hour), across repositories. */
+export function liveCount(doc: SessionPeersDoc | null | undefined, now = Date.now()): number {
+  return doc?.repos.reduce((n, r) => n + r.sessions.filter((s) => !isStale(s.last_active_at, now)).length, 0) ?? 0;
+}
+
 /**
- * Live Now: the Multiplayer room. The developer's sessions running right now, by repository, each
+ * Live now: the Multiplayer room. The developer's sessions running right now, by repository, each
  * with its work card (goal, to-do list, recent edits, claims), and the questions and replies the
  * agents sent each other. Coordination is automatic: before a session changes a file another one is
- * on, OpenBox stops the call and tells the agent who is there, so there is nothing to hand over by
- * hand. Only repositories with two or more live sessions, or teammates working there (team
- * presence), are shown: one session alone has no one to coordinate with.
+ * on, Catalyst stops the call and tells the agent who is there (Agent Sync), so there is nothing to
+ * hand over by hand. Teammates working in the same repository are shown under team presence.
  */
-export default function LiveNow() {
+export default function LiveNow({ onOpen, onSettings }: { onOpen?: (session: PeerSession) => void; onSettings?: () => void }) {
   const peers = useDocument(["session", "peers"], isSessionPeers, undefined, 5_000);
+  // Team presence is sent by the resource service, which this platform may not have.
+  const presenceHere = useApp().platform.strings.resourcesUnavailable === null;
   const doc = peers.doc;
-  // An auxiliary panel: with nothing to show, or a CLI that cannot answer, it stays out of the way.
-  if (!doc) return null;
-  const shown = doc.repos.filter((r) => r.sessions.length > 1 || (r.teammates?.length ?? 0) > 0);
+  if (!doc) return peers.error
+    ? <p role="status" className="text-sm text-muted-foreground">Live sessions are unavailable right now.</p>
+    : <Loading label="Loading live sessions…" />;
+  const shown = doc.repos.filter((r) => r.sessions.length > 0 || (r.teammates?.length ?? 0) > 0);
   const needsPlan = doc.team === "needs_plan";
-  if (shown.length === 0 && !needsPlan) return null;
 
   return (
-    <section role="region" aria-label="Live now" className="overflow-hidden rounded-xl border bg-card shadow-xs">
-      <header className="flex flex-wrap items-center gap-3 border-b px-5 py-4">
-        <span aria-hidden="true" className="size-2.5 flex-none rounded-full bg-tint-success-foreground ring-4 ring-tint-success" />
-        <div className="flex min-w-60 flex-1 flex-col gap-0.5">
-          <h3 className="font-heading text-base font-semibold">Live Now</h3>
-          <span className="text-sm text-muted-foreground">Your sessions in the same repository know each other's work, and stop before changing a file another one is on.</span>
-        </div>
-        <PlanBadge plan="free" />
-      </header>
-      {needsPlan && (
-        <div className="px-5 py-3">
-          <NeedsTeamPlan feature="Team presence" upgradeUrl={doc.upgrade_url}>
-            Your organization's plan doesn't include sharing sessions with teammates. Your own sessions still share with each other for free.
-          </NeedsTeamPlan>
-        </div>
+    <section role="region" aria-label="Live now" className="flex flex-col gap-4">
+      <p className="text-sm text-muted-foreground">Your chats in the same project know what each other is doing, and stop before changing a file another chat is editing.</p>
+      {!doc.enabled && (
+        <Callout tone="warn" action={onSettings && <Button variant="link" className="h-auto p-0" onClick={onSettings}>Turn it on in Settings</Button>}>
+          Agent Sync is off, so your chats don’t check each other’s edits.
+        </Callout>
       )}
+      <TeamSuggestion topic="presence" className="w-auto" when={presenceHere && doc.team === undefined && !peers.error && shown.some((r) => r.sessions.length > 1) && !shown.some(hasOverlap)} />
+      {needsPlan && (
+        <NeedsTeamPlan feature="Team presence" upgradeUrl={doc.upgrade_url}>
+          Your organization’s plan doesn’t include sharing chats with teammates. Your own chats still share with each other for free.
+        </NeedsTeamPlan>
+      )}
+      {!shown.length && <EmptyState title="Nothing running">Sessions that are still working appear here.</EmptyState>}
       {shown.map((repo) => (
-        <section key={repo.repo} className="flex flex-col gap-3 border-t bg-background px-5 py-4 first-of-type:border-t-0" aria-label={repoName(repo.repo)}>
+        <section key={repo.repo} className="flex flex-col gap-3" aria-label={repoName(repo.repo)}>
           <div className="flex items-center gap-2" title={repo.repo}>
             <Icon name="folder" size={16} className="text-secondary-foreground" />
-            <h4 className="font-mono text-sm font-semibold">{repoName(repo.repo)}</h4>
+            <h3 className="font-heading text-sm font-semibold">{repoName(repo.repo)}</h3>
             {repo.sessions.length > 1 && <span className="text-xs text-muted-foreground">{repo.sessions.length} sessions side by side</span>}
           </div>
           <ul className="grid gap-3 md:grid-cols-2">
@@ -84,10 +113,11 @@ export default function LiveNow() {
                 <div className="flex items-center gap-2.5">
                   <ToolLogo provider={s.provider} small />
                   <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-sm font-semibold">{peerName(s)}</span>
+                    <strong className="truncate text-sm font-semibold">{toolName(s.provider)}</strong><span className="sr-only"> ({peerName(s)})</span>
                     <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <span aria-hidden="true" className="size-1.5 rounded-full bg-tint-success-foreground" />
-                      active {activeAgo(s.last_active_at)}
+                      {isStale(s.last_active_at)
+                        ? <><span aria-hidden="true" className="size-1.5 rounded-full bg-muted-foreground" />Quiet, last active {activeAgo(s.last_active_at)}. It may have stopped.</>
+                        : <><span aria-hidden="true" className="size-1.5 rounded-full bg-tint-success-foreground" />active {activeAgo(s.last_active_at)}</>}
                     </span>
                   </div>
                   {s.branch && (
@@ -120,7 +150,7 @@ export default function LiveNow() {
                   </div>
                 )}
                 {(s.claims?.length ?? 0) > 0 && (
-                  <ul className="flex flex-col gap-1" aria-label={`Claimed by ${peerName(s)}`}>
+                  <ul className="flex flex-col gap-1" aria-label={`${peerName(s)} plans to work on`}>
                     {s.claims!.map((c) => (
                       <li key={c.path} className="flex min-w-0 items-center gap-1.5 text-xs" data-claim>
                         <span className="rounded-md bg-tint-brand px-1.5 py-0.5 font-mono text-tint-brand-foreground">{c.path}</span>
@@ -128,6 +158,11 @@ export default function LiveNow() {
                       </li>
                     ))}
                   </ul>
+                )}
+                {onOpen && (
+                  <div className="flex justify-end">
+                    <Button variant="outline" size="sm" onClick={() => onOpen(s)}>Open conversation</Button>
+                  </div>
                 )}
                 {s.shared && (
                   <div className="truncate text-xs text-muted-foreground" data-shared>
@@ -152,7 +187,7 @@ export default function LiveNow() {
             </ul>
           )}
           {(repo.messages?.length ?? 0) > 0 && (
-            <ul className="flex flex-col gap-2 rounded-lg border bg-card px-3.5 py-3" aria-label="Room messages">
+            <ul className="flex flex-col gap-2 rounded-lg border bg-card px-3.5 py-3" aria-label="Messages between chats">
               {repo.messages!.slice(-6).map((m) => (
                 <li key={m.id} className="flex flex-col gap-0.5 text-sm" data-room-message>
                   <span className="text-xs text-muted-foreground">
@@ -160,7 +195,7 @@ export default function LiveNow() {
                     {m.kind === "ask" && !m.answered && " · waiting for an answer"}
                   </span>
                   <span className="line-clamp-2" title={m.text}>{m.text}</span>
-                  {m.release.length > 0 && <span className="text-xs text-muted-foreground">Released: {m.release.join(", ")}</span>}
+                  {m.release.length > 0 && <span className="text-xs text-muted-foreground">Finished working on: {m.release.join(", ")}</span>}
                 </li>
               ))}
             </ul>

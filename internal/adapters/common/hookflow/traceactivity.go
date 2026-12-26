@@ -33,6 +33,12 @@ type TraceActivity struct {
 	EvaluatedSessionRef  string
 	ContentPrivate       bool
 	localShell           *trace.ContentField
+	// holdRoute and alwaysAsk are labels of a held action's route. They are
+	// set only while the table that routes holds is in use.
+	holdRoute, holdOwner, alwaysAsk string
+	// hold goes on the record of a refusal. A copy with other facts gets its
+	// own value (withHold).
+	hold *trace.HoldEvidence
 }
 
 func NewTraceActivity(provider, hook string) TraceActivity {
@@ -81,6 +87,12 @@ func correlationID(value string) string {
 func (a TraceActivity) Record(r trace.Record) trace.Record {
 	if a.InvocationID == "" {
 		return r
+	}
+	if a.holdRoute != "" && r.Detail != nil && (r.Stage == trace.StageDecisionFinding || r.Stage == trace.StageDecisionRetry) {
+		r.Detail["hold_route"], r.Detail["hold_owner"] = a.holdRoute, a.holdOwner
+		if a.alwaysAsk != "" {
+			r.Detail["always_ask"] = a.alwaysAsk
+		}
 	}
 	r.Provider = a.Provider
 	if a.SessionID != "" {
@@ -217,6 +229,9 @@ func (a TraceActivity) AppliedGovernance(verdict, source string, res ApplyResult
 		Applied: structuralLabel(applied), Emitted: res.Emitted || res.BytesWritten > 0, Refused: res.Refused,
 		WriteState: res.WriteState, BytesExpected: res.BytesExpected, BytesWritten: res.BytesWritten,
 		EvaluatedSessionRef: a.EvaluatedSessionRef,
+	}
+	if verdict == "deny" && res.Refused {
+		r.Activity.Hold = a.hold
 	}
 	// Omitted and safety-private reasons never acquire content or byte counts.
 	field := trace.ContentField{State: "not_recorded"}

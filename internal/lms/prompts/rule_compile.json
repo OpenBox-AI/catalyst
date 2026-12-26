@@ -99,6 +99,11 @@
       ],
       "description": "action: limits a single tool call; workflow: how a task is carried out over time; unclear: anything else"
     },
+    "subject": {
+      "type": "string",
+      "enum": ["ui", "unspecified"],
+      "description": "ui only for workflow duties conditional on visual interface work"
+    },
     "commandTriggers": {
       "type": "array",
       "items": {
@@ -113,6 +118,7 @@
     "explanation",
     "examples",
     "applicability",
+    "subject",
     "commandTriggers"
   ],
   "additionalProperties": false

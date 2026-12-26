@@ -14,7 +14,7 @@ describe("preserved evidence", () => {
     renderWith(<PreserveEvidence sessionRef={scope} snapshot="snapshot1" activityId="activity1" />, cli);
     expect(await screen.findByText(/Kept until you delete it/)).toBeTruthy();
     expect(cli.argsOf()).not.toContain("evidence preserve");
-    const button = screen.getByRole("button", { name: "Preserve evidence" });
+    const button = screen.getByRole("button", { name: "Save copy" });
     act(() => { button.click(); button.click(); });
     await waitFor(() => expect(cli.argsOf().filter((args) => args === "evidence preserve")).toHaveLength(1));
     await act(async () => release());
@@ -26,12 +26,12 @@ describe("preserved evidence", () => {
   it("reads saved content and deletes only after confirmation with exact scope", async () => {
     const cli = fakeCli({ "evidence list": { lines: [doc(list)] }, "evidence show": { lines: [doc({ mode: "show", session_ref: scope, bundle })] }, "evidence delete": { lines: [doc({ mode: "delete", session_ref: scope, deleted: true, id })] } });
     renderWith(<ArchiveBrowser />, cli);
-    fireEvent.click(await screen.findByRole("button", { name: "Read saved evidence" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Read saved copy" }));
     expect(await screen.findByText(/Output was truncated/)).toBeTruthy();
     expect(screen.getByText(/do\/not\/open/).tagName).toBe("PRE");
-    fireEvent.click(screen.getByRole("button", { name: "Delete saved evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete saved copy" }));
     expect(cli.argsOf()).not.toContain("evidence delete");
-    const confirm = screen.getByRole("alertdialog", { name: "Delete Saved Evidence?" });
+    const confirm = screen.getByRole("alertdialog", { name: "Delete saved copy?" });
     expect(within(confirm).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Delete"]);
     fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(cli.argsOf()).toContain("evidence delete"));
@@ -44,9 +44,9 @@ it("clears previous contents when another saved bundle cannot be read", async ()
  const second=`ar1_${"a".repeat(64)}_${"c".repeat(48)}`;
  const cli=fakeCli({"evidence list":{lines:[doc({...list,items:[list.items[0],{...list.items[0],id:second}]})]},"evidence show":(input)=>JSON.parse(input??"{}").id===id?{lines:[doc({mode:"show",session_ref:scope,bundle})]}:fail("evidence_unavailable","Saved evidence is unreadable.")});
  renderWith(<ArchiveBrowser/>,cli);
- fireEvent.click((await screen.findAllByRole("button",{name:"Read saved evidence"}))[0]!);
+ fireEvent.click((await screen.findAllByRole("button",{name:"Read saved copy"}))[0]!);
  expect(await screen.findByText(/do\/not\/open/)).toBeTruthy();
- fireEvent.click(screen.getAllByRole("button",{name:"Read saved evidence"})[1]!);
+ fireEvent.click(screen.getAllByRole("button",{name:"Read saved copy"})[1]!);
  expect(await screen.findByText("Saved evidence is unreadable.")).toBeTruthy();
  expect(screen.queryByText(/do\/not\/open/)).toBeNull();
 });

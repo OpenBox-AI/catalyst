@@ -3,7 +3,6 @@ package storage
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,35 +67,30 @@ func (s *Store) Begin(provider, session, projectDir, cwd string) (scratch, tmpdi
 		}
 	}
 	err = s.update(provider, session, true, func(sess *Session) error {
+		// A provider may reuse an ID after resume. Even repeated starts with
+		// no provider run ID invalidate previously queued work.
+		sess.Generation++
+		if sess.Generation == 0 {
+			return errors.New("storage: exhausted generation")
+		}
+		sess.Collected = nil
+		sess.Pending = nil
+		sess.Asked = false
+		id, err := lstatIdent(scratch)
+		if err != nil || id.Kind != "dir" || id.Uid != ownUID() {
+			return errChanged
+		}
+		identity := operationEntry(scratch, id, sess.StartedAt)
+		identity.Via = ViaScratch
+		sess.ScratchIdentity = &identity
 		sess.ScratchDir = scratch
 		sess.EndedAt = nil
+		sess.Finished = false
 		addRoot(sess, projectRoot(projectDir))
 		addRoot(sess, RepoRoot(cwd))
 		return nil
 	})
 	return scratch, tmpdir, err
-}
-
-// privateDir makes dir (mode 0700) or checks the one there: a real folder,
-// not a link, owned by this account.
-func privateDir(dir string) error {
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		if errors.Is(err, os.ErrNotExist) {
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				return err
-			}
-		} else {
-			return err
-		}
-	}
-	id, err := lstatIdent(dir)
-	if err != nil {
-		return err
-	}
-	if id.Kind != "dir" || id.Uid != ownUID() {
-		return fmt.Errorf("storage: %s is not a folder owned by this account; not used", dir)
-	}
-	return os.Chmod(dir, 0o700)
 }
 
 // Pre records, before a tool call runs, the paths it may create that do not
@@ -123,6 +117,9 @@ func (s *Store) Pre(provider, session string, c Call) error {
 		return nil
 	}
 	return s.update(provider, session, true, func(sess *Session) error {
+		if pendingIndex(sess, c.ToolUseID) >= 0 {
+			return nil
+		}
 		addRoot(sess, projectRoot(c.ProjectDir))
 		addRoot(sess, RepoRoot(c.Cwd))
 		g := s.guardFor(sess)

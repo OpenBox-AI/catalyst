@@ -222,9 +222,9 @@ describe("TechnicalDetails", () => {
 
 describe("ErrorNote", () => {
   it("says what failed, keeps a message written for people in view, and tucks raw CLI output away", () => {
-    const { rerender } = render(<ErrorNote title="Couldn't load models" message="Update the OpenBox CLI to use local FinOps." />);
+    const { rerender } = render(<ErrorNote title="Couldn't load models" message="Update the Catalyst CLI to use local cost tracking." />);
     expect(screen.getByText("Couldn't load models")).toBeTruthy();
-    expect(screen.getByText("Update the OpenBox CLI to use local FinOps.")).toBeTruthy();
+    expect(screen.getByText("Update the Catalyst CLI to use local cost tracking.")).toBeTruthy();
     rerender(<ErrorNote title="Couldn't load this session" message="no route for session show --session-ref sref1_00ab" />);
     expect(screen.getByText("Couldn't load this session")).toBeTruthy();
     expect(screen.queryByText(/sref1_00ab/)).toBeNull();
@@ -244,10 +244,10 @@ describe("PanelError and ScopeBar", () => {
     const onRetry = vi.fn();
     const { rerender } = render(<PanelError message="Could not load" onRetry={onRetry} />);
     expect(screen.getByText("Could not load")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetry).toHaveBeenCalledOnce();
     rerender(<PanelError message={null} onRetry={onRetry} />);
-    expect(screen.queryByRole("button", { name: "Try Again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("names the window, its snapshot time and offers a refresh", () => {
@@ -604,7 +604,7 @@ describe("Badge and Verdict", () => {
 
   it("shows each verdict as a plain word", () => {
     render(<><Verdict verdict="require_approval" /><Verdict verdict="block" /><Verdict verdict="watch" /><Verdict verdict="Halt" /><Verdict verdict="allow" /></>);
-    for (const word of ["Needs Approval", "Blocked", "Watched", "Halted", "Allowed"]) expect(screen.getByText(word)).toBeTruthy();
+    for (const word of ["Waiting for you", "Blocked", "Warned", "Stopped", "Allowed"]) expect(screen.getByText(word)).toBeTruthy();
     expect(screen.queryByText("BLOCK")).toBeNull();
   });
 });
@@ -791,10 +791,10 @@ describe("status pieces", () => {
   });
 
   it("makes a labelled callout a named region, never an alert", () => {
-    render(<Callout tone="warn" icon="key" label="Trust hooks" title="Trust hooks" action={<button>Check Again</button>}><p>Open Codex</p></Callout>);
+    render(<Callout tone="warn" icon="key" label="Trust hooks" title="Trust hooks" action={<button>Check again</button>}><p>Open Codex</p></Callout>);
     const region = screen.getByRole("region", { name: "Trust hooks" });
     expect(within(region).getByText("Open Codex")).toBeTruthy();
-    expect(within(region).getByRole("button", { name: "Check Again" })).toBeTruthy();
+    expect(within(region).getByRole("button", { name: "Check again" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -823,9 +823,9 @@ describe("status pieces", () => {
   });
 
   it("shows an empty state's title and body", () => {
-    render(<EmptyState title="Nothing yet today.">OpenBox lists actions here.</EmptyState>);
+    render(<EmptyState title="Nothing yet today.">Catalyst lists actions here.</EmptyState>);
     expect(screen.getByText("Nothing yet today.")).toBeTruthy();
-    expect(screen.getByText("OpenBox lists actions here.")).toBeTruthy();
+    expect(screen.getByText("Catalyst lists actions here.")).toBeTruthy();
   });
 });
 

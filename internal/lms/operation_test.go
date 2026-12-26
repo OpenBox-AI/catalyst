@@ -22,7 +22,7 @@ func operationFixtures() []operationFixture {
 	return []operationFixture{
 		{SchemaSessionGoal, OpExtract, ExtractPayload{Schema: SchemaSessionGoal, Revision: 1, Prompts: []string{"Fix the login page. Do not change billing-api."}}, `{"goal":"Fix the login page.","constraints":[],"released":[],"review":[],"requirements":[],"areaPaths":[],"nonGoals":[]}`, DefaultDeadline},
 		{SchemaConstraintCheck, OpExtract, ExtractPayload{Schema: SchemaConstraintCheck, Revision: 1, Prompts: []string{"Do not change billing-api."}}, `{"kind":"pathScope","scopes":[{"effect":"neverThese","targets":["billing-api"]}],"needsJudge":false}`, 15 * time.Second},
-		{RuleCompileSchema, OpExtract, ExtractPayload{Schema: RuleCompileSchema, Revision: 1, Prompts: []string{"Do not edit billing-api/login.go.", "Scope: billing-api/**"}}, `{"cannotExpress":true,"nodes":[],"explanation":"Requires a judgment.","examples":[],"applicability":"workflow","commandTriggers":[]}`, 15 * time.Second},
+		{RuleCompileSchema, OpExtract, ExtractPayload{Schema: RuleCompileSchema, Revision: 1, Prompts: []string{"Do not edit billing-api/login.go.", "Scope: billing-api/**"}}, `{"cannotExpress":true,"nodes":[],"explanation":"Requires a judgment.","examples":[],"applicability":"workflow","subject":"unspecified","commandTriggers":[]}`, 15 * time.Second},
 		{"criterion", OpJudge, JudgePayload{Family: FamilyTextCriterion, RuleText: "Validate inputs", Hunk: "Add a new POST handler with no checks."}, "FAIL Missing validation", 1200 * time.Millisecond},
 		{"batch", OpJudge, JudgePayload{Family: FamilyBatch, Items: []JudgeItem{{ID: "rule", Criterion: "Validate inputs"}, {ID: "goal", Criterion: "Implement login"}}, Hunk: "Add an unchecked POST login endpoint"}, "1. FAIL Missing validation", 2 * time.Second},
 		{"component", OpJudge, JudgePayload{RuleText: "Reuse existing components", Hunk: "function NewButton() {return <button/>}", Candidates: []Candidate{{Name: "Button", Path: "src/Button.tsx"}}}, "UNSURE Candidate may differ", 1200 * time.Millisecond},
@@ -197,12 +197,12 @@ func TestRuleCompileCarriesApplicabilityOnEveryAnswer(t *testing.T) {
 		class        string
 		triggers     []string
 	}{
-		{"cannot express keeps the class", `{` + judged + `,"applicability":"workflow","commandTriggers":[]}`, ApplicabilityWorkflow, nil},
-		{"cannot express unclear", `{` + judged + `,"applicability":"unclear","commandTriggers":[]}`, ApplicabilityUnclear, nil},
-		{"condition with triggers", `{` + condition + `,"applicability":"action","commandTriggers":[" git  push ","git push","hub pull-request"]}`, ApplicabilityAction, []string{"git push", "hub pull-request"}},
-		{"only an action rule has triggers", `{` + judged + `,"applicability":"workflow","commandTriggers":["git push"]}`, ApplicabilityWorkflow, nil},
-		{"a trigger that is not a plain prefix drops them all", `{` + judged + `,"applicability":"action","commandTriggers":["git push","git push; rm -rf ."]}`, ApplicabilityAction, nil},
-		{"too many triggers", `{` + judged + `,"applicability":"action","commandTriggers":["a","b","c","d","e"]}`, ApplicabilityAction, nil},
+		{"cannot express keeps the class", `{` + judged + `,"applicability":"workflow","subject":"unspecified","commandTriggers":[]}`, ApplicabilityWorkflow, nil},
+		{"cannot express unclear", `{` + judged + `,"applicability":"unclear","subject":"unspecified","commandTriggers":[]}`, ApplicabilityUnclear, nil},
+		{"condition with triggers", `{` + condition + `,"applicability":"action","subject":"unspecified","commandTriggers":[" git  push ","git push","hub pull-request"]}`, ApplicabilityAction, []string{"git push", "hub pull-request"}},
+		{"only an action rule has triggers", `{` + judged + `,"applicability":"workflow","subject":"unspecified","commandTriggers":["git push"]}`, ApplicabilityWorkflow, nil},
+		{"a trigger that is not a plain prefix drops them all", `{` + judged + `,"applicability":"action","subject":"unspecified","commandTriggers":["git push","git push; rm -rf ."]}`, ApplicabilityAction, nil},
+		{"too many triggers", `{` + judged + `,"applicability":"action","subject":"unspecified","commandTriggers":["a","b","c","d","e"]}`, ApplicabilityAction, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := b.Normalize([]byte(tc.answer))
@@ -225,5 +225,22 @@ func TestRuleCompileCarriesApplicabilityOnEveryAnswer(t *testing.T) {
 	// An answer that is not validated against the schema still gets a class.
 	if class, triggers := compileApplicability("", []string{"git push"}); class != ApplicabilityUnclear || triggers != nil {
 		t.Fatalf("missing class: %q %q", class, triggers)
+	}
+}
+
+func TestCompileSubjectIsLimitedToWorkflow(t *testing.T) {
+	op, err := Prepare(OpExtract, ExtractPayload{Schema: RuleCompileSchema, Revision: 1, Prompts: []string{"Check color contrast when styling screens"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, class := range []string{"workflow", "action", "unclear"} {
+		raw, err := op.Normalize([]byte(`{"cannotExpress":true,"nodes":[],"explanation":"Check the result.","examples":[],"applicability":"` + class + `","subject":"ui","commandTriggers":[]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out RuleCompileResult
+		if err := json.Unmarshal(raw, &out); err != nil || (out.Subject == "ui") != (class == "workflow") {
+			t.Fatalf("class %s, result %s, error %v", class, raw, err)
+		}
 	}
 }

@@ -680,12 +680,60 @@ func TestSessionIDReadsTheRefreshTokensSid(t *testing.T) {
 // ports): both are this machine, so discovery accepts the pair.
 func TestDiscoveryAcceptsALocalStackAcrossLoopbackNames(t *testing.T) {
 	f := newFakeIdP(t)
-	f.cliLoginIssuer = strings.Replace(f.srv.URL, "127.0.0.1", "localhost", 1) + "/realms/openbox"
+	idp := newFakeIdP(t)
+	f.cliLoginIssuer = strings.Replace(idp.issuer(), "127.0.0.1", "localhost", 1)
+	idp.cliLoginIssuer = f.cliLoginIssuer
+	idp.endpoints = map[string]string{
+		"token_endpoint":      f.cliLoginIssuer + "/protocol/openid-connect/token",
+		"revocation_endpoint": f.cliLoginIssuer + "/protocol/openid-connect/revoke",
+	}
 	d, err := Discover(context.Background(), f.srv.Client(), f.srv.URL)
 	if err != nil {
 		t.Fatalf("Discover refused a loopback backend and a localhost issuer: %v", err)
 	}
 	if d.Issuer != f.cliLoginIssuer {
 		t.Fatalf("Issuer = %q, want %q", d.Issuer, f.cliLoginIssuer)
+	}
+}
+
+func TestDiscoveryKeepsRefreshCredentialsOnIssuerOrigin(t *testing.T) {
+	for _, key := range []string{"token_endpoint", "revocation_endpoint"} {
+		t.Run(key, func(t *testing.T) {
+			backend, issuer, alternate := newFakeIdP(t), newFakeIdP(t), newFakeIdP(t)
+			backend.cliLoginIssuer = issuer.issuer()
+			ctx := context.Background()
+			d := discover(t, backend)
+			if d.Issuer != issuer.issuer() || issuer.discoveryCalls != 1 {
+				t.Fatal("separate backend and issuer were not honored")
+			}
+			if err := Revoke(ctx, backend.srv.Client(), d, "refresh-1"); err != nil || len(issuer.revokeForms) != 1 {
+				t.Fatalf("approved revocation failed: %v", err)
+			}
+			issuer.endpoints = map[string]string{key: alternate.srv.URL + "/other"}
+			if _, err := Discover(ctx, backend.srv.Client(), backend.srv.URL); err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("alternate %s accepted or misreported: %v", key, err)
+			}
+			if alternate.requests != 0 {
+				t.Fatalf("alternate receiver got %d requests", alternate.requests)
+			}
+		})
+	}
+}
+
+func TestDiscoveryRejectsAmbiguousIssuer(t *testing.T) {
+	for _, suffix := range []string{"?tenant=other", "#fragment", "?"} {
+		f := newFakeIdP(t)
+		f.cliLoginIssuer = f.issuer() + suffix
+		if _, err := Discover(context.Background(), f.srv.Client(), f.srv.URL); err == nil || f.requests != 1 {
+			t.Fatalf("invalid issuer suffix %q, err=%v, requests=%d", suffix, err, f.requests)
+		}
+	}
+}
+
+func TestDiscoveryRefusesAlternateLoopbackHostnameForToken(t *testing.T) {
+	f := newFakeIdP(t)
+	f.endpoints = map[string]string{"token_endpoint": strings.Replace(f.issuer(), "127.0.0.1", "localhost", 1) + "/token"}
+	if _, err := Discover(context.Background(), f.srv.Client(), f.srv.URL); err == nil {
+		t.Fatal("accepted an alternate token hostname")
 	}
 }

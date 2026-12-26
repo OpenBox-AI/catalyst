@@ -45,7 +45,7 @@ func Exchange(ctx context.Context, hc *http.Client, doc *BootstrapDocument, asse
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := hc.Do(req)
+	resp, err := NoRedirects(hc).Do(req)
 	if err != nil {
 		return nil, &Error{Stage: StageExchange, Reason: "network fault", Detail: netCause(err), Transient: true}
 	}

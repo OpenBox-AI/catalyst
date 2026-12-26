@@ -13,10 +13,11 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/activation"
+	"github.com/openbox-ai/openbox-shift-left/internal/storage"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
 
-// `openbox init` keeps the local store and the trace out of Time Machine on
+// `openbox init` keeps managed local data out of Time Machine on
 // every run, in cloud and standalone mode alike.
 func init() { RegisterInitHook((*app).excludeFromBackups) }
 
@@ -32,16 +33,26 @@ const backupTimeout = 20 * time.Second
 
 // backupFolder is one folder OpenBox keeps out of backups.
 type backupFolder struct {
-	name string
-	path string
+	name   string
+	path   string
+	manual bool
 }
 
-// backupFolders are the local store and the trace folder: the two that hold
-// local history, prompt text and tool output included.
+// Only individual managed leaves qualify. Never exclude the storage parent or scratch root.
 func backupFolders() []backupFolder {
 	var out []backupFolder
 	if home, err := devconfig.Home(); err == nil {
 		out = append(out, backupFolder{name: "store", path: devconfig.StoreDir(home)})
+		userHome, homeErr := os.UserHomeDir()
+		scratch := os.Getenv(storage.EnvScratchDir)
+		for _, name := range []string{"trash", "cache"} {
+			path := filepath.Join(home, "storage", name)
+			overlaps := filepath.IsAbs(scratch) && (pathContains(path, scratch) || pathContains(scratch, path))
+			out = append(out, backupFolder{
+				name: name, path: path,
+				manual: overlaps || homeErr != nil || home != filepath.Join(userHome, ".openbox"),
+			})
+		}
 	}
 	if dir := trace.Dir(); dir != "" {
 		out = append(out, backupFolder{name: "trace", path: filepath.Clean(dir)})
@@ -59,7 +70,16 @@ func (a *app) excludeFromBackups() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), backupTimeout)
 	defer cancel()
+	a.row("backups", "Setup will ask Time Machine to exclude managed history, trace, scratch trash and cache folders. Scratch trash contains actual files. Existing backups may retain them after local expiration.")
 	for _, f := range backupFolders() {
+		if f.manual {
+			a.row("backups", "%s: custom location, backup settings unchanged. Review this folder before excluding it yourself", f.path)
+			continue
+		}
+		if err := activation.CheckStorageBackupPath(f.path); err != nil {
+			a.row("backups", "NOT excluded from Time Machine: %s (%v)", f.path, err)
+			continue
+		}
 		if f.name == "trace" && a.getenv(trace.EnvDir) != "" {
 			// A folder the developer named may hold their own files, and
 			// excluding it would take those out of backups too.
@@ -94,13 +114,22 @@ func (a *app) reportBackupExclusion() {
 		for i, f := range folders {
 			paths[i] = f.path
 		}
-		a.row("backups", "OpenBox excludes nothing from backups on this system; tell your backup tool to skip %s",
-			strings.Join(paths, " and "))
+		a.row("backups", "OpenBox excludes nothing from backups on this system; review these folders before choosing exclusions in your backup tool: %s",
+			strings.Join(paths, ", "))
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), backupTimeout)
 	defer cancel()
 	for _, f := range folders {
+		if f.manual || (f.name == "trace" && a.getenv(trace.EnvDir) != "") {
+			a.row("backups", "%s: custom location, review backup settings manually", f.path)
+			continue
+		}
+		if err := activation.CheckStorageBackupPath(f.path); err != nil {
+			a.rowSeverity("warn")
+			a.row("backups", "%s: %v", f.path, err)
+			continue
+		}
 		if !dirExists(f.path) {
 			a.row("backups", "%s: not created yet", f.path)
 			continue

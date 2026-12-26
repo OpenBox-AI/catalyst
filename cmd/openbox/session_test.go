@@ -90,7 +90,7 @@ func TestSessionCLI_ShowJSONSchema(t *testing.T) {
 		return strings.Join(ks, ",")
 	}
 	requireMachineLines(t, out.String())
-	if got := keys(v); got != "constraints,drift,goal,inference,project_root,prompt_revision,protection,questions,schema_version,session_id,session_ref,tool" {
+	if got := keys(v); got != "constraints,drift,goal,inference,project_root,prompt_revision,protection,questions,readiness_complete,schema_version,session_id,session_ref,tool" {
 		t.Errorf("top-level keys = %s", got)
 	}
 	if questions, ok := v["questions"].([]any); !ok || len(questions) != 0 {

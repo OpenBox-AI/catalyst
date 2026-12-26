@@ -21,6 +21,11 @@ var modelProviders = func() []lms.ProviderStatus {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	// Desktop inventory should show the same CLI a new session would use,
+	// even before the user has saved a selection on this machine.
+	if devconfig.HasBundledProviderRuntimes() {
+		return lms.SetupProviderStatuses(ctx, cfg)
+	}
 	return lms.ProviderStatuses(ctx, cfg)
 }
 

@@ -57,7 +57,9 @@ func (a *app) runMCPGuard(args []string) int {
 		}
 		decision := hookflow.EvaluateWrappedATRSecurity(ctx, hookflow.RuntimeATRInput{
 			Provider: sourceTool, ProjectRoot: projectRoot, SessionRef: connection,
-			Checkpoint: checkpoint, Tool: check.Tool, Content: check.Content,
+			Checkpoint: checkpoint, Tool: check.Tool, Content: check.Content, Arguments: []byte(check.Arguments),
+			// The guard outlives the call, so a review never delays forwarding.
+			AfterReply: func(work func()) { go work() },
 		})
 		if decision.Coverage != "complete" {
 			logger.Printf("MCP guard reported %s ATR coverage for %s.", decision.Coverage, checkpoint)
@@ -65,7 +67,7 @@ func (a *app) runMCPGuard(args []string) int {
 		// A wrapped server has no channel to the agent: a check at Warn says
 		// so on the guard's stderr, and its finding is recorded.
 		if decision.Warned {
-			logger.Printf("MCP guard warning: ATR flagged the %s %s (rule %s); the threat check is set to Warn, so it was passed on.", check.Tool, checkpoint, devconfig.FirstNonEmpty(decision.DecidingRule, "none"))
+			logger.Printf("MCP guard warning: a rule flagged the %s %s (rule %s); its check is set to Warn, so it was passed on.", check.Tool, checkpoint, devconfig.FirstNonEmpty(decision.DecidingRule, "none"))
 		}
 		if decision.OrgWarned != "" {
 			logger.Printf("MCP guard warning: organization rule %s matched the %s %s; the organization block list is set to Warn, so it was passed on.", decision.OrgWarned, check.Tool, checkpoint)

@@ -23,6 +23,9 @@ type Filters struct {
 	// Attention keeps items with an attention status and turns OpenBox
 	// stopped or could not review.
 	Attention bool `json:"attention"`
+	// Outcome keeps the activities that one number of the session's
+	// DecisionSummary counts.
+	Outcome string `json:"outcome,omitempty"`
 }
 
 func (f Filters) Normalize() (Filters, error) {
@@ -40,6 +43,7 @@ func (f Filters) Normalize() (Filters, error) {
 		{f.Result, []string{"succeeded", "failed", "cancelled", "unreported", "not_observed", "prevented"}},
 		{f.EvidenceState, []string{"complete", "partial", "unknown"}},
 		{f.Source, []string{"hook", "model", "inference", "openbox"}},
+		{f.Outcome, outcomes},
 	} {
 		if check.value != "" && !slices.Contains(check.allowed, check.value) {
 			return f, &Error{Code: "invalid_query"}
@@ -237,6 +241,8 @@ func Query(ctx context.Context, scope, encoded string, activities []Activity, fi
 		}
 	}
 	groups, session := arrange(scope, activities)
+	summary, counted := summarizeDecisions(activities)
+	session.Decisions = summary
 	out.Session = session
 	selected := make([]Activity, 0, len(activities))
 	chosen := map[string]bool{}
@@ -245,7 +251,7 @@ func Query(ctx context.Context, scope, encoded string, activities []Activity, fi
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		if a.groupKey == "" || !matches(a, f) {
+		if a.groupKey == "" || !matches(a, f) || f.Outcome != "" && !counted[f.Outcome][a.Item.ID] {
 			continue
 		}
 		chosen[a.groupKey] = true

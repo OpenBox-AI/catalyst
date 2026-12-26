@@ -13,7 +13,7 @@ func TestCatalystChatWrongLabel_Muse(t *testing.T) {
 	s := newMuseReviewSession(t, "chat-wrong-muse")
 	prompts := autonomousOff(t)
 	edit := func(id string) string { return s.apiEdit(s.sid, id, "fetch('/v2/login')") }
-	out, _ := runHook(t, "PreToolUse", edit("call-held"))
+	out := heldHook(t, edit("call-held"))
 	reason := denyReasonOf(t, out)
 	m := catalystChatLabel.FindStringSubmatch(reason)
 	if m == nil || !strings.Contains(reason, m[1]+": Wrong") || !strings.Contains(reason, "releases nothing") {

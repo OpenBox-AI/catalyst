@@ -21,7 +21,7 @@ const view = (over: Partial<InstallView>): InstallView => ({
 
 const mismatch = { ...STATUS, hook_cli_path: "/opt/old/openbox", hook_cli_current: false };
 const current = { ...STATUS, hook_cli_current: true };
-const moveButton = { name: "Move hooks to this app's copy" };
+const moveButton = { name: "Use this copy instead" };
 
 describe("InstallBanner", () => {
   it("asks for a helper upgrade without forcing a newer installation to be replaced", async () => {
@@ -32,10 +32,10 @@ describe("InstallBanner", () => {
       updateProviderCli,
     });
     renderWith(<InstallBanner />, cli, platform);
-    const update = await screen.findByRole("button", { name: "Update Helper" });
+    const update = await screen.findByRole("button", { name: "Update" });
     expect(updateProviderCli).not.toHaveBeenCalled();
     fireEvent.click(update);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Update Helper" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Update" })).toBeNull());
     expect(updateProviderCli).toHaveBeenCalledTimes(1);
     expect(platform.useBundledCli).not.toHaveBeenCalled();
   });
@@ -45,10 +45,10 @@ describe("InstallBanner", () => {
     const newer = view({ report: { ...view({}).report!, decision: { action: "installed_newer" }, installed_version: "1.3.0" } });
     const platform = fakePlatform(cli, { installStatus: vi.fn(async () => newer) });
     renderWith(<InstallBanner />, cli, platform);
-    expect(await screen.findByText(/A newer OpenBox helper is installed \(1.3.0\)/)).toBeTruthy();
+    expect(await screen.findByText(/A newer version of Catalyst is installed \(1.3.0\)/)).toBeTruthy();
     await waitFor(() => expect(cli.argsOf()).toContain("status --summary"));
     expect(screen.queryByRole("button", moveButton)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Use this app's version" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use this version" }));
     expect(platform.useBundledCli).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Replace with 1.2.0" }));
     await waitFor(() => expect(platform.useBundledCli).toHaveBeenCalled());

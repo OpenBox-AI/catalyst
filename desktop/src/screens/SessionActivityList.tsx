@@ -7,7 +7,7 @@ import { Icon } from "../ui/icons";
 import { RestoreDialog } from "./RestoreDialog";
 import { Badge, clock, type Tone } from "../ui/parts";
 import { OccurrenceList } from "./mark-wrong";
-import { findingTrigger, TOOL_OUTPUT_FINDING, actionOf, actionVerbKind, type Agent, capitalised, type Decider, HoldOutcomeDetails, executionText, CapturedText, isAttention, isEdit, type Status, statusOf, summarise, type TimelineAction, timeOf, verbOf } from "./timeline-actions";
+import { findingTrigger, TOOL_OUTPUT_FINDING, actionOf, actionVerbKind, type Agent, capitalised, type Decider, HoldOutcomeDetails, executionText, CapturedText, isAttention, isEdit, type Status, statusOf, summarise, foldLine, type TimelineAction, timeOf, verbOf } from "./timeline-actions";
 
 /** What a row opens in the detail: the activity, and what the row already knows about it. */
 export type TimelineSelection = { id: string; label: string; at: string; status: Status; review?: { flagged: number; reason?: string }; goalCheck?: TimelineGoalCheck };
@@ -15,9 +15,10 @@ export type TimelineSelection = { id: string; label: string; at: string; status:
  * How the document was narrowed. `attention` and `search` are the CLI's Needs attention and search
  * reads; `filtered` is a read the CLI narrowed by `--kind`, `--verdict`, `--result`,
  * `--evidence-state` or `--source`, so every row it sent is shown as sent; `changes` is a read of tool
- * calls that shows only the files the agent changed.
+ * calls that shows only the files the agent changed; `decisions` is a read of the actions that one number of
+ * the session's decision summary counts, and shows those alone.
  */
-type Filter = "attention" | "search" | "filtered" | "changes" | null;
+type Filter = "attention" | "search" | "filtered" | "changes" | "decisions" | null;
 type Select = (selection: TimelineSelection, trigger: HTMLButtonElement) => void;
 type Action = TimelineAction;
 
@@ -26,8 +27,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 /** The short word a row's verdict reads as; the full wording is its title and the detail's. */
 const SHORT: Record<TimelineStatus, string> = {
-  halted: "Halted", block_not_applied: "Not applied", conflicting: "Conflicting", blocked: "Blocked", held: "Held",
-  failed: "Failed", warning: "Warned", unknown: "Unknown", denied: "Denied", snapshotted: "Snapshot", not_checked: "Check inconclusive", reminded: "Reminded", allowed: "Allowed once", ok: "Allowed",
+  halted: "Blocked", block_not_applied: "Unknown", conflicting: "Unknown", blocked: "Blocked", held: "Waiting for you",
+  failed: "Failed", warning: "Warned", unknown: "Unknown", denied: "Blocked", snapshotted: "Allowed", not_checked: "Unknown", reminded: "Allowed", allowed: "Allowed", ok: "Allowed",
 };
 /** A row's verdict as a pill: allowed and succeeded in green, anything that needs a look in its tone, a
  *  check that could not decide in gray, nothing when unchecked. */
@@ -35,7 +36,7 @@ function Verdict({ action }: { action: Action }) {
   const { status, key } = action;
   const short = status === "ok" ? key && SHORT[key] : status?.short ?? (key && SHORT[key]);
   if (!status || !short) return null;
-  const label = status === "ok" ? "Allowed by OpenBox and succeeded" : status.label;
+  const label = status === "ok" ? "Allowed by Catalyst and succeeded" : status.label;
   return <span title={label} className="shrink-0"><Badge tone={status === "ok" ? "ok" : status.tone}>{short}<span className="sr-only">, {label}</span></Badge></span>;
 }
 
@@ -78,7 +79,7 @@ function ActionLine({ action, selected, onSelect, nested }: { action: Action; se
     <span className="w-4 shrink-0 text-muted-foreground"><Icon name={verbOf(action.tool).icon} size={15} /></span>
     <span className="flex min-w-0 flex-1 flex-col">
       <span className="flex min-w-0 items-baseline gap-2"><span className="shrink-0 font-medium">{verbFor(action)}</span><span data-slot="action-target" className={cn(TARGET, !action.target && "font-sans")}>{action.target || action.commandNotice}</span></span>
-      {action.key === "not_checked" && <span className="text-xs text-muted-foreground">{action.allowed && "Allowed by OpenBox. "}{executionText[action.execution]}</span>}
+      {action.key === "not_checked" && <span className="text-xs text-muted-foreground">{action.allowed && "Allowed by Catalyst. "}{executionText[action.execution]}</span>}
       {action.checkReason && <span className="text-xs text-muted-foreground">{action.checkReason}</span>}
     </span>
     <Verdict action={action} />
@@ -91,11 +92,11 @@ export type ActionReason = { reason?: string; input?: string; commandNotice?: st
 
 /** Who decided, as a mark: its letter, in its colour, with its name for the legend. */
 const MARKS: Record<Decider["mark"], { look: string; name: string }> = {
-  S: { look: "bg-badge-brand-fg", name: "OpenBox safety check" },
-  R: { look: "bg-badge-success-fg", name: "Session rules & goal" },
-  O: { look: "bg-foreground", name: "Org policy" },
+  S: { look: "bg-badge-brand-fg", name: "Catalyst safety check" },
+  R: { look: "bg-badge-success-fg", name: "This chat’s rules and goal" },
+  O: { look: "bg-foreground", name: "Your organization’s rules" },
   P: { look: "bg-badge-warning-fg", name: "Approval" },
-  W: { look: "bg-badge-warning-fg", name: "Personal Warn" },
+  W: { look: "bg-badge-warning-fg", name: "Catalyst (warn only)" },
   A: { look: "bg-muted-foreground", name: "The agent itself" },
   C: { look: "bg-muted-foreground", name: "The command failed" },
 };
@@ -105,14 +106,14 @@ function Mark({ mark }: { mark: Decider["mark"] }) {
 /** Who decided, in a sentence, for the opened row. */
 function decidedBy(decider: Decider | undefined, agent: Agent): string {
   switch (decider?.mark) {
-    case "S": return "OpenBox's built-in safety checks.";
-    case "R": return decider.who === "Workflow rules & goal" ? "Workflow rules and goal checks." : "This session's rules and goal.";
-    case "O": return decider.who === "Org policy" ? "Your organization's policy." : "OpenBox.";
+    case "S": return "Catalyst's built-in safety checks.";
+    case "R": return decider.who === "Your rules and goal" ? "Your rules and goal checks." : "This chat’s rules and goal.";
+    case "O": return decider.who === "Your organization’s rules" ? "Your organization’s rules." : "Catalyst.";
     case "P": return "An approval decision.";
-    case "W": return "OpenBox Personal Warn.";
-    case "A": return `${capitalised(agent.product)} refused it on its own; OpenBox did not stop it.`;
-    case "C": return "The command ran and returned an error; OpenBox did not stop it.";
-    default: return "OpenBox.";
+    case "W": return "Catalyst, in warn-only mode.";
+    case "A": return `${capitalised(agent.product)} refused it itself. Catalyst didn’t stop it.`;
+    case "C": return "The command ran and returned an error. Catalyst didn’t stop it.";
+    default: return "Catalyst.";
   }
 }
 const FIELD = "w-28 shrink-0 pt-0.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase";
@@ -146,14 +147,14 @@ function ProblemLine({ action, agent, reason, onWanted, onMarkedWrong, selected,
   const read = typeof reason === "object" ? reason : undefined;
   const outputFinding = action.findings?.find((finding) => finding.tool_output);
   const triggers = action.findings?.map(findingTrigger).join(", ");
-  const why = outputFinding ? `Found in tool output · ${findingTrigger(outputFinding)}`
+  const why = outputFinding ? `Found in what the agent got back · ${findingTrigger(outputFinding)}`
     : read?.reason?.trim() || action.checkReason || triggers || (action.snapshotPartial ? "Some of this call was not saved" : "");
   const shell = verbOf(action.tool).key === "cmd";
-  const missingTarget = read?.commandNotice || action.commandNotice || (shell ? "Open Full Detail to view the command." : "Original tool input unavailable.");
+  const missingTarget = read?.commandNotice || action.commandNotice || (shell ? "Open full detail to view the command." : "Original tool input unavailable.");
   const input = read?.input || action.inputPreview;
 
-  const change = action.decider?.change === "safety" ? onOpenSafety && { label: "Change Strictness", go: onOpenSafety }
-    : action.decider?.change === "goal" ? onOpenGoal && { label: "View Goal & Rules", go: onOpenGoal } : undefined;
+  const change = action.decider?.change === "safety" ? onOpenSafety && { label: "Change safety checks", go: onOpenSafety }
+    : action.decider?.change === "goal" ? onOpenGoal && { label: "View goal & rules", go: onOpenGoal } : undefined;
   return <div ref={box} data-slot="problem" className={cn("my-0.5 flex min-w-0 flex-col rounded-lg rounded-l-none border-l-3", PROBLEM[tone], selected && SELECTED)}>
     <Button ref={row} variant="tertiary" aria-expanded={open} onClick={() => { if (!open && reason === undefined) onWanted?.(action.id); setOpen(!open); }}
       className={cn(ROW, "flex-col items-stretch gap-y-0.5 hover:bg-transparent dark:hover:bg-transparent")}>
@@ -176,12 +177,11 @@ function ProblemLine({ action, agent, reason, onWanted, onMarkedWrong, selected,
       {outputFinding && <div className="flex min-w-0 gap-3"><span className={FIELD}>Timing</span><span>{TOOL_OUTPUT_FINDING}</span></div>}
       <div className="flex min-w-0 gap-3"><span className={FIELD}>What it tried</span><div className="flex min-w-0 flex-1 flex-col gap-1">{input ? <CapturedText value={input} tool={action.tool} slot="action-target" className="max-h-40 min-w-0 overflow-y-auto rounded-md bg-muted px-2.5 py-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere" /> : <span className="text-muted-foreground">{missingTarget}</span>}</div></div>
       {action.snapshot && <div data-slot="snapshot" className="flex min-w-0 gap-3"><span className={FIELD}>Undo it</span><span className="flex min-w-0 flex-col items-start gap-2">
-        {action.snapshotPartial && <span data-slot="snapshot-partial" className="font-medium text-tint-warning-foreground">Some of this call was not saved. Restoring puts back only what OpenBox did save.</span>}
-        <span>OpenBox saved {plural(saved.reduce((n, s) => n + s.files, 0), "file")} before this ran{saved.length > 1 ? `, across ${plural(saved.length, "work tree")}` : ""}. Restore puts {saved.length > 1 ? "each work tree's files" : "them"} back and leaves alone any file changed since, unless you choose to replace it.</span>
+        {action.snapshotPartial && <span data-slot="snapshot-partial" className="font-medium text-tint-warning-foreground">Some of this call was not saved. Restoring puts back only what Catalyst did save.</span>}
+        <span>Catalyst saved a copy of {plural(saved.reduce((n, s) => n + s.files, 0), "file")} before this ran. Restore puts them back, but skips any file that has changed since unless you choose to replace it.</span>
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           {saved.map((s, i) => <span key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <Button variant="secondary" size="sm" onClick={() => setRestoring(i)}>{saved.length > 1 ? `Restore Files… (${i + 1} of ${saved.length})` : "Restore Files…"}</Button>
-            <span className="text-xs text-muted-foreground">or in a terminal: <code className="rounded bg-muted px-1 font-mono">openbox restore {s.id}</code></span>
+            <Button variant="secondary" size="sm" onClick={() => setRestoring(i)}>{saved.length > 1 ? `Restore files… (${i + 1} of ${saved.length})` : "Restore files…"}</Button>
           </span>)}
         </span>
       </span></div>}
@@ -191,7 +191,7 @@ function ProblemLine({ action, agent, reason, onWanted, onMarkedWrong, selected,
       {read?.occurrences?.length ? <div data-slot="problem-occurrences" className="flex min-w-0 gap-3"><span className={FIELD}>Was it wrong?</span><OccurrenceList occurrences={read.occurrences} onMarked={(id) => onMarkedWrong?.(action.id, id)} /></div> : null}
       <div className="flex flex-wrap gap-4 pl-31">
         {change && <Button variant="link" size="sm" className="h-auto px-0" onClick={change.go}>{change.label}</Button>}
-        <Button variant="link" size="sm" className="h-auto px-0" onClick={() => row.current && onSelect(action, row.current)}>Open Full Detail</Button>
+        <Button variant="link" size="sm" className="h-auto px-0" onClick={() => row.current && onSelect(action, row.current)}>Open full detail</Button>
       </div>
     </div>}
   </div>;
@@ -215,7 +215,7 @@ function RunLine({ actions, selected, onSelect }: { actions: Action[]; selected:
     <Button variant="tertiary" aria-expanded={open} onClick={() => setOpen(!open)} className={ROW}>
       <time dateTime={first.at} className={TIME}>{clock(first.at)}</time>
       <span className="w-4 shrink-0"><Icon name="next" size={14} className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-90")} /></span>
-      <span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="min-w-0 truncate font-medium">{summarise(actions)}</span>{runTargets(actions) && <span data-slot="action-target" className={TARGET}>{runTargets(actions)}</span>}</span>
+      <span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="min-w-0 truncate font-medium" title={summarise(actions)}>{foldLine(actions)}</span>{runTargets(actions) && <span data-slot="action-target" className={TARGET}>{runTargets(actions)}</span>}</span>
       {notChecked > 0 && <span className="shrink-0"><Badge tone="gray">{notChecked} with an inconclusive check</Badge></span>}
       {allOk && <span className="shrink-0"><Badge tone="ok">Allowed</Badge></span>}
     </Button>
@@ -229,7 +229,7 @@ const REVIEW_REASONS: Record<string, (agent: Agent) => string> = {
   pending_question: () => "a question to you was still open",
   pending_ask: () => "an approval request was still open",
   stop_hook_active: (agent) => `${agent.name} was already finishing after an earlier stop`,
-  state_error: () => "its review state could not be read",
+  state_error: () => "Catalyst couldn’t tell whether it had been reviewed",
 };
 export const reviewReason = (reason: string, agent: Agent) => REVIEW_REASONS[reason]?.(agent) ?? reason.replaceAll("_", " ");
 
@@ -250,7 +250,7 @@ function NoteLine({ at, icon, title, detail, badge, tone, selection, selected, o
 }
 
 const UNSHOWN: Partial<Record<TimelineTurnGroup["prompt"]["state"], string>> = {
-  withheld: "Prompt not shown", capture_disabled: "Prompt capture is off", injected: "A background task continued the session", none: "Activity without a prompt",
+  withheld: "Prompt not shown", capture_disabled: "Prompt capture is off", injected: "A background task continued the chat", none: "Activity without a prompt",
 };
 /** What the developer typed, on one line: a slash command with its arguments, the prompt, or why it isn't shown. */
 function promptText(group: TimelineTurnGroup): { text: string; typed: boolean } {
@@ -262,7 +262,7 @@ function promptText(group: TimelineTurnGroup): { text: string; typed: boolean } 
 
 function turnMeta(group: TimelineTurnGroup): string {
   const { actions, blocked, failed, denied, stops } = group.summary;
-  return [plural(actions, "action"), blocked && `${blocked} blocked`, failed && `${failed} failed`, denied && `${denied} denied`, stops && `${stops} OpenBox ${stops === 1 ? "stop" : "stops"}`].filter(Boolean).join(" · ");
+  return [plural(actions, "action"), blocked && `${blocked} blocked`, failed && `${failed} failed`, denied && `${denied} denied`, stops && `${stops} Catalyst ${stops === 1 ? "stop" : "stops"}`].filter(Boolean).join(" · ");
 }
 
 /** Where a turn starts, and its node in the tree: its time, the prompt on one line (the whole prompt on
@@ -279,7 +279,7 @@ function TurnDivider({ group, at, open, flagged, onToggle, onSelect }: { group: 
       {flagged && <span aria-label="Something in this turn needs a look" className="size-1.5 shrink-0 rounded-full bg-badge-warning-fg" />}
       <span className="ml-auto shrink-0 pl-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">{turnMeta(group)}</span>
     </Button>
-    {typed && group.prompt.truncated && id && at && <Button variant="link" size="sm" className="h-auto shrink-0 px-2 text-xs" onClick={(event) => onSelect({ id, label: "Your prompt", at, status: null }, event.currentTarget)}>Full Prompt</Button>}
+    {typed && group.prompt.truncated && id && at && <Button variant="link" size="sm" className="h-auto shrink-0 px-2 text-xs" onClick={(event) => onSelect({ id, label: "Your prompt", at, status: null }, event.currentTarget)}>Full prompt</Button>}
   </div>;
 }
 
@@ -288,9 +288,9 @@ function markerText(marker: TimelineMarker, agent: Agent): { text: ReactNode; de
   switch (marker.kind) {
     case "resume": return { text: <>Session resumed{marker.title ? <> · <q>{marker.title}</q></> : null}</> };
     case "clear": return { text: "Context cleared", detail: `${capitalised(agent.name)} started over without the earlier conversation.` };
-    case "compact": return { text: `Context compacted ${marker.trigger === "auto" ? "automatically" : "manually"}`, detail: `Earlier turns were summarised, so ${agent.name} may have lost some details.` };
+    case "compact": return { text: "Earlier conversation summarized", detail: `Earlier turns were summarized, so ${agent.name} may have lost some details.` };
     case "settings": return { text: <>Settings change · {file}</> };
-    case "instructions": return { text: <>Loaded instructions · {file}</>, detail: `${capitalised(agent.name)} read this file during the session${marker.reason ? ` (${marker.reason.replaceAll("_", " ")})` : ""}.` };
+    case "instructions": return { text: <>Loaded instructions · {file}</>, detail: `${capitalised(agent.name)} read this file during the chat.` };
   }
 }
 
@@ -473,11 +473,11 @@ export default function SessionActivityList({ document, agent, projectRoot, filt
       case "run": return <RunLine key={line.key} actions={line.actions} selected={selected} onSelect={onSelect} />;
       case "stop": {
         const question = line.entry.question?.trim();
-        return <NoteLine key={line.key} at={line.entry.at} icon="shield" tone="warn" badge="Stopped" title="OpenBox stopped the turn"
-          detail={`${question ? `It asked: “${question}”` : `It asked ${agent.name} to account for its changes.`}${line.entry.reached ? "" : ` The request did not reach ${agent.name}.`}`} onSelect={onSelect} />;
+        return <NoteLine key={line.key} at={line.entry.at} icon="shield" tone="warn" badge="Stopped" title="Catalyst stopped the turn"
+          detail={`${question ? `It asked: “${question}”` : `It asked ${agent.name} to explain its changes.`}${line.entry.reached ? "" : ` ${capitalised(agent.name)} didn’t get the message.`}`} onSelect={onSelect} />;
       }
       case "review": {
-        const title = `OpenBox could not review ${plural(line.entry.flagged, "flagged change")}`;
+        const title = `Catalyst couldn’t review ${plural(line.entry.flagged, "flagged change")}`;
         const selection: TimelineSelection = { id: line.entry.activity_id, label: title, at: line.entry.at, status: null, review: { flagged: line.entry.flagged, ...(line.entry.reason ? { reason: line.entry.reason } : {}) } };
         return <NoteLine key={line.key} at={line.entry.at} icon="shield" tone="warn" badge="Not reviewed" title={title} selection={selection} selected={selected === line.entry.activity_id} onSelect={onSelect} />;
       }
@@ -490,8 +490,8 @@ export default function SessionActivityList({ document, agent, projectRoot, filt
         {marks.map((mark) => <span key={mark} className="flex items-center gap-1.5"><Mark mark={mark} />{MARKS[mark].name}</span>)}
       </span>}
       {turns.some((t) => t.head) && <span className="ml-auto flex shrink-0 gap-1">
-        <Button variant="tertiary" size="sm" onClick={() => setAll(true)}>Expand All</Button>
-        <Button variant="tertiary" size="sm" onClick={() => setAll(false)}>Collapse All</Button>
+        <Button variant="tertiary" size="sm" onClick={() => setAll(true)}>Expand all</Button>
+        <Button variant="tertiary" size="sm" onClick={() => setAll(false)}>Collapse all</Button>
       </span>}
     </div>
     {/* Each turn in a box of its own, with room between; session moments sit in the gaps. */}

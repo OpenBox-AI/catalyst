@@ -35,7 +35,9 @@ const (
 	deviceNameKey       = "DeviceName"
 )
 
-var serviceIDRE = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
+// VPN services can use reverse-DNS identifiers. Keep each scutil argument
+// a single path component with no empty labels or relative path segments.
+var serviceIDRE = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$`)
 var currentSetServicesRE = regexp.MustCompile(`^/Sets/[A-Za-z0-9-]+/Network/Service$`)
 
 // scutilPrefsSession is the bounded, injectable stdin session used for the

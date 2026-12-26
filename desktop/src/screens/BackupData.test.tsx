@@ -32,7 +32,7 @@ function start(action: "import" | "export", overrides: Partial<BackupTransfer> =
   };
   const onRestored = vi.fn();
   renderWith(<BackupButton action={action} onRestored={onRestored} canPauseProtection={canPauseProtection} />, cli, fakePlatform(cli, { backupTransfer: transfer, protectionLifecycle: lifecycle }));
-  fireEvent.click(screen.getByRole("button", { name: action === "import" ? "Restore Backup" : "Export Backup" }));
+  fireEvent.click(screen.getByRole("button", { name: action === "import" ? "Restore backup" : "Export backup" }));
   return { transfer, onRestored, dialog: screen.getByRole("dialog") };
 }
 
@@ -42,7 +42,7 @@ it("clears the backup passphrase before requesting the encrypted ZIP", async () 
   const confirmation = within(dialog).getByLabelText<HTMLInputElement>("Confirm passphrase");
   fireEvent.change(passphrase, { target: { value: "backup fixture" } });
   fireEvent.change(confirmation, { target: { value: "backup fixture" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Save Backup…" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save backup…" }));
   expect(passphrase.value).toBe("");
   expect(confirmation.value).toBe("");
   expect(transfer.export).toHaveBeenCalledExactlyOnceWith("backup fixture", "system");
@@ -51,21 +51,21 @@ it("clears the backup passphrase before requesting the encrypted ZIP", async () 
 
 it("explains snapshot coverage with no repository picker or coding pause", async () => {
   const { dialog } = start("export", { export: vi.fn().mockRejectedValue("busy") });
-  expect(within(dialog).getByText(/committed session history and FinOps data/i)).toBeTruthy();
-  expect(within(dialog).getByText(/You can keep coding/i)).toBeTruthy();
+  expect(within(dialog).getByText(/Save your chat history, costs, personal rules and settings in one encrypted file/)).toBeTruthy();
+  expect(within(dialog).getByText(/You can keep working while it saves/i)).toBeTruthy();
   expect(within(dialog).queryByRole("checkbox")).toBeNull();
   fireEvent.change(within(dialog).getByLabelText("Recovery passphrase"), { target: { value: "backup fixture" } });
   fireEvent.change(within(dialog).getByLabelText("Confirm passphrase"), { target: { value: "backup fixture" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Save Backup…" }));
-  expect(await within(dialog).findByText(/Wait for the current OpenBox operation/)).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save backup…" }));
+  expect(await within(dialog).findByText(/Catalyst is busy. Wait a moment/)).toBeTruthy();
   expect(within(dialog).queryByText(/Pause any active coding sessions/)).toBeNull();
 });
 
-async function reviewBackup(dialog: HTMLElement, nextAction = "Restore Data") {
-  fireEvent.click(within(dialog).getByRole("button", { name: "Choose Backup…" }));
+async function reviewBackup(dialog: HTMLElement, nextAction = "Restore data") {
+  fireEvent.click(within(dialog).getByRole("button", { name: "Choose backup…" }));
   const passphrase = await within(dialog).findByLabelText<HTMLInputElement>("Backup passphrase");
   fireEvent.change(passphrase, { target: { value: "import fixture" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Review Backup" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Review backup" }));
   expect(passphrase.value).toBe("");
   return within(dialog).findByRole<HTMLButtonElement>("button", { name: nextAction });
 }
@@ -104,17 +104,17 @@ it("pauses in the review and then requires separate confirmation before replacin
   let finishPause!: (state: ProtectionLifecycleState) => void;
   bridge.change.mockImplementationOnce(() => new Promise((resolve) => { finishPause = resolve; }));
   const { transfer, onRestored, dialog } = start("import", {}, bridge);
-  const pause = await reviewBackup(dialog, "Pause OpenBox");
+  const pause = await reviewBackup(dialog, "Pause Catalyst");
   expect(within(dialog).queryByRole("button", { name: /Restore Data|Replace Data/ })).toBeNull();
   expect(within(dialog).queryByRole("checkbox")).toBeNull();
   fireEvent.click(pause);
   expect(bridge.change).toHaveBeenCalledExactlyOnceWith("pause");
   expect(transfer.apply).not.toHaveBeenCalled();
-  expect(await within(dialog).findByText("Pausing OpenBox…")).toBeTruthy();
+  expect(await within(dialog).findByText("Pausing Catalyst…")).toBeTruthy();
   expect(pause.disabled).toBe(true);
   await act(async () => finishPause(paused));
 
-  const replace = await within(dialog).findByRole<HTMLButtonElement>("button", { name: "Replace Data" });
+  const replace = await within(dialog).findByRole<HTMLButtonElement>("button", { name: "Replace data" });
   expect(replace.disabled).toBe(true);
   expect(transfer.apply).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole("checkbox", { name: /restoring replaces/ }));
@@ -124,15 +124,15 @@ it("pauses in the review and then requires separate confirmation before replacin
   expect(transfer.apply).toHaveBeenCalledExactlyOnceWith({ handle: preview.handle, keepRetention: true });
 });
 
-it("returns to Pause OpenBox when the native confirmation is cancelled", async () => {
+it("returns to Pause Catalyst when the native confirmation is cancelled", async () => {
   const { bridge } = protectionLifecycle();
-  bridge.change.mockResolvedValueOnce({ ...active, message: "Pause OpenBox was cancelled." });
+  bridge.change.mockResolvedValueOnce({ ...active, message: "Pause Catalyst was cancelled." });
   const { transfer, dialog } = start("import", {}, bridge);
-  const pause = await reviewBackup(dialog, "Pause OpenBox");
+  const pause = await reviewBackup(dialog, "Pause Catalyst");
   fireEvent.click(pause);
   await waitFor(() => expect(pause.disabled).toBe(false));
-  expect(within(dialog).queryByText("Pause OpenBox was cancelled.")).toBeNull();
-  expect(within(dialog).queryByRole("button", { name: "Replace Data" })).toBeNull();
+  expect(within(dialog).queryByText("Pause Catalyst was cancelled.")).toBeNull();
+  expect(within(dialog).queryByRole("button", { name: "Replace data" })).toBeNull();
   expect(transfer.apply).not.toHaveBeenCalled();
   expect(transfer.preview).toHaveBeenCalledOnce();
 });
@@ -140,12 +140,12 @@ it("returns to Pause OpenBox when the native confirmation is cancelled", async (
 it("follows changes from the tray without applying or disturbing the preview", async () => {
   const { bridge, emit } = protectionLifecycle(paused);
   const { transfer, dialog } = start("import", {}, bridge);
-  expect((await reviewBackup(dialog, "Replace Data")).disabled).toBe(true);
-  emit({ ...paused, phase: "resuming", busy: true, message: "Resuming OpenBox…" });
-  expect(within(dialog).queryByRole("button", { name: "Replace Data" })).toBeNull();
-  expect(within(dialog).getByText("Resuming OpenBox…")).toBeTruthy();
+  expect((await reviewBackup(dialog, "Replace data")).disabled).toBe(true);
+  emit({ ...paused, phase: "resuming", busy: true, message: "Resuming Catalyst…" });
+  expect(within(dialog).queryByRole("button", { name: "Replace data" })).toBeNull();
+  expect(within(dialog).getByText("Resuming Catalyst…")).toBeTruthy();
   emit(active);
-  expect(within(dialog).getByRole("button", { name: "Pause OpenBox" })).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "Pause Catalyst" })).toBeTruthy();
   expect(transfer.preview).toHaveBeenCalledOnce();
   expect(transfer.apply).not.toHaveBeenCalled();
   expect(bridge.change).not.toHaveBeenCalled();
@@ -156,12 +156,12 @@ it("keeps the reviewed archive when native protection is transitioning", async (
   bridge.status.mockResolvedValueOnce(paused).mockResolvedValueOnce({ ...active, phase: "pausing", message: "Administrator approval did not complete." });
   const apply = vi.fn().mockRejectedValueOnce("protection_transition").mockResolvedValue({ status: "restored" });
   const { transfer, dialog, onRestored } = start("import", { apply }, bridge);
-  const replace = await reviewBackup(dialog, "Replace Data");
+  const replace = await reviewBackup(dialog, "Replace data");
   fireEvent.click(within(dialog).getByRole("checkbox", { name: /restoring replaces/ }));
   fireEvent.click(replace);
-  expect(await within(dialog).findByText("Finish pausing or resuming OpenBox, then try again.")).toBeTruthy();
-  fireEvent.click(await within(dialog).findByRole("button", { name: "Retry Pause" }));
-  fireEvent.click(await within(dialog).findByRole("button", { name: "Replace Data" }));
+  expect(await within(dialog).findByText("Finish pausing or resuming Catalyst, then try again.")).toBeTruthy();
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Retry pause" }));
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Replace data" }));
   await waitFor(() => expect(onRestored).toHaveBeenCalledOnce());
   expect(transfer.preview).toHaveBeenCalledOnce();
   expect(apply.mock.calls).toEqual(Array(2).fill([{ handle: preview.handle, keepRetention: true }]));
@@ -199,7 +199,7 @@ it("retries a busy restore with the same approved preview", async () => {
   const restore = await reviewBackup(dialog);
   fireEvent.click(within(dialog).getByRole("checkbox", { name: /restoring replaces/ }));
   fireEvent.click(restore);
-  expect(await within(dialog).findByText("Wait for the current OpenBox operation to finish and try again.")).toBeTruthy();
+  expect(await within(dialog).findByText("Catalyst is busy. Wait a moment and try again.")).toBeTruthy();
   fireEvent.click(restore);
   await waitFor(() => expect(onRestored).toHaveBeenCalledOnce());
   expect(transfer.choose).toHaveBeenCalledOnce();
@@ -211,8 +211,8 @@ it("retries a busy restore with the same approved preview", async () => {
 
 it.each([
   ["preview_changed", /The backup preview expired/],
-  ["transfer_failed", /OpenBox couldn’t complete the transfer/],
-  ["invalid_backup", /OpenBox couldn’t unlock or verify this backup/],
+  ["transfer_failed", /Catalyst couldn’t complete the transfer/],
+  ["invalid_backup", /Catalyst couldn’t unlock or verify this backup/],
 ])("requests a fresh review after %s", async (error, message) => {
   const { dialog } = start("import", { apply: vi.fn().mockRejectedValue(error) });
   const restore = await reviewBackup(dialog);
@@ -237,6 +237,7 @@ it("lists the personal rules the restore removes, changes and adds", async () =>
     "ChangedNever force-push a shared branch",
     "AddedRun the tests before pushing",
   ]);
+  expect(within(dialog).getByText(/go back into testing/).textContent).toContain("activate them again on the Rules page");
 });
 
 it("warns that the system will ask to confirm when the restore loosens rules", async () => {
@@ -264,16 +265,37 @@ it("keeps the review after an unconfirmed loosening so the developer can be aske
   const restore = await reviewBackup(dialog);
   fireEvent.click(within(dialog).getByRole("checkbox", { name: /restoring replaces/ }));
   fireEvent.click(restore);
-  expect(await within(dialog).findByText("The restore wasn’t confirmed, so nothing was changed. Choose Restore Data to be asked again.")).toBeTruthy();
+  expect(await within(dialog).findByText("The restore wasn’t confirmed, so nothing was changed. Choose Restore data to be asked again.")).toBeTruthy();
   fireEvent.click(restore);
   await waitFor(() => expect(onRestored).toHaveBeenCalledOnce());
   expect(transfer.choose).toHaveBeenCalledOnce();
   expect(apply).toHaveBeenCalledTimes(2);
 });
 
+it("lists what the restore replaces and what the backup leaves out, and says Cancel keeps current history", async () => {
+  const { transfer, dialog } = start("import");
+  await reviewBackup(dialog, "Restore data");
+  const items = (label: string) => [...within(dialog).getByRole("list", { name: label }).querySelectorAll("li")].map((li) => li.textContent);
+  expect(items("Replaced on this Mac")).toEqual(["Chat history, usage and costs", "Saved records", "Personal rules", "Settings you can move"]);
+  expect(items("Not in this backup")).toContain("Login credentials");
+  expect(items("Not in this backup")).toContain("Security keys for this Mac");
+  expect(within(dialog).queryByText(/go back into testing/)).toBeNull();
+  expect(within(dialog).getByText(/Cancel keeps this Mac’s current history/)).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(transfer.cancel).toHaveBeenCalledOnce();
+  expect(transfer.apply).not.toHaveBeenCalled();
+});
+
+it("names nothing as replaced on a device with no Catalyst data", async () => {
+  const { dialog } = start("import", { preview: vi.fn().mockResolvedValue({ ...preview, populated: false }) });
+  await reviewBackup(dialog, "Restore data");
+  expect(within(dialog).queryByRole("list", { name: "Replaced on this Mac" })).toBeNull();
+  expect(within(dialog).getByRole("list", { name: "Not in this backup" })).toBeTruthy();
+});
+
 it("cancels a preview without applying the backup", async () => {
   const { transfer, dialog } = start("import");
-  fireEvent.click(within(dialog).getByRole("button", { name: "Choose Backup…" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Choose backup…" }));
   const passphrase = await within(dialog).findByLabelText<HTMLInputElement>("Backup passphrase");
   fireEvent.change(passphrase, { target: { value: "unsent fixture" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -285,7 +307,7 @@ it("cancels a preview without applying the backup", async () => {
 
 it("does not echo details from an unexpected native error", async () => {
   const { dialog } = start("import", { choose: vi.fn().mockRejectedValue("arbitrary native fixture") });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Choose Backup…" }));
-  expect(await within(dialog).findByText("OpenBox couldn’t complete the transfer. Try again.")).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Choose backup…" }));
+  expect(await within(dialog).findByText("Catalyst couldn’t complete the transfer. Try again.")).toBeTruthy();
   expect(within(dialog).queryByText("arbitrary native fixture")).toBeNull();
 });

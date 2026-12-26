@@ -3,14 +3,15 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ReactNode } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AppProvider } from "../app-context";
 import { createBridge } from "../cli/bridge";
 import { macosStrings } from "../platform/macos/strings";
 import { windowsStrings } from "../platform/windows/strings";
 import { isVaultStatus, isVaultTemplates, type VaultStatusDoc } from "../cli/vault-types";
 import { fakeCli, fakePlatform, fakeShell, inShell, type Reply } from "../testing/harness";
-import Vault, { accessSummary, accountOf, agentLabel, lastUse, leftPercent, missingSecret, timeLeft } from "./Vault";
+import { clock, when } from "../ui/parts";
+import Vault, { accessSummary, accountOf, afterWithdrawal, agentLabel, broaderThanTask, endedNote, lastUse, leftPercent, missingSecret, timeLeft, timeLimit } from "./Vault";
 
 const golden = (name: string) => readFileSync(join(__dirname, "../cli/__fixtures__", `vault__${name}.json.golden`), "utf8").trim();
 
@@ -29,12 +30,12 @@ function statusNow(over: Partial<VaultStatusDoc> = {}): VaultStatusDoc {
 
 const line = (d: unknown) => JSON.stringify(d);
 
-function setup(routes: Record<string, Reply | Reply[] | ((stdin: string | undefined) => Reply)>, strings = macosStrings) {
+function setup(routes: Record<string, Reply | Reply[] | ((stdin: string | undefined) => Reply)>, strings = macosStrings, teamSuggestions?: boolean) {
   const cli = fakeCli({ "vault templates": { lines: [golden("templates")] }, ...routes });
   const bridge = createBridge(cli.transport);
   const platform = fakePlatform(cli, { strings });
   const wrapper = ({ children }: { children: ReactNode }) => <AppProvider runCli={bridge.runCli} platform={platform}>{children}</AppProvider>;
-  render(inShell(<Vault />, fakeShell({ section: "vault" })), { wrapper });
+  render(inShell(<Vault embedded />, fakeShell({ section: "vault", teamSuggestions })), { wrapper });
   return Object.assign(cli, { platform });
 }
 
@@ -53,13 +54,13 @@ describe("the CLI's vault documents", () => {
 });
 
 describe("Vault", () => {
-  it("shows the counts, the waiting request, the accounts with their last use, the live access with its time left and, folded, what ended", async () => {
+  it("shows the waiting request, the accounts with their last use, the live access with its time left and, folded, what ended", async () => {
     setup({ "vault status": { lines: [line(statusNow())] } });
     const requests = await screen.findByRole("region", { name: "Requests waiting" });
     expect(requests.textContent).toContain("Claude Code wants github-openbox");
     expect(requests.textContent).toContain("“push the release branch”");
-    expect(requests.textContent).toContain("for 30 min");
-    const accounts = screen.getByRole("region", { name: "Accounts" });
+    expect(requests.textContent).toContain("after 30 min");
+    const accounts = screen.getByRole("region", { name: "Personal accounts" });
     for (const name of ["github-openbox", "openai", "aws-staging", "staging-admin"]) expect(accounts.textContent).toContain(name);
     // Each account says when an agent last used it, from the grants given for it.
     expect(accounts.querySelector("[data-account=openai]")!.textContent).toMatch(/Last used .* by Claude Code/);
@@ -69,8 +70,9 @@ describe("Vault", () => {
     expect(live.textContent).toMatch(/\d+ (min|h).* left/);
     expect(within(live).getByRole("progressbar", { name: /Time left for openai/ })).toBeTruthy();
     expect(within(live).getByRole("button", { name: "Revoke" })).toBeTruthy();
-    expect(within(live).getByRole("button", { name: "Ended (1)" })).toBeTruthy();
-    expect(document.querySelector("[data-vault-stats]")!.textContent).toContain("Requests waiting1");
+    expect(within(live).getByRole("button", { name: "Ended (2)" })).toBeTruthy();
+    expect(accounts.querySelector("[data-account=openai]")!.textContent).toContain("In the Vault");
+    expect(screen.getByRole("list", { name: "How the Vault works" }).textContent).toContain("1 An agent asks for a key");
   });
 
   it("approves a request with the request's id, then reads the vault again", async () => {
@@ -78,9 +80,83 @@ describe("Vault", () => {
       "vault status": { lines: [line(statusNow())] },
       "vault answer 3c4d5e6f7a8b --approve": { lines: [golden("answer")] },
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Approve…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Allow…" }));
     await waitFor(() => expect(cli.argsOf()).toContain("vault answer 3c4d5e6f7a8b --approve"));
     await waitFor(() => expect(cli.argsOf().filter((a) => a === "vault status").length).toBeGreaterThan(1));
+  });
+
+  it("shows the request's account, session, reason, permissions, expiry and delivery, and what reaches beyond the task", async () => {
+    setup({ "vault status": { lines: [line(statusNow())] } });
+    const card = await screen.findByRole("region", { name: "Requests waiting" });
+    const fact = (label: string) => card.querySelector(`[data-fact="${label}"] dd`)!.textContent;
+    expect(fact("Account")).toContain("github-openbox · GitHub App · contents:write, pull_requests:write");
+    expect(fact("Chat")).toContain("Claude Code · claude:4242 in example-workspace");
+    expect(fact("Reason")).toContain("push the release branch");
+    expect(fact("Permissions")).toBe("contents:write on example-co/example-workspace");
+    expect(fact("Expiry")).toContain("Catalyst asks GitHub to cancel the key after 30 min");
+    expect(fact("Delivery")).toBe("A temporary GitHub key, given to the command only.");
+    expect(card.textContent).toMatch(/Answer by/);
+    // A GitHub token's time limit is a revocation request, so the button promises no minutes.
+    expect(within(card).getByRole("button", { name: "Allow…" })).toBeTruthy();
+    expect(card.querySelector("[data-broader]")).toBeNull();
+  });
+
+  it("offers a time-limited allow only where the limit holds, and says when access is broader than asked", async () => {
+    const doc = statusNow();
+    const base = doc.approvals[0]!;
+    doc.approvals = [
+      { ...base, id: "r-key", vault: { account: "openai", kind: "apikey", scope: "full", minutes: 20, purpose: "eval", session: "codex:1", agent: "codex" } },
+      { ...base, id: "r-login", vault: { account: "staging-admin", kind: "password", scope: "use", minutes: 15, purpose: "sign in", session: "claude:2", agent: "claude" } },
+    ];
+    setup({ "vault status": { lines: [line(doc)] } });
+    const key = await screen.findByText((_, el) => el?.getAttribute("data-request") === "r-key");
+    expect(within(key).getByRole("button", { name: "Allow for 20 minutes…" })).toBeTruthy();
+    expect(key.textContent).toContain("Catalyst passes the key on for the agent, so the agent never sees it.");
+    expect(key.querySelector("[data-broader]")!.textContent).toContain("This account also allows read-only use.");
+    const login = document.querySelector("[data-request=r-login]") as HTMLElement;
+    expect(within(login).getByRole("button", { name: "Allow…" })).toBeTruthy();
+    expect(login.textContent).toContain("Sign-in as ci-bot at https://staging.example.com/login");
+    expect(login.textContent).toContain("the password keeps working until you change it");
+    expect(login.querySelector("[data-broader]")!.textContent).toContain("A password can’t be limited.");
+  });
+
+  it("after a cancelled Touch ID and a separate time-limited approval, never shows a grant live past its expiry when the Mac wakes", async () => {
+    const doc = statusNow();
+    const base = doc.approvals[0]!;
+    doc.grants = [];
+    doc.approvals = [base, { ...base, id: "r-key", vault: { account: "openai", kind: "apikey", scope: "read", minutes: 15, purpose: "eval", session: "codex:1", agent: "codex" } }];
+    let current: VaultStatusDoc = doc;
+    const cli = setup({
+      "vault status": () => ({ lines: [line(current)] }),
+      "vault answer 3c4d5e6f7a8b --approve": { lines: [], code: 1, stderr: "openbox vault: not confirmed: nothing was given" },
+      "vault answer r-key --approve": () => {
+        const created = new Date().toISOString();
+        current = {
+          ...doc,
+          approvals: [base, { ...doc.approvals[1]!, state: "approved" }],
+          grants: [{ ...doc.approvals[1]!.vault!, id: "g-key", created, expires: new Date(Date.now() + 15 * 60_000).toISOString(), uses: 0 }],
+        };
+        return { lines: [golden("answer")] };
+      },
+    });
+    const github = await screen.findByText((_, el) => el?.getAttribute("data-request") === "3c4d5e6f7a8b");
+    fireEvent.click(within(github).getByRole("button", { name: "Allow…" }));
+    expect(await screen.findByText("not confirmed: nothing was given")).toBeTruthy();
+    // The cancelled request still waits; nothing was given for it.
+    expect(document.querySelector("[data-request='3c4d5e6f7a8b']")).toBeTruthy();
+    fireEvent.click(within(document.querySelector("[data-request=r-key]") as HTMLElement).getByRole("button", { name: "Allow for 15 minutes…" }));
+    await waitFor(() => expect(cli.argsOf()).toContain("vault answer r-key --approve"));
+    const live = screen.getByRole("region", { name: "Live access" });
+    await waitFor(() => expect(live.querySelector("[data-grant=g-key]")).toBeTruthy());
+    // The Mac sleeps past the grant's expiry; the lane has not refreshed its record yet.
+    const later = Date.now() + 20 * 60_000;
+    const clockSpy = vi.spyOn(Date, "now").mockReturnValue(later);
+    fireEvent(document, new Event("visibilitychange"));
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => expect(live.querySelector("[data-grant=g-key]")).toBeNull());
+    expect(within(live).getByRole("button", { name: "Ended (1)" })).toBeTruthy();
+    expect(live.textContent).toContain("Nothing live.");
+    clockSpy.mockRestore();
   });
 
   it("revokes a live grant by its id", async () => {
@@ -98,11 +174,11 @@ describe("Vault", () => {
       "vault status": { lines: [line(statusNow({ accounts: [] }))] },
       "vault account save": (stdin) => { sent = stdin; return { lines: [golden("saved")] }; },
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Add Account…" }));
-    const dialog = await screen.findByRole("dialog", { name: "Add an Account" });
+    fireEvent.click(await screen.findByRole("button", { name: "Add a key" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add an account" });
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "openai" } });
     fireEvent.change(within(dialog).getByLabelText("API address"), { target: { value: "https://api.openai.com/v1" } });
-    const save = within(dialog).getByRole("button", { name: "Add Account…" }) as HTMLButtonElement;
+    const save = within(dialog).getByRole("button", { name: "Add account…" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     fireEvent.change(within(dialog).getByLabelText("API key"), { target: { value: "sk-synthetic-not-real" } });
     expect(save.disabled).toBe(false);
@@ -120,8 +196,8 @@ describe("Vault", () => {
 
   it("shows the common services as choices and the rest in a menu", async () => {
     setup({ "vault status": { lines: [line(statusNow({ accounts: [] }))] } });
-    fireEvent.click(await screen.findByRole("button", { name: "Add Account…" }));
-    const dialog = await screen.findByRole("dialog", { name: "Add an Account" });
+    fireEvent.click(await screen.findByRole("button", { name: "Add a key" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add an account" });
     const services = await within(dialog).findByRole("radiogroup", { name: "Service" });
     expect(within(services).getAllByRole("radio")).toHaveLength(7);
     expect(within(services).getByRole("radio", { name: "Other API…" })).toBeTruthy();
@@ -133,12 +209,12 @@ describe("Vault", () => {
       "vault status": { lines: [line(statusNow({ accounts: [] }))] },
       "vault account save": { lines: [], code: 1, stderr: "openbox vault: not confirmed: nothing was given" },
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Add Account…" }));
-    const dialog = await screen.findByRole("dialog", { name: "Add an Account" });
+    fireEvent.click(await screen.findByRole("button", { name: "Add a key" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add an account" });
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "openai" } });
     fireEvent.change(within(dialog).getByLabelText("API address"), { target: { value: "https://api.openai.com/v1" } });
     fireEvent.change(within(dialog).getByLabelText("API key"), { target: { value: "sk-synthetic" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add Account…" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add account…" }));
     expect(await within(dialog).findByText("not confirmed: nothing was given")).toBeTruthy();
   });
 
@@ -154,18 +230,20 @@ describe("Vault", () => {
     await waitFor(() => expect(cli.argsOf()).toContain("vault account remove staging-admin"));
   });
 
-  it("outside the OpenBox app, shows the vault but offers no change it would refuse", async () => {
+  it("outside the Catalyst app, shows the vault but offers no change it would refuse", async () => {
     setup({ "vault status": { lines: [line(statusNow({ via_app: false }))] } });
-    expect(await screen.findByText("Open the OpenBox app to make changes")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Add Account…" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "Approve…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(await screen.findByText("Open the Catalyst app to make changes")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Add a key" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Allow…" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "More for openai" })).toBeNull();
   });
 
   it("says the vault isn't running when the resource lane is down", async () => {
     setup({ "vault status": { lines: [], code: 3, stderr: "openbox vault: the resource lane is not running; run `openbox init` to install it" } });
-    expect(await screen.findByText("The vault isn't running")).toBeTruthy();
-    expect(screen.getByText(/the resource lane is not running/)).toBeTruthy();
+    expect(await screen.findByText("Vault isn’t running")).toBeTruthy();
+    expect(screen.getByText("Reopen Catalyst to start Vault. If that doesn’t work, run setup again.")).toBeTruthy();
+    expect(screen.getByText("Catalyst couldn’t read this right now. Try again.")).toBeTruthy();
+    expect(screen.queryByText(/the resource lane is not running/)).toBeNull();
   });
 
   it("explains the Windows limit without sending users through setup again", async () => {
@@ -206,7 +284,37 @@ describe("account form", () => {
     expect(lastUse("openai", [])).toBe("Not used yet");
     expect(lastUse("openai", [grant("openai", 0)])).toBe("Not used yet");
     expect(lastUse("openai", [grant("openai", 3, "2026-12-11T08:10:00Z"), grant("openai", 1, "2026-12-12T08:20:00Z"), grant("aws", 9, "2026-12-12T09:59:00Z")]))
-      .toMatch(/^Last used Today .* by Claude Code$|^Last used Dec 12 .* by Claude Code$/);
+      .toBe(`Last used ${when("2026-12-12T08:20:00Z")} by Claude Code`);
+  });
+
+  it("says what still holds after withdrawal, per method", () => {
+    const now = Date.parse("2026-12-12T10:00:00Z");
+    const expires = "2026-12-12T10:30:00Z";
+    expect(afterWithdrawal({ kind: "apikey", expires })).toContain("ends proxy access at once");
+    expect(afterWithdrawal({ kind: "github", expires })).toContain("Catalyst can’t confirm GitHub did");
+    expect(afterWithdrawal({ kind: "aws", expires })).toMatch(/keep working until .+, even if you revoke/);
+    expect(afterWithdrawal({ kind: "password", expires })).toContain("change the password");
+    // A login withdrawn still says to rotate the password; an AWS session revoked early still runs to its expiry.
+    expect(endedNote({ kind: "password", expires, ended: "2026-12-12T09:50:00Z", end_reason: "revoked by you" }, now)).toContain("change it");
+    expect(endedNote({ kind: "aws", expires, ended: "2026-12-12T09:50:00Z" }, now)).toMatch(/keep working until/);
+    expect(endedNote({ kind: "aws", expires: "2026-12-12T09:55:00Z", ended: "2026-12-12T09:50:00Z" }, now)).toBeNull();
+    expect(endedNote({ kind: "apikey", expires, ended: "2026-12-12T09:50:00Z" }, now)).toBeNull();
+    // GitHub: what happened to the revocation, and when the token ends on its own if it was not revoked.
+    const github = { kind: "github" as const, expires, ended: "2026-12-12T09:50:00Z", credential_expires: "2026-12-12T10:40:00Z" };
+    expect(endedNote({ ...github, revocation: "confirmed" }, now)).toBe("GitHub revoked the token.");
+    expect(endedNote({ ...github, revocation: "failed" }, now)).toBe(`GitHub didn't revoke the token. It stops working at ${clock("2026-12-12T10:40:00Z")}.`);
+    expect(endedNote({ ...github, revocation: "unavailable" }, now)).toMatch(/^Catalyst restarted before it could revoke the token\. It stops working at /);
+    expect(endedNote({ ...github, revocation: "requested" }, now)).toMatch(/^Catalyst asked GitHub to revoke the token and is waiting/);
+    expect(endedNote({ ...github, revocation: "failed", credential_expires: "2026-12-12T09:00:00Z" }, now)).toBe("GitHub didn't revoke the token. It stops working within an hour of approval.");
+    expect(endedNote({ kind: "github", expires, ended: "2026-12-12T09:50:00Z" }, now)).toContain("can't confirm GitHub did");
+    expect(afterWithdrawal({ kind: "github", expires, credential_expires: "2026-12-12T10:40:00Z" })).toContain("this page says whether it did");
+    expect(timeLimit({ kind: "github", minutes: 15, requested_minutes: 5 }).text).toContain("The agent asked for 5 min; this account gives at least 15.");
+    expect(timeLimit({ kind: "apikey", minutes: 60, requested_minutes: 240 }).text).toContain("The agent asked for 240 min; this account allows at most 60.");
+    expect(timeLimit({ kind: "apikey", minutes: 30, requested_minutes: 30 }).text).not.toContain("asked for");
+    expect(timeLimit({ kind: "aws", minutes: 15 }).enforced).toBe(true);
+    expect(timeLimit({ kind: "github", minutes: 15 }).enforced).toBe(false);
+    expect(broaderThanTask({ kind: "github", scope: "contents:read", minutes: 5, repo: "a" })).toEqual(["Every repository the app can reach, not only a."]);
+    expect(broaderThanTask({ kind: "apikey", scope: "read", minutes: 5, reveal: true })).toEqual(["The secret is shown to the agent, not only handed to the command."]);
   });
 
   it("names agents and access as the rest of the app does", () => {
@@ -241,10 +349,10 @@ describe("the Team Vault on the Vault page", () => {
     setup({ "vault status": { lines: [line(doc)] } });
     const team = await screen.findByRole("region", { name: "Team Vault" });
     expect(team.textContent).toContain("team.aws-dev");
-    expect(team.textContent).toContain("Needs an approver");
-    expect(team.textContent).toContain("Waiting for an organization approver");
+    expect(team.textContent).toContain("Needs approval");
+    expect(team.textContent).toContain("Waiting for approval from your organization");
     expect(within(team).queryByRole("button", { name: /More for/ })).toBeNull();
-    expect(screen.getByRole("region", { name: "Accounts" }).textContent).not.toContain("team.aws-dev");
+    expect(screen.getByRole("region", { name: "Personal accounts" }).textContent).not.toContain("team.aws-dev");
   });
 
   it("says how to enrol when there are no team accounts, and why it is unreachable", async () => {
@@ -253,17 +361,17 @@ describe("the Team Vault on the Vault page", () => {
     expect(team.textContent).toContain("openbox vault team enroll");
   });
 
-  it("marks your own accounts free and the Team Vault as the Team plan", async () => {
+  it("marks your own accounts Personal and the Team Vault as Team", async () => {
     setup({ "vault status": { lines: [line(statusNow({ team: "connected" }))] } });
     const team = await screen.findByRole("region", { name: "Team Vault" });
-    expect(within(team).getByText("Team Plan")).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "Accounts" })).getByText("Free")).toBeTruthy();
+    expect(within(team).getByText("Team")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Personal accounts" })).getByText("Personal")).toBeTruthy();
   });
 
   it("shows Just Me no plan badge on its own accounts", async () => {
     setup({ "vault status": { lines: [line(statusNow())] } });
-    const accounts = await screen.findByRole("region", { name: "Accounts" });
-    expect(within(accounts).queryByText("Free")).toBeNull();
+    const accounts = await screen.findByRole("region", { name: "Personal accounts" });
+    expect(within(accounts).queryByText("Personal")).toBeNull();
   });
 
   it("says when a self-hosted organization's plan does not include the Team Vault, and sends it to its administrator", async () => {
@@ -273,8 +381,8 @@ describe("the Team Vault on the Vault page", () => {
     const team = await screen.findByRole("region", { name: "Team Vault" });
     const note = within(team).getByRole("region", { name: "The Team Vault needs the Team plan" });
     expect(note.textContent).toContain("Your own accounts above stay free");
-    expect(note.textContent).toContain("Ask your OpenBox administrator to enable the Team plan.");
-    expect(within(note).queryByRole("button", { name: "See Plans" })).toBeNull();
+    expect(note.textContent).toContain("Ask your administrator to turn on the Team plan.");
+    expect(within(note).queryByRole("button", { name: "See plans" })).toBeNull();
     expect(team.textContent).not.toContain("Unreachable");
     expect(team.textContent).not.toContain("openbox vault team enroll");
   });
@@ -285,14 +393,41 @@ describe("the Team Vault on the Vault page", () => {
     expect(isVaultStatus(doc)).toBe(true);
     const { platform } = setup({ "vault status": { lines: [line(doc)] } });
     const note = await screen.findByRole("region", { name: "The Team Vault needs the Team plan" });
-    expect(note.textContent).toContain("An administrator can upgrade the organization's plan.");
-    fireEvent.click(within(note).getByRole("button", { name: "See Plans" }));
+    expect(note.textContent).toContain("An administrator can upgrade the organization’s plan.");
+    fireEvent.click(within(note).getByRole("button", { name: "See plans" }));
     expect(platform.openUrl).toHaveBeenCalledWith(upgradeUrl);
   });
 
   it("shows nothing of the Team Vault when the lane has none", async () => {
     setup({ "vault status": { lines: [line(statusNow())] } });
-    await screen.findByRole("region", { name: "Accounts" });
+    await screen.findByRole("region", { name: "Personal accounts" });
     expect(screen.queryByRole("region", { name: "Team Vault" })).toBeNull();
+  });
+});
+
+describe("the team suggestion on the Vault", () => {
+  const TITLE = "Need access to a team account?";
+  const quiet = () => statusNow({ approvals: [] });
+
+  it("asks about team accounts on a Personal overview with nothing waiting, and calls nothing more", async () => {
+    localStorage.clear();
+    const cli = setup({ "vault status": { lines: [line(quiet())] } }, macosStrings, true);
+    const card = await screen.findByRole("region", { name: TITLE });
+    expect(card.textContent).toContain("an administrator approves sensitive requests.");
+    expect(cli.argsOf().every((a) => a === "vault status")).toBe(true);
+  });
+
+  it("is never shown while a grant request waits", async () => {
+    localStorage.clear();
+    setup({ "vault status": { lines: [line(statusNow())] } }, macosStrings, true);
+    await screen.findByRole("region", { name: "Requests waiting" });
+    expect(screen.queryByRole("region", { name: TITLE })).toBeNull();
+  });
+
+  it("is not shown where the Team Vault already has a state", async () => {
+    localStorage.clear();
+    setup({ "vault status": { lines: [line({ ...quiet(), team: "needs_plan" })] } }, macosStrings, true);
+    await screen.findByRole("region", { name: "Personal accounts" });
+    expect(screen.queryByRole("region", { name: TITLE })).toBeNull();
   });
 });

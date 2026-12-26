@@ -134,5 +134,9 @@ func (a *app) runWindowsLane(args []string) int {
 	os.Stdout, os.Stderr = log, log
 	defer func() { os.Stdout, os.Stderr = beforeOut, beforeErr }()
 	fmt.Fprintln(log, "Starting", cfg.Label)
-	return defaultApp().transferEntry(cfg.Args)
+	lane := defaultApp()
+	if cfg.Label == laneservice.ScannerLabel {
+		lane.storageTaskHome = cfg.Env["OPENBOX_HOME"]
+	}
+	return lane.transferEntry(cfg.Args)
 }

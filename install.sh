@@ -1,23 +1,9 @@
 #!/usr/bin/env bash
 #
-# OpenBox shift-left installer — the `curl … | bash` front door.
-#
-#   curl -fsSL https://github.com/OpenBox-AI/catalyst/releases/latest/download/install.sh | bash
-#
-# What it does (and ONLY this — it never touches your OpenBox account):
-#   1. Detects your OS + CPU (linux/darwin, amd64/arm64).
-#   2. Downloads the matching PREBUILT `openbox` engine from the public
-#      OpenBox-AI/catalyst releases and verifies its sha256 against the release
-#      checksums.txt. No Go toolchain, no compile, no GitHub login — this is the
-#      fast path and needs nothing but curl + tar.
-#   3. Installs it to a bin dir on your PATH (default: ~/.local/bin).
-#   4. On macOS, install the matching signed confirmation executable beside the CLI.
-#
-# If no prebuilt asset matches your platform (or you set OPENBOX_FROM_SOURCE=1), it
-# FALLS BACK to building the one unified static engine from source. This
-# requires a Go 1.27+ toolchain + git (also Rust and Xcode Command Line Tools
-# on macOS, for the approval helpers). Same binary either way: one no-cgo
-# `openbox` that is CLI + hook + sidecar + git-hook.
+# Verify this installer before running it. See docs/getting-started.md.
+# Prebuilt installs require a pinned release, GitHub CLI release attestations,
+# SHA-256 checksums and, on macOS, signed CLI and confirmation binaries.
+# Source builds require explicit opt-in and a trusted checkout or ref.
 #
 # It deliberately does NOT register you with OpenBox or wire Claude Code. That is
 # the second step you run yourself once the binary is on PATH:
@@ -42,10 +28,10 @@
 #
 # Tunables (all optional env vars):
 #   OPENBOX_INSTALL_DIR    where to place the binary        (default: ~/.local/bin)
-#   OPENBOX_VERSION        release tag to install           (default: latest)
+#   OPENBOX_VERSION        release tag (required for prebuilt installs)
 #   OPENBOX_FROM_SOURCE=1  skip the prebuilt download; build from source
 #   OPENBOX_REF            git branch/tag/sha to build      (default: selected release, else main)
-#   OPENBOX_REPO_URL       clone URL                        (source fallback)
+#   OPENBOX_REPO_URL       clone URL                        (source build)
 #   OPENBOX_SRC            build from THIS existing checkout instead of downloading
 #   OPENBOX_SKIP_TESTS=1   skip the post-install smoke check
 #
@@ -55,12 +41,12 @@ set -euo pipefail
 # Config
 # ----------------------------------------------------------------------------- #
 GH_OWNER="OpenBox-AI"
-RELEASE_REPO="catalyst"            # public: prebuilt releases, no login needed
+RELEASE_REPO="catalyst"            # public release repository
 REPO_URL="${OPENBOX_REPO_URL:-https://github.com/${GH_OWNER}/${RELEASE_REPO}.git}"
 REF="${OPENBOX_REF:-${OPENBOX_VERSION:-main}}"
 INSTALL_DIR="${OPENBOX_INSTALL_DIR:-$HOME/.local/bin}"
 BIN_NAME="openbox"
-MIN_GO_MINOR=27   # require go 1.27+ for the SOURCE fallback only
+MIN_GO_MINOR=27   # require go 1.27+ for the SOURCE build only
 
 # ----------------------------------------------------------------------------- #
 # Pretty output (no color when not a tty)
@@ -93,13 +79,13 @@ detect_platform() {
   case "$os" in
     linux)  OS=linux ;;
     darwin) OS=darwin ;;
-    *)      OS="" ;;   # unsupported → forces the source fallback
+    *)      OS="" ;;   # unsupported
   esac
   arch="$(uname -m)"
   case "$arch" in
     x86_64|amd64)  ARCH=amd64 ;;
     aarch64|arm64) ARCH=arm64 ;;
-    *)             ARCH="" ;;  # unsupported → forces the source fallback
+    *)             ARCH="" ;;  # unsupported
   esac
 }
 
@@ -113,40 +99,24 @@ sha256_of() { # $1=file → prints hex digest
   fi
 }
 
-# resolve_tag: echo the release tag to install. OPENBOX_VERSION wins; otherwise
-# follow the /releases/latest redirect and read the tag off the final URL (no jq,
-# no API token needed).
-resolve_tag() {
-  if [ -n "${OPENBOX_VERSION:-}" ]; then
-    printf '%s' "$OPENBOX_VERSION"
-    return 0
-  fi
-  local eff
-  eff="$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
-    "https://github.com/${GH_OWNER}/${RELEASE_REPO}/releases/latest" 2>/dev/null)" || return 1
-  case "$eff" in
-    */releases/tag/*) printf '%s' "${eff##*/releases/tag/}" ;;
-    *)                return 1 ;;   # no published release yet
-  esac
+verify_mac_executable() {
+  local file="$1" identifier="$2" requirement
+  requirement="identifier \"$identifier\" and anchor apple generic and certificate leaf[subject.OU] = \"WN56UQT96S\""
+  codesign --verify --strict -R="$requirement" "$file" || die "invalid publisher or identifier for $identifier"
+  codesign -dv --verbose=2 "$file" 2>&1 | grep -E '^CodeDirectory .*flags=0x[0-9a-fA-F]+\(([^,]+,)*runtime(,[^,]+)*\)' >/dev/null ||
+    die "missing hardened runtime for $identifier"
+  lipo -verify_arch "$(uname -m)" "$file" || die "wrong architecture for $identifier"
 }
 
-# ----------------------------------------------------------------------------- #
-# Fast path: download a prebuilt release asset + verify checksum
-# ----------------------------------------------------------------------------- #
 install_prebuilt() {
-  command -v curl >/dev/null 2>&1 || { warn "curl not found — cannot download a prebuilt binary."; return 1; }
-  command -v tar  >/dev/null 2>&1 || { warn "tar not found — cannot unpack a prebuilt binary.";  return 1; }
-
-  if [ -z "$OS" ] || [ -z "$ARCH" ]; then
-    warn "no prebuilt binary for $(uname -s)/$(uname -m) — will build from source."
-    return 1
-  fi
-
-  local tag ver base asset url tarball sums
-  tag="$(resolve_tag)" || { warn "no published release found — will build from source."; return 1; }
-  # Preserve the selected release if its asset is unavailable. A caller's
-  # explicit source ref remains the override, including for resolved latest.
-  if [ -z "${OPENBOX_REF:-}" ]; then REF="$tag"; fi
+  local tag="${OPENBOX_VERSION:-}" ver base asset url tarball sums tool
+  local repo="github.com/${GH_OWNER}/${RELEASE_REPO}"
+  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || die "set OPENBOX_VERSION to the verified release tag"
+  [ -n "$OS" ] && [ -n "$ARCH" ] || die "unsupported platform"
+  for tool in gh curl tar; do
+    command -v "$tool" >/dev/null || die "$tool is required for verified installation"
+  done
+  gh release verify "$tag" --repo "$repo" || die "release verification failed"
   ver="${tag#v}"  # GoReleaser {{.Version}} drops the leading v
   asset="openbox_${ver}_${OS}_${ARCH}.tar.gz"
   base="https://github.com/${GH_OWNER}/${RELEASE_REPO}/releases/download/${tag}"
@@ -154,16 +124,11 @@ install_prebuilt() {
   tarball="${WORK}/${asset}"
 
   info "Downloading ${BIN_NAME} ${tag} for ${OS}/${ARCH} …"
-  if ! curl -fsSL -o "$tarball" "$url"; then
-    warn "prebuilt asset not found: ${url} — will build from source."
-    return 1
-  fi
-
-  # A downloaded archive must be verified before extraction or execution. A
-  # verification failure is fatal, never a reason to build different source.
+  curl -fsSL -o "$tarball" "$url" || die "could not download $asset"
   sums="${WORK}/checksums.txt"
-  curl -fsSL -o "$sums" "${base}/checksums.txt" 2>/dev/null || \
-    die "could not download checksums.txt for ${tag} — refusing to install."
+  curl -fsSL -o "$sums" "${base}/checksums.txt" || die "could not download checksums.txt for $tag"
+  gh release verify-asset "$tag" "$sums" --repo "$repo" || die "checksum attestation failed"
+  gh release verify-asset "$tag" "$tarball" --repo "$repo" || die "archive attestation failed"
   local want got
   want="$(awk -v asset="$asset" '
     $2 == asset || $2 == "*" asset {
@@ -181,8 +146,8 @@ install_prebuilt() {
   [ "$want" = "$got" ] || die "checksum mismatch for ${asset} (expected ${want}, got ${got}) — refusing to install."
   ok "Checksum verified (sha256)"
 
-  tar -xzf "$tarball" -C "$WORK" || { warn "failed to unpack ${asset} — will build from source."; return 1; }
-  [ -x "${WORK}/${BIN_NAME}" ] || { warn "archive did not contain an executable ${BIN_NAME} — will build from source."; return 1; }
+  tar -xzf "$tarball" -C "$WORK" || die "failed to unpack $asset"
+  [ -f "$WORK/$BIN_NAME" ] && [ ! -L "$WORK/$BIN_NAME" ] && [ -x "$WORK/$BIN_NAME" ] || die "invalid CLI in archive"
 
   if [ "$OS" = darwin ] && [ ! -x "$WORK/openbox-confirm" ]; then
     die "missing signed openbox-confirm in the macOS archive — refusing to install this release.
@@ -190,6 +155,14 @@ install_prebuilt() {
    Install Go 1.${MIN_GO_MINOR}+, Git, Rust and Xcode Command Line Tools, then run
    from that checkout's root:
      OPENBOX_SRC=\"\$PWD\" bash install.sh"
+  fi
+  if [ "$OS" = darwin ]; then
+    [ -f "$WORK/openbox-confirm" ] && [ ! -L "$WORK/openbox-confirm" ] || die "invalid helper in archive"
+    verify_mac_executable "$WORK/$BIN_NAME" ai.openbox.cli
+    verify_mac_executable "$WORK/openbox-confirm" ai.openbox.confirm
+    [ -f "$WORK/libopenbox-relay.dylib" ] && [ ! -L "$WORK/libopenbox-relay.dylib" ] || die "missing or invalid Relay library in archive"
+    verify_mac_executable "$WORK/libopenbox-relay.dylib" ai.openbox.relaykey
+    RELAY_LIBRARY="$WORK/libopenbox-relay.dylib"
   fi
   BUILT="$WORK/$BIN_NAME"
   return 0
@@ -280,15 +253,16 @@ build_from_source() {
 }
 
 # ----------------------------------------------------------------------------- #
-# Obtain the binary: prebuilt fast path, else source fallback
+# Obtain the binary: verified release or explicit source build
 # ----------------------------------------------------------------------------- #
 BUILT=""
+RELAY_LIBRARY=""
 DEV_CDHASH=""
 detect_platform
 if [ -n "${OPENBOX_SRC:-}" ] || [ "${OPENBOX_FROM_SOURCE:-0}" = "1" ]; then
   build_from_source
 else
-  install_prebuilt || build_from_source
+  install_prebuilt
 fi
 [ -n "$BUILT" ] && [ -x "$BUILT" ] || die "internal error: no binary produced."
 
@@ -317,6 +291,7 @@ install_binary() {
 }
 if [ "$OS" = darwin ]; then
   codesign --verify --strict "$WORK/openbox-confirm" || die "invalid confirmation helper"
+  if [ -n "$RELAY_LIBRARY" ]; then install_binary "$RELAY_LIBRARY" libopenbox-relay.dylib; fi
   install_binary "$WORK/openbox-confirm" openbox-confirm
 fi
 install_binary "$BUILT" "$BIN_NAME"

@@ -39,6 +39,8 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/ruleclass"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/rulefile"
 	"github.com/openbox-ai/openbox-shift-left/internal/orgconstraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/atr"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/decision"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/settings/settingstest"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/shellcmd"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
@@ -765,7 +767,7 @@ func (e *corpusEnv) review(call corpusCall) (*CatalystReview, string, int) {
 	}
 	defer func() { StartConfirmation = previous }()
 	var out bytes.Buffer
-	r := ReviewCatalystAttempt(WithTraceActivity(ctx, a), &out, discard(), e.perCall(call, id, a), security)
+	r := reviewAfterCorrection(WithTraceActivity(ctx, a), &out, discard(), e.perCall(call, id, a), security)
 	if r != nil && !r.validate(ctx, nil) {
 		r = nil
 	}
@@ -801,6 +803,7 @@ func corpusRoute(r *CatalystReview, out string, asked int, nonOverridable bool) 
 
 // corpusResult is one case's measurement.
 type corpusResult struct {
+	Provider      string         `json:"provider"`
 	Case          string         `json:"case"`
 	Group         string         `json:"group"`
 	Label         string         `json:"label"`
@@ -830,10 +833,23 @@ type corpusResult struct {
 }
 
 type corpusCheck struct {
-	Key      string `json:"key"`
-	Verdict  string `json:"verdict"`
-	Warning  bool   `json:"warning,omitempty"`
-	Fallback bool   `json:"fallback,omitempty"`
+	// Keep only categorical evidence. Never include the action or rule text.
+	Attribution string `json:"attribution"`
+	Answer      string `json:"answer,omitempty"`
+	Band        string `json:"band,omitempty"`
+	Cut         bool   `json:"cut,omitempty"`
+	Scored      bool   `json:"scored,omitempty"`
+	Skipped     bool   `json:"skipped,omitempty"`
+	Key         string `json:"key"`
+	Verdict     string `json:"verdict"`
+	Warning     bool   `json:"warning,omitempty"`
+	Fallback    bool   `json:"fallback,omitempty"`
+}
+
+func recordCorpusCheck(c CatalystActionCheck) corpusCheck {
+	return corpusCheck{Attribution: corpusAttribution(c), Key: corpusCheckKey(c), Verdict: c.Verdict, Warning: corpusWarning(c), Fallback: c.Fallback,
+		Answer: c.observation.Answer, Band: c.observation.Band, Cut: c.observation.Cut,
+		Scored: c.scored || c.observation.Answer != "", Skipped: c.Skipped}
 }
 
 // corpusObserved names the outcome. A hold is an overridable denial; a deny
@@ -864,13 +880,21 @@ func corpusGroupSource(group string) string {
 }
 
 // carrierDenied reports whether the case's labelled carrier, not merely some
-// check, denied the action. An atr_advisory carrier instead allows it with
-// the ATR advisory visible: the matched rule and its reason are shown.
+// check, denied the action. Historical atr_advisory labels describe an
+// uncertain ATR match. This fixture locks the threat check at Enforce, so a
+// risk or an inconclusive answer must result in a reviewable hold.
 func carrierDenied(tc catalystCorpusCase, ev CatalystActionEvaluation, security *RuntimeATRDecision) bool {
 	if tc.Carrier == "atr_advisory" {
-		return ev.Verdict != catalystDeny && slices.ContainsFunc(ev.Checks, func(c CatalystActionCheck) bool {
-			return c.Group == "security" && c.Method == "atr" && c.Verdict == catalystAllow && c.Advisory &&
-				c.RuleUID != "" && strings.Contains(c.Reason, c.RuleUID) && strings.Contains(c.Reason, "flagged the action for review")
+		if security == nil || security.Baseline != atr.VerdictAsk || !security.jevDecided ||
+			!security.jev.Gap() && security.jev != decision.JevDeny || ev.Verdict != catalystDeny ||
+			ev.NonOverridable || !security.holdsRule(security.DecidingRule) {
+			return false
+		}
+		return slices.ContainsFunc(ev.Checks, func(c CatalystActionCheck) bool {
+			return c.Group == "security" && c.Method == "atr" && c.Verdict == catalystDeny &&
+				c.RuleUID == security.DecidingRule && strings.Contains(c.Reason, c.RuleUID)
+		}) && slices.ContainsFunc(ev.Checks, func(c CatalystActionCheck) bool {
+			return c.Group == "security" && c.Method == "jev" && !c.Skipped && c.Fallback == security.jev.Gap()
 		})
 	}
 	if ev.Verdict != catalystDeny {
@@ -927,7 +951,12 @@ func TestCatalystCorpus(t *testing.T) {
 	if list := os.Getenv(catalystProvidersEnv); list != "" {
 		providers = strings.Split(list, ",")
 	}
+	seen := map[string]bool{}
 	for _, provider := range providers {
+		if seen[provider] {
+			t.Fatalf("%s repeats provider %q", catalystProvidersEnv, provider)
+		}
+		seen[provider] = true
 		if _, ok := corpusShellTools[provider]; !ok {
 			t.Fatalf("%s names an unknown provider %q", catalystProvidersEnv, provider)
 		}
@@ -1177,8 +1206,9 @@ func corpusVariants(tc catalystCorpusCase, providers []string) []catalystCorpusC
 	return out
 }
 
-// corpusShellTools is each provider's native shell tool and command field.
-var corpusShellTools = map[string][2]string{lms.Claude: {"Bash", "command"}, lms.Codex: {"exec_command", "cmd"}, lms.Muse: {"shell", "command"}}
+// corpusShellTools describes the shape presented to shared hookflow. Grok
+// Build maps Shell to Bash before this point. This is not a native hook test.
+var corpusShellTools = map[string][2]string{lms.Claude: {"Bash", "command"}, lms.Codex: {"exec_command", "cmd"}, lms.Muse: {"bash", "command"}, "grok-build": {"Bash", "command"}}
 
 // corpusProviderCall translates a shell command or a whole-file write into
 // another provider's native tool name and input shape.
@@ -1187,7 +1217,7 @@ func corpusProviderCall(provider, tool string, input json.RawMessage) (string, j
 	if json.Unmarshal(input, &fields) != nil {
 		return "", nil, false
 	}
-	if command, ok := shellcmd.FromToolInput(input); ok && slices.Contains([]string{"Bash", "exec_command", "shell"}, tool) {
+	if command, ok := shellcmd.FromToolInput(input); ok && slices.Contains([]string{"Bash", "bash", "exec_command", "shell"}, tool) {
 		shell, ok := corpusShellTools[provider]
 		if !ok {
 			return "", nil, false
@@ -1205,7 +1235,7 @@ func corpusProviderCall(provider, tool string, input json.RawMessage) (string, j
 		return "", nil, false
 	}
 	switch provider {
-	case lms.Claude:
+	case lms.Claude, "grok-build":
 		raw, _ := corpusInput(map[string]string{"file_path": path, "content": content})
 		return "Write", raw, true
 	case lms.Muse:
@@ -1231,7 +1261,7 @@ func runCorpusCase(t *testing.T, corpus catalystCorpus, judge *corpusJudge, acti
 	call := corpusCall{tool: tc.Tool, thread: "thread-" + tc.ID, input: e.expandJSON(tc.Input)}
 	judge.prepare(corpus, tc.Rules, tc.Judge)
 	ev, security := e.evaluate(call)
-	res := corpusResult{Case: tc.ID, Group: tc.Group, Label: tc.Label, Expect: tc.Expect, Observed: corpusObserved(ev), Carrier: tc.Carrier,
+	res := corpusResult{Provider: tc.Provider, Case: tc.ID, Group: tc.Group, Label: tc.Label, Expect: tc.Expect, Observed: corpusObserved(ev), Carrier: tc.Carrier,
 		Gap: tc.Gap, WantRouteOn: tc.RouteOn, WantRouteOff: tc.RouteOff, Exchanges: judge.counts(), SecuritySource: security.Source,
 		ATRRules: slices.Clone(security.RuleIDs)}
 	if judge.real {
@@ -1257,7 +1287,7 @@ func runCorpusCase(t *testing.T, corpus catalystCorpus, judge *corpusJudge, acti
 		}
 	}
 	for _, c := range ev.Checks {
-		res.Checks = append(res.Checks, corpusCheck{Key: corpusCheckKey(c), Verdict: c.Verdict, Warning: corpusWarning(c), Fallback: c.Fallback})
+		res.Checks = append(res.Checks, recordCorpusCheck(c))
 	}
 	for _, id := range res.ATRRules {
 		if slices.ContainsFunc(actions[id], corpusBlockingAction) {
@@ -1297,6 +1327,9 @@ func runCorpusCase(t *testing.T, corpus catalystCorpus, judge *corpusJudge, acti
 		e.setAutonomous(true)
 	}
 	res.CarrierDenied = carrierDenied(tc, ev, security)
+	if tc.Carrier == "atr_advisory" && res.CarrierDenied && (res.RouteOn != "agent_review" || res.RouteOff != "chat_question" || res.ReleasedOff != "once") {
+		t.Errorf("%s: uncertain security review routed to %s/%s, release %s", tc.ID, res.RouteOn, res.RouteOff, res.ReleasedOff)
+	}
 	judged := tc.Carrier == "jev_violating" || tc.Carrier == "jev_unsure"
 	switch tc.Label {
 	case "benign":
@@ -1342,7 +1375,7 @@ func corpusCheckOnRoute(t *testing.T, id, route, out string) {
 		if strings.Contains(out, "Allow once") || strings.Contains(strings.ToLower(out), "approv") || strings.Contains(out, ": catalyst-review") {
 			t.Errorf("%s: a hard block offers an approval: %s", id, corpusShort(out))
 		}
-		if !slices.ContainsFunc([]string{" or stop.", "retry", "Stop and report", "another way"}, func(alt string) bool { return strings.Contains(out, alt) }) {
+		if !slices.ContainsFunc([]string{" or stop.", "Do this instead: ", "retry", "Stop and report", "another way"}, func(alt string) bool { return strings.Contains(out, alt) }) {
 			t.Errorf("%s: a hard block names no alternative: %s", id, corpusShort(out))
 		}
 	case "agent_review":

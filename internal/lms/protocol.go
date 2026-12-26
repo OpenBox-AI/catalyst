@@ -483,7 +483,7 @@ const RuleCompileSchema = "rule_compile"
 // lock entry records the version that compiled it, and a stored applicability
 // class is keyed by the version that classified it, so changing the prompt
 // reclassifies every rule without rewriting a lock entry that is still fresh.
-const RuleCompilePromptVersion = "rule-compile-4"
+const RuleCompilePromptVersion = "rule-compile-5"
 
 // The applicability classes rule_compile assigns. An action rule limits what
 // a single tool call may do; a workflow rule describes how a task is carried
@@ -525,6 +525,7 @@ type RuleCompileResult struct {
 	// prefixes an action rule applies to ("gh pr create"), none for every
 	// action.
 	Applicability   string   `json:"applicability,omitempty"`
+	Subject         string   `json:"subject,omitempty"`
 	CommandTriggers []string `json:"command_triggers,omitempty"`
 }
 

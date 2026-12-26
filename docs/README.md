@@ -1,12 +1,14 @@
-# OpenBox documentation
+# OpenBox Catalyst documentation
 
-**New here?** [Set up OpenBox](getting-started.md), then [review your first session](user-guide.md#review-work-and-answer-decisions). These guides describe this source revision. For an older installation, use its release documentation.
+**New here?** [Set up Catalyst](getting-started.md), then [review your first session](user-guide.md#review-work-and-answer-decisions). These guides describe the version you are viewing. For an older installation, use its release documentation.
 
-## Use OpenBox
+## Use Catalyst
 
 | Task | Guide |
 |---|---|
 | Follow a desktop walkthrough | [User guide](user-guide.md) |
+| Understand a correction or answer a hold | [Decisions and retries](operations.md#agent-decisions-for-catalyst-denials) |
+| Limit when a rule applies | [Rule scope and behavior](user-guide.md#choose-when-a-saved-rule-applies) |
 | Find a screen or compare modes | [Capabilities](capabilities.md) |
 | Use the CLI, recover protection, or manage rules | [Operations](operations.md) |
 | See what gets installed or removed | [Machine footprint](footprint.md) |
@@ -20,8 +22,8 @@
 
 ## Integrate
 
-[CLI for agents](getting-started.md#using-openbox-through-an-agent) · [Provider coverage](coverage.md) · [Event contract](dev-event-contract.md) · [Wire mapping](mapping.md) · [Deployment lineage](lineage.md) · [Managed settings](../deployments/managed/)
+[CLI for agents](getting-started.md#using-catalyst-through-an-agent) · [Provider coverage](coverage.md) · [Event contract](dev-event-contract.md) · [Wire mapping](mapping.md) · [Deployment lineage](lineage.md) · [Managed settings](../deployments/managed/)
 
-For machine-readable contracts see the [timeline schema](../api/timeline.v1.schema.json) and [history query schema](../api/history-query.v1.schema.json).
+Browse the [API schemas](../api/) for setup, events, history, timeline, FinOps and local protocols.
 
 Use the guides above for this release.

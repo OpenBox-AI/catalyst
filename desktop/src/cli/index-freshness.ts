@@ -35,6 +35,8 @@ export function readsIndex(args: string[]): boolean {
     case "timeline":
     case "search":
       return true;
+    case "checks":
+      return sub === "review";
     case "session":
       return sub === "list" || sub === "show";
     default:

@@ -29,7 +29,8 @@
     "available": true,
     "consent": "not_asked",
     "providers": [],
-    "seen": []
+    "seen": [],
+    "vpn_active": false
   },
   "retention": {
     "availability": "present",
@@ -84,6 +85,10 @@
           },
           {
             "key": "enforce.rewrite",
+            "supported": true
+          },
+          {
+            "key": "resources.runaway",
             "supported": true
           }
         ],
@@ -155,6 +160,10 @@
           },
           {
             "key": "enforce.rewrite",
+            "supported": true
+          },
+          {
+            "key": "resources.runaway",
             "supported": true
           }
         ],
@@ -228,6 +237,10 @@
           {
             "key": "commit.binding",
             "supported": false
+          },
+          {
+            "key": "resources.runaway",
+            "supported": true
           }
         ],
         "goal": {

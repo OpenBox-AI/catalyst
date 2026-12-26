@@ -5,79 +5,82 @@ export const macosStrings: PlatformStrings = {
   device: "Mac",
   sidebarShortcut: "⌃⌘S",
   feedback: {
-    versions: "Include OpenBox and macOS versions",
+    versions: "Include Catalyst and macOS versions",
     openShortcut: "⇧⌘F",
     sendShortcut: "⌘↩",
     captureShortcut: "Press ⇧⌘F any time you spot something else.",
-    capturePermission: "To capture other apps with ⇧⌘F, allow OpenBox in System Settings → Privacy & Security → Screen Recording.",
+    capturePermission: "To capture other apps with ⇧⌘F, allow Catalyst in System Settings › Privacy & Security › Screen Recording.",
   },
   adminTitle: "Administrator approval needed",
   adminExplain:
-    "OpenBox needs to change the system proxy setting and trust its local certificate in the System keychain. " +
-    "macOS will ask for an administrator password and may ask again to approve certificate trust.",
+    "To see your browser chats, Catalyst needs to route web traffic through itself on this Mac. macOS will ask for your password.",
+  uninstallAdmin: {
+    explain: "Catalyst needs your password to put your network settings back.",
+    unavailable: "This copy of Catalyst can’t finish removing itself. Download Catalyst again from openbox.ai, then remove it from there.",
+    retryIntro: "To finish in Terminal instead, use the updated CLI. Quit Catalyst first, then run this command and approve the administrator prompt.",
+  },
   adminApprove: "Continue",
-  adminUnavailableTitle: "This copy of OpenBox can't make system changes",
+  adminUnavailableTitle: "This copy of Catalyst can’t make system changes",
   adminUnavailable:
-    "Changing the system proxy setting and the System keychain needs a signed OpenBox app, and this one isn't. " +
-    "Agent protection keeps working. Nothing was changed.",
+    "This copy of Catalyst isn’t allowed to change system settings. Download it again from openbox.ai. " +
+    "Agent checks keep working. Nothing was changed.",
   adminCancelled: "You closed the macOS password prompt, so nothing was changed. You can try again any time.",
-  adminManualIntro: "Or make the change yourself in Terminal, then press Check Again:",
-  adminStillPending: "macOS doesn't show the change yet. Run the commands above, then check again.",
+  adminManualIntro: "Or make the change yourself in Terminal, then press Check again:",
+  adminStillPending: "macOS doesn’t show the change yet. Run the commands above, then check again.",
   hooksAdmin: {
     explain:
-      "OpenBox's hooks go in settings only an administrator can change, so an agent can't switch them off. " +
+      "Catalyst puts its checks where only an administrator can change them, so an agent can’t turn them off. " +
       "macOS will ask for an administrator password once.",
     unavailable:
-      "Changing settings only an administrator can change needs a signed OpenBox app, and this one isn't. " +
-      "Nothing was changed, and any hooks already installed keep working.",
-    stillPending: "OpenBox's hooks aren't in the administrator-owned settings yet. Try again.",
+      "This copy of Catalyst isn’t allowed to change system settings. Download it again from openbox.ai. " +
+      "Nothing was changed, and Catalyst keeps checking your agents.",
+    stillPending: "Catalyst’s checks aren’t locked in yet. Try again.",
   },
   adminStep: {
-    welcome: "Review what OpenBox will install. Administrator approval comes when installation starts.",
+    welcome: "Review what Catalyst will install. Administrator approval comes when installation starts.",
     waiting: "Enter an administrator’s name and password in the macOS prompt.",
-    waitingAction: "Waiting for Your Password…",
-    asksOnce: "During installation, OpenBox asks for your Mac password once for all selected agents.",
+    waitingAction: "Waiting for your password…",
+    asksOnce: "macOS will ask you for administrator approval.",
     enginePath: "/Library/Application Support/OpenBox/bin/openbox",
-    museFound: "Found · its hooks stay in your own settings on macOS",
+    museFound: "Found · set up in your own settings",
     cancelledTitle: "The password prompt was closed",
-    cancelledBody: "OpenBox needs an administrator's password once, to put its engine where agents can't switch it off.",
-    notAdmin: "Installing OpenBox's engine needs a macOS administrator, and this account isn't one.",
-    engineSignature: "Its engine isn't signed the way macOS needs before OpenBox runs it with administrator rights. This is a problem with the download, not with your Mac.",
-    applyFailed: "macOS ran the administrator step, but it didn't finish.",
+    cancelledBody: "Catalyst needs an administrator’s password once, so agents can’t switch its checks off.",
+    notAdmin: "Setting up Catalyst needs an administrator account, and this one isn’t. Ask whoever manages this Mac.",
+    engineSignature: "This download of Catalyst is damaged. Download it again from openbox.ai. (Your Mac is fine.)",
+    applyFailed: "The administrator step didn’t finish. Try again.",
   },
-  notificationsSystem: "macOS still decides whether OpenBox's notifications appear.",
+  notificationsSystem: "macOS still decides whether Catalyst’s notifications appear.",
   notificationSettings: "System Settings",
   resourcesUnavailable: null,
   vault: {
     unavailable: null,
-    setupHint: "Stored in this Mac’s Keychain, never in OpenBox’s files. macOS asks you to confirm.",
+    setupHint: "Stored in this Mac’s Keychain, never in Catalyst’s files. macOS asks you to confirm.",
     accountHint: "Saved in the Keychain on this Mac",
     remove: "Its secret is deleted from the Keychain and any access you gave to it ends now. macOS asks you to confirm.",
     approve: "Confirm in the macOS prompt to give this access.",
   },
   uninstallRemoves: [
-    "OpenBox hooks in Claude Code, Codex and Muse Code",
-    "The local model-call lanes and their login items",
-    "The system proxy setting and the OpenBox certificate in the System keychain, if this Mac has them (asks for an administrator)",
-    "The entire OpenBox home directory and all state inside it, including settings, credentials, findings and history on this Mac, the local trace included",
-    "Desktop preferences, saved folders, scan results, notification history and setting, analytics identity and update choices",
+    "Catalyst’s checks in Claude Code, Codex and Muse Code",
+    "Catalyst’s background apps that count usage",
+    "The network settings Catalyst changed for browser chats, if this Mac has them (asks for an administrator)",
+    "All of Catalyst’s settings, sign-ins, findings and history on this Mac",
+    "App preferences, saved folders, Security Check results, notifications, analytics ID and update choices",
   ],
-  systemConfirm: "macOS asks for Touch ID or your password. An agent can't answer it.",
-  relayExplain: "Watch Claude and ChatGPT in browsers and desktop apps. macOS will ask for your password.",
+  systemConfirm: "macOS asks for Touch ID or your password. An agent can’t answer it.",
+  relayExplain: "Check Claude and ChatGPT chats in your browser and desktop apps. macOS will ask for your password.",
   relayHowItWorks:
-    "OpenBox points this Mac's system proxy at a local relay and trusts its certificate in the System keychain. " +
-    "Apps and browsers that follow the system proxy then send their AI requests through OpenBox, which records them " +
-    "and can stop them. Every other site passes through untouched. macOS asks for an administrator password and may ask again to approve certificate trust.",
+    "Catalyst routes this Mac’s web traffic through itself so it can see these chats. Nothing is sent anywhere else. " +
+    "To see Claude chats, set up Claude Code first; for ChatGPT, set up Codex. Some apps may bypass Catalyst. macOS asks for an administrator password, and may ask again.",
   relayAdds: [
     "Claude and ChatGPT in Safari, Chrome and other browsers",
-    "The Claude and ChatGPT desktop apps",
-    "Any coding agent that follows the system proxy",
+    "Claude Desktop and Codex",
+    "Other coding agents, where supported",
   ],
   relayUnavailable:
-    "This copy of OpenBox can't watch browser chats. Agent protection keeps working.",
+    "This copy of Catalyst can’t see browser chats. Agent checks keep working.",
   relayConfirm: {
-    enable: "macOS asks for your administrator password, and may ask again to trust the certificate.",
+    enable: "macOS asks for your administrator password, and may ask again.",
     disable: "macOS asks for your administrator password.",
   },
-  proxyApproval: "Continue to approve the system proxy change in macOS.",
+  proxyApproval: "Continue, then enter your password when macOS asks.",
 };

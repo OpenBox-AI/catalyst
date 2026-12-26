@@ -72,7 +72,7 @@ func TestChecksWrongOnWindowsAsksTheConsentWindowOnce(t *testing.T) {
 
 	*asked = nil
 	serviceConsentFn = func(reason string) error { *asked = append(*asked, reason); return nil }
-	if code, out, errOut := wrongRun(t, last); code != exitOK || !strings.Contains(out, "steps back to monitor") || len(*asked) != 1 {
+	if code, out, errOut := wrongRun(t, last); code != exitOK || !strings.Contains(out, "went back to testing") || len(*asked) != 1 {
 		t.Fatalf("the confirmed mark: exit %d, consents %q, out=%q, stderr=%s", code, *asked, out, errOut)
 	}
 }
@@ -236,7 +236,7 @@ func TestChecksWrongOnWindowsShowsOneWindowThatSignsTheDemotion(t *testing.T) {
 	}
 	yes = true
 	code, out, errOut := wrongRun(t, blockIDs[earned.MinWrong])
-	if code != exitOK || !strings.Contains(out, "steps back to monitor") || len(*windows) != 3 || len(*plain) != 0 {
+	if code != exitOK || !strings.Contains(out, "went back to testing") || len(*windows) != 3 || len(*plain) != 0 {
 		t.Fatalf("confirmed: exit %d, windows %q, consents %q, out=%q, stderr=%s", code, *windows, *plain, out, errOut)
 	}
 	w := strings.Join((*windows)[1:], "\n")

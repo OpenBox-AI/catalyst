@@ -32,7 +32,7 @@ impl CaptureError {
     fn sentence(&self) -> String {
         match self {
             CaptureError::NotAllowed => "not_allowed".into(),
-            CaptureError::Failed(why) => format!("OpenBox couldn't take the screenshot: {why}"),
+            CaptureError::Failed(why) => format!("Catalyst couldn't take the screenshot: {why}"),
         }
     }
 }

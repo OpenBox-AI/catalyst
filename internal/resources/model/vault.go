@@ -86,6 +86,9 @@ type VaultAsk struct {
 	AgentStart uint64 `json:"agent_start,omitempty"`
 	Repo       string `json:"repo,omitempty"` // the project it asked from
 	Cwd        string `json:"cwd,omitempty"`
+	// RequestedMinutes is the time the agent asked for, before Minutes was raised to the account's
+	// minimum or capped at its maximum. 0 when it asked for none.
+	RequestedMinutes int `json:"requested_minutes,omitempty"`
 }
 
 // VaultGrant is access you gave: kept as a record (the newest 200), never with the secret.
@@ -102,7 +105,24 @@ type VaultGrant struct {
 	// Note says what the grant cannot do: an AWS session cannot be cut short, a password
 	// cannot be taken back.
 	Note string `json:"note,omitempty"`
+	// CredentialExpires is when the credential itself stops working at its provider (a GitHub
+	// token's hour), whatever happens to the grant; nil when the provider sets no end.
+	CredentialExpires *time.Time `json:"credential_expires,omitempty"`
+	// Revocation is how taking the credential back at its provider went, for an ended grant whose
+	// provider can revoke it (a GitHub token): RevocationRequested while it is under way, then
+	// RevocationConfirmed or RevocationFailed; RevocationUnavailable when the credential was no
+	// longer held (the resource lane restarted), so nothing could be revoked and it lasts until
+	// CredentialExpires. Empty for a grant still live or one with nothing to revoke.
+	Revocation string `json:"revocation,omitempty"`
 }
+
+// How revoking an ended grant's credential went (VaultGrant.Revocation).
+const (
+	RevocationRequested   = "requested"
+	RevocationConfirmed   = "confirmed"
+	RevocationFailed      = "failed"
+	RevocationUnavailable = "unavailable"
+)
 
 // Live reports whether the grant can still be used at now.
 func (g *VaultGrant) Live(now time.Time) bool { return g.Ended == nil && now.Before(g.Expires) }

@@ -47,7 +47,12 @@ export interface VaultAsk {
   agent: string;
   repo?: string;
   cwd?: string;
+  /** The time the agent asked for, before the account's minimum or maximum changed it. */
+  requested_minutes?: number;
 }
+
+/** How taking an ended GitHub grant's token back went; absent from an older CLI. */
+export type VaultRevocation = "requested" | "confirmed" | "failed" | "unavailable";
 
 export interface VaultGrant extends VaultAsk {
   id: string;
@@ -58,6 +63,9 @@ export interface VaultGrant extends VaultAsk {
   uses: number;
   last_used?: string;
   note?: string;
+  /** When the credential itself stops working at its provider (a GitHub token's hour). */
+  credential_expires?: string;
+  revocation?: VaultRevocation;
 }
 
 export interface VaultApproval {

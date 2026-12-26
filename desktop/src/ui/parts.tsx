@@ -49,8 +49,9 @@ export function looksTechnical(message: string): boolean {
  * stopping at the administrator step is not a failure to alarm anyone with: it reads as
  * HooksAdminNote says, whichever screen ran the install.
  */
-export function ErrorNote({ message, title }: { message: string | null; title?: string }) {
-  if (!message) return null;
+export function ErrorNote({ message: said, title, details }: { message: string | null; title?: string; /** What the CLI said, for whoever needs it: under Details. */ details?: string | null }) {
+  if (!said) return null;
+  const message = inAppWords(said);
   const hooks = hooksAdminErrorOf(message);
   if (hooks) return <HooksAdminNote error={hooks} />;
   return (
@@ -65,23 +66,37 @@ export function ErrorNote({ message, title }: { message: string | null; title?: 
         ) : (
           message
         )}
+        {details && (
+          <Disclosure summary="Details">
+            <code className="font-mono text-xs wrap-anywhere whitespace-pre-wrap">{details}</code>
+          </Disclosure>
+        )}
       </AlertDescription>
     </Alert>
   );
 }
 
-/** Why installing (or removing) OpenBox's hooks stopped at the administrator step. */
+/**
+ * A command-line message in the app's words: the tool still names the app OpenBox, and the app is
+ * Catalyst. Paths, file names and the OpenBox organisation platform keep their names.
+ */
+export function inAppWords(message: string): string {
+  return message.replace(/(?<![/\w.-])OpenBox(?![/\w.-]| (?:platform|organi[sz]ation|account|administrator|team|sign-in|Team))/g, "Catalyst");
+}
+
+/** Why installing (or removing) Catalyst's hooks stopped at the administrator step. */
 export type HooksAdminError =
   /** This account cannot become an administrator here; `options` are the ways IT can do it instead. */
   | { kind: "needs_admin"; tools: string[]; options: string[] }
   /** The administrator prompt was declined; `done` is what did not happen ("installed", "removed"). */
   | { kind: "declined"; tools: string[]; done: string };
 
-const NEEDS_ADMIN = /installing OpenBox's hooks for (.+?) needs an administrator:/;
+// The command-line tool still calls the app OpenBox; the app's own words say Catalyst. Both are read.
+const NEEDS_ADMIN = /installing (?:OpenBox|Catalyst)'s hooks for (.+?) needs an administrator:/;
 const ASK_IT = /Ask IT for one of these: ([\s\S]+?)(?:\.\s*Nothing was changed\.?)?\s*$/;
-const DECLINED = /the administrator step was declined, so OpenBox's hooks were not (\w+) for (.+?)\. Nothing was changed/;
+const DECLINED = /the administrator step was declined, so (?:OpenBox|Catalyst)'s hooks were not (\w+) for (.+?)\. Nothing was changed/;
 
-/** The CLI's message when installing OpenBox's hooks stops at the administrator step; null for any other error. */
+/** The CLI's message when installing Catalyst's hooks stops at the administrator step; null for any other error. */
 export function hooksAdminErrorOf(message: string): HooksAdminError | null {
   const needs = NEEDS_ADMIN.exec(message);
   if (needs) {
@@ -93,7 +108,8 @@ export function hooksAdminErrorOf(message: string): HooksAdminError | null {
   return declined ? { kind: "declined", done: declined[1]!, tools: declined[2]!.split(/,\s*/) } : null;
 }
 
-const asSentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? "" : "."}`;
+/** A CLI clause as a sentence: capitalized, closed, with typographic apostrophes. */
+const asSentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1).replace(/(\w)'(\w)/g, "$1’$2")}${/[.!?]$/.test(s) ? "" : "."}`;
 
 /** "Codex", "Claude Code and Codex", "Claude Code, Codex and Muse Code". */
 function namesOf(tools: string[]): string {
@@ -107,23 +123,24 @@ function withCode(text: string): ReactNode[] {
 }
 
 /**
- * Installing OpenBox's hooks needs an administrator this account cannot be, or the administrator
+ * Installing Catalyst's hooks needs an administrator this account cannot be, or the administrator
  * prompt was declined: said plainly, with what IT can do, and that nothing changed. Announced like
  * any error, but not tinted as one.
  */
 export function HooksAdminNote({ error }: { error: HooksAdminError }) {
+  const { device } = useApp().platform.strings;
   const names = namesOf(error.tools);
   return (
     <div role="alert">
       {error.kind === "needs_admin" ? (
-        <Callout tone="warn" icon="lock" title="Installing OpenBox's hooks needs an administrator">
+        <Callout tone="warn" icon="lock" title="Setting up Catalyst needs an administrator">
           <p>
-            OpenBox's hooks for {names} go in settings only an administrator can change, so an agent can't switch them off.
-            This account can't approve that. Nothing was changed.
+            Catalyst puts its checks for {names} where only an administrator can change them, so agents can’t switch them off.
+            This account isn’t an administrator. Nothing was changed.
           </p>
           {error.options.length > 0 && (
             <>
-              <p>Ask IT for one of these:</p>
+              <p>Ask whoever manages this {device} for one of these:</p>
               <ul>
                 {error.options.map((option) => <li key={option}>{withCode(option)}</li>)}
               </ul>
@@ -133,7 +150,7 @@ export function HooksAdminNote({ error }: { error: HooksAdminError }) {
       ) : (
         <Callout icon="lock" title="The administrator step was declined">
           <p>
-            OpenBox's hooks weren't {error.done} for {names}. Nothing was changed, and anything installed before keeps working.
+            Catalyst’s checks weren’t {error.done} for {names}. Nothing was changed.
             You can try again any time.
           </p>
         </Callout>
@@ -190,7 +207,7 @@ export function adminPlanOf(events: EventLine[]): string | null {
   return step ? String(step.plan) : null;
 }
 
-/** What an administrator step changes: OpenBox's hooks in administrator-owned settings, or the
+/** What an administrator step changes: Catalyst's hooks in administrator-owned settings, or the
  *  system proxy and certificate trust. */
 export type AdminPurpose = "hooks" | "system";
 
@@ -226,7 +243,7 @@ function isCancelled(message: string): boolean {
  * confirm it unprivileged. Whether this build can run the step at all is
  * known before the dialog opens, so it never offers a Continue that fails;
  * when it cannot, or the developer closes the password prompt, the CLI's own
- * terminal commands and a "Check Again" finish the same plan.
+ * terminal commands and a "Check again" finish the same plan.
  */
 export function useAdminFlow(onDone: () => void, onCancel?: () => void) {
   const { platform } = useApp();
@@ -296,13 +313,13 @@ export function useAdminFlow(onDone: () => void, onCancel?: () => void) {
   };
 }
 
-/** Terminal commands with a copy button. */
+/** Terminal commands with a copy button, closed under a technical fix until asked for. */
 function ManualCommands({ intro, commands }: { intro: string; commands: string[] }) {
   const [copied, setCopied] = useState(false);
   if (commands.length === 0) return null;
   const text = commands.join("\n");
   return (
-    <div aria-label="Terminal commands" className="flex flex-col items-start gap-2">
+    <Disclosure summary="Technical fix (for advanced users)" contentClassName="flex flex-col items-start gap-2">
       <p className="text-xs text-muted-foreground">{intro}</p>
       <pre className="w-full overflow-auto rounded-md bg-snippet p-3 font-mono text-xs whitespace-pre-wrap text-snippet-foreground">{text}</pre>
       <Button
@@ -316,20 +333,22 @@ function ManualCommands({ intro, commands }: { intro: string; commands: string[]
       >
         {copied ? "Copied" : "Copy commands"}
       </Button>
-    </div>
+    </Disclosure>
   );
 }
 
-/** A centred dialog over the window. The screen that opens it owns closing it: Escape and a click
- *  outside do nothing, as an unanswered question must not vanish. With a `title` the heading is
+/** A centred dialog over the window. The screen that opens it owns closing it: a click outside does
+ *  nothing, as an unanswered question must not vanish, and Escape closes it only through `onClose`,
+ *  which only dialogs that ask nothing pass. With a `title` the heading is
  *  shown (and names the dialog, so pass the same text as `label`); without one `label` names it
  *  unseen. `actions` render as the footer row, in the order given: primary last.
  *  `scrollBody` keeps the header and actions visible while long content scrolls. */
-export function Modal({ label, title, icon, tone, wide, scrollBody, actions, children }: { label: string; title?: ReactNode; icon?: IconName; tone?: "danger"; wide?: boolean; scrollBody?: boolean; actions?: ReactNode; children: ReactNode }) {
+export function Modal({ label, title, icon, tone, wide, scrollBody, actions, onClose, children }: { label: string; title?: ReactNode; icon?: IconName; tone?: "danger"; wide?: boolean; scrollBody?: boolean; actions?: ReactNode; /** Given, Escape closes the dialog through it; a click outside still does nothing. */ onClose?: () => void; children: ReactNode }) {
   return (
     <Dialog open onOpenChange={() => undefined}>
       <DialogContent
         showCloseButton={false}
+        onEscapeKeyDown={(event) => { event.preventDefault(); onClose?.(); }}
         aria-modal="true"
         aria-describedby={undefined}
         className={cn(
@@ -463,7 +482,7 @@ export function Drawer({ label, onClose, head, foot, wide, modal = false, childr
   );
 }
 
-export function AdminCard({ flow }: { flow: ReturnType<typeof useAdminFlow> }) {
+export function AdminCard({ flow, uninstall = false }: { flow: ReturnType<typeof useAdminFlow>; uninstall?: boolean }) {
   const { platform } = useApp();
   if (!flow.plan) return null;
   const s = platform.strings;
@@ -471,9 +490,14 @@ export function AdminCard({ flow }: { flow: ReturnType<typeof useAdminFlow> }) {
   // The terminal route is offered when the app cannot do it, or after the app's own attempt did not finish.
   const showManual = unavailable || flow.error !== null;
   const title = unavailable ? s.adminUnavailableTitle : s.adminTitle;
-  // Said for what this plan changes: OpenBox's hooks, or the system proxy and certificate trust.
+  // Said for what this plan changes: Catalyst's hooks, or the system proxy and certificate trust.
   const hooks = flow.purpose === "hooks";
-  const explain = unavailable ? (hooks ? s.hooksAdmin.unavailable : s.adminUnavailable) : (hooks ? s.hooksAdmin.explain : s.adminExplain);
+  const removal = uninstall && !hooks ? s.uninstallAdmin : undefined;
+  const copy = hooks ? s.hooksAdmin : removal ?? { explain: s.adminExplain, unavailable: s.adminUnavailable };
+  const explain = unavailable ? copy.unavailable : copy.explain;
+  // Older CLIs included a shell comment. A full terminal uninstall also
+  // removes the plan, so it cannot be followed by admin-finalize.
+  const retry = removal && flow.manual.length === 1 && /^openbox uninstall(?:\s+#.*)?$/.test(flow.manual[0] ?? "");
   return (
     <Modal
       label={title}
@@ -484,9 +508,9 @@ export function AdminCard({ flow }: { flow: ReturnType<typeof useAdminFlow> }) {
           <Button variant="secondary" onClick={flow.cancel} disabled={flow.busy}>
             {unavailable ? "Close" : "Not now"}
           </Button>
-          {showManual && flow.manual.length > 0 && (
+          {showManual && !retry && flow.manual.length > 0 && (
             <Button variant="secondary" onClick={() => void flow.checkAgain()} disabled={flow.busy}>
-              Check Again
+              Check again
             </Button>
           )}
           {!unavailable && (
@@ -501,7 +525,7 @@ export function AdminCard({ flow }: { flow: ReturnType<typeof useAdminFlow> }) {
       {unavailable && flow.readiness?.reason && <p className="text-xs text-muted-foreground">{flow.readiness.reason}</p>}
       <StepList events={flow.events} />
       <ErrorNote message={flow.error} />
-      {showManual && <ManualCommands intro={s.adminManualIntro} commands={flow.manual} />}
+      {showManual && <ManualCommands intro={retry ? removal.retryIntro : s.adminManualIntro} commands={retry ? ["openbox uninstall"] : flow.manual} />}
     </Modal>
   );
 }
@@ -586,15 +610,15 @@ const VERDICT_COLOUR: Record<string, string> = {
 /** What each verdict did, in plain words. */
 const VERDICT_WORD: Record<string, string> = {
   ALLOW: "Allowed",
-  CONSTRAIN: "Constrained",
-  REQUIRE_APPROVAL: "Needs Approval",
+  CONSTRAIN: "Limited",
+  REQUIRE_APPROVAL: "Waiting for you",
   BLOCK: "Blocked",
-  HALT: "Halted",
-  WATCH: "Watched",
+  HALT: "Stopped",
+  WATCH: "Warned",
 };
 
 /** A verdict tag in the design system's verdict colours. WATCH has no verdict colour, so it reads
- *  as a neutral "Watched" tag. */
+ *  as a neutral "Warned" tag. */
 export function Verdict({ verdict }: { verdict: string }) {
   const v = verdict.toUpperCase();
   const colour = VERDICT_COLOUR[v];
@@ -662,7 +686,7 @@ export function StepIntro({ icon, title, children }: { icon?: ReactNode; title: 
 
 /** A panel's load error with its retry, side by side. Where several panels can fail on one screen,
  *  `retryLabel` names what the button retries ("Retry activity"). */
-export function PanelError({ message, title, onRetry, retryLabel = "Try Again" }: { message: string | null; title?: string; onRetry: () => void; retryLabel?: string }) {
+export function PanelError({ message, title, onRetry, retryLabel = "Try again" }: { message: string | null; title?: string; onRetry: () => void; retryLabel?: string }) {
   if (!message) return null;
   return (
     <div className="flex items-center gap-3 *:data-[slot=alert]:flex-1">

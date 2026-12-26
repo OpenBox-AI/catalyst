@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/textproto"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -69,7 +70,10 @@ type Gateway struct {
 	evaluator Evaluator
 	gated     func(*http.Request) bool
 
-	capturesBody func(*http.Request) bool
+	matchesCapture   func(path string) bool
+	normalizeCapture func(Captured, string, string) (Captured, bool)
+	capturesBody     func(*http.Request) bool
+	conversationKey  func(host, path, decoded string) (string, bool)
 
 	// attribution reads provider-specific correlation identifiers out of the
 	// RAW request bytes. Injected as a closure because this package stays
@@ -96,11 +100,13 @@ func (g *Gateway) now() time.Time { return time.Now() }
 // never passed through clampAndRedact. reqCapture.Headers is already that
 // scrubbed form (CaptureRequest built it via redactHeaders), so this reuses
 // it rather than re-deriving it from raw headers a second time.
-func (g *Gateway) observeRaw(reqCapture RequestCapture, rawReqBody string, status int, respHeaders http.Header, rawRespBody string, start, end time.Time) {
+func (g *Gateway) observeRaw(reqCapture RequestCapture, rawReqBody string, status int, respHeaders http.Header, rawRespBody string, start, end time.Time, failure string) {
 	if g.rawObserver == nil {
 		return
 	}
 	g.rawObserver(RawCapture{
+		CaptureFailure:  failure,
+		ConversationKey: reqCapture.ConversationKey,
 		Method:          reqCapture.Method,
 		URL:             reqCapture.URL,
 		Status:          status,
@@ -132,6 +138,26 @@ func (g *Gateway) WithGate(ev Evaluator, gated func(*http.Request) bool) *Gatewa
 // ~40% of relayed POSTs and are scanned only to be dropped.
 func (g *Gateway) WithBodyCapture(capturesBody func(*http.Request) bool) *Gateway {
 	g.capturesBody = capturesBody
+	return g
+}
+
+// WithCaptureNormalizer restricts matched emission to successful, complete
+// exchanges accepted by normalize. The callback receives decoded, unredacted
+// bodies and must return only content safe for the emitter.
+func (g *Gateway) WithCaptureNormalizer(matches func(host, path string) bool, normalize func(Captured, string, string) (Captured, bool)) *Gateway {
+	if matches != nil {
+		upstream, _ := url.Parse(g.upstream) // Validated by New.
+		host := upstream.Hostname()
+		g.matchesCapture = func(path string) bool { return matches(host, path) }
+	}
+	g.normalizeCapture = normalize
+	return g
+}
+
+// WithConversationKey resolves a bounded identity before selection removes
+// routing fields. Only the key survives, never a second copy of the body.
+func (g *Gateway) WithConversationKey(resolve func(host, path, decoded string) (string, bool)) *Gateway {
+	g.conversationKey = resolve
 	return g
 }
 
@@ -221,14 +247,23 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// decoded-but-unredacted bytes captureRequestBody below is about to
 	// redact, kept around because that redaction happens IN CaptureRequest
 	// and RequestCapture never carries its pre-redaction form.
-	var rawReqBody string
+	matched := g.emitter != nil && g.matchesCapture != nil && g.matchesCapture(r.URL.Path)
+	var rawReqBody, decodedReq string
 	if capturing {
-		captured := ""
+		captured, key := "", ""
 		if keepBodies {
-			captured = capturableRequestBody(body, r.Header)
+			decoded := decodedRequestBody(body, r.Header)
+			if g.conversationKey != nil {
+				key, _ = g.conversationKey(r.Host, r.URL.Path, decoded)
+			}
+			if matched {
+				decodedReq = decoded
+			}
+			captured = selectModelCallRequest(decoded)
 			rawReqBody = captured
 		}
 		reqCapture = CaptureRequest(r.Method, g.upstream+r.RequestURI, r.Header, captured, start)
+		reqCapture.ConversationKey = key
 		// Independent of keepBodies, deliberately: this reads the RAW bytes
 		// already in hand, never the selected/bounded capture above, so it
 		// keeps working under a posture that keeps no body at all.
@@ -241,10 +276,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		decision := Decide(r.Context(), g.evaluator, true, reqCapture.ForGate())
 		if !decision.Forward {
 			WriteRefusal(w, decision)
-			if g.emitter != nil {
+			if g.emitter != nil && !matched {
 				g.emitter.Emit(r.Context(), reqCapture.Complete(refusalStatus, nil, "", g.now()))
 			}
-			g.observeRaw(reqCapture, rawReqBody, refusalStatus, nil, "", start, g.now())
+			failure := ""
+			if matched {
+				failure = "refused"
+			}
+			g.observeRaw(reqCapture, rawReqBody, refusalStatus, nil, "", start, g.now(), failure)
 			return
 		}
 	}
@@ -275,10 +314,17 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	resp, err := g.client.Do(outbound)
 	if err != nil {
 		unreachableAt := g.now()
-		if g.emitter != nil {
+		if g.emitter != nil && !matched {
 			g.emitter.Emit(r.Context(), reqCapture.Complete(0, nil, "", unreachableAt))
 		}
-		g.observeRaw(reqCapture, rawReqBody, 0, nil, "", start, unreachableAt)
+		failure := ""
+		if matched {
+			failure = "upstream_unreachable"
+			if r.Context().Err() != nil || errors.Is(err, context.Canceled) {
+				failure = "context_cancelled"
+			}
+		}
+		g.observeRaw(reqCapture, rawReqBody, 0, nil, "", start, unreachableAt, failure)
 		if errors.Is(err, context.Canceled) {
 			return
 		}
@@ -300,6 +346,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sink = &captureSink{}
 	}
 	streamErr := g.streamTo(w, resp.Body, sink)
+	// Freeze cancellation at stream completion. A disconnect during decoding,
+	// observation or redaction cannot undo an already forwarded response.
+	var contextErr error
+	if matched {
+		contextErr = r.Context().Err()
+	}
 	// End of stream is where the clock stops. Not at WriteHeader: that would report
 	// time-to-first-byte as the call's latency.
 	end := g.now()
@@ -317,20 +369,27 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if g.emitter != nil || g.rawObserver != nil {
-		respBody := ""
+		var respBody, decodedResp string
 		decodeCut := false
 		if keepBodies {
 			respBody = capturableBody(sink.Bytes(), resp.Header)
 			// Read before reassembly, which drops the note along with the frames:
 			// the cut still happened, and responseTruncated must still say so.
 			decodeCut = strings.HasSuffix(respBody, bodyCutNote)
+			if matched {
+				decodedResp = respBody
+			}
 			respBody = assembleEventStream(respBody, resp.Header)
 		}
 		// respBody, right here, is the raw observer's response body: everything
 		// below this point redacts it (reqCapture.Complete -> captureBody), so a
 		// raw observer must see it BEFORE that call, not derive it from the
 		// (already redacted) Captured value afterward.
-		g.observeRaw(reqCapture, rawReqBody, resp.StatusCode, resp.Header, respBody, start, end)
+		failure := ""
+		if matched {
+			failure = normalizationFailure(contextErr, resp.StatusCode, sink, streamErr, decodedReq, decodedResp)
+		}
+		g.observeRaw(reqCapture, rawReqBody, resp.StatusCode, resp.Header, respBody, start, end, failure)
 		if g.emitter != nil {
 			captured := reqCapture.Complete(resp.StatusCode, resp.Header, respBody, end)
 			// Set on the returned value rather than threaded through Complete's own
@@ -341,7 +400,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// the only place that has.
 			captured.ResponseBytesSeen = sink.Seen()
 			captured.ResponseTruncated = decodeCut || responseTruncated(sink, captured.ResponseBody, streamErr)
-			g.emitter.Emit(r.Context(), captured)
+			emit := !matched
+			// Never fall back to emitting an unnormalized envelope.
+			if matched && g.normalizeCapture != nil && keepBodies && failure == "" {
+				captured, emit = g.normalizeCapture(captured, decodedReq, decodedResp)
+			}
+			if emit {
+				g.emitter.Emit(r.Context(), captured)
+			}
 		}
 	}
 
@@ -349,6 +415,24 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// evidence an auditor needs, and panicking first would discard it.
 	if streamErr != nil {
 		panic(http.ErrAbortHandler)
+	}
+}
+
+// Check decoded bounds before Complete applies its own storage limits.
+func normalizationFailure(contextErr error, status int, sink *captureSink, streamErr error, req, resp string) string {
+	switch {
+	case contextErr != nil || errors.Is(streamErr, context.Canceled):
+		return "context_cancelled"
+	case status < 200 || status >= 300:
+		return "http_error"
+	case responseTruncated(sink, resp, streamErr):
+		return "response_incomplete"
+	case strings.HasSuffix(req, bodyCutNote):
+		return "request_incomplete"
+	case strings.HasPrefix(req, "[openbox: not captured;") || strings.HasPrefix(resp, "[openbox: not captured;"):
+		return "decode_failed"
+	default:
+		return ""
 	}
 }
 
@@ -370,22 +454,21 @@ func capturableBody(body []byte, h http.Header) string {
 	return string(body)
 }
 
-// capturableRequestBody is the request path, and it SELECTS where the response
-// path truncates.
+// Decode the request before selecting the bounded history.
 //
 // It must see the whole body, which is why it does not reuse capturableBody: that
 // function's 256 KiB head cut lands inside the message array of a p50 520 KB
 // request, so selecting afterwards would only ever be choosing among the OLDEST
 // turns. Bounding is the selector's own job instead, and its budget is smaller
 // than this one.
-func capturableRequestBody(body []byte, h http.Header) string {
+func decodedRequestBody(body []byte, h http.Header) string {
 	if enc := contentEncoding(h); enc != "" {
 		// Decoded whole, up to the same limit an uncompressed request gets, so the
 		// selector parses the complete document. Claude Desktop's claude.ai calls
 		// arrive this way; see decodeCapturableRequest.
-		return selectModelCallRequest(decodeCapturableRequest(body, enc))
+		return decodeCapturableRequest(body, enc)
 	}
-	return selectModelCallRequest(string(body))
+	return string(body)
 }
 
 // contentEncoding joins every Content-Encoding LINE, not just the first.

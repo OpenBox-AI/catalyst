@@ -5,7 +5,7 @@
 /** The place the window shows, as the View menu checks it. */
 export type MenuSection = "overview" | "attention" | "sessions" | "activity" | "finops" | "rules" | "protection" | "resources" | "storage" | "vault" | "settings";
 
-/** One optional FinOps column, as the View → Columns submenu shows it. */
+/** One optional Costs column, as the View → Columns submenu shows it. */
 export interface MenuColumn {
   name: string;
   checked: boolean;

@@ -23,7 +23,7 @@ const changed = { lines: [ev("result", { ok: true })] };
 
 const toolbar = () => document.querySelector('[data-slot="toolbar"]') as HTMLElement;
 function sessionAction(item: string) {
-  fireEvent.pointerDown(within(toolbar()).getByRole("button", { name: "Session Actions" }), { button: 0, ctrlKey: false, pointerType: "mouse" });
+  fireEvent.pointerDown(within(toolbar()).getByRole("button", { name: "Chat actions" }), { button: 0, ctrlKey: false, pointerType: "mouse" });
   fireEvent.click(screen.getByRole("menuitem", { name: item }));
 }
 
@@ -46,8 +46,8 @@ describe("Session", () => {
     renderWith(<Session sessionRef={SESSION_REF} entry={entry} onBack={() => {}} />, cli);
     fireEvent.click(screen.getByRole("tab", { name: "Timeline" }));
     expect(await screen.findByText("Goal check could not decide")).toBeTruthy();
-    expect(screen.getByText("Check inconclusive")).toBeTruthy();
-    expect(screen.getByText("Reminded")).toBeTruthy();
+    expect(screen.getAllByText("Unknown").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Allowed").length).toBeGreaterThan(0);
     expect(document.querySelector('[data-slot="problem"]')).toBeNull();
   });
 
@@ -55,11 +55,11 @@ describe("Session", () => {
     const cli = fakeCli({ [showKey]: detail({ goal: current }) });
     renderWith(<Session sessionRef={SESSION_REF} entry={{ ...entry, goal: current }} onBack={() => {}} />, cli);
     await screen.findByRole("region", { name: "Goal" });
-    const trigger = within(toolbar()).getByRole("button", { name: "Session Actions" });
+    const trigger = within(toolbar()).getByRole("button", { name: "Chat actions" });
     trigger.focus();
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-      "Edit Goal…", "Add Rule…", "Protect Files…", "Release…",
+      "Edit goal…", "Add rule…", "Protect files…", "Hand over this task…", "Stop checking the goal…",
     ]);
   });
 
@@ -68,7 +68,7 @@ describe("Session", () => {
     const { ui, published } = withMenu(<Session sessionRef={SESSION_REF} entry={{ ...entry, archived: true }} onBack={() => {}} />);
     renderWith(ui, cli);
     await screen.findByText("Restored");
-    expect(within(toolbar()).queryByRole("button", { name: "Session Actions" })).toBeNull();
+    expect(within(toolbar()).queryByRole("button", { name: "Chat actions" })).toBeNull();
     expect(published.at(-1)?.sessionOpen).toBe(false);
   });
 
@@ -83,7 +83,7 @@ describe("Session", () => {
     expect(subtitle.textContent).toMatch(/^Codex, api · Last activity /);
     // The agent is named by its logo on screen and by name for VoiceOver only.
     expect(within(subtitle).getByText("Codex,", { exact: false }).className).toContain("sr-only");
-    expect(within(bar).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Goal & Rules", "Timeline", "Work Receipts"]);
+    expect(within(bar).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Goal & rules", "Timeline", "Changes made"]);
     expect(screen.queryByText("Session details")).toBeNull();
     fireEvent.click(within(bar).getByRole("button", { name: "Back" }));
     expect(onBack).toHaveBeenCalled();
@@ -105,11 +105,11 @@ describe("Session", () => {
     // What to show is chosen above the log, each choice with its count; the raw trace is a link beside them.
     const show = screen.getByRole("radiogroup", { name: "Show" });
     expect(within(toolbar()).queryByRole("radiogroup", { name: "Show" })).toBeNull();
-    expect(within(show).getAllByRole("radio").map((o) => o.textContent?.replace(/\s*\d*$/, ""))).toEqual(["All", "Needs a Look", "Blocked", "Failed", "Changed Files"]);
-    fireEvent.click(screen.getByRole("button", { name: "Raw Trace" }));
+    expect(within(show).getAllByRole("radio").map((o) => o.textContent?.replace(/\s*\d*$/, ""))).toEqual(["All", "Needs a look", "Blocked", "Failed", "Changed files"]);
+    fireEvent.click(screen.getByRole("button", { name: "Technical log" }));
     // The raw trace has no search.
     await waitFor(() => expect(within(toolbar()).queryByRole("searchbox")).toBeNull());
-    fireEvent.click(screen.getByRole("tab", { name: "Goal & Rules" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Goal & rules" }));
     expect(document.querySelector('[data-slot="page"]')).toBeTruthy();
   });
 
@@ -126,12 +126,12 @@ describe("Session", () => {
       fireEvent.pointerDown(within(drawer).getByRole("combobox", { name: filter }), { button: 0, ctrlKey: false, pointerType: "mouse" });
       fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: option }));
     };
-    expect(within(drawer).getAllByRole("combobox").map((c) => c.getAttribute("aria-label"))).toEqual(["Kind", "OpenBox decision", "Result", "Evidence", "Source"]);
-    fireEvent.pointerDown(within(drawer).getByRole("combobox", { name: "OpenBox decision" }), { button: 0, ctrlKey: false, pointerType: "mouse" });
-    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["All Decisions", "Allowed", "Warned", "Blocked", "Held for a decision", "Halted", "Unknown"]);
+    expect(within(drawer).getAllByRole("combobox").map((c) => c.getAttribute("aria-label"))).toEqual(["Kind", "Catalyst decision", "Result", "Record", "Seen by"]);
+    fireEvent.pointerDown(within(drawer).getByRole("combobox", { name: "Catalyst decision" }), { button: 0, ctrlKey: false, pointerType: "mouse" });
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["All decisions", "Allowed", "Warned", "Blocked", "Waiting for you", "Halted", "Unknown"]);
     fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Blocked" }));
     await waitFor(() => expect(cli.argsOf().at(-1)).toBe(`${base} --from-end --verdict block`));
-    choose("Source", "OpenBox");
+    choose("Seen by", "Catalyst");
     await waitFor(() => expect(cli.argsOf().at(-1)).toBe(`${base} --from-end --verdict block --source openbox`));
     // On the toolbar at a glance: how many filters are on.
     const button = within(toolbar()).getByRole("button", { name: "Filters, 2 on" });
@@ -154,15 +154,15 @@ describe("Session", () => {
     await screen.findByRole("button", { name: /ls src/ });
     fireEvent.click(within(toolbar()).getByRole("button", { name: "Filters" }));
     const drawer = await screen.findByRole("dialog", { name: "Filters" });
-    fireEvent.pointerDown(within(drawer).getByRole("combobox", { name: "OpenBox decision" }), { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.pointerDown(within(drawer).getByRole("combobox", { name: "Catalyst decision" }), { button: 0, ctrlKey: false, pointerType: "mouse" });
     fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Blocked" }));
     await waitFor(() => expect(cli.argsOf().at(-1)).toBe(`${base} --from-end --verdict block`));
-    fireEvent.click(screen.getByRole("button", { name: "Raw Trace" }));
+    fireEvent.click(screen.getByRole("button", { name: "Technical log" }));
     await waitFor(() => expect(within(toolbar()).queryByRole("button", { name: /^Filters/ })).toBeNull());
     expect(screen.queryByRole("dialog", { name: "Filters" })).toBeNull();
     await waitFor(() => expect(cli.argsOf().some((args) => args.includes("--raw"))).toBe(true));
     expect(cli.argsOf().filter((args) => args.includes("--raw")).every((args) => !args.includes("--verdict"))).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Back to Log" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to timeline" }));
     expect(await within(toolbar()).findByRole("button", { name: "Filters, 1 on" })).toBeTruthy();
     await waitFor(() => expect(cli.argsOf().at(-1)).toBe(`${base} --from-end --verdict block`));
   });
@@ -181,20 +181,20 @@ describe("Session", () => {
     expect(content.querySelector('[data-slot="page"] [data-slot="page"]')).toBeNull();
   });
 
-  it("opens Edit Goal, Add Rule and Protect Files from the Session Actions menu, on the Goal & Rules tab", async () => {
+  it("opens Edit Goal, Add rule and Protect Files from the Session Actions menu, on the Goal & Rules tab", async () => {
     const protection = { schema_version: 1, revision: 1, presets: [] };
     renderWith(<Session sessionRef={SESSION_REF} entry={entry} onBack={() => {}} />, fakeCli({ [showKey]: detail({ protection }), [`timeline --session-ref ${SESSION_REF} --from-end`]: timeline() }));
     await screen.findByRole("region", { name: "Goal" });
     fireEvent.click(screen.getByRole("tab", { name: "Timeline" }));
-    sessionAction("Edit Goal…");
+    sessionAction("Edit goal…");
     // The Modal hides the page behind it from assistive tech while it is open.
-    expect(screen.getByRole("tab", { name: "Goal & Rules", hidden: true }).getAttribute("aria-selected")).toBe("true");
-    const edit = await screen.findByRole("dialog", { name: "Edit Goal" });
+    expect(screen.getByRole("tab", { name: "Goal & rules", hidden: true }).getAttribute("aria-selected")).toBe("true");
+    const edit = await screen.findByRole("dialog", { name: "Edit goal" });
     fireEvent.click(within(edit).getByRole("button", { name: "Cancel" }));
-    sessionAction("Add Rule…");
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "Add Session Rule" })).getByRole("button", { name: "Cancel" }));
-    sessionAction("Protect Files…");
-    expect(await screen.findByRole("dialog", { name: "Protect Files" })).toBeTruthy();
+    sessionAction("Add rule…");
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Add rule for this chat" })).getByRole("button", { name: "Cancel" }));
+    sessionAction("Protect files…");
+    expect(await screen.findByRole("dialog", { name: "Protect files" })).toBeTruthy();
   });
 
   it("releases the session after a confirmation, then shows it as released", async () => {
@@ -202,25 +202,25 @@ describe("Session", () => {
     const cli = fakeCli({ [showKey]: [detail(), detail({ goal: released })], "session goal release --session s1": changed });
     renderWith(<Session sessionRef={SESSION_REF} entry={entry} onBack={() => {}} onChange={onChange} />, cli);
     await screen.findByRole("region", { name: "Goal" });
-    sessionAction("Release…");
-    const confirm = screen.getByRole("alertdialog", { name: "Release this session?" });
-    expect(confirm.textContent).toContain("Its goal and rules stop being checked until the next prompt states a task.");
+    sessionAction("Stop checking the goal…");
+    const confirm = screen.getByRole("alertdialog", { name: "Stop checking this chat’s goal?" });
+    expect(confirm.textContent).toContain("Catalyst stops checking its goal and rules until you give it a new task.");
     expect(cli.argsOf()).not.toContain("session goal release --session s1");
-    fireEvent.click(within(confirm).getByRole("button", { name: "Release" }));
+    fireEvent.click(within(confirm).getByRole("button", { name: "Stop checking" }));
     await waitFor(() => expect(cli.argsOf()).toContain("session goal release --session s1"));
     expect(await within(toolbar()).findByText("Released")).toBeTruthy();
     expect(onChange).toHaveBeenCalled();
     expect((toolbar().querySelector('[data-slot="toolbar-subtitle"]') as HTMLElement).textContent).toMatch(/· Released /);
-    fireEvent.pointerDown(within(toolbar()).getByRole("button", { name: "Session Actions" }), { button: 0, ctrlKey: false, pointerType: "mouse" });
-    expect(screen.getByRole("menuitem", { name: "Release…" }).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.pointerDown(within(toolbar()).getByRole("button", { name: "Chat actions" }), { button: 0, ctrlKey: false, pointerType: "mouse" });
+    expect(screen.getByRole("menuitem", { name: "Stop checking the goal…" }).getAttribute("aria-disabled")).toBe("true");
   });
 
   it("keeps the confirmation open with the error when releasing fails", async () => {
     const cli = fakeCli({ [showKey]: detail(), "session goal release --session s1": fail("no_goal", "there is no goal to release") });
     renderWith(<Session sessionRef={SESSION_REF} entry={entry} onBack={() => {}} />, cli);
     await screen.findByRole("region", { name: "Goal" });
-    sessionAction("Release…");
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Release" }));
+    sessionAction("Stop checking the goal…");
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Stop checking" }));
     expect((await within(screen.getByRole("alertdialog")).findByRole("alert")).textContent).toContain("there is no goal to release");
   });
 
@@ -230,13 +230,13 @@ describe("Session", () => {
     await screen.findByRole("region", { name: "Goal" });
     expect(published.at(-1)).toEqual({ sessionOpen: true, sessionReleased: false });
     act(() => hub.dispatch("session:add-rule"));
-    expect(await screen.findByRole("dialog", { name: "Add Session Rule" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Add rule for this chat" })).toBeTruthy();
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
     act(() => hub.dispatch("session:edit-goal"));
-    expect(await screen.findByRole("dialog", { name: "Edit Goal" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Edit goal" })).toBeTruthy();
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
     act(() => hub.dispatch("session:release"));
-    expect(screen.getByRole("alertdialog", { name: "Release this session?" })).toBeTruthy();
+    expect(screen.getByRole("alertdialog", { name: "Stop checking this chat’s goal?" })).toBeTruthy();
   });
 
   it("publishes a released session, and ignores Release from the menu then", async () => {

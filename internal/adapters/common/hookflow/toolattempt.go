@@ -154,9 +154,19 @@ func observeGoalToolResult(logger *log.Logger, scope constraints.Scope, activity
 			constraints.SettleAskReservation(s, key, fp)
 			return nil
 		}
+		settleSteps(s, scope, toolUseID, refused)
 		before, matched := s.ToolAttempts[key]
 		if !matched || before.Fingerprint != fp {
 			return nil
+		}
+		// An explicit refusal or native file result can settle an opportunity
+		// without a shell observation window. Never infer success from input.
+		if before.Segment == s.Drift.Segment && before.Revision == s.EffectiveGoal().Revision && before.PromptRevision == s.PromptRevision && (effect == nil || effect.Outcome == "") {
+			if refused && !before.Dispatched {
+				settleProposals(s, toolUseID, scope.Checkout, nil, rules)
+			} else if !refused && complete && len(paths) > 0 && !before.Unknown && len(before.Paths) > 0 && !slices.ContainsFunc(before.Paths, func(p string) bool { return !slices.Contains(paths, p) }) {
+				settleProposals(s, toolUseID, scope.Checkout, paths, rules)
+			}
 		}
 		constraints.ObserveToolAttempt(s, key, fp, refused, paths, complete, time.Now().UTC())
 		if after, pending := s.ToolAttempts[key]; pending {

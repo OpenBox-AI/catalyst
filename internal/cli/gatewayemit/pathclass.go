@@ -23,10 +23,9 @@ const (
 	ClassToolTelemetry
 	// ClassUnknown is an unrecognized path. Still emitted, never mislabelled.
 	ClassUnknown
-	// ClassChatCompletion is a claude.ai chat completion: a model call from a
+	// ClassChatCompletion is a consumer chat endpoint: a model call from a
 	// consumer chat surface, keyed on its conversation rather than a tool
-	// session. Only the host tells it apart from ClassToolTelemetry, whose
-	// /api/ prefix it shares.
+	// session. ChatGPT additionally requires validated request fields.
 	ClassChatCompletion
 	// ClassToolService is a tool's own service call on a model host that is
 	// not a model call: Muse's key, model list and telemetry upload under
@@ -94,6 +93,9 @@ func (c PathClass) Subject(rawURL string) string {
 	case ClassCompletion:
 		return "relayed model calls"
 	case ClassChatCompletion:
+		if sessionkey.IsChatGPTTurn(requestHost(rawURL), requestPath(rawURL)) {
+			return "relayed ChatGPT chat completions"
+		}
 		return "relayed claude.ai chat completions"
 	}
 	return "a relayed POST to " + requestPath(rawURL)
@@ -105,7 +107,7 @@ func (c PathClass) Subject(rawURL string) string {
 // host.
 func classifyPath(rawURL string) PathClass {
 	path := requestPath(rawURL)
-	if _, ok := sessionkey.ResolveChat(requestHost(rawURL), path); ok {
+	if _, ok := sessionkey.ResolveChat(requestHost(rawURL), path); ok || sessionkey.IsClaudeAction(requestHost(rawURL), path) || sessionkey.IsChatGPTTurn(requestHost(rawURL), path) {
 		return ClassChatCompletion
 	}
 	switch {

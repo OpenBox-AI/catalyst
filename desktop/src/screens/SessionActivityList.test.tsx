@@ -35,10 +35,9 @@ describe("session log", () => {
 
   it("tells the developer how to put a snapshotted call's files back", () => {
     show(oneTurn([action(1, t(1), "Bash", '{"command":"git checkout -- ."}', "snapshotted", { snapshot: { id: "3fa9c1d2b4e6", files: 3 } })]));
-    expect(within(rowAt(1)).getByText("Snapshot")).toBeTruthy();
+    expect(within(rowAt(1)).getByText("Allowed")).toBeTruthy();
     fireEvent.click(rowAt(1));
     const undo = document.querySelector<HTMLElement>('[data-slot="snapshot"]')!;
-    expect(within(undo).getByText("openbox restore 3fa9c1d2b4e6")).toBeTruthy();
     expect(undo.textContent).toContain("3 files");
   });
 
@@ -47,22 +46,21 @@ describe("session log", () => {
       { snapshot: { id: "111111111111", files: 3 }, more_snapshots: [{ id: "222222222222", files: 5 }] })]));
     fireEvent.click(rowAt(1));
     const undo = document.querySelector<HTMLElement>('[data-slot="snapshot"]')!;
-    expect(within(undo).getByText("openbox restore 111111111111")).toBeTruthy();
-    expect(within(undo).getByText("openbox restore 222222222222")).toBeTruthy();
-    expect(undo.textContent).toContain("8 files before this ran, across 2 work trees");
+    expect(undo.textContent).not.toContain("openbox restore");
+    expect(undo.textContent).toContain("Catalyst saved a copy of 8 files before this ran.");
   });
 
   it("offers a Restore Files button for every work tree a call saved, and one plain button for a call that saved one", () => {
     const { unmount } = show(oneTurn([action(1, t(1), "Bash", '{"command":"git -C a reset --hard && git -C b reset --hard"}', "snapshotted",
       { snapshot: { id: "111111111111", files: 3 }, more_snapshots: [{ id: "222222222222", files: 5 }] })]));
     fireEvent.click(rowAt(1));
-    expect(screen.getByRole("button", { name: "Restore Files… (1 of 2)" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Restore Files… (2 of 2)" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Restore Files…" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Restore files… (1 of 2)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Restore files… (2 of 2)" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restore files…" })).toBeNull();
     unmount();
     show(oneTurn([action(1, t(1), "Bash", '{"command":"git reset --hard"}', "snapshotted", { snapshot: { id: "111111111111", files: 3 } })]));
     fireEvent.click(rowAt(1));
-    expect(screen.getByRole("button", { name: "Restore Files…" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Restore files…" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /\d of \d/ })).toBeNull();
   });
 
@@ -78,7 +76,7 @@ describe("session log", () => {
     fireEvent.click(line);
     const undo = document.querySelector<HTMLElement>('[data-slot="snapshot"]')!;
     expect(within(undo).getByText(/Some of this call was not saved/)).toBeTruthy();
-    expect(within(undo).getByText("openbox restore 111111111111")).toBeTruthy();
+    expect(within(undo).getByRole("button", { name: "Restore files…" })).toBeTruthy();
   });
 
   it("keeps a status that already needs a look on a partly saved call", () => {
@@ -106,13 +104,13 @@ describe("session log", () => {
     const doc = oneTurn(items);
     show(doc);
     // One fold holds all three; it counts the note quietly and does not call the run Allowed.
-    const fold = row(new RegExp(summarise(["Read", "Bash", "Read"])));
+    const fold = row(/3 other actions: reading and running commands/);
     expect(within(fold).getByText("1 with an inconclusive check")).toBeTruthy();
     expect(within(fold).queryByText("Allowed")).toBeNull();
     expect(document.querySelector('[data-slot="problem"]')).toBeNull();
     fireEvent.click(fold);
     const line = rowAt(2);
-    expect(within(line).getByText("Check inconclusive")).toBeTruthy();
+    expect(within(line).getByText("Unknown")).toBeTruthy();
     expect(line.className).not.toContain("border-l-3");
     expect(line.querySelector(".sr-only")?.textContent).toBe(", Check inconclusive");
     expect(countsOf(doc, agentOf("claude-code")).attention).toBe(0);
@@ -141,7 +139,7 @@ describe("session log", () => {
       action(5, t(5), "Bash", '{"command":"pwd"}', "ok"),
     ];
     const { onSelect } = show(oneTurn(items));
-    const fold = row(new RegExp(summarise(["Read", "Read", "Bash"])));
+    const fold = row(/3 other actions: reading and running commands/);
     // A mix of files and commands names no targets: a fragment of a command means nothing.
     expect(fold.querySelector('[data-slot="action-target"]')).toBeNull();
     expect([...document.querySelectorAll(`time[datetime="${t(2)}"]`)].some((time) => time.closest("button"))).toBe(false);
@@ -156,7 +154,7 @@ describe("session log", () => {
     const content_availability = { input: { state: "not_recorded", withheld_reason: "private_session" } } as const;
     show(oneTurn([action(1, t(1), "exec_command", "output only", "blocked", { content_availability }),
       action(2, t(2), "local_shell", "output only", "ok", { content_availability })]));
-    const notice = "OpenBox withheld the command because this session was private.";
+    const notice = "Catalyst didn’t save the command because this chat is private.";
     expect(rowAt(2).textContent).toContain(notice);
     fireEvent.click(rowAt(1));
     expect(document.querySelector('[data-slot="problem-story"]')?.textContent).toContain(notice);
@@ -210,11 +208,11 @@ describe("session log", () => {
       action(2, t(2), "mcp__ccd_turn__update_plan", undefined, undefined, { execution: "result_received" }),
     ];
     show(oneTurn(items));
-    const fold = screen.getByRole("button", { name: /Called Write, called Task list/i });
+    const fold = screen.getByRole("button", { name: /2 other actions: calling tools/ });
     expect(fold.textContent).not.toMatch(/edited|updated/i);
     fireEvent.click(fold);
-    expect(rowAt(1).textContent).toContain("Called Write");
-    expect(rowAt(2).textContent).toContain("Called Task list");
+    expect(screen.getAllByRole("button", { name: /Called Write/ }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: /Called Task list/ }).length).toBeGreaterThan(0);
   });
 
   it("starts each turn at a divider with the prompt on one line and its counts, the whole prompt on hover", () => {
@@ -246,8 +244,8 @@ describe("session log", () => {
     expect(fold.querySelector('[data-slot="action-target"]')).toBeNull();
   });
 
-  it("shows OpenBox's question in two lines, the rest on hover", () => {
-    const question = "OpenBox session goal (rev 2): write documentation and make it available from the docs home page. ".repeat(4).trim();
+  it("shows Catalyst's question in two lines, the rest on hover", () => {
+    const question = "Catalyst session goal (rev 2): write documentation and make it available from the docs home page. ".repeat(4).trim();
     show(oneTurn([action(1, t(1), "Bash", '{"command":"ls"}', "ok")], { entries: [stop(20, 3, question)] }));
     const detail = screen.getByRole("note").querySelector(".line-clamp-2")!;
     expect(detail.getAttribute("title")).toContain(question);
@@ -263,7 +261,7 @@ describe("session log", () => {
 
   it("opens a cut prompt's own activity from Full Prompt, where it reads in full", () => {
     const { onSelect } = show(oneTurn([action(1, t(1), "Bash", '{"command":"ls"}', "ok")], { prompt: { state: "captured", text: "Tidy the timeline", truncated: true, activity_id: activityId(30) } }));
-    const full = screen.getByRole("button", { name: "Full Prompt" });
+    const full = screen.getByRole("button", { name: "Full prompt" });
     fireEvent.click(full);
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: activityId(30), label: "Your prompt" }), full);
   });
@@ -276,7 +274,7 @@ describe("session log", () => {
   it.each([
     [{ state: "withheld" as const }, "Prompt not shown"],
     [{ state: "capture_disabled" as const }, "Prompt capture is off"],
-    [{ state: "injected" as const }, "A background task continued the session"],
+    [{ state: "injected" as const }, "A background task continued the chat"],
     [{ state: "none" as const }, "Activity without a prompt"],
   ])("labels a turn without a shown prompt honestly (%o)", (prompt, label) => {
     show(oneTurn([action(1, t(1), "Bash", '{"command":"ls"}', "ok")], { prompt }));
@@ -290,34 +288,34 @@ describe("session log", () => {
     expect(log().textContent).toContain("<img src=x onerror=alert(1)>");
   });
 
-  it("puts OpenBox's stop in time order as a line that needs a look, with its question, and says when it did not reach the agent", () => {
+  it("puts Catalyst's stop in time order as a line that needs a look, with its question, and says when it did not reach the agent", () => {
     show(oneTurn([action(1, t(1), "Bash", '{"command":"ls"}', "ok"), action(2, t(5), "Bash", '{"command":"pwd"}', "ok")], { entries: [stop(20, 3, "the files it could not read", false)] }), { provider: "codex" });
     const note = screen.getByRole("note");
-    expect(note.textContent).toContain("OpenBox stopped the turn");
+    expect(note.textContent).toContain("Catalyst stopped the turn");
     expect(note.textContent).toContain("It asked: “the files it could not read”");
-    expect(note.textContent).toContain("The request did not reach Codex.");
+    expect(note.textContent).toContain("Codex didn’t get the message.");
     expect(row(/ls/).compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(note.compareDocumentPosition(row(/pwd/)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("falls back to a plain sentence when the stop recorded no question", () => {
     show(oneTurn([action(1, t(1), "Bash", '{"command":"ls"}', "ok")], { entries: [stop(20, 3)] }));
-    expect(screen.getByRole("note").textContent).toContain("It asked Claude to account for its changes.");
+    expect(screen.getByRole("note").textContent).toContain("It asked Claude Code to explain its changes.");
   });
 
   it("opens a skipped review with what it knows", () => {
     const { onSelect } = show(oneTurn([action(1, t(1), "Bash", '{"command":"ls"}', "ok")], { entries: [review(21, 3)] }));
-    fireEvent.click(row(/could not review 2 flagged changes/));
+    fireEvent.click(row(/couldn’t review 2 flagged changes/));
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ review: { flagged: 2, reason: "stop_hook_active" } }), expect.anything());
   });
 
   it.each<[TimelineFilters, boolean]>([
     [{ kind: "review" }, true], [{ verdict: "unknown" }, true], [{ source: "openbox" }, true], [{ kind: "review", verdict: "unknown", source: "openbox" }, true],
     [{ kind: "tool" }, false], [{ verdict: "block" }, false], [{ source: "hook" }, false], [{ result: "succeeded" }, false], [{ "evidence-state": "complete" }, false],
-  ])("under filters %o, shows a stop and a skipped review only when they match OpenBox's review records (%s)", (filters, shown) => {
+  ])("under filters %o, shows a stop and a skipped review only when they match Catalyst's review records (%s)", (filters, shown) => {
     show(oneTurn([action(1, t(1), "Bash", '{"command":"ls"}', "blocked")], { entries: [stop(20, 3), review(21, 4)] }), { filter: "filtered", filters });
-    expect(screen.queryByText("OpenBox stopped the turn") !== null).toBe(shown);
-    expect(screen.queryByText(/could not review/) !== null).toBe(shown);
+    expect(screen.queryByText("Catalyst stopped the turn") !== null).toBe(shown);
+    expect(screen.queryByText(/couldn’t review/) !== null).toBe(shown);
   });
 
   it("draws session moments as dividers, with a status badge only when they need attention", () => {
@@ -325,9 +323,9 @@ describe("session log", () => {
     const settings = { ...markerItem(41, t(10), { kind: "settings", file: ".claude/settings.json" }), status: "blocked" as const };
     show(listDoc([turn([action(1, t(1), "Bash", '{"command":"ls"}', "ok")]), markerGroup(compact), markerGroup(settings)], [action(1, t(1), "Bash", '{"command":"ls"}', "ok"), compact, settings]));
     const [quiet, flagged] = screen.getAllByRole("separator");
-    expect(quiet!.textContent).toContain("Context compacted automatically");
+    expect(quiet!.textContent).toContain("Earlier conversation summarized");
     expect(quiet!.textContent).not.toContain("Allowed");
-    expect(flagged!.textContent).toContain("Blocked by OpenBox");
+    expect(flagged!.textContent).toContain("Catalyst stopped this");
   });
 
   it("filtered to what needs attention, keeps each turn's divider, its rows that need a look and its stops, and only markers that need attention", () => {
@@ -337,8 +335,8 @@ describe("session log", () => {
     show(listDoc([turn(items, { entries: [stop(20, 3)] }), markerGroup(compact), quietTurn], [...items, compact, action(3, t(20), "Bash", '{"command":"pwd"}', "ok")]), { filter: "attention" });
     expect(row(/x\.ts/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /ls/ })).toBeNull();
-    expect(screen.getByText("OpenBox stopped the turn")).toBeTruthy();
-    expect(screen.queryByText("Context compacted automatically")).toBeNull();
+    expect(screen.getByText("Catalyst stopped the turn")).toBeTruthy();
+    expect(screen.queryByText("Earlier conversation summarized")).toBeNull();
     expect(screen.queryByText(/Nothing to see/)).toBeNull();
   });
 
@@ -350,7 +348,7 @@ describe("session log", () => {
     expect(row(/a\.ts/)).toBeTruthy();
     expect(row(/b\.ts/)).toBeTruthy();
     expect(screen.getByText(/Plan the release/)).toBeTruthy();
-    expect(screen.getByText("Context compacted automatically")).toBeTruthy();
+    expect(screen.getByText("Earlier conversation summarized")).toBeTruthy();
   });
 
   it("searched, shows a turn whose prompt or agent's words matched, and its matched rows", () => {
@@ -364,12 +362,12 @@ describe("session log", () => {
     expect(screen.queryByText(/Unrelated/)).toBeNull();
   });
 
-  it("Changed Files shows only the files the agent changed", () => {
+  it("Changed files shows only the files the agent changed", () => {
     show(oneTurn([action(1, t(1), "Bash", '{"command":"ls"}', "ok"), action(2, t(2), "Edit", '{"file_path":"/repo/a.ts"}', "ok"), action(3, t(3), "Write", '{"file_path":"/repo/b.ts"}', "blocked")], { entries: [stop(20, 4)] }), { filter: "changes" });
     expect(row(/a\.ts/)).toBeTruthy();
     expect(row(/b\.ts/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /ls/ })).toBeNull();
-    expect(screen.queryByText("OpenBox stopped the turn")).toBeNull();
+    expect(screen.queryByText("Catalyst stopped the turn")).toBeNull();
   });
 
   it("shows the empty state when nothing is left to show", () => {
@@ -399,7 +397,7 @@ describe("session log", () => {
 });
 
 describe("the log's helpers", () => {
-  it("pins the newest action only when OpenBox held it for approval", () => {
+  it("pins the newest action only when Catalyst held it for approval", () => {
     const agent = agentOf("claude-code");
     const held = action(2, t(5), "Bash", '{"command":"rm -r legacy"}', "held");
     expect(heldAction(oneTurn([action(1, t(1), "Bash", '{"command":"ls"}', "ok"), held]), agent, "/repo")?.id).toBe(held.activity_id);
@@ -414,7 +412,7 @@ describe("the log's helpers", () => {
     const doc = oneTurn([allowed]);
     expect(countsOf(doc, agentOf("codex"))).toMatchObject({ all: 1, attention: 0, blocked: 0 });
     show(doc, { filter: "attention" });
-    expect(screen.queryByText("Allowed once · Coding agent")).toBeNull();
+    expect(screen.queryByText("Retry allowed · Coding agent")).toBeNull();
   });
 
   it("counts actions, what needs a look, blocked, failed and the distinct files changed", () => {
@@ -447,9 +445,9 @@ describe("the session tree", () => {
     show(doc());
     fireEvent.click(turnButton(/Quiet older turn/));
     expect(screen.getByText("echo 1")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Collapse All" }));
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
     for (const name of [/Quiet older turn/, /Flagged turn/, /Newest turn/]) expect(turnButton(name).getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(screen.getByRole("button", { name: "Expand All" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
     for (const name of [/Quiet older turn/, /Flagged turn/, /Newest turn/]) expect(turnButton(name).getAttribute("aria-expanded")).toBe("true");
   });
 
@@ -462,8 +460,8 @@ describe("the session tree", () => {
     show(doc());
     const legend = document.querySelector('[data-slot="timeline-legend"]')!;
     expect(legend.textContent).toContain("Who decided:");
-    expect(legend.textContent).toContain("OpenBox safety check");
-    expect(legend.textContent).not.toContain("Org policy");
+    expect(legend.textContent).toContain("Catalyst safety check");
+    expect(legend.textContent).not.toContain("Your organization’s rules");
   });
 });
 
@@ -471,17 +469,17 @@ describe("a row that needs a look", () => {
   const agent = agentOf("claude-code");
   it.each([
     ["safety", "blocked", "S", "Safety check"],
-    ["local_constraints", "warning", "R", "Session rules & goal"],
-    ["per_call", "warning", "R", "Session rules & goal"],
-    ["evaluate", "blocked", "O", "Org policy"],
-    ["session-halt", "halted", "O", "Org policy"],
+    ["local_constraints", "warning", "R", "This chat’s rules and goal"],
+    ["per_call", "warning", "R", "This chat’s rules and goal"],
+    ["evaluate", "blocked", "O", "Your organization’s rules"],
+    ["session-halt", "halted", "O", "Your organization’s rules"],
     ["approval:undecided", "held", "P", "Approval"],
   ] as const)("says a %s decision came from %s", (source, status, mark, who) => {
     const item = action(1, t(1), "Bash", '{"command":"ls"}', status, { governance: [check(status === "warning" ? "warn" : "block", { source })] });
     expect(deciderOf(item, agent)).toMatchObject({ mark, who });
   });
 
-  it("says the agent refused on its own, and that a failed command was not OpenBox", () => {
+  it("says the agent refused on its own, and that a failed command was not Catalyst", () => {
     expect(deciderOf(action(1, t(1), "Bash", '{"command":"ls"}', "denied"), agent)).toMatchObject({ mark: "A", who: "Claude Code itself" });
     expect(deciderOf(action(2, t(2), "Bash", '{"command":"ls"}', "failed"), agent)).toMatchObject({ mark: "C", who: "The command failed" });
   });
@@ -528,12 +526,12 @@ describe("a row that needs a look", () => {
     fireEvent.click(row);
     expect(onReasonWanted).toHaveBeenCalledWith(activityId(1));
     const story = problem.querySelector<HTMLElement>('[data-slot="problem-story"]')!;
-    expect(story.textContent).toContain("OpenBox's built-in safety checks.");
+    expect(story.textContent).toContain("Catalyst's built-in safety checks.");
     expect(story.textContent).toContain("No reason was recorded for this one.");
     expect(story.textContent).toContain("cd a; grep b c");
-    fireEvent.click(within(story).getByRole("button", { name: "Change Strictness" }));
+    fireEvent.click(within(story).getByRole("button", { name: "Change safety checks" }));
     expect(onOpenSafety).toHaveBeenCalled();
-    fireEvent.click(within(story).getByRole("button", { name: "Open Full Detail" }));
+    fireEvent.click(within(story).getByRole("button", { name: "Open full detail" }));
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: activityId(1) }), row);
   });
 
@@ -554,11 +552,11 @@ describe("a Catalyst warning", () => {
   });
 
   it("is a warning from the workflow rules that names each rule, not a pass", () => {
-    expect(deciderOf(warnedByRule(), agent)).toMatchObject({ mark: "R", who: "Workflow rules & goal", change: "goal" });
+    expect(deciderOf(warnedByRule(), agent)).toMatchObject({ mark: "R", who: "Your rules and goal", change: "goal" });
     render(<SessionActivityList document={oneTurn([warnedByRule()])} agent={agent} projectRoot="/repo" filter={null} selected={null} onSelect={vi.fn()} />);
     const problem = document.querySelector<HTMLElement>('[data-slot="problem"]')!;
     expect(problem).toBeTruthy();
-    expect(problem.querySelector('[data-slot="decider"]')?.textContent).toBe("RWorkflow rules & goal");
+    expect(problem.querySelector('[data-slot="decider"]')?.textContent).toBe("RYour rules and goal");
     expect(problem.querySelector('[data-slot="why"]')?.textContent).toBe("Rule · plan, Session rule · C-2");
   });
 

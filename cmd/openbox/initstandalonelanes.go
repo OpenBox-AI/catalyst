@@ -102,7 +102,7 @@ func gatewayPresent(home string) bool {
 // standalone tool. It runs after stopGatewayLane. It reports false when a
 // lane that was wanted did not come up.
 func (a *app) setupStandaloneLanes(tool string) bool {
-	transportArm := hasTransportArm(provider.Name(tool))
+	transportArm := a.installTransportArm(provider.Name(tool))
 	if transportArm {
 		if err := a.reissueLegacyCAIfNeeded(); err != nil {
 			fmt.Fprintf(a.stderr, "warning: could not re-issue the legacy CA: %v\n", err)

@@ -62,6 +62,9 @@ func Discover(ctx context.Context, hc *http.Client, backendURL string) (*Discove
 	if err != nil {
 		return nil, err
 	}
+	if issuer.RawQuery != "" || issuer.ForceQuery {
+		return nil, fmt.Errorf("the identity provider issuer cannot contain a query")
+	}
 	if !SameDeployment(backendU.Hostname(), issuer.Hostname()) {
 		return nil, fmt.Errorf("the backend at %s names an identity provider at %s, which is not part of the same deployment; refusing to log in",
 			backendU.Host, issuer.Host)
@@ -83,11 +86,8 @@ func Discover(ctx context.Context, hc *http.Client, backendURL string) (*Discove
 	if doc.DeviceAuthEndpoint == "" || doc.TokenEndpoint == "" {
 		return nil, fmt.Errorf("the identity provider at %s advertises no device login (device_authorization_endpoint and token_endpoint are required)", login.Issuer)
 	}
-	// The device code, the refresh token, its revocation and a step-up login
-	// go to these, so
-	// each is held to the same rule as the issuer: https, and the issuer's own
-	// deployment. A document that merely echoes the right issuer cannot route
-	// the login anywhere else.
+	// The backend and issuer may be separate services. Only the issuer's
+	// origin may receive a refresh token, including during revocation.
 	for _, ep := range []struct{ key, url string }{
 		{"device_authorization_endpoint", doc.DeviceAuthEndpoint},
 		{"token_endpoint", doc.TokenEndpoint},
@@ -100,6 +100,9 @@ func Discover(ctx context.Context, hc *http.Client, backendURL string) (*Discove
 		u, err := requireSecure(ep.key, ep.url)
 		if err != nil {
 			return nil, err
+		}
+		if (ep.key == "token_endpoint" || ep.key == "revocation_endpoint") && !sameOrigin(issuer, u) {
+			return nil, fmt.Errorf("the identity provider's %s must use the issuer origin", ep.key)
 		}
 		if !SameDeployment(issuer.Hostname(), u.Hostname()) {
 			return nil, fmt.Errorf("the identity provider at %s names its %s at %s, which is not part of the same deployment; refusing to log in",

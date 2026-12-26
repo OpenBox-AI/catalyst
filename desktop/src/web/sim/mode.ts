@@ -1,7 +1,10 @@
 // `?data=sim` (and the offline file): the app over the simulated CLI, in memory. Setup, protecting an
-// agent, rules and FinOps changes all work against the simulation; nothing on this Mac is read or changed.
+// agent, rules and Costs changes all work against the simulation; nothing on this Mac is read or changed.
 // The page's storage is the in-memory shim, so a reload starts from the same simulated Mac.
 import { resetStorage } from "./storage-shim";
+import { WorkspaceGovernance } from "./workspace-governance";
+import { simulatedWorkspace } from "./workspace";
+import { sessionList } from "./sample-story";
 import { createBridge } from "../../cli/bridge";
 import { noIngestTransport } from "../../cli/index-freshness";
 import { directReadTransport } from "../../cli/store-read";
@@ -39,7 +42,8 @@ export function simMode(query: URLSearchParams): WebMode {
     signInOutcome: query.get("signInFails") === "1" ? "fail" : "approve" });
   if (setupStep) clearOnboardingProgress();
   else markOnboardingComplete("standalone");
-  const bridge = createBridge(directReadTransport(noIngestTransport(transport), noStore));
+  const governance = new WorkspaceGovernance();
+  const bridge = createBridge(directReadTransport(noIngestTransport(governance.transport(transport)), noStore));
   const scenario = query.get("setupState");
   const setup = { ...simulatedSetup };
   if (scenario === "recovery_required" || scenario === "rolled_back" || scenario === "awaiting_browser") {
@@ -64,12 +68,23 @@ export function simMode(query: URLSearchParams): WebMode {
   }
   return {
     runCli: bridge.runCli,
-    platform: browserPlatform({ setup, ...(useDownloads ? { agentDownloads: simulatedDownloads } : {}), runAdmin: () => bridge.runCli(["status", "--summary"]), chooseFolder: async () => "/workspace/openbox", strings }),
+    platform: {
+      ...browserPlatform({ setup, ...(useDownloads ? { agentDownloads: simulatedDownloads } : {}), runAdmin: () => bridge.runCli(["status", "--summary"]), chooseFolder: async () => "/workspace/openbox", strings }),
+      workspaceSimulation: true,
+      workspaceSession: simulatedWorkspace(sessionList, setup.setupPrerequisites, governance),
+      // ?workspaceSupport=untested: Claude Code lacks a required command option.
+      ...(query.get("workspaceSupport") === "untested" ? {
+        workspaceAgentSupport: async (provider: string) => provider === "claude-code"
+          ? { provider, installed: true, version: "2.1.353", source: "external-verified", ok: false, missing: "streaming JSON input" }
+          : { provider, installed: true, version: provider === "codex" ? "0.172.0" : "1.5.0", source: "bundled", ok: provider === "codex", missing: provider === "codex" ? null : "source" },
+      } : {}),
+    },
     setupStep,
     label: `Simulated data · nothing on this ${strings.device} is read or changed`,
     afterRender: () => void openFromUrl(query),
     startOver: () => {
       resetState({ ...freshMachine(strings), ...downloads, signedOut });
+      governance.clear();
       resetStorage();
     },
   };

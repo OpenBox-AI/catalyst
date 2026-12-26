@@ -13,7 +13,7 @@ func TestCatalystChatWrongLabel_Claude(t *testing.T) {
 	s := newClaudeReviewSession(t, "sess-chat-wrong")
 	prompts := autonomousOff(t)
 	edit := func(id string) string { return s.backendEdit("", id, "organization: string;") }
-	_, reason := denyOf(t, runHookOut(t, "PreToolUse", edit("toolu_held")))
+	_, reason := denyOf(t, heldHook(t, edit("toolu_held")))
 	m := catalystChatLabel.FindStringSubmatch(reason)
 	if m == nil || !strings.Contains(reason, m[1]+": Wrong") || !strings.Contains(reason, "releases nothing") {
 		t.Fatalf("the question does not offer the label form: %q", reason)

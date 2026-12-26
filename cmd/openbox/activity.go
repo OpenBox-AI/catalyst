@@ -98,7 +98,11 @@ func (a *app) runActivity(args []string) int {
 	}
 	defer db.Close()
 	history, gap := projectAlignment(home, req.AsOf, db, mode != readindex.NoIngest)
-	groups, summary := groupActivity(history, listSessions(db), since, req.AsOf, *providerName)
+	blocks, err := db.LocalBlocks(since, req.AsOf)
+	if err != nil {
+		return a.errorf("%v", err)
+	}
+	groups, summary := groupActivity(withLocalBlocks(history, blocks), listSessions(db), since, req.AsOf, *providerName)
 	if gap {
 		summary.HistoryGaps = 1
 	}

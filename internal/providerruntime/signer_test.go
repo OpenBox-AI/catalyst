@@ -172,3 +172,13 @@ func TestVerifyExecutableOnMacRefusesScriptsAndOtherSigners(t *testing.T) {
 		t.Fatalf("no pinned team = %v", err)
 	}
 }
+
+func TestChatGPTCodexRequiresTeamAndIdentifier(t *testing.T) {
+	const publisher = `anchor apple generic and certificate leaf[subject.OU] = "TESTTEAM"`
+	if got := signingRequirement(ChatGPTCodexPath, "TESTTEAM"); got != publisher+` and identifier "codex"` {
+		t.Fatalf("ChatGPT signing requirement = %q", got)
+	}
+	if got := signingRequirement("/usr/local/bin/codex", "TESTTEAM"); got != publisher {
+		t.Fatalf("standalone signing requirement = %q", got)
+	}
+}

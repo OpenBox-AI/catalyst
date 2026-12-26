@@ -1,7 +1,7 @@
 // `openbox storage` documents (cmd/openbox/storage.go, internal/storage): what sessions left, the trash,
 // and the cleanup settings. The guards check the shape the Storage page relies on, nothing more.
 
-export interface StorageConfig { cleanup: boolean; retention_days: number; session_tmpdir: boolean }
+export interface StorageConfig { cleanup: boolean; retention_days: number; session_tmpdir: boolean; session_gib?: number; total_gib?: number; critical_gib?: number; free_percent?: number }
 /** A trash item: something a session made, moved here when the session ended. */
 export interface StorageItem {
   id: string;
@@ -42,6 +42,12 @@ export interface StorageSession {
   scratch_bytes: number;
   asked: boolean;
   tracked: StorageTracked[];
+  activity?: string;
+  reviewable?: boolean;
+  keep?: boolean;
+  finished?: boolean;
+  collection_error?: string;
+  operations?: { id: string; state: string; bytes: number; reason?: string; updated_at: string; next_retry?: string }[];
 }
 export interface StoragePurge { at: string; removed: number; bytes: number; error?: string }
 export interface StorageStatusDoc {
@@ -53,6 +59,16 @@ export interface StorageStatusDoc {
   trash: StorageItem[];
   sessions: StorageSession[];
   last_purge?: StoragePurge;
+  inventory_version?: number;
+  scanned_at?: string;
+  incomplete?: boolean;
+  unknown_count?: number;
+  unknown_bytes?: number;
+  pending_bytes?: number;
+  protected_bytes?: number;
+  failed_bytes?: number;
+  disk_free_percent?: number;
+  warnings?: string[];
 }
 export interface StorageRestoreDoc { schema_version: 1; restored: StorageItem[]; failed: { id: string; error: string }[] }
 export interface StorageEmptyDoc { schema_version: 1; removed: string[]; bytes: number; at: string }
@@ -86,7 +102,11 @@ function tracked(v: unknown): v is StorageTracked {
 }
 function session(v: unknown): v is StorageSession {
   return obj(v) && str(v.key) && STORAGE_KEY.test(v.key) && str(v.provider) && str(v.session_id) && time(v.started_at) && time(v.last_seen) && optional(v.ended_at, time)
-    && optional(v.scratch_dir, str) && size(v.scratch_bytes) && typeof v.asked === "boolean" && Array.isArray(v.tracked) && v.tracked.every(tracked);
+    && optional(v.scratch_dir, str) && size(v.scratch_bytes) && typeof v.asked === "boolean" && Array.isArray(v.tracked) && v.tracked.every(tracked)
+    && optional(v.activity, str) && optional(v.collection_error, str)
+    && [v.keep, v.finished, v.reviewable].every(x => x === undefined || typeof x === "boolean")
+    && (v.operations === undefined || (Array.isArray(v.operations) && v.operations.every(op =>
+      obj(op) && str(op.id) && str(op.state) && size(op.bytes) && optional(op.reason, str) && time(op.updated_at) && optional(op.next_retry, time))));
 }
 function purge(v: unknown): v is StoragePurge {
   return obj(v) && time(v.at) && size(v.removed) && size(v.bytes) && optional(v.error, str);
@@ -94,7 +114,11 @@ function purge(v: unknown): v is StoragePurge {
 
 export function isStorageStatus(v: unknown): v is StorageStatusDoc {
   return obj(v) && v.schema_version === 1 && typeof v.supported === "boolean" && config(v.config) && size(v.trash_bytes) && size(v.live_bytes)
-    && Array.isArray(v.trash) && v.trash.every(item) && Array.isArray(v.sessions) && v.sessions.every(session) && optional(v.last_purge, purge);
+    && Array.isArray(v.trash) && v.trash.every(item) && Array.isArray(v.sessions) && v.sessions.every(session) && optional(v.last_purge, purge)
+    && optional(v.scanned_at, time) && [v.unknown_count, v.unknown_bytes, v.pending_bytes, v.protected_bytes, v.failed_bytes,
+      v.config.session_gib, v.config.total_gib, v.config.critical_gib, v.config.free_percent].every(x => optional(x, size))
+    && (v.disk_free_percent === undefined || typeof v.disk_free_percent === "number")
+    && (v.warnings === undefined || (Array.isArray(v.warnings) && v.warnings.every(str)));
 }
 export function isStorageRestore(v: unknown): v is StorageRestoreDoc {
   return obj(v) && v.schema_version === 1 && Array.isArray(v.restored) && v.restored.every(item) && Array.isArray(v.failed) && v.failed.every((f) => obj(f) && str(f.id) && str(f.error));
@@ -117,4 +141,19 @@ export function bytesLabel(bytes: number): string {
     unit++;
   }
   return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+}
+
+export type StorageAction = "keep" | "release" | "finish" | "retry" | "restore" | "empty";
+export interface StoragePreview {
+  action: StorageAction;
+  key: string;
+  token: string;
+  paths: string[];
+  excluded: string[];
+  bytes: number;
+}
+
+export function matchesStoragePreview(v: unknown, action: StorageAction, key: string): v is StoragePreview {
+  return obj(v) && v.action === action && v.key === key && str(v.token) && /^[a-f0-9]{64}$/.test(v.token)
+    && size(v.bytes) && Array.isArray(v.paths) && v.paths.every(str) && Array.isArray(v.excluded) && v.excluded.every(str);
 }

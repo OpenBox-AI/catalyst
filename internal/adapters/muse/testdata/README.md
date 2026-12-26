@@ -97,10 +97,10 @@ Regenerate by editing both together; the reader tests pin their ids and text.
 
 ## Lifecycle hooks, live capture (muse 1.4.2-R4684.1, 2026-10-01)
 
-Captured on **Muse Code 1.4.2** (installed; the plan said 1.4.1) with a logging
+Captured on **Muse Code 1.4.2** with a logging
 handler (stdin to a file, exit 0) registered for the lifecycle events in a
 sandbox `XDG_CONFIG_HOME` settings file (Muse honours `XDG_CONFIG_HOME`; the
-developer's own settings and OpenBox hooks were not touched), against a
+user's settings and Catalyst hooks were not touched), against a
 throwaway git workspace, driven headless via `muse exec --json` and through the
 TUI on a pty. Scrubbed the same way as the files above (`sess-0001`,
 `turn-0001`, `/tmp/proj`); keys, order and value types are the captured ones.

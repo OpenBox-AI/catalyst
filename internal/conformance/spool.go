@@ -25,6 +25,17 @@ func ValidateSpoolEvent(raw []byte, contentCaptureEnabled bool) error {
 		return fmt.Errorf("invalid JSON: %w", err)
 	}
 
+	const bindingKey = "_openbox_delivery_binding"
+	if _, ok := event[bindingKey]; ok {
+		value, ok := provenanceString(event, bindingKey)
+		if !ok || len(value) != 64 {
+			return fmt.Errorf("invalid private delivery binding")
+		}
+		if _, err := hex.DecodeString(value); err != nil {
+			return fmt.Errorf("invalid private delivery binding")
+		}
+		delete(event, bindingKey)
+	}
 	if envelope, ok := event[localProvenanceKey]; ok {
 		if err := validateLocalProvenance(envelope, event); err != nil {
 			return fmt.Errorf("private provenance is not conformant: %w", err)

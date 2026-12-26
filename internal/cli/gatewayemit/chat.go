@@ -6,12 +6,11 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/sessionkey"
 	"github.com/openbox-ai/openbox-shift-left/internal/client"
-	"github.com/openbox-ai/openbox-shift-left/internal/gateway"
 )
 
-// chatToolName is Tool.Name on every chat record: the surface a person typed
+// chatToolName is Tool.Name on a Claude chat record: the surface a person typed
 // into, not Claude Code, which never saw the conversation.
-const chatToolName = "claude-ai"
+const chatToolName = sessionkey.ChatSurfaceClaudeAI
 
 // maxAnnouncedChats bounds the set of conversations this daemon has opened a
 // session for. Past it the set is dropped and conversations are announced
@@ -23,22 +22,18 @@ const maxAnnouncedChats = 4096
 // announcement's idempotency key, so the key names the conversation only.
 const chatSessionEventRequest = "chat-session"
 
-// chatClient reports which claude.ai client made the call, from its
-// User-Agent: the desktop app is Electron and names itself Claude/<ver>.
-// Metadata only; the conversation, not the client, is the session.
+// chatClient labels the client without changing the conversation key.
+// ChatGPT Desktop can identify itself as Codex without an Electron token.
+// Require both desktop headers so an ordinary Codex user agent stays distinct.
 func chatClient(headers map[string]string) string {
+	if headers["X-Openai-Codex-Desktop-Version"] != "" && headers["X-Openai-Codex-Desktop-Build-Flavor"] != "" {
+		return "desktop"
+	}
 	ua := headers["User-Agent"]
-	if strings.Contains(ua, "Electron/") || strings.Contains(ua, " Claude/") {
+	if strings.Contains(ua, "Electron/") || strings.Contains(ua, " Claude/") || strings.Contains(ua, "ChatGPT/") {
 		return "desktop"
 	}
 	return "browser"
-}
-
-func chatMetadata(c gateway.Captured) map[string]any {
-	return map[string]any{
-		"surface":     sessionkey.ChatSurfaceClaudeAI,
-		"chat_client": chatClient(c.RequestHeaders),
-	}
 }
 
 // chatSessionStarted is the minted SessionStarted a chat session opens with.
@@ -50,7 +45,7 @@ func (e *Emitter) chatSessionStarted(id Identity, at time.Time, meta map[string]
 		EventType:     client.EventSessionStarted,
 		SessionID:     id.SessionID,
 		DeveloperDID:  id.DeveloperDID,
-		Tool:          client.Tool{Name: chatToolName, Kind: client.ToolShell},
+		Tool:          client.Tool{Name: id.ToolName, Kind: client.ToolShell},
 		Timestamp:     at.UTC().Format(time.RFC3339Nano),
 		Metadata:      meta,
 	}

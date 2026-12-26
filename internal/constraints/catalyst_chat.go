@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig"
 )
 
@@ -107,7 +108,16 @@ const (
 	// maxCatalystWrong bounds the chat labels kept, oldest dropped first:
 	// they only tell a repeated label from a new one.
 	maxCatalystWrong = 32
+	// maxCatalystClosed bounds the closed questions kept until the developer
+	// is told, and maxCatalystClosedText each one's summary, in runes.
+	maxCatalystClosed     = 32
+	maxCatalystClosedText = 200
+	// MaxCatalystAct bounds the short form of a held action, in bytes.
+	MaxCatalystAct = 120
 )
+
+// MaxCatalystQuestions is the most questions that wait at the same time.
+const MaxCatalystQuestions = maxCatalystQuestions
 
 // CatalystChat is the session's Catalyst chat questions and their answers.
 // PromptAt is when the main session's last typed prompt arrived while a
@@ -124,7 +134,27 @@ type CatalystChat struct {
 	// Wrong are the developer's "Action N: Wrong" labels, apart from the
 	// answers: a label consumes no question and conflicts with no answer.
 	Wrong []CatalystWrong `json:"wrong,omitempty"`
+	// Closed are the questions that closed with no answer and that the
+	// developer was not told about yet, and ClosedMore counts those past the bound.
+	Closed     []CatalystClosed `json:"closed,omitempty"`
+	ClosedMore int              `json:"closed_more,omitempty"`
+	// Unasked is set when an action was blocked without a question because
+	// the most questions were already waiting, until the developer is told.
+	Unasked bool `json:"unasked,omitempty"`
 }
+
+// CatalystClosed is a question that closed with no answer, because the goal
+// changed or, with Setting, because "Let my agent decide" changed.
+type CatalystClosed struct {
+	Sequence uint64 `json:"sequence"`
+	Summary  string `json:"summary,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Act      string `json:"act,omitempty"`
+	Setting  bool   `json:"setting,omitempty"`
+}
+
+// Label is how the question was named in chat.
+func (c CatalystClosed) Label() string { return "Action " + strconv.FormatUint(c.Sequence, 10) }
 
 // CatalystHeldCheck names one check that held the action: its group (the
 // rule's source, the goal or security) and its rule or method, as the
@@ -170,6 +200,10 @@ type CatalystQuestion struct {
 	Bypass       string `json:"bypass,omitempty"`
 	Tool         string `json:"tool,omitempty"`
 	Summary      string `json:"summary,omitempty"`
+	// Reason says what is held and why, in fixed text. It is a field of its
+	// own because Summary also names the folder, whose name the agent can
+	// choose. A question saved by an earlier version has none.
+	Reason string `json:"reason,omitempty"`
 	// Subject is what the developer confirms a hard block's release for:
 	// the tool, its redacted command (cut in the middle, marked, when long)
 	// or every file it changes, and the directory; for a private session,
@@ -200,6 +234,23 @@ type CatalystQuestion struct {
 	// it to the developer, so only the explicit "Action N: ..." form answers
 	// it, and its answer releases an attempt only in that mode.
 	Autonomous bool `json:"autonomous,omitempty"`
+	// Same joins questions about one action whose description changed. It
+	// is empty when they are not joined, and it never releases anything.
+	Same string `json:"same,omitempty"`
+	// Act is a short, redacted form of the held command or edit, which tells
+	// the developer apart questions with the same Summary. It is empty for a
+	// private action. It stays in this file and in the chat. No record of the
+	// question has it, and a Stop message that a tool returns as a prompt is
+	// not sent to Core as one (IsReviewText). OpenBox's own local trace of the
+	// hook's input and output holds the message, as it holds the command. It
+	// decides nothing.
+	Act string `json:"act,omitempty"`
+	// ListedAt is when a Stop message last showed the question.
+	ListedAt time.Time `json:"listed_at,omitzero"`
+	// AgentMay is set when the agent may settle the hold itself. Such a
+	// question only gives the developer a way to answer first: a Stop does
+	// not list it, and it takes no place from one that waits for a person.
+	AgentMay bool `json:"agent_may,omitempty"`
 }
 
 // Label is how the developer names the question in chat.
@@ -330,7 +381,9 @@ func CatalystBareAnswerable(s State, q CatalystQuestion) bool {
 // already asked for the same action, basis and findings. An open question
 // for the same action under another basis or findings is replaced, with a
 // new number: its answer could not release this attempt. It reports false,
-// asking nothing, when the developer already declined the action.
+// asking nothing, when the developer already declined the action. With guided
+// routing it also reports false when the most questions already wait: those
+// stay, and Unasked records that this action has none.
 func AskCatalyst(s *State, q CatalystQuestion, now time.Time) (CatalystQuestion, bool) {
 	if q.Action == "" || CatalystDeclined(*s, q.Action) {
 		return CatalystQuestion{}, false
@@ -338,6 +391,8 @@ func AskCatalyst(s *State, q CatalystQuestion, now time.Time) (CatalystQuestion,
 	pruneCatalystChat(s, now)
 	q.BypassDigest = CatalystBypassDigest(q.Bypass)
 	q.Summary = cleanText(q.Summary, maxCatalystSummary)
+	q.Reason = cleanText(q.Reason, maxCatalystSummary)
+	q.Act = cleanText(q.Act, MaxCatalystAct)
 	q.Bypass = cleanText(q.Bypass, maxCatalystBypassText)
 	q.Subject = cleanText(q.Subject, MaxCatalystSubject)
 	q.Protection = cleanText(q.Protection, MaxCatalystProtection)
@@ -359,11 +414,17 @@ func AskCatalyst(s *State, q CatalystQuestion, now time.Time) (CatalystQuestion,
 			if n := len(open.Refs); n > maxCatalystRefs {
 				open.Refs = open.Refs[n-maxCatalystRefs:]
 			}
+			open.AgentMay = q.AgentMay
 			c.Questions[i] = open
 			return open, true
 		}
 	}
-	c.Questions = slices.DeleteFunc(c.Questions, func(open CatalystQuestion) bool { return open.Action == q.Action })
+	c.Questions = slices.DeleteFunc(c.Questions, func(open CatalystQuestion) bool {
+		return open.Action == q.Action || q.Same != "" && open.Same == q.Same && open.Thread == q.Thread
+	})
+	if devconfig.GuidedRouting() && !c.makeRoom(q.AgentMay) {
+		return CatalystQuestion{}, false
+	}
 	d := &s.Drift
 	d.QuestionSequence = max(d.QuestionSequence, d.DecisionRevision) + 1
 	q.Sequence = d.QuestionSequence
@@ -385,6 +446,22 @@ func AskCatalyst(s *State, q CatalystQuestion, now time.Time) (CatalystQuestion,
 		c.Questions = c.Questions[n-maxCatalystQuestions:]
 	}
 	return q, true
+}
+
+// makeRoom reports whether one more question can be recorded. A question that
+// waits for the developer is never dropped: when only such questions are left,
+// the action gets none, and Unasked records it. A question that the agent may
+// settle itself gives way.
+func (c *CatalystChat) makeRoom(agentMay bool) bool {
+	if len(c.Questions) < maxCatalystQuestions {
+		return true
+	}
+	if i := slices.IndexFunc(c.Questions, func(q CatalystQuestion) bool { return q.AgentMay }); i >= 0 {
+		c.Questions = slices.Delete(c.Questions, i, i+1)
+		return true
+	}
+	c.Unasked = c.Unasked || !agentMay
+	return false
 }
 
 // AnswerCatalyst records the developer's answer inside the caller's
@@ -625,6 +702,9 @@ func cleanHeldChecks(held []CatalystHeldCheck) []CatalystHeldCheck {
 func ClearCatalystChat(s *State, autonomous bool) bool {
 	c := &s.CatalystChat
 	before := len(c.Questions) + len(c.Receipts)
+	if devconfig.GuidedRouting() {
+		c.keepClosed(true, func(q CatalystQuestion) bool { return q.Autonomous != autonomous })
+	}
 	c.Questions = slices.DeleteFunc(c.Questions, func(q CatalystQuestion) bool { return q.Autonomous != autonomous })
 	c.Receipts = slices.DeleteFunc(c.Receipts, func(r CatalystReceipt) bool {
 		return r.Form == CatalystOnce && r.Spent.IsZero() && r.Autonomous != autonomous
@@ -652,6 +732,9 @@ func HasCatalystChatGrants(s State, autonomous bool) bool {
 func pruneCatalystChat(s *State, now time.Time) {
 	c := &s.CatalystChat
 	revision := s.EffectiveGoal().Revision
+	if devconfig.GuidedRouting() {
+		c.keepClosed(false, func(q CatalystQuestion) bool { return q.GoalRevision != revision })
+	}
 	c.Questions = slices.DeleteFunc(c.Questions, func(q CatalystQuestion) bool { return q.GoalRevision != revision })
 	c.Receipts = slices.DeleteFunc(c.Receipts, func(r CatalystReceipt) bool { return r.GoalRevision != revision })
 	pruneCatalystSpends(s, now)
@@ -665,6 +748,96 @@ func pruneCatalystChat(s *State, now time.Time) {
 		}
 		c.Receipts = slices.Delete(c.Receipts, i, i+1)
 	}
+}
+
+// keepClosed remembers the questions that are about to close with no answer.
+// setting says that the review setting closes them, and not a goal change.
+func (c *CatalystChat) keepClosed(setting bool, closes func(CatalystQuestion) bool) {
+	for _, q := range c.Questions {
+		if closes(q) && !q.AgentMay {
+			c.Closed = append(c.Closed, CatalystClosed{Sequence: q.Sequence, Summary: cleanText(q.Summary, maxCatalystClosedText),
+				Reason: cleanText(q.Reason, maxCatalystClosedText), Act: q.Act, Setting: setting})
+		}
+	}
+	if n := len(c.Closed) - maxCatalystClosed; n > 0 {
+		c.Closed, c.ClosedMore = slices.Clone(c.Closed[n:]), c.ClosedMore+n
+	}
+}
+
+// CatalystStopList is what the agent's Stop tells the developer about the
+// questions. Waiting has the questions that no Stop showed yet, and then those
+// last shown in an earlier run. Shown has those already shown in this run.
+type CatalystStopList struct {
+	Waiting, Shown []CatalystQuestion
+	Closed         []CatalystClosed
+	ClosedMore     int
+	Unasked        bool
+}
+
+// Due reports whether the list has something that the developer was never told.
+func (l CatalystStopList) Due() bool {
+	return len(l.Closed) > 0 || l.Unasked || slices.ContainsFunc(l.Waiting, func(q CatalystQuestion) bool { return q.ListedAt.IsZero() })
+}
+
+// CatalystQuestionsForStop reads the list from the saved questions, inside the
+// caller's UpdateCtx. It closes the questions of an earlier goal first. A
+// question of the other review mode than autonomous is left out, because its
+// answer would release nothing. So is one that the agent may settle itself.
+func CatalystQuestionsForStop(s *State, autonomous bool, now time.Time) CatalystStopList {
+	pruneCatalystChat(s, now)
+	c := s.CatalystChat
+	l := CatalystStopList{Closed: c.Closed, ClosedMore: c.ClosedMore, Unasked: c.Unasked}
+	var again []CatalystQuestion
+	for _, q := range OpenCatalystQuestions(*s) {
+		switch {
+		case q.Autonomous != autonomous || q.AgentMay:
+		case q.ListedAt.IsZero():
+			l.Waiting = append(l.Waiting, q)
+		case q.ListedAt.Before(s.Run.StartedAt):
+			again = append(again, q)
+		default:
+			l.Shown = append(l.Shown, q)
+		}
+	}
+	l.Waiting = append(l.Waiting, again...)
+	return l
+}
+
+// MarkCatalystListed records that a Stop message showed the first shown
+// waiting questions of l and the rest of its news, inside the caller's
+// UpdateCtx. After a list, only the explicit "Action N: ..." form answers a
+// question: a plain yes could be about any part of the message, and an agent
+// that sends the message back as a prompt must not answer it.
+func MarkCatalystListed(s *State, l CatalystStopList, shown int, now time.Time) {
+	c := &s.CatalystChat
+	now = now.UTC().Round(0)
+	for _, listed := range l.Waiting[:shown] {
+		for i := range c.Questions {
+			if c.Questions[i].ID == listed.ID {
+				c.Questions[i].ListedAt = now
+			}
+		}
+	}
+	c.Closed, c.ClosedMore, c.Unasked = nil, 0, false
+	if shown > 0 {
+		MarkCatalystPrompt(s, now)
+	}
+}
+
+// UnmarkCatalystListed undoes MarkCatalystListed for a message that was not
+// delivered, so that the next Stop shows the same list.
+func UnmarkCatalystListed(s *State, l CatalystStopList, shown int) {
+	c := &s.CatalystChat
+	for _, listed := range l.Waiting[:shown] {
+		for i := range c.Questions {
+			if c.Questions[i].ID == listed.ID {
+				c.Questions[i].ListedAt = listed.ListedAt
+			}
+		}
+	}
+	c.Closed = append(slices.Clone(l.Closed), c.Closed...)
+	c.ClosedMore += l.ClosedMore
+	c.Unasked = c.Unasked || l.Unasked
 }
 
 func countFunc[T any](s []T, f func(T) bool) int {

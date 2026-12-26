@@ -5,6 +5,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useApp, useCli, useDocument } from "../app-context";
+import { TeamSuggestion } from "../ui/TeamSuggestion";
 import {
   MATERIAL, grantLive, isVaultStatus, isVaultTemplates,
   type VaultAccount, type VaultApproval, type VaultAsk, type VaultGrant, type VaultKind,
@@ -17,6 +18,7 @@ import { Icon, type IconName } from "../ui/icons";
 import { Badge, Card, ConfirmDialog, Drawer, EmptyState, ErrorNote, IconTile, Loading, Spinner, ToolLogo, clock, toolName, when } from "../ui/parts";
 import { NeedsTeamPlan, PlanBadge } from "../ui/plan";
 import { Toolbar, Window } from "../ui/window";
+import { SettingsBlock, SettingsItem, SettingsSection } from "./settings-rows";
 
 /**
  * Vault: the accounts agents may use without being handed their secrets, the requests waiting for
@@ -30,7 +32,7 @@ import { Toolbar, Window } from "../ui/window";
 /** How often the page reads the vault while it is shown, so a new request appears without a click. */
 const POLL_MS = 5000;
 
-const KIND_LABEL: Record<VaultKind, string> = { apikey: "API Key", github: "GitHub App", aws: "AWS", password: "Login" };
+const KIND_LABEL: Record<VaultKind, string> = { apikey: "API key", github: "GitHub App", aws: "AWS", password: "Login" };
 const KIND_ORDER: VaultKind[] = ["apikey", "github", "aws", "password"];
 
 /** The agent named in a request or grant, as the app names agents elsewhere. */
@@ -69,13 +71,125 @@ export function accessSummary(ask: Pick<VaultAsk, "kind" | "scope" | "repos" | "
   return what;
 }
 
+type AskFacts = Pick<VaultAsk, "kind" | "scope" | "repos" | "reveal" | "minutes" | "repo">;
+
+/** The permissions a request or grant gives, in full (the CLI's own wording, vault.Describe). */
+export function permissionDetail(ask: AskFacts, account?: VaultAccount): string {
+  switch (ask.kind) {
+    case "github":
+      return `${ask.scope} on ${ask.repos?.length ? ask.repos.join(", ") : "every repository the app can reach"}`;
+    case "apikey":
+      return `${ask.scope === "read" ? "Read-only use" : "Full use"} of ${account?.api_url ?? "the API"}`;
+    case "aws":
+      return `Whatever the role ${ask.scope} allows`;
+    case "password": {
+      const who = [account?.username, account?.url].filter(Boolean).join(" at ");
+      return who ? `Sign-in as ${who}` : "Sign-in with the saved login";
+    }
+  }
+}
+
+/** How a command run with the grant receives it (internal/resources/vault/mint.go). */
+export function deliverySummary(ask: Pick<VaultAsk, "kind" | "reveal">): string {
+  const how: Record<VaultKind, string> = {
+    apikey: "Catalyst passes the key on for the agent, so the agent never sees it.",
+    github: "A temporary GitHub key, given to the command only.",
+    aws: "Temporary AWS access, given to the command only.",
+    password: "The username and password, given to the command only.",
+  };
+  return how[ask.kind] + (ask.reveal ? " The agent also asked to see it, so it may end up in the agent’s chat history." : "");
+}
+
+/**
+ * Whether the grant's time limit holds without anyone's help: the proxy cuts an API key off and AWS
+ * ends its session itself, while a GitHub token is revoked by request and a password, once seen,
+ * keeps working until it is changed.
+ */
+export function timeLimit(ask: Pick<VaultAsk, "kind" | "minutes" | "requested_minutes">): { enforced: boolean; text: string } {
+  const limit = timeLimitOf(ask);
+  // The account's own minimum or maximum changed the time asked for: say so, so the card is not read
+  // as the agent's own ask.
+  const asked = ask.requested_minutes;
+  if (asked && asked !== ask.minutes) limit.text += ` The agent asked for ${asked} min; this account ${asked < ask.minutes ? "gives at least" : "allows at most"} ${ask.minutes}.`;
+  return limit;
+}
+
+function timeLimitOf(ask: Pick<VaultAsk, "kind" | "minutes">): { enforced: boolean; text: string } {
+  const n = ask.minutes;
+  switch (ask.kind) {
+    case "apikey":
+      return { enforced: true, text: `Proxy access ends ${n} min after you allow it.` };
+    case "aws":
+      return { enforced: true, text: `AWS ends the session ${n} min after you allow it.` };
+    case "github":
+      return { enforced: false, text: `Catalyst asks GitHub to cancel the key after ${n} min. If GitHub doesn’t, it stops working within an hour.` };
+    case "password":
+      return { enforced: false, text: `Catalyst stops handing out the login after ${n} min, but the password keeps working until you change it.` };
+  }
+}
+
+/** Where the access reaches further than the request's own task, said beside the decision. */
+export function broaderThanTask(ask: AskFacts, account?: VaultAccount): string[] {
+  const out: string[] = [];
+  if (ask.kind === "github" && !ask.repos?.length) out.push(`Every repository the app can reach${ask.repo ? `, not only ${ask.repo}` : ""}.`);
+  if (ask.kind === "apikey" && ask.scope === "full" && (account?.scopes ?? []).includes("read")) out.push("Full use of the API, including changes. This account also allows read-only use.");
+  if (ask.kind === "aws") out.push("Everything the role allows, not only this task.");
+  if (ask.kind === "password") out.push("Everything this login can do. A password can’t be limited.");
+  if (ask.reveal) out.push("The secret is shown to the agent, not only handed to the command.");
+  return out;
+}
+
+/** What still holds after a grant is withdrawn or ends, per method (docs/credentials-and-secrets.md). */
+export function afterWithdrawal(g: Pick<VaultGrant, "kind" | "expires" | "credential_expires">): string {
+  switch (g.kind) {
+    case "apikey":
+      return "Revoking ends proxy access at once. The key itself never left Catalyst.";
+    case "github":
+      return g.credential_expires
+        ? `Revoking asks GitHub to revoke the token, and this page says whether it did. If not, the token stops working at ${clock(g.credential_expires)}.`
+        : "Revoking asks GitHub to revoke the token. Catalyst can’t confirm GitHub did. If not, the key stops working when it expires.";
+    case "aws":
+      return `Credentials already issued keep working until ${clock(g.expires)}, even if you revoke.`;
+    case "password":
+      return "The command saw the password. Revoking stops it being used through Catalyst; change the password to stop it working anywhere.";
+  }
+}
+
+/** What an ended grant still leaves behind, if anything. */
+export function endedNote(g: Pick<VaultGrant, "kind" | "expires" | "ended" | "end_reason" | "revocation" | "credential_expires">, now: number): string | null {
+  switch (g.kind) {
+    case "password":
+      return "The command saw the password: change it to cut off what was seen.";
+    case "aws":
+      return g.ended && Date.parse(g.expires) > now ? `Credentials already issued keep working until ${clock(g.expires)}.` : null;
+    case "github": {
+      if (!g.ended) return null;
+      const until = g.credential_expires && Date.parse(g.credential_expires) > now ? ` It stops working at ${clock(g.credential_expires)}.` : "";
+      switch (g.revocation) {
+        case "confirmed":
+          return "GitHub revoked the token.";
+        case "requested":
+          return `Catalyst asked GitHub to revoke the token and is waiting for its answer.${until}`;
+        case "failed":
+          return `GitHub didn't revoke the token.${until || " It stops working within an hour of approval."}`;
+        case "unavailable":
+          return `Catalyst restarted before it could revoke the token.${until || " It stops working within an hour of approval."}`;
+        default:
+          return "Catalyst asks GitHub to revoke the token; this page can't confirm GitHub did. If not, it stops working within an hour of approval.";
+      }
+    }
+    case "apikey":
+      return null;
+  }
+}
+
 /** A CLI error, without the CLI's own prefix. */
 const plainError = (message: string | null) => message?.replace(/^openbox vault:\s*/, "") ?? null;
 
 
 const KIND_ICON: Record<VaultKind, IconName> = { apikey: "key", github: "branch", aws: "cloud", password: "user" };
 const KIND_SUB: Record<VaultKind, string> = {
-  apikey: "OpenAI, Anthropic or any HTTP API",
+  apikey: "OpenAI, Anthropic or another online service",
   github: "Scoped to the repositories you pick",
   aws: "Short-lived credentials for a role",
   password: "A username and password",
@@ -105,18 +219,42 @@ export function lastUse(account: string, grants: VaultGrant[]): string {
   return `Last used ${when(latest.last_used ?? latest.created)} by ${agentLabel(latest.agent)}`;
 }
 
-export default function Vault() {
-  const { vault } = useApp().platform.strings;
+export default function Vault({ embedded = false }: { /** Shown as Settings › Vault: the body only, without a window of its own. */ embedded?: boolean }) {
+  const { platform } = useApp();
+  const { vault } = platform.strings;
   const status = useDocument(["vault", "status"], isVaultStatus, undefined, POLL_MS);
   const action = useCli();
   const [editing, setEditing] = useState<{ account: VaultAccount | null } | null>(null);
   const [removing, setRemoving] = useState<VaultAccount | null>(null);
   const [answering, setAnswering] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const reload = status.reload;
+  // Expiry is judged by this Mac's clock, never by the CLI's record alone: after the Mac sleeps, a
+  // grant past its time must not look live while the lane catches up. Waking, focusing or a tick
+  // that comes late (the Mac slept through it) reads the clock and the vault again.
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, []);
+    let last = Date.now();
+    const tick = () => {
+      const t = Date.now();
+      if (t - last > 30_000) reload();
+      last = t;
+      setNow(t);
+    };
+    const wake = () => {
+      if (document.visibilityState !== "visible") return;
+      last = Date.now();
+      setNow(last);
+      reload();
+    };
+    const timer = setInterval(tick, 15_000);
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, [reload]);
 
   const doc = status.doc;
   const canChange = doc?.via_app === true;
@@ -141,103 +279,101 @@ export default function Vault() {
     setAnswering(null);
   }
 
-  const toolbar = (
-    <Toolbar title="Vault" page="vault" subtitle="Accounts your agents use without seeing the secret">
-      <Button variant="primary" size="sm" data-tour="vault-add" disabled={!canChange || action.busy} onClick={() => setEditing({ account: null })}>
-        <Icon name="plus" size={16} />
-        Add Account…
-      </Button>
-    </Toolbar>
+  const addKey = (
+    <Button variant="secondary" size="sm" data-tour="vault-add" disabled={!canChange || action.busy} onClick={() => setEditing({ account: null })}>
+      Add a key
+    </Button>
+  );
+  const frame = (content: ReactNode) => embedded ? content : (
+    <Window toolbar={<Toolbar title="Vault" page="vault" />}>
+      <Page>{content}</Page>
+    </Window>
   );
 
   if (!doc) {
-    return (
-      <Window toolbar={toolbar}>
-        <Page>
-          {status.error ? <LaneDown message={plainError(status.error)} onRetry={status.reload} /> : <Card><CardBody><Loading label="Loading the vault…" /></CardBody></Card>}
-        </Page>
-      </Window>
+    return frame(
+      <div className="flex flex-col gap-7">
+        <p className="text-sm text-muted-foreground">Accounts your agents use without seeing the secret.{vault.unavailable ? "" : " Secrets stay in your Keychain."}</p>
+        {status.error ? <LaneDown message={plainError(status.error)} onRetry={status.reload} /> : <Loading label="Loading the vault…" />}
+      </div>,
     );
   }
 
-  return (
-    <Window toolbar={toolbar}>
-      <Page>
+  return frame(
+    <>
+      <div className="flex flex-col gap-7">
+        <p className="text-sm text-muted-foreground">Accounts your agents use without seeing the secret.{vault.unavailable ? "" : " Secrets stay in your Keychain."}</p>
         {!canChange && (
-          <Callout tone="neutral" icon="lock" title={vault.unavailable ?? "Open the OpenBox app to make changes"}>
-            {vault.unavailable ? "You can’t approve requests or change accounts on this device." : "Only the OpenBox app installed in Applications can approve requests and change accounts. You can still see and revoke access here."}
+          <Callout tone="neutral" icon="lock" title={vault.unavailable ?? "Open the Catalyst app to make changes"}>
+            {vault.unavailable ? "You can’t approve requests or change accounts on this device." : "Only the installed Catalyst app can approve requests and change accounts. You can still see and revoke access here."}
           </Callout>
         )}
-        <ErrorNote title="The vault couldn't do that" message={plainError(action.error)} />
-
-        <div className="grid gap-3 sm:grid-cols-3" data-vault-stats>
-          <Stat icon="key" label="Accounts" value={ownAccounts.length} caption={vault.unavailable ? "Personal accounts" : "Secrets stay in your Keychain"} />
-          <Stat icon="clock" label="Live access" value={live.length} caption={soonest ? `Next ends in ${timeLeft(soonest.expires, now).replace(" left", "")}` : "Nothing live"} />
-          <Stat icon="bell" label="Requests waiting" value={pending.length} caption={pending.length > 0 ? "Waiting for your answer" : "You're all caught up"} />
-        </div>
+        <ErrorNote title="Vault couldn’t do that" message={plainError(action.error)} />
 
         {pending.length > 0 && (
           <section aria-label="Requests waiting" data-tour="vault-requests" className="flex flex-col gap-3">
             {pending.map((a) => (
-              <Request key={a.id} approval={a} busy={answering === a.id} disabled={!canChange || action.busy} onAnswer={(approve) => void answer(a, approve)} />
+              <Request key={a.id} approval={a} account={doc.accounts.find((x) => x.name === a.vault?.account)} busy={answering === a.id} disabled={!canChange || action.busy} onAnswer={(approve) => void answer(a, approve)} />
             ))}
           </section>
         )}
 
-        <section aria-label="Accounts" data-tour="vault-accounts" className="flex flex-col gap-3">
-          {/* Free beside the Team Vault's Team plan: the contrast only means something when both show. */}
-          <SectionHead title="Accounts" count={ownAccounts.length} right={doc.team !== undefined ? <PlanBadge plan="free" /> : undefined} />
-          {ownAccounts.length === 0 ? (
-            <Card>
-              <EmptyState title="No accounts yet">
-                {vault.unavailable ?? <>Add an API key, a GitHub App, an AWS role or a login. Agents ask for it by name with <code className="font-mono text-xs">openbox vault run</code>, and you approve each use.</>}
-              </EmptyState>
-            </Card>
-          ) : (
-            <div className="grid gap-3 lg:grid-cols-2">
-              {ownAccounts.map((a) => (
-                <AccountCard
-                  key={a.name}
-                  account={a}
-                  usage={lastUse(a.name, grants)}
-                  actions={canChange && (
-                    <RowMenu label={`More for ${a.name}`} items={[
-                      { label: "Edit…", onSelect: () => setEditing({ account: a }) },
-                      { label: "Remove…", destructive: true, onSelect: () => setRemoving(a) },
-                    ]} />
-                  )}
-                />
-              ))}
-            </div>
+        <SettingsSection title="Personal accounts" data-tour="vault-accounts"
+          right={<>{doc.team !== undefined && <PlanBadge plan="free" />}{addKey}</>}>
+          {ownAccounts.length === 0 && (
+            <SettingsBlock>
+              {vault.unavailable ?? "No accounts yet. Add an API key, a GitHub app, an AWS role or a login. Agents ask for it by name, and you approve each use."}
+            </SettingsBlock>
           )}
-        </section>
+          {ownAccounts.map((a) => (
+            <AccountRow
+              key={a.name}
+              account={a}
+              usage={lastUse(a.name, grants)}
+              actions={canChange && (
+                <RowMenu label={`More for ${a.name}`} items={[
+                  { label: "Edit…", onSelect: () => setEditing({ account: a }) },
+                  { label: "Remove…", destructive: true, onSelect: () => setRemoving(a) },
+                ]} />
+              )}
+            />
+          ))}
+        </SettingsSection>
 
+        <TeamSuggestion topic="vault" when={canChange && !vault.unavailable && !platform.upcoming?.has("vault") && doc.team === undefined
+          && !status.error && !action.error && !action.busy && pending.length === 0 && awaiting.length === 0 && editing === null && removing === null} />
         {doc.team !== undefined && <TeamVault status={doc.team} upgradeUrl={doc.upgrade_url} accounts={teamAccounts} awaiting={awaiting} />}
 
-        <section aria-label="Live access" data-tour="vault-grants" className="flex flex-col gap-3">
-          <SectionHead title="Live access" sub="What agents can use right now" />
-          <Card>
-            {live.length === 0 && <EmptyState title="No live access">When you approve a request, it shows here with the time it has left.</EmptyState>}
-            {live.map((g) => (
-              <LiveGrant key={g.id} grant={g} now={now} disabled={action.busy} onRevoke={() => void after(action.run(["vault", "revoke", g.id]))} />
-            ))}
-            {ended.length > 0 && (
-              <CardBody className={live.length === 0 ? "border-t" : undefined}>
-                <Disclosure summary={`Ended (${ended.length})`}>
-                  <ul className="flex flex-col gap-2 pt-2" aria-label="Ended access">
-                    {ended.map((g) => (
-                      <li key={g.id} className="text-sm text-muted-foreground" data-ended-grant>
-                        <span className="text-foreground">{agentLabel(g.agent)}</span> used <span data-user-content className="font-mono">{g.account}</span> for “<span data-user-content>{g.purpose}</span>” · ended {when(g.ended ?? g.expires)}
-                        {g.end_reason && <> · {g.end_reason}</>} · {g.uses} {g.uses === 1 ? "use" : "uses"}
-                      </li>
-                    ))}
-                  </ul>
-                </Disclosure>
-              </CardBody>
-            )}
-          </Card>
-        </section>
-      </Page>
+        <SettingsSection title="Live access" data-tour="vault-grants" right={soonest ? `Next ends in ${timeLeft(soonest.expires, now).replace(" left", "")}` : "What agents can use right now"}>
+          {live.length === 0 && <SettingsBlock>Nothing live. When you approve a request, it shows here with the time it has left.</SettingsBlock>}
+          {live.map((g) => (
+            <LiveGrant key={g.id} grant={g} now={now} disabled={action.busy} onRevoke={() => void after(action.run(["vault", "revoke", g.id]))} />
+          ))}
+          {ended.length > 0 && (
+            <SettingsBlock>
+              <Disclosure summary={`Ended (${ended.length})`}>
+                <ul className="flex flex-col gap-2 pt-2" aria-label="Ended access">
+                  {ended.map((g) => (
+                    <li key={g.id} className="text-sm text-muted-foreground" data-ended-grant>
+                      <span className="text-foreground">{agentLabel(g.agent)}</span> used <span data-user-content className="font-mono">{g.account}</span> for “<span data-user-content>{g.purpose}</span>” · ended {when(g.ended ?? g.expires)}
+                      {g.end_reason ? <> · {g.end_reason}</> : !g.ended && <> · expired</>} · {g.uses} {g.uses === 1 ? "use" : "uses"}
+                      {endedNote(g, now) && <span className="block text-xs" data-ended-note>{endedNote(g, now)}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </Disclosure>
+            </SettingsBlock>
+          )}
+        </SettingsSection>
+
+        <ol aria-label="How the Vault works" className="grid gap-2.5 sm:grid-cols-3">
+          {["An agent asks for a key", "You approve, for a set time", "Access ends on its own"].map((step, i) => (
+            <li key={step} className="rounded-lg border px-3 py-2.5 text-sm text-foreground">
+              <strong className="font-mono text-primary">{i + 1}</strong> {step}
+            </li>
+          ))}
+        </ol>
+      </div>
 
       {editing && (
         <AccountEditor
@@ -260,56 +396,27 @@ export default function Vault() {
           {vault.remove}
         </ConfirmDialog>
       )}
-    </Window>
+    </>,
   );
 }
 
-function SectionHead({ title, count, sub, right }: { title: string; count?: number; sub?: string; right?: ReactNode }) {
+function AccountRow({ account: a, usage, actions }: { account: VaultAccount; usage: string; actions: ReactNode }) {
   return (
-    <div className="flex items-baseline gap-2.5">
-      <h2 className="font-heading text-base font-semibold">{title}</h2>
-      {count !== undefined && <span className="text-sm text-muted-foreground">{count}</span>}
-      {sub && <span className="text-sm text-muted-foreground">{sub}</span>}
-      {right && <span className="ml-auto self-center">{right}</span>}
-    </div>
+    <SettingsItem
+      data-tour="vault-account"
+      data-account={a.name}
+      title={<span className="flex flex-wrap items-center gap-2"><span data-user-content className="font-mono">{a.name}</span><Badge>{KIND_LABEL[a.kind]}</Badge></span>}
+      description={<span data-user-content>{accountSummary(a)}</span>}
+      control={<><Badge tone="ok">In the Vault</Badge>{actions}</>}
+    >
+      {a.note && <div data-user-content className="text-xs text-muted-foreground">{a.note}</div>}
+      <div className="text-xs text-muted-foreground">{usage}</div>
+    </SettingsItem>
   );
 }
 
-function Stat({ icon, label, value, caption }: { icon: IconName; label: string; value: number; caption: string }) {
-  return (
-    <ShadCard className="flex-row items-center gap-3.5 px-4 py-4">
-      <IconTile icon={icon} />
-      <div className="flex min-w-0 flex-col">
-        <span className="text-xs text-muted-foreground">{label}</span>
-        <b className="font-heading text-2xl leading-8 font-semibold text-foreground">{value}</b>
-        <span className="text-xs text-muted-foreground">{caption}</span>
-      </div>
-    </ShadCard>
-  );
-}
-
-function AccountCard({ account: a, usage, actions }: { account: VaultAccount; usage: string; actions: ReactNode }) {
-  return (
-    <ShadCard className="gap-0 py-0" data-tour="vault-account" data-account={a.name}>
-      <div className="flex items-start gap-3 px-4 pt-4 pb-3">
-        <IconTile icon={KIND_ICON[a.kind]} />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="flex flex-wrap items-center gap-2">
-            <span data-user-content className="font-mono text-sm font-semibold">{a.name}</span>
-            <Badge>{KIND_LABEL[a.kind]}</Badge>
-          </span>
-          <span data-user-content className="text-sm wrap-anywhere text-secondary-foreground">{accountSummary(a)}</span>
-          {a.note && <span data-user-content className="text-xs text-muted-foreground">{a.note}</span>}
-        </div>
-        {actions}
-      </div>
-      <div className="flex items-center gap-2 border-t px-4 py-2.5 text-xs text-muted-foreground">
-        <Icon name="clock" size={14} />
-        <span>{usage}</span>
-      </div>
-    </ShadCard>
-  );
-}
+/** What a failed read says: the CLI's own text is not written for people. */
+const LOAD_ERROR = "Catalyst couldn’t read this right now. Try again.";
 
 /** The resource lane serves the vault; without it there is nothing to show. */
 function LaneDown({ message, onRetry }: { message: string | null; onRetry: () => void }) {
@@ -317,43 +424,71 @@ function LaneDown({ message, onRetry }: { message: string | null; onRetry: () =>
   // The CLI's missing-service advice assumes the service can be installed here.
   const missingService = vault.unavailable && message?.startsWith("the resource lane is not running");
   return (
-    <Callout tone="warn" icon="lock" title={vault.unavailable ?? "The vault isn't running"} action={<Button size="sm" onClick={onRetry}>Try Again</Button>}>
-      {vault.unavailable ? "You can continue using OpenBox without Vault." : "The vault runs in OpenBox's resource service. Reopen OpenBox or run setup again to start it."}
-      {message && !missingService && <span className="mt-1 block text-xs text-muted-foreground" data-user-content>{message}</span>}
+    <Callout tone="warn" icon="lock" title={vault.unavailable ?? "Vault isn’t running"} action={<Button size="sm" onClick={onRetry}>Try again</Button>}>
+      {vault.unavailable ? "You can continue using Catalyst without Vault." : "Reopen Catalyst to start Vault. If that doesn’t work, run setup again."}
+      {message && !missingService && <span className="mt-1 block text-xs text-muted-foreground" data-user-content>{LOAD_ERROR}</span>}
     </Callout>
   );
 }
 
-function Request({ approval, busy, disabled, onAnswer }: { approval: VaultApproval; busy: boolean; disabled: boolean; onAnswer: (approve: boolean) => void }) {
+/** One fact of a request, as a labelled row. */
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex gap-3 text-sm" data-fact={label}>
+      <dt className="w-28 shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 flex-1 wrap-anywhere text-secondary-foreground">{children}</dd>
+    </div>
+  );
+}
+
+function Request({ approval, account, busy, disabled, onAnswer }: { approval: VaultApproval; account?: VaultAccount; busy: boolean; disabled: boolean; onAnswer: (approve: boolean) => void }) {
   const { vault } = useApp().platform.strings;
   const ask = approval.vault;
+  const limit = ask ? timeLimit(ask) : null;
+  const broader = ask ? broaderThanTask(ask, account) : [];
   return (
-    <ShadCard className="flex-row flex-wrap items-center gap-4 border-primary px-5 py-4 ring-3 ring-primary/10" data-tour="vault-request" data-request={approval.id}>
-      {ask ? <ToolLogo provider={ask.agent === "claude" ? "claude-code" : ask.agent} /> : <IconTile icon="key" />}
-      <div className="flex min-w-60 flex-1 flex-col gap-1.5">
-        <span className="text-base font-medium">
+    <ShadCard className="gap-3 border-primary px-5 py-4 ring-3 ring-primary/10" data-tour="vault-request" data-request={approval.id}>
+      <div className="flex items-center gap-4">
+        {ask ? <ToolLogo provider={ask.agent === "claude" ? "claude-code" : ask.agent} /> : <IconTile icon="key" />}
+        <span className="min-w-0 flex-1 text-base font-medium">
           {ask ? <>{agentLabel(ask.agent)} wants <span data-user-content className="font-mono font-semibold">{ask.account}</span></> : <span data-user-content>{approval.what}</span>}
         </span>
-        {ask && (
-          <>
-            <span className="text-sm text-secondary-foreground">
-              “<span data-user-content className="wrap-anywhere">{ask.purpose}</span>” · asked {clock(approval.created)}{ask.repo ? <> in <span data-user-content>{ask.repo}</span></> : null}
-            </span>
-            <span className="flex flex-wrap gap-1.5">
-              <Badge><span data-user-content>{accessSummary(ask)}</span></Badge>
-              <Badge>for {ask.minutes} min</Badge>
-            </span>
-          </>
-        )}
-        {busy && <span role="status" className="text-xs text-muted-foreground">{vault.approve}</span>}
+        <span className="text-xs text-muted-foreground">Answer by {clock(approval.expires)}</span>
       </div>
-      <span className="flex gap-2">
-        <Button disabled={disabled} onClick={() => onAnswer(false)}>Deny</Button>
-        <Button variant="primary" disabled={disabled} onClick={() => onAnswer(true)}>
-          {busy && <Spinner />}
-          Approve…
-        </Button>
-      </span>
+      {ask && limit && (
+        <dl className="flex flex-col gap-1.5" aria-label="What is asked">
+          <Fact label="Account">
+            <span data-user-content className="font-mono">{ask.account}</span> · {KIND_LABEL[ask.kind]}
+            {account ? <> · <span data-user-content>{accountSummary(account) || "No details saved"}</span></> : <> · Account details unknown</>}
+          </Fact>
+          <Fact label="Chat">
+            {agentLabel(ask.agent)} · <span data-user-content className="font-mono">{ask.session || "Unknown"}</span>
+            {ask.repo && <> in <span data-user-content>{ask.repo}</span></>} · asked {clock(approval.created)}
+          </Fact>
+          <Fact label="Reason">“<span data-user-content>{ask.purpose}</span>”</Fact>
+          <Fact label="Permissions"><span data-user-content>{permissionDetail(ask, account)}</span></Fact>
+          <Fact label="Expiry">{limit.text}</Fact>
+          <Fact label="Delivery">{deliverySummary(ask)}</Fact>
+        </dl>
+      )}
+      <div className="flex flex-wrap items-end gap-4">
+        <div className="flex min-w-60 flex-1 flex-col gap-1">
+          {broader.length > 0 && (
+            <div className="flex flex-col gap-0.5 text-xs text-secondary-foreground" role="note" aria-label="Broader than the task" data-broader>
+              <span className="font-medium text-foreground">Broader than the task</span>
+              {broader.map((b) => <span key={b}>{b}</span>)}
+            </div>
+          )}
+          {busy && <span role="status" className="text-xs text-muted-foreground">{vault.approve}</span>}
+        </div>
+        <span className="flex gap-2">
+          <Button disabled={disabled} onClick={() => onAnswer(false)}>Deny</Button>
+          <Button variant="primary" disabled={disabled} onClick={() => onAnswer(true)}>
+            {busy && <Spinner />}
+            {ask && limit?.enforced ? `Allow for ${ask.minutes} ${ask.minutes === 1 ? "minute" : "minutes"}…` : "Allow…"}
+          </Button>
+        </span>
+      </div>
     </ShadCard>
   );
 }
@@ -361,16 +496,16 @@ function Request({ approval, busy, disabled, onAnswer }: { approval: VaultApprov
 function LiveGrant({ grant: g, now, disabled, onRevoke }: { grant: VaultGrant; now: number; disabled: boolean; onRevoke: () => void }) {
   const left = timeLeft(g.expires, now);
   return (
-    <div className="flex flex-wrap items-center gap-4 border-b px-5 py-3.5" data-tour="vault-grant" data-grant={g.id}>
+    <div className="flex flex-wrap items-center gap-4 border-t py-3" data-tour="vault-grant" data-grant={g.id}>
       <ToolLogo provider={g.agent === "claude" ? "claude-code" : g.agent} small />
       <div className="flex min-w-60 flex-1 flex-col gap-0.5">
         <span className="text-sm">
           <span className="font-medium">{agentLabel(g.agent)}</span> can use <span data-user-content className="font-mono font-semibold">{g.account}</span> · <span data-user-content>{accessSummary(g)}</span>
         </span>
         <span className="text-xs text-muted-foreground">
-          “<span data-user-content className="wrap-anywhere">{g.purpose}</span>” · {g.uses} {g.uses === 1 ? "use" : "uses"} · until {clock(g.expires)}
-          {g.note && <> · {g.note}</>}
+          “<span data-user-content className="wrap-anywhere">{g.purpose}</span>” · chat <span data-user-content className="font-mono">{g.session || "Unknown"}</span> · {g.uses} {g.uses === 1 ? "use" : "uses"} · until {clock(g.expires)}
         </span>
+        <span className="text-xs text-secondary-foreground" data-withdrawal>{afterWithdrawal(g)}</span>
       </div>
       <div className="flex w-44 flex-col gap-1.5">
         <span className="text-xs text-secondary-foreground">{left}</span>
@@ -556,7 +691,7 @@ function AccountEditor({ account, taken, onDone, onCancel }: { account: VaultAcc
     </Field>
   );
   const chosenTemplate = templates.doc?.templates.find((t) => t.id === template);
-  const title = editing ? `Edit ${account.name}` : "Add an Account";
+  const title = editing ? `Edit ${account.name}` : "Add an account";
 
   return (
     <Drawer
@@ -576,7 +711,7 @@ function AccountEditor({ account, taken, onDone, onCancel }: { account: VaultAcc
           <Button onClick={() => close(false)} disabled={save.busy}>Cancel</Button>
           <Button variant="primary" disabled={!ready || save.busy} onClick={() => void submit()}>
             {save.busy && <Spinner />}
-            {editing ? "Save…" : "Add Account…"}
+            {editing ? "Save…" : "Add account…"}
           </Button>
         </>
       }
@@ -598,9 +733,9 @@ function AccountEditor({ account, taken, onDone, onCancel }: { account: VaultAcc
         )}
         {!editing && field("name", "Name", "What agents ask for: lowercase letters, digits, dot, dash or underscore.", "openai", true)}
         {nameTaken && <Note role="alert">An account with this name already exists. Edit it instead.</Note>}
-        {draft.kind === "apikey" && (template === "" || editing) && field("apiUrl", "API address", "Requests go here through OpenBox's local proxy, which adds the key.", "https://api.example.com/v1", true)}
+        {draft.kind === "apikey" && (template === "" || editing) && field("apiUrl", "API address", "Requests go here through Catalyst's local proxy, which adds the key.", "https://api.example.com/v1", true)}
         {draft.kind === "apikey" && template !== "" && !editing && (
-          <Note>Requests go to <span className="font-mono" data-user-content>{draft.apiUrl}</span> through OpenBox&apos;s local proxy, which adds the key.</Note>
+          <Note>Requests go to <span className="font-mono" data-user-content>{draft.apiUrl}</span> through Catalyst&apos;s local proxy, which adds the key.</Note>
         )}
         {draft.kind === "github" && (
           <>
@@ -609,12 +744,11 @@ function AccountEditor({ account, taken, onDone, onCancel }: { account: VaultAcc
               {field("installationId", "Installation ID", undefined, undefined, true)}
             </div>
             {field("repos", "Repositories", "Comma-separated. Leave empty for every repository the app is installed on.", "owner/repo", true)}
-            {field("permissions", "Most an agent may ask for", "Such as contents:write, pull_requests:write. Leave empty for whatever the app has.", undefined, true)}
           </>
         )}
         {draft.kind === "aws" && (
           <>
-            <Field label="Roles agents may assume" htmlFor={`${id}-roles`} hint="One role ARN per line. Each grant is a short STS session for one role.">
+            <Field label="Roles agents may assume" htmlFor={`${id}-roles`} hint="One AWS role ARN per line. Each approval gives short-lived access to one role.">
               <Textarea id={`${id}-roles`} className="font-mono" value={draft.roles} rows={3} spellCheck={false} onChange={(e) => change({ roles: e.target.value })} />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -631,7 +765,7 @@ function AccountEditor({ account, taken, onDone, onCancel }: { account: VaultAcc
         )}
 
         {MATERIAL[draft.kind].map((f) => (
-          <Field key={f.key} label={f.optional ? `${f.label} (optional)` : f.label} htmlFor={`${id}-secret-${f.key}`} hint={editing ? "Enter the secret again to save changes; it replaces the one saved." : undefined}>
+          <Field key={f.key} label={f.optional ? `${f.label} (optional)` : f.label} htmlFor={`${id}-secret-${f.key}`} hint={editing ? "Enter the secret again to save changes. It replaces the saved one." : undefined}>
             {f.multiline ? (
               <Textarea id={`${id}-secret-${f.key}`} rows={4} className="font-mono text-xs" autoComplete="off" spellCheck={false} value={secret[f.key] ?? ""} onChange={(e) => setSecret((s) => ({ ...s, [f.key]: e.target.value }))} />
             ) : (
@@ -650,8 +784,9 @@ function AccountEditor({ account, taken, onDone, onCancel }: { account: VaultAcc
           </label>
         )}
 
-        <Disclosure summary="Advanced: variable names, a note for agents and the longest access" defaultOpen={editing && Boolean(draft.note || draft.maxMinutes)}>
+        <Disclosure summary="Advanced" defaultOpen={editing && Boolean(draft.note || draft.maxMinutes || (draft.kind === "github" && draft.permissions))}>
           <Stack className="pt-3">
+            {draft.kind === "github" && field("permissions", "Most an agent may ask for", "Such as contents:write, pull_requests:write. Leave empty for whatever the app has.", undefined, true)}
             {draft.kind === "apikey" && (
               <div className="grid gap-4 sm:grid-cols-2">
                 {field("keyEnv", "Key variable", "Where the agent's tool looks for its key.", "OPENBOX_VAULT_API_KEY", true)}
@@ -659,10 +794,10 @@ function AccountEditor({ account, taken, onDone, onCancel }: { account: VaultAcc
               </div>
             )}
             {field("note", "Note for agents", "Shown when an agent lists the accounts it may ask for.")}
-            {field("maxMinutes", "Longest access, in minutes", "60 unless set; at most 720.", "60")}
+            {field("maxMinutes", "Longest access, in minutes", "Default 60. Up to 720 (12 hours).", "60")}
           </Stack>
         </Disclosure>
-        <ErrorNote title="Couldn't save the account" message={plainError(save.error)} />
+        <ErrorNote title="Couldn’t save the account" message={plainError(save.error)} />
       </Stack>
     </Drawer>
   );
@@ -683,7 +818,7 @@ function TeamVault({ status, upgradeUrl, accounts, awaiting }: { status: string;
       {needsPlan && (
         <CardBody>
           <NeedsTeamPlan feature="The Team Vault" upgradeUrl={upgradeUrl}>
-            Your organization's plan doesn't include shared accounts. Your own accounts above stay free.
+            Your organization’s plan doesn’t include shared accounts. Your own accounts above stay free.
           </NeedsTeamPlan>
         </CardBody>
       )}
@@ -693,7 +828,7 @@ function TeamVault({ status, upgradeUrl, accounts, awaiting }: { status: string;
         </CardBody>
       )}
       {awaiting.map((a) => (
-        <ListRow key={a.id} mark="…" tone="warn" title="Waiting for an organization approver">
+        <ListRow key={a.id} mark="…" tone="warn" title="Waiting for approval from your organization">
           <span data-user-content className="wrap-anywhere">{a.what}</span>
         </ListRow>
       ))}
@@ -713,7 +848,7 @@ function TeamVault({ status, upgradeUrl, accounts, awaiting }: { status: string;
             <span className="flex items-center gap-2">
               <span data-user-content>{a.name}</span>
               <Badge>{KIND_LABEL[a.kind]}</Badge>
-              {a.team?.sensitive && <Badge tone="warn">Needs an approver</Badge>}
+              {a.team?.sensitive && <Badge tone="warn">Needs approval</Badge>}
             </span>
           }
         >

@@ -1,6 +1,6 @@
 # Attribute a deployment
 
-The Git action reads session trailers from the pushed commit or range. It can report one deploy with several sessions after a squash or merge. Use Git 2.24 or newer.
+The Git action reads session trailers from the pushed commit or range. It can report one deploy with several sessions after a squash or merge.
 
 ## Usage (CI)
 

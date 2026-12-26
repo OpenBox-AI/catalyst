@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window may listen for app events, be moved by its toolbar and zoomed by double-clicking it, open https links in the browser and ask the developer to pick a folder; nothing else.",
+  "description": "The main window may listen for app events, be moved by its toolbar and zoomed by double-clicking it, open https links in the browser and mailto links in the mail app and ask the developer to pick a folder; nothing else.",
   "windows": ["main"],
   "permissions": [
     "core:event:default",
@@ -10,7 +10,7 @@
     "dialog:allow-open",
     {
       "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "https://*" }]
+      "allow": [{ "url": "https://*" }, { "url": "mailto:*" }]
     }
   ]
 }

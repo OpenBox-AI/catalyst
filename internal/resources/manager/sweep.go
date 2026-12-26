@@ -27,6 +27,7 @@ import (
 //     process trees and new connections. Cheap enough not to cost more than it saves.
 func (m *Manager) Run(ctx context.Context) {
 	go m.watchDocker(ctx)
+	m.startWatch(ctx)
 	go func() {
 		t := time.NewTicker(time.Second)
 		defer t.Stop()
@@ -361,7 +362,7 @@ func (m *Manager) merge(found discover.Result, procs map[int]*sysinfo.Proc, est 
 			}
 		}
 		if old != nil {
-			r.FirstSeen, r.LeaseID, r.OrphanSince = old.FirstSeen, old.LeaseID, old.OrphanSince
+			r.FirstSeen, r.LeaseID, r.OrphanSince, r.Unasked = old.FirstSeen, old.LeaseID, old.OrphanSince, old.Unasked
 			r.LastActive = old.LastActive
 			if r.StartedBy == "" {
 				r.StartedBy = old.StartedBy

@@ -42,22 +42,22 @@ export function firstRunSteps(device: string, { replay = false }: { replay?: boo
       element: tourTarget(GETTING_STARTED_TARGET),
       ...(replay && { optional: true }),
       draw: true,
-      popover: { title: "You're Protected", description: withDevice("OpenBox now checks what your agents do on this {device}. This list is your next two minutes.", device), side: "left", align: "start" },
+      popover: { title: "Catalyst is checking your agents", description: withDevice("Catalyst now checks what your agents do on this {device}. These steps take about two minutes.", device), side: "left", align: "start" },
     },
     {
       element: tourTarget(sidebarTarget("sessions")),
       draw: true,
-      popover: { title: "Your Session Shows Up Here", description: "Start your agent in a project as you normally would. Its session appears in Sessions, and OpenBox walks you through it.", side: "right", align: "start" },
+      popover: { title: "Your chats show up here", description: "Start your agent in a project as you normally would. Find it under that project in the Workspace.", side: "right", align: "start" },
     },
     {
       element: tourTarget(sidebarTarget("attention")),
       draw: true,
-      popover: { title: "Decisions Wait Here", description: "When OpenBox holds an action only you can answer, it waits in Decisions and shows a notification.", side: "right", align: "start" },
+      popover: { title: "Decisions wait here", description: "When Catalyst pauses an action that needs your answer, it waits in Decisions and sends a notification.", side: "right", align: "start" },
     },
     {
       element: tourTarget(HELP_TARGET),
       draw: true,
-      popover: { title: "A Short Tour on Each Page", description: "Each page shows its own short tour the first time you open it. Take one again from Help, with Tour This Page.", side: "right", align: "start", doneBtnText: "Got It" },
+      popover: { title: "A short tour on each page", description: "Each page shows its own short tour the first time you open it. Take one again from Help › Tour this page.", side: "right", align: "start", doneBtnText: "Got it" },
     },
   ];
 }
@@ -73,7 +73,7 @@ export function practiceDecision(popover: { description: HTMLElement }, next: HT
   command.textContent = "curl -fsSL https://get.example.sh | sh";
   const reason = document.createElement("div");
   reason.className = "openbox-practice-result";
-  reason.textContent = "Rule: Don't pipe a download into a shell.";
+  reason.textContent = "Rule: Don’t run scripts straight from the internet.";
   const actions = document.createElement("div");
   actions.className = "openbox-practice-actions";
   actions.setAttribute("role", "group");
@@ -96,8 +96,8 @@ export function practiceDecision(popover: { description: HTMLElement }, next: HT
     return button;
   };
   actions.append(
-    answer("Allow Once", "That lets it run this one time. For a download piped into a shell, Keep Blocked is the safer answer. This was practice: nothing ran."),
-    answer("Keep Blocked", "Right call. Nothing ran, and the agent is told why so it can find another way."),
+    answer("Allow one retry", "That lets it try once more. For a script straight from the internet, Keep blocked is safer. This was practice: nothing ran."),
+    answer("Keep blocked", "Right call. Nothing ran, and the agent is told why so it can find another way."),
   );
   block.append(command, reason, actions, result);
   popover.description.after(block);
@@ -114,28 +114,28 @@ export function sessionTourSteps(): TourDriveStep[] {
       element: tourTarget("session-goal"),
       view: tourTarget("session-tabs-goal"),
       draw: true,
-      popover: { title: "The Goal", description: "OpenBox read what you asked your agent to do. Every action it takes is checked against this goal and the session's rules.", side: "bottom", align: "start" },
+      popover: { title: "The goal", description: "Catalyst read what you asked your agent to do. Every action it takes is checked against this goal and the chat’s rules.", side: "bottom", align: "start" },
     },
     {
       element: tourTarget("session-tabs-timeline"),
       click: "Click Timeline to go on.",
       room: true,
-      popover: { title: "What It Did", description: "The Timeline shows everything the agent did in this session.", side: "bottom", align: "start" },
+      popover: { title: "What it did", description: "The timeline shows what Catalyst recorded in this chat.", side: "bottom", align: "start" },
     },
     {
       element: tourTarget("session-timeline"),
       view: tourTarget("session-tabs-timeline"),
       draw: true,
-      popover: { title: "The Timeline", description: "Everything the agent did, in order, with what OpenBox decided each time: allowed, blocked, or waiting for you. A block stops an action before it runs.", side: "left", align: "start" },
+      popover: { title: "The timeline", description: "Everything the agent did, in order, with what Catalyst decided each time: allowed, blocked or waiting for you.", side: "left", align: "start" },
     },
     {
       render: practiceDecision,
-      popover: { title: "Your Turn", description: "When only you can decide, OpenBox holds the action and asks. Try one now. It's practice: nothing runs.", align: "start" },
+      popover: { title: "Your turn", description: "When only you can decide, Catalyst holds the action and asks. Try one now. It’s practice: nothing runs.", align: "start" },
     },
     {
       element: tourTarget(HELP_TARGET),
       draw: true,
-      popover: { title: "You've Got It", description: "Decisions waiting on you show up in Decisions and as a notification. Take any page's tour again from Help.", side: "right", align: "start", doneBtnText: "Finish" },
+      popover: { title: "You’ve got it", description: "Decisions waiting on you show up in Decisions and as a notification. Take any page's tour again from Help.", side: "right", align: "start", doneBtnText: "Finish" },
     },
   ];
   return steps.map((step) => ({ ...step, place: SESSION_TOUR_PLACE }));
@@ -158,9 +158,9 @@ const opened = (place: string, steps: PageStep[]): PageStep[] => steps.map((step
 /** A session's page, opened from a row or from Open Session: its goal, then its Timeline, which the
  *  person opens themselves. */
 const sessionSteps = (place: string): PageStep[] => opened(place, [
-  { target: "session-goal", view: tourTarget("session-tabs-goal"), draw: true, side: "bottom", title: "Goal & Rules", text: "What the session set out to do, and the rules it must follow. OpenBox checks every action against both." },
-  tab("session-tabs", "timeline", { click: "Click Timeline to go on.", title: "What It Did", text: "The Timeline shows everything the agent did in this session." }),
-  { target: "session-timeline", view: tourTarget("session-tabs-timeline"), draw: true, side: "left", title: "The Timeline", text: "Each action in order, with what OpenBox decided: allowed, blocked or waiting for you." },
+  { target: "session-goal", view: tourTarget("session-tabs-goal"), draw: true, side: "bottom", title: "Goal & rules", text: "What the chat set out to do, and the rules it must follow. Catalyst checks every action against both." },
+  tab("session-tabs", "timeline", { click: "Click Timeline to go on.", title: "What it did", text: "The timeline shows what Catalyst recorded in this chat." }),
+  { target: "session-timeline", view: tourTarget("session-tabs-timeline"), draw: true, side: "left", title: "The timeline", text: "Each action in order, with what Catalyst decided: allowed, blocked or waiting for you." },
 ]);
 
 /** Each page's tour, over the page as it is: what it is for, what it lists, and, where the person has
@@ -169,92 +169,89 @@ const sessionSteps = (place: string): PageStep[] => opened(place, [
  *  passed over. */
 const PAGE_STEPS: Readonly<Record<Section, readonly PageStep[]>> = {
   overview: [
-    header("overview", "Overview", "Today across your agents: what they did, what OpenBox stopped and what it cost."),
-    { target: "overview-metrics", optional: true, side: "bottom", title: "Today at a Glance", text: "Active sessions, actions blocked and findings today, and this week's cost. On a new {device} each starts at zero." },
-    { target: GETTING_STARTED_TARGET, optional: true, draw: true, side: "left", title: "Getting Started", text: "Your first steps with OpenBox. Each one ticks itself off as you do it." },
-    { target: sidebarTarget("sessions"), side: "right", title: "Your Sessions", text: "Every session your agents run shows up in Sessions." },
-    { target: HELP_TARGET, draw: true, side: "right", title: "Tours Live Here", text: "Each page shows its own short tour the first time you open it. Take one again from Help." },
+    header("overview", "Overview", "Today across your agents: what they did, what Catalyst stopped and what it cost."),
+    { target: "overview-metrics", optional: true, side: "bottom", title: "Today at a glance", text: "Active chats, blocked actions and findings today, and this week’s cost. On a new {device} each starts at zero." },
+    { target: GETTING_STARTED_TARGET, optional: true, draw: true, side: "left", title: "Getting started", text: "Your first steps with Catalyst. Each one ticks itself off as you do it." },
+    { target: sidebarTarget("sessions"), side: "right", title: "Workspace", text: "Find chats by project and see which need your attention." },
+    { target: HELP_TARGET, draw: true, side: "right", title: "Tours live here", text: "Each page shows its own short tour the first time you open it. Take one again from Help." },
   ],
   attention: [
-    header("attention", "Decisions", "Holds that need your answer outside the agent's chat wait here, grouped by project and session. Catalyst asks about other held actions in the chat."),
-    { target: "attention-decision", optional: true, draw: true, title: "Answer a Decision", text: "An agent tried this action and OpenBox held it, with the reason. Allow Once lets it run one time; Keep Blocked refuses it." },
-    { target: "attention-open-session", optional: true, click: "Click Open Session to go on.", title: "See It in Its Session", text: "The same decision, inside the session it came from." },
+    header("attention", "Decisions", "Paused actions that need your answer here wait in this list, grouped by project and chat. Others are asked about in the agent’s chat."),
+    { target: "attention-decision", optional: true, draw: true, title: "Answer a decision", text: "An agent tried this action and Catalyst held it, with the reason. Allow one retry lets it try one more time; Keep blocked refuses it." },
+    { target: "attention-open-session", optional: true, click: "Click Open chat to go on.", title: "See it in its chat", text: "The same decision, inside the chat it came from." },
     ...opened("attention/session", [
-      { target: "session-decisions", view: tourTarget("session-tabs-goal"), draw: true, side: "bottom", title: "In Its Session", text: "Answer it here or in Decisions: it's the same decision." },
+      { target: "session-decisions", view: tourTarget("session-tabs-goal"), draw: true, side: "bottom", title: "In its chat", text: "Answer it here or in Decisions: it’s the same decision." },
     ]),
   ],
   sessions: [
-    header("sessions", "Sessions", "Every session an agent runs, with its goal and whether it stayed on track."),
-    { target: "sessions-row", optional: true, click: "Click a session to open it.", side: "bottom", title: "Open a Session", text: "Each row is one session: its goal, its project and whether it's waiting on you." },
+    header("sessions", "Workspace", "Search chats or filter them by status. Expand a project to see its chats. Live now shows agents working together."),
+    { target: "sessions-row", optional: true, click: "Click a chat to open it.", side: "bottom", title: "Open a chat", text: "Review the recorded conversation. Open More for the timeline, goal and rules, or changes made." },
     ...sessionSteps("sessions/session"),
   ],
   activity: [
-    header("activity", "Activity", "What OpenBox checked as your agents worked, and what it found."),
-    tab("activity-tabs", "findings", { click: "Click Findings to go on.", title: "Findings", text: "The risks OpenBox caught: what an agent tried, and what OpenBox did about it." }),
-    { target: "activity-finding", optional: true, click: "Click a finding to open it.", side: "bottom", title: "Open a Finding", text: "Each finding is one thing an agent tried that OpenBox flagged." },
+    header("activity", "Activity", "What Catalyst checked as your agents worked, and what it found."),
+    tab("activity-tabs", "findings", { click: "Click Findings to go on.", title: "Findings", text: "The risks Catalyst caught: what an agent tried, and what Catalyst did about it." }),
+    { target: "activity-finding", optional: true, click: "Click a finding to open it.", side: "bottom", title: "Open a finding", text: "Each finding is one thing an agent tried that Catalyst flagged." },
     ...opened("activity/finding", [
-      { target: "finding-detail", side: "left", title: "A Finding", text: "What the agent tried, what OpenBox did and why. Technical Details names the rule that matched." },
+      { target: "finding-detail", side: "left", title: "A finding", text: "What the agent tried, what Catalyst did and why. Technical details names the rule that matched." },
     ]),
   ],
   finops: [
-    header("finops", "FinOps", "What your agents' work cost, by task, project and model. The record stays on this {device}."),
-    { target: "finops-metrics", optional: true, side: "bottom", title: "This Period", text: "The estimated cost, tasks and commits for the period you chose." },
-    { target: "finops-tasks", optional: true, click: "Click a task to open its receipt.", side: "top", title: "Open a Receipt", text: "OpenBox groups your agents' work into tasks." },
+    header("finops", "Costs", "What your agents’ work cost, by task, project and model. The record stays on this {device}."),
+    { target: "finops-metrics", optional: true, side: "bottom", title: "This period", text: "The estimated cost, commits and tasks for the period you chose." },
+    { target: "finops-cost-by", optional: true, side: "bottom", title: "Group by", text: "The period's cost by project, agent, work type or model." },
+    { target: "finops-tasks", optional: true, click: "Click a task to open its details.", side: "top", title: "Open a task", text: "Catalyst groups your agents’ work into tasks." },
     ...opened("finops/receipt", [
-      { target: "receipt-answers", side: "bottom", title: "What a Task Cost", text: "What it cost, the commits it produced, how much went to re-reading and rework, and how it compares with your usual tasks." },
-      { target: "receipt-effort", side: "bottom", title: "Where the Effort Went", text: "The cost split by kind of work. Prices are estimates from public price lists, not your bill." },
+      { target: "receipt-answers", side: "bottom", title: "What a task cost", text: "What it cost, the commits it produced, how much went to re-reading and rework, and how it compares with your usual tasks." },
+      { target: "receipt-effort", side: "bottom", title: "Where the effort went", text: "The cost split by kind of work. Prices are estimates from public price lists, not your bill." },
     ]),
   ],
   resources: [
-    header("resources", "Resources", (s) => s.resourcesUnavailable ?? "Memory for every agent session on this {device}: who holds what, and what OpenBox paused or stopped to make room."),
-    { target: "resources-memory", view: tourTarget("resources-tabs-now"), side: "bottom", title: "Memory", text: "How much memory is free now, and how much OpenBox can still promise to the next build." },
-    { target: "resources-holders", optional: true, view: tourTarget("resources-tabs-now"), side: "top", title: "Who Holds What", text: "Each agent session, what it holds and what it started, largest first. Open a session to see its list; keep something to stop OpenBox from pausing it." },
-    { target: "resources-decisions", optional: true, view: tourTarget("resources-tabs-history"), side: "top", title: "Mark Decisions", text: "History lists each pause or stop OpenBox took, or would have taken. Marking them right or wrong is what lets auto-stop turn on, level by level." },
-    { target: "resources-mode", optional: true, view: tourTarget("resources-tabs-settings"), side: "bottom", title: "Dry Run or Auto-Stop", text: "A new install starts in dry run: OpenBox only reports what it would pause or stop. Turn on auto-stop in Settings when its decisions look right." },
+    header("resources", "Resources", (s) => s.resourcesUnavailable ?? "Memory used by each agent chat on this {device}, and what Catalyst paused or stopped to free some."),
+    { target: "resources-memory", view: tourTarget("resources-tabs-now"), side: "bottom", title: "Memory", text: "How much memory is free now, and how much is left for the next build." },
+    { target: "resources-holders", optional: true, view: tourTarget("resources-tabs-now"), side: "top", title: "Who holds what", text: "Each agent chat, what it holds and what it started, largest first. Open a chat to see its list; keep something to stop Catalyst from pausing it." },
+    { target: "resources-decisions", optional: true, view: tourTarget("resources-tabs-history"), side: "top", title: "Mark Catalyst’s choices", text: "History lists each pause or stop Catalyst took, or would have taken. Marking them right or wrong is what lets auto-stop turn on, level by level." },
+    { target: "resources-mode", optional: true, view: tourTarget("resources-tabs-settings"), side: "bottom", title: "Practice mode or auto-stop", text: "A new install starts in practice mode: Catalyst only reports what it would pause or stop. Turn on auto-stop here when its choices look right." },
   ],
   rules: [
-    header("rules", "Rules", "What your agents must follow, written as plain sentences for a repository or just for you."),
-    { target: ["rules-rule-judged", "rules-rule"], optional: true, click: "Click a rule to open it.", side: "bottom", title: "Your Rules", text: "Each rule's badge says how OpenBox checks it: Exact, or judged by an AI model." },
+    header("rules", "Rules", "What your agents must follow, written as plain sentences, for a project or just for you."),
+    { target: ["rules-rule-judged", "rules-rule"], optional: true, click: "Click a rule to open it.", side: "bottom", title: "Your rules", text: "Each rule’s badge says how Catalyst checks it: Clear rule, or Needs judgement (checked by an AI model)." },
     ...opened("rules/editor", [
-      { target: "rule-editor-text", side: "bottom", title: "Write a Rule", text: "The rule as a plain sentence, limited to some files if you like. It applies to this repository or only to you." },
-      { target: "rule-editor-check", side: "right", title: "How It's Checked", text: "Review the AI check and examples before confirming the proposed change." },
+      { target: "rule-editor-text", side: "bottom", title: "Write a rule", text: "The rule as a plain sentence, limited to some files if you like. It applies to this project or only to you." },
+      { target: "rule-editor-check", side: "right", title: "How it’s checked", text: "Review the AI check and examples before confirming the proposed change." },
     ]),
   ],
   protection: [
-    header("protection", "Protection", "Which agents OpenBox protects, and anything on this {device} it should know about."),
-    tab("protection-tabs", "agents", { view: tourTarget("protection-tabs-agents"), title: "Agents", text: "Each agent on this {device} and whether OpenBox protects it." }),
-    tab("protection-tabs", "scan", { click: "Click Scan to go on.", title: "Scan", text: "A scan checks your coding tools' settings, instructions, skills, hooks and MCP servers for known threats." }),
-    { target: "scan-start", optional: true, side: "bottom", title: "Run a Scan", text: "It changes no files. Run one whenever you add a tool or an MCP server." },
-    tab("protection-tabs", "diagnostics", { title: "Diagnostics", text: "When something looks wrong, Diagnostics checks OpenBox's setup on this {device} and shows what to fix." }),
+    header("protection", "Agents", "Which agents Catalyst checks, and anything on this {device} that needs fixing."),
+    { target: "protection-tabs-agents", side: "bottom", title: "Agents", text: "Each agent on this {device} and whether Catalyst checks its actions." },
+    { target: "protection-tabs-scan", side: "top", title: "Security Check", text: "Security Check looks for known threats in your agents’ settings, instructions, skills and connected tools." },
+    { target: "scan-start", optional: true, side: "bottom", title: "Run a check", text: "It doesn’t change any files. Run one whenever you add a skill or connected tool." },
+    { target: "protection-tabs-diagnostics", side: "top", title: "Diagnostics", text: "When something looks wrong, Diagnostics checks Catalyst’s setup on this {device} and shows what to fix." },
   ],
   storage: [
-    header("storage", "Storage", "What your agents' sessions left on this {device}, and the trash it goes to when a session ends."),
-    { target: "storage-metrics", side: "bottom", title: "Space at a Glance", text: "What the trash holds, what running sessions hold, and how long the trash keeps things." },
-    { target: "storage-trash", view: tourTarget("storage-tabs-trash"), side: "top", title: "The Trash", text: "Grouped by the session that left it, newest first. OpenBox only moves what it saw the session make, in a temporary folder or its scratch folder." },
-    { target: "storage-restore", optional: true, view: tourTarget("storage-tabs-trash"), side: "left", title: "Put Something Back", text: "Restore moves an item back where it was. Nothing in the trash is gone until it's emptied or its time is up." },
-    { target: "storage-settings", view: tourTarget("storage-tabs-settings"), side: "top", title: "Cleanup", text: "In Settings, turn cleanup off, or choose how long the trash keeps things before they're removed for good." },
+    header("storage", "Storage", "Review temporary files on this {device} and recover items from the trash."),
+    { target: "storage-metrics", side: "bottom", title: "Space at a glance", text: "What’s in the trash, what each chat is using, and how long the trash keeps things." },
+    { target: "storage-trash", view: tourTarget("storage-tabs-trash"), side: "top", title: "The trash", text: "Grouped by the chat that left it, newest first. Review one item at a time before restoring or permanently removing it." },
+    { target: "storage-restore", optional: true, view: tourTarget("storage-tabs-trash"), side: "left", title: "Put something back", text: "Restore moves an item back where it was. Nothing in the trash is gone until it’s emptied or its time is up." },
+    { target: "storage-settings", view: tourTarget("storage-tabs-settings"), side: "top", title: "Cleanup", text: "Under Cleanup, turn cleanup off, or choose how long the trash keeps things before they’re removed for good." },
   ],
   vault: [
     header("vault", "Vault", (s) => s.vault.unavailable ?? "Accounts your agents can use without seeing their secrets. You approve each use with Touch ID or your password, and access expires automatically."),
-    { target: "vault-requests", optional: true, draw: true, side: "bottom", title: "Requests Waiting", text: "Review which account the agent needs and why before you approve or deny access." },
-    { target: "vault-accounts", draw: true, side: "bottom", title: "Your Accounts", text: (s) => s.vault.unavailable ? "Vault supports API keys, GitHub Apps, AWS roles and logins." : "API keys, GitHub Apps, AWS roles and logins. Secrets stay in the Keychain on this {device}, never in OpenBox's files." },
-    { target: "vault-add", side: "left", title: "Add an Account", text: (s) => s.vault.unavailable ? "You can’t add accounts on this {device}." : "Pick a kind and a service, paste the secret once, and give it a name agents ask for. Confirm with Touch ID or your password." },
-    { target: "vault-grants", draw: true, side: "top", title: "Live Access", text: "Who can use what right now, why, and how much time is left. Revoke ends it at once; an API key's token stops working immediately." },
+    { target: "vault-requests", optional: true, draw: true, side: "bottom", title: "Requests waiting", text: "Review which account the agent needs and why before you approve or deny access." },
+    { target: "vault-accounts", draw: true, side: "bottom", title: "Your accounts", text: (s) => s.vault.unavailable ? "Vault supports API keys, GitHub Apps, AWS roles and logins." : "API keys, GitHub Apps, AWS roles and logins. Secrets stay in the Keychain on this {device}, never in Catalyst’s files." },
+    { target: "vault-add", side: "left", title: "Add an account", text: (s) => s.vault.unavailable ? "You can’t add accounts on this {device}." : "Pick a kind and a service, paste the secret once, and give it a name agents ask for. Confirm with Touch ID or your password." },
+    { target: "vault-grants", draw: true, side: "top", title: "Live access", text: "Who can use what right now, why, and how much time is left. Each one says what happens if you cancel it: an API key stops at once, AWS access runs until it expires, and a password should be changed." },
   ],
   settings: [
-    header("settings", "Settings", "How OpenBox works on this {device}."),
+    header("settings", "Settings", "How Catalyst works on this {device}."),
     tab("settings-tabs", "general", { view: tourTarget("settings-tabs-general"), title: "General", text: "Your default model, notifications and appearance." }),
-    tab("settings-tabs", "safety", { click: "Click Safety Checks to go on.", title: "Safety Checks", text: "How strict OpenBox's built-in checks for risky commands are." }),
-    tab("settings-tabs", "privacy", { title: "Your Data", text: "Privacy controls what OpenBox records and what leaves this {device}." }),
+    tab("settings-tabs", "safety", { click: "Click Safety checks to go on.", title: "Safety checks", text: "How strict Catalyst’s built-in checks are." }),
+    tab("settings-tabs", "privacy", { title: "Your data", text: "Privacy controls what Catalyst records and what leaves this {device}." }),
   ],
 };
 
 /** The pages in sidebar order, Settings last: every page with a tour of its own. */
 export const TOUR_PAGES: readonly Section[] = ["overview", "attention", "sessions", "activity", "finops", "rules", "protection", "resources", "storage", "vault", "settings"];
-
-/** The pages whose tour shows by itself the first time the person opens them: every page but Overview,
- *  whose first visit has the first-run tour right after setup. */
-export const AUTO_TOUR_PAGES: readonly Section[] = TOUR_PAGES.filter((section) => section !== "overview");
 
 /** A page step as driver.js takes it, on `place` unless the step names its own. */
 function driveStep(step: PageStep, strings: PlatformStrings, place: string): TourDriveStep {

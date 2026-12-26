@@ -243,9 +243,7 @@ func stepStatus(status string) string {
 // hooksAdminStep adds the hooks plan to the step's fields and to the run's
 // follow-ups, as adminStep does for the system proxy.
 func (a *app) hooksAdminStep(fields map[string]any, plan, verb string) {
-	fields["plan"] = plan
-	fields["command"] = adminCommand(plan)
-	fields["finalize"] = []string{"openbox", "admin-finalize", "--plan", plan}
+	a.adminPlanFields(fields, plan)
 	a.followUp("admin", "approve the "+verb+" of OpenBox's hooks in the administrator-owned settings", map[string]any{
 		"plan": plan, "command": adminCommand(plan),
 	})

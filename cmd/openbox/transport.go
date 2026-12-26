@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -76,7 +77,14 @@ func (a *app) runTransport(args []string) int {
 	if err != nil {
 		return a.errorf("%v", err)
 	}
-	ca, err := transport.LoadOrCreateCA(home)
+	loadCA := a.transportCA
+	if loadCA == nil {
+		if runtime.GOOS == "darwin" {
+			return a.errorf("Relay requires protected provisioning. Run openbox relay enable.")
+		}
+		loadCA = transport.LoadOrCreateCA
+	}
+	ca, err := loadCA(home)
 	if err != nil {
 		return a.errorf("%v", err)
 	}
@@ -158,6 +166,8 @@ func (a *app) runTransport(args []string) int {
 	// The taxonomy lives in gatewayemit, which transport's import guard excludes.
 	opts := []transport.Option{
 		transport.WithBodyCapture(relayCapturesBody),
+		transport.WithConversationKey(sessionkey.ResolveBrowserTurn),
+		transport.WithCaptureNormalizer(sessionkey.IsClaudeRPC, em.NormalizeClaudeRPC),
 		// Same reason: the attribution parser lives in gatewayemit too.
 		transport.WithRequestAttribution(attribution),
 		// The cross-lane HALT latch: an Organization run latched halted
@@ -562,6 +572,13 @@ func (h haltDecorator) noteRelayedCall(c gateway.Captured) {
 // one).
 func (h haltDecorator) haltedRun(c gateway.Captured) (string, hookflow.SessionHaltInfo, bool) {
 	host := hostOf(c.HTTPURL)
+	if chatKey, ok := sessionkey.BrowserKey(host, pathOf(c.HTTPURL), c.RequestBody, c.ConversationKey); ok {
+		if toolStandalone(string(sessionkey.ChatProvider(chatKey))) {
+			return "", hookflow.SessionHaltInfo{}, false
+		}
+		info, halted := hookflow.SessionHalted(chatKey)
+		return chatKey, info, halted
+	}
 	if p, sessionID, ok := attributeRelayed(host, c.RequestHeaders); ok {
 		if toolStandalone(string(p)) {
 			return "", hookflow.SessionHaltInfo{}, false
@@ -569,10 +586,7 @@ func (h haltDecorator) haltedRun(c gateway.Captured) (string, hookflow.SessionHa
 		info, halted := hookflow.SessionHalted(haltDecoratorRunID(sessionID))
 		return sessionID, info, halted
 	}
-	if chatKey, ok := sessionkey.ResolveChat(host, pathOf(c.HTTPURL)); ok && !toolStandalone(string(provider.ClaudeCode)) {
-		info, halted := hookflow.SessionHalted(chatKey)
-		return chatKey, info, halted
-	}
+
 	return "", hookflow.SessionHaltInfo{}, false
 }
 

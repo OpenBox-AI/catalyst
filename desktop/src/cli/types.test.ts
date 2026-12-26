@@ -66,6 +66,10 @@ describe("timeline documents", () => {
     expect(isTimeline({ ...doc, coverage: { completeness: "partial", gaps: [] } })).toBe(false);
     expect(isTimeline({ ...doc, session: undefined })).toBe(false);
     expect(isTimeline({ ...doc, session: { instruction_files: [{ path: "" }] } })).toBe(false);
+    expect(isTimeline({ ...doc, session: { instruction_files: [], decisions: { questions: 1, stopped: 0, private: true } } })).toBe(true);
+    for (const decisions of [{ questions: -1 }, { stopped: "1" }, { private: "yes" }, 3]) {
+      expect(isTimeline({ ...doc, session: { instruction_files: [], decisions } }), JSON.stringify(decisions)).toBe(false);
+    }
   });
   it("validates every conversation field the list carries", () => {
     const doc = conversation();
@@ -132,7 +136,7 @@ describe("timeline documents", () => {
     }
   });
 });
-import { isActivity, isAttention, isPageInfo, isReview, isSafetyShow, isSessionList, isStatus, isToday, isTracePage } from "./types";
+import { isActivity, isAttention, isPageInfo, isReview, isSafetyShow, isSession, isSessionList, isStatus, isToday, isTracePage } from "./types";
 
 const page = { number: 2, size: 10, total: 27, pages: 3, as_of: "2026-11-11T09:30:00Z" };
 const today = { schema_version: 1, date: "2026-11-11", since: "", blocked: [], allowed: [], watched: [] };
@@ -209,7 +213,7 @@ describe("bounded desktop contract guards", () => {
     expect(isAttention({ ...attention, groups: [{ ...attention.groups[0], session_ref: "s1" }] })).toBe(false);
     expect(isAttention({ ...attention, groups: [{ ...attention.groups[0], kind: undefined }] })).toBe(false);
 
-    // A goal-drift pause: Allow Once carries a D- id and its goal revision; a resolved decision carries its
+    // A goal-drift pause: Allow one retry carries a D- id and its goal revision; a resolved decision carries its
     // outcome and time together and is only ever opened.
     const withItem = (item: Record<string, unknown>) => ({ ...attention, groups: [{ ...attention.groups[0], items: [{ ...attention.groups[0]!.items[0], ...item }] }] });
     const allow = { type: "allow_drift_once", session_ref: action.session_ref, question_id: "D-1234567890ABCDEF", goal_revision: 2 };
@@ -317,7 +321,7 @@ it("decodes real protection output and rejects unsupported path contracts", () =
 });
 
 import allowList from "../testing/cli-allow-list.json";
-import { timelineFilterChoices, timelineFilterNames } from "./types";
+import { timelineFilterChoices, timelineFilterNames, timelineOutcomes } from "./types";
 
 it("filters the timeline only by the values the desktop allow-list and the CLI accept", () => {
   const timeline = allowList.commands.find((c) => c.path.join(" ") === "timeline")!;
@@ -325,6 +329,8 @@ it("filters the timeline only by the values the desktop allow-list and the CLI a
     const flag = timeline.flags.find((f) => f.name === `--${name}`) as { choices?: string[] } | undefined;
     expect(flag?.choices, name).toEqual([...timelineFilterChoices[name]]);
   }
+  // The decision summary's numbers open with their own flag, which is not one of the filters.
+  expect((timeline.flags.find((f) => f.name === "--outcome") as { choices?: string[] } | undefined)?.choices).toEqual([...timelineOutcomes]);
   expect(timelineFilterNames).toEqual(["kind", "verdict", "result", "evidence-state", "source"]);
 });
 
@@ -411,4 +417,26 @@ describe("review quality and measured safety checks", () => {
     const checks = [{ check: "dangerous_commands", mode: "monitor", source: "measured", evaluated: true, measured: "dangerous_commands steps back to monitor: 5 of 12 answers marked wrong in 30 days" }];
     expect(isSafetyShow({ schema_version: 1, enabled: true, preset: "recommended", checks })).toBe(true);
   });
+});
+
+it("accepts legacy session rows and validates optional readiness fields", () => {
+  const base = { schema_version: 1, session_id: "s", session_ref: `sref1_${"a".repeat(64)}`, goal: {}, constraints: [] };
+  const row = { title: "Run tests", reason: "", next_step: "", count: 1, refs: ["R-1"], outstanding: true };
+  expect(isSession({ ...base, rule_reviews: [row] })).toBe(true);
+  expect(isSession({ ...base, readiness_complete: true, readiness_checked_at: AT, rule_reviews: [
+    { ...row, applicability: "uncertain", verification: "unverified", source: "session", constraint_id: "C-1" },
+  ] })).toBe(true);
+  expect(isSession({ ...base, readiness_complete: "true" })).toBe(false);
+  for (const invalid of [{ applicability: "maybe" }, { verification: "ok" }, { source: {} }, { constraint_id: 1 }, { applies_because: false }]) {
+    expect(isSession({ ...base, rule_reviews: [{ ...row, ...invalid }] })).toBe(false);
+  }
+});
+
+it("checks the source and reference of historical violations with an optional check time", () => {
+  const base = { schema_version: 1, session_id: "s", session_ref: `sref1_${"a".repeat(64)}`, goal: {}, constraints: [] };
+  const item = { source: "repo", ref: "R-prior" };
+  expect(isSession({ ...base, retired_violations: [item, { ...item, ref: "R-other", checked_at: AT }] })).toBe(true);
+  for (const invalid of [null, {}, [{ source: "session" }], [{ ref: "R-prior" }], [{ ...item, checked_at: 1 }]]) {
+    expect(isSession({ ...base, retired_violations: invalid })).toBe(false);
+  }
 });

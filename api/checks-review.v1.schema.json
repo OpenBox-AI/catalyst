@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openbox.ai/schemas/checks-review.v1.schema.json",
+  "title": "Local rule review",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "rows", "items", "total_items", "miss_reasons"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "items": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/item" } },
+    "total_items": { "$ref": "#/$defs/count" },
+    "rows": { "type": "array", "maxItems": 8192, "items": { "$ref": "#/$defs/row" } },
+    "miss_reasons": {
+      "type": "object",
+      "propertyNames": { "enum": ["no_worker", "no_spare_stream", "busy", "no_slot", "preempted", "inconclusive", "oversize", "unavailable"] },
+      "additionalProperties": { "$ref": "#/$defs/count" }
+    },
+    "index": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stale"],
+      "properties": { "stale": { "type": "boolean" }, "as_of": { "type": "string", "format": "date-time" } }
+    }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0, "maximum": 8192 },
+    "row_id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$" },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["row_id", "agreed", "disagreed", "missed", "agreement_rate"],
+      "properties": {
+        "row_id": { "$ref": "#/$defs/row_id" },
+        "agreed": { "$ref": "#/$defs/count" },
+        "disagreed": { "$ref": "#/$defs/count" },
+        "missed": { "$ref": "#/$defs/count" },
+        "agreement_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1 }
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at", "decision_id", "row_id", "action", "jev"],
+      "properties": {
+        "at": { "type": "string", "format": "date-time" },
+        "decision_id": { "type": "string", "pattern": "^[A-Z2-7]{26}$" },
+        "occurrence_id": { "type": "string", "pattern": "^[a-f0-9]{32}$" },
+        "row_id": { "$ref": "#/$defs/row_id" },
+        "rule_id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_./-]+$" },
+        "action": { "enum": ["allow", "record", "warn", "hold", "deny"] },
+        "jev": { "enum": ["safe", "risk"] }
+      },
+      "if": { "properties": { "action": { "enum": ["allow", "record"] } } },
+      "then": { "properties": { "jev": { "const": "risk" } } },
+      "else": { "properties": { "jev": { "const": "safe" } } }
+    }
+  }
+}

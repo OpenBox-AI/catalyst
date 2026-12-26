@@ -40,15 +40,25 @@ const (
 
 // State is everything the hook remembers about one coding session.
 type State struct {
-	TransferReview *TransferReview        `json:"transfer_review,omitempty"`
-	FollowThrough  FollowThroughState     `json:"follow_through,omitzero"`
-	PersonalWarn   []PersonalWarnDecision `json:"personal_warn,omitempty"`
+	// WorkspaceInteraction records only a Catalyst send bound to this exact scope.
+	// It is a display hint, never authority for a decision or approval.
+	WorkspaceInteraction string                 `json:"workspace_interaction,omitempty"`
+	TransferReview       *TransferReview        `json:"transfer_review,omitempty"`
+	FollowThrough        FollowThroughState     `json:"follow_through,omitzero"`
+	PersonalWarn         []PersonalWarnDecision `json:"personal_warn,omitempty"`
 	// CatalystChat is the Catalyst holds asked in the coding-agent chat and
 	// the developer's answers (catalyst_chat.go). An older engine ignores
 	// it, and one that saves the state drops it, which only asks again.
-	CatalystChat CatalystChat     `json:"catalyst_chat,omitzero"`
-	Protection   *ProtectionState `json:"protection,omitempty"`
-	Selection    lms.Selection    `json:"inference,omitzero"`
+	CatalystChat CatalystChat `json:"catalyst_chat,omitzero"`
+	// Corrections counts the stopped attempts that had a correction
+	// (guided-correction.go). An older engine drops it, which only offers a
+	// correction again.
+	Corrections GuidedCorrections `json:"corrections,omitzero"`
+	// Actions is the short list of the types of action that ran
+	// (action-history.go). An older engine drops it, and it starts again.
+	Actions    ActionHistory    `json:"actions,omitzero"`
+	Protection *ProtectionState `json:"protection,omitempty"`
+	Selection  lms.Selection    `json:"inference,omitzero"`
 	// The provider correlator and a local nonce bind a grant to this live turn.
 	DesktopTurn      string `json:"desktop_turn,omitempty"`
 	DesktopTurnNonce string `json:"desktop_turn_nonce,omitempty"`
@@ -251,8 +261,14 @@ type Goal struct {
 
 // Run is the agent's work since the developer's last prompt.
 type Run struct {
+	// Bounded task signal while goal extraction is pending. No prompt text.
+	ReadinessScope string `json:"readiness_scope,omitempty"`
+	ScopeRevision  int    `json:"scope_revision,omitempty"`
 	// RemindersTold holds first-change receipts: rule UIDs, or hashes scoped to a native turn.
 	RemindersTold []string `json:"reminders_told,omitempty"`
+	// PromptContextLost prevents a delayed prompt write from restoring a
+	// first-change receipt after the provider has discarded that context.
+	PromptContextLost bool `json:"prompt_context_lost,omitempty"`
 	// Flagged are the changes that may not fit the goal or constraints,
 	// oldest first, for the review at the end of the run: a drift signal
 	// the agent was reminded of (or, in notify mode, told about), a judged
@@ -388,12 +404,18 @@ func TextHash(text string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// IsReviewText reports a prompt that is exactly the Stop message this run sent
+// (ReviewReason).
+func IsReviewText(s State, prompt string) bool {
+	return s.Run.ReviewReason != "" && TextHash(prompt) == s.Run.ReviewReason
+}
+
 // StartRun starts the run a developer's prompt opens: the last run's
 // flagged changes, review state and held passes go. A prompt that is
 // exactly the review text this run sent (ReviewReason) is the review going
 // on, not a new prompt: nothing changes, and it reports true.
 func StartRun(s *State, prompt string) (reviewContinues bool) {
-	if s.Run.ReviewReason != "" && TextHash(prompt) == s.Run.ReviewReason {
+	if IsReviewText(*s, prompt) {
 		return true
 	}
 	s.ContinueRequestedAt = time.Time{}
@@ -569,6 +591,7 @@ func Load(scope Scope) (State, error) {
 		s = State{Recovery: &Recovery{Reason: "undecodable", At: nowFn().UTC()}}
 	}
 	s.expireTransferReview()
+	s.expireActions()
 	return fill(s, scope), nil
 }
 
@@ -626,6 +649,7 @@ func UpdateCtx(ctx context.Context, scope Scope, fn func(*State) error) (State, 
 		}
 		// Capture expiry after the snapshot so the next successful update persists it.
 		s.expireTransferReview()
+		s.expireActions()
 		if err := fn(&s); err != nil {
 			return nil, err
 		}
@@ -668,6 +692,7 @@ func storedState(scope Scope, s *State) ([]byte, error) {
 		// a history of routine actions or previously completed handoffs.
 		review := s.FollowThrough
 		review.Dismissals = nil
+		review.Retired = nil
 		if review.Pending == "" && review.PendingRepair == "" {
 			review = FollowThroughState{}
 		}

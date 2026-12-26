@@ -125,7 +125,7 @@ func (m *Manager) inbox(c api.Caller, r api.Req) (any, []Effect, error) {
 		out = append(out, q.Text)
 	}
 	sort.Strings(out)
-	return &api.InboxResp{Questions: out}, nil, nil
+	return &api.InboxResp{Questions: out, Incidents: m.incidentNotes(c.Session, m.now())}, nil, nil
 }
 
 // touchCmd records a command an agent is about to run and which resources it uses. A paused
@@ -134,6 +134,13 @@ func (m *Manager) touchCmd(c api.Caller, r api.Req) (any, []Effect, error) {
 	now := m.now()
 	if c.Session == "detached" || r.Cmd == "" {
 		return &api.TouchResp{}, nil, nil
+	}
+	limit := 0
+	if r.Gate {
+		var refuse string
+		if refuse, limit = m.judgeCommand(c, r, now); refuse != "" {
+			return &api.TouchResp{Refuse: refuse}, nil, nil
+		}
 	}
 	rec := append(m.recent[c.Session], cmdRecord{Time: now, Cmd: trunc(r.Cmd, 500), Cwd: r.Cwd})
 	if len(rec) > 50 {
@@ -146,7 +153,7 @@ func (m *Manager) touchCmd(c api.Caller, r api.Req) (any, []Effect, error) {
 	if kind := m.classifier.Classify(r.Cmd); kind != "" {
 		m.observeKind(c.Session, r.Cwd, kind, now)
 	}
-	resp := &api.TouchResp{Touched: ids}
+	resp := &api.TouchResp{Touched: ids, RunLimit: limit}
 	var effects []Effect
 	for _, id := range ids {
 		if res := m.st.Resources[id]; res != nil && res.PausedAt != nil {

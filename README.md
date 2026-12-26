@@ -1,6 +1,8 @@
 # OpenBox Catalyst
 
-OpenBox checks what Claude Code, Codex, and Muse Code are about to do. Use the desktop app to set rules, review a session, answer a decision, or see estimated cost.
+OpenBox Catalyst checks actions in Claude Code, Codex and Muse Code before they run. Set rules for a repository, review requests for approval and check what actually changed in the session timeline.
+
+If a rule calls for a safer action, Catalyst can suggest a correction before asking you to decide. [See how corrections and retries work](docs/operations.md#guided-answers-to-held-actions).
 
 https://github.com/user-attachments/assets/3f748708-1e7a-486f-a74c-f0ef8c369897
 
@@ -8,16 +10,19 @@ https://github.com/user-attachments/assets/3f748708-1e7a-486f-a74c-f0ef8c369897
 
 This repository publishes source snapshots for stable releases and prereleases.
 Select a [release tag](https://github.com/OpenBox-AI/catalyst/tags) for the source matching your download.
-Development and CI run privately. [User guide](docs/user-guide.md) · [Security](SECURITY.md)
+[User guide](docs/user-guide.md) · [Security](SECURITY.md)
 
 ## Download and get started
 
-1. Get the desktop app from the public [OpenBox Catalyst releases](https://github.com/OpenBox-AI/catalyst/releases), if available for your platform. A CLI archive installs only the CLI. To build from this branch on macOS, follow [contributor setup](docs/contributing.md#desktop-development-macos).
-2. Open **OpenBox**. Choose **Just Me** to keep governance records on this machine, or **My Organization** to connect to your existing platform.
-3. Select and connect your coding tools. Choose the default model, then **Protect My Agents**. Complete any confirmation or administrator prompt.
-4. Open **Protection → Agents** to check the installation. Start a coding session and open **Sessions** to inspect its timeline.
+1. Get the desktop app from the public [OpenBox Catalyst releases](https://github.com/OpenBox-AI/catalyst/releases), if available for your platform. A CLI archive installs only the CLI. To build from source on macOS, follow [contributor setup](docs/contributing.md#desktop-development-macos).
+2. On **Choose your agents**, tick one agent and sign in. Choose the model under
+   **AI check**, review **What is sent?** and select **Turn on Catalyst**.
+3. Review **Allow background checks?** and choose **Continue**. Complete the
+   administrator prompt. In **Agents**, check for **Checks on**.
+4. Start a chat in your coding tool. Open **Overview → Recent chats** or
+   **Workspace** to review what happened. [Follow the illustrated guide](docs/user-guide.md).
 
-![OpenBox Protection showing the status of coding agents](docs/images/user-guide/protection.webp)
+![Agents showing checks on for Claude Code and Codex and Set up for Muse Code](docs/images/user-guide/protection.webp)
 
 ## CLI and agent workflows
 
@@ -28,7 +33,7 @@ After macOS desktop setup, paste this into Terminal to check the installed versi
 "$HOME/.local/bin/openbox" status --json
 ```
 
-For [Windows PowerShell](docs/getting-started.md#using-openbox-through-an-agent) or [CLI-only installation](docs/getting-started.md#cli-setup), follow the platform-specific steps.
+For [Windows PowerShell](docs/getting-started.md#using-catalyst-through-an-agent) or [CLI-only installation](docs/getting-started.md#cli-setup), follow the platform-specific steps.
 
 ## How it works
 
@@ -58,7 +63,7 @@ See [Contributing](CONTRIBUTING.md) for desktop setup and tests.
 
 | I want to… | Open |
 |---|---|
-| Use OpenBox day to day | [Illustrated user guide](docs/user-guide.md) |
+| Use Catalyst day to day | [Illustrated user guide](docs/user-guide.md) |
 | Recover a session, change a rule, or troubleshoot | [Operations](docs/operations.md) |
 | Build or test a change | [Contributing](docs/contributing.md) |
 | Find a reference or integration guide | [Documentation index](docs/README.md) |

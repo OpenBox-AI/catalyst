@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import Resources from "./Resources";
@@ -11,14 +11,33 @@ const fixture = (name: string) => readFileSync(join(__dirname, "../cli/__fixture
 const STATUS: Reply = { lines: [fixture("status")] };
 const REVIEW: Reply = { lines: [fixture("review")] };
 const done: Reply = { lines: [doc({ n: 1 })] };
-const openTab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
-const press = (el: HTMLElement) => fireEvent.pointerDown(el, { button: 0, ctrlKey: false, pointerType: "mouse" });
 
 function setup(extra: Record<string, Reply> = {}, status: Reply = STATUS) {
   const cli = fakeCli({ "resources status": status, "resources review --all": REVIEW, ...extra });
-  renderWith(inShell(<Resources />, fakeShell()), cli);
+  renderWith(inShell(<Resources embedded />, fakeShell()), cli);
   return cli;
 }
+
+type Doc = { config: Record<string, unknown>; incidents?: Record<string, unknown>[] };
+/** The status sample with its configuration or incidents changed. */
+const statusWith = (change: (st: Doc) => void): Reply => {
+  const st = JSON.parse(fixture("status")) as Doc;
+  change(st);
+  return { lines: [JSON.stringify(st)] };
+};
+/** One incident per state, oldest first, as the CLI lists them. */
+const inEveryState = () => statusWith((st) => {
+  const [, waiting, needsYou] = st.incidents!;
+  st.incidents = [
+    { ...waiting, id: "ra01", command: "npm run seed", state: "waiting", unresolved: undefined, created: "2026-12-07T09:58:00Z" },
+    { ...waiting, id: "ra02", command: "make gen", state: "trial", unresolved: undefined, created: "2026-12-07T09:50:00Z" },
+    { ...waiting, id: "ra03", command: "make fixtures", created: "2026-12-07T09:45:00Z" },
+    needsYou!,
+    { ...waiting, id: "ra05", command: "node load.js", state: "allowed", unresolved: undefined, created: "2026-12-07T09:30:00Z" },
+    { ...waiting, id: "ra06", command: "bash fork.sh", state: "blocked", unresolved: undefined, created: "2026-12-07T09:20:00Z" },
+    { ...waiting, id: "ra07b", command: "npm run images", state: "resolved", unresolved: undefined, created: "2026-12-05T10:00:00Z" },
+  ];
+});
 
 describe("Resources", () => {
   beforeEach(() => {
@@ -30,27 +49,22 @@ describe("Resources", () => {
     vi.useRealTimers();
   });
 
-  it("shows the memory meter, dry run, who holds what and the decisions from the CLI's documents", async () => {
+  it("shows who holds what with the memory free, what needs you, the decisions and dry run, in one column", async () => {
     setup();
-    const meter = await screen.findByRole("meter", { name: "Memory in use" });
-    expect(meter.getAttribute("aria-valuenow")).toBe("81");
-    // A colour the theme defines: bg-warning has no utility and drew an empty bar.
-    expect((meter.firstElementChild as HTMLElement).className).toContain("bg-badge-warning-fg");
-    expect(screen.getAllByText("Dry Run").length).toBeGreaterThan(0);
-    const holders = screen.getByRole("region", { name: "Who Holds What" });
-    expect(within(holders).getByText("billing")).toBeTruthy();
-    expect(within(holders).getAllByRole("button", { name: "Release" }).length).toBe(2);
-    const needs = screen.getByRole("region", { name: "Needs You" });
+    const holders = await screen.findByRole("region", { name: "What’s using memory" });
+    expect(holders.textContent).toMatch(/\d+\.\d GB free/);
+    expect(holders.textContent).toContain("Warning");
+    expect(within(holders).getAllByText(/billing/).length).toBeGreaterThan(0);
+    expect(within(holders).getAllByRole("button", { name: "Free up" }).length).toBe(2);
+    const needs = screen.getByRole("region", { name: "Needs you" });
     expect(within(needs).getByText(/pin compose:billing/)).toBeTruthy();
-    // History and Settings each have their own tab, so Now stays short.
-    expect(screen.queryByRole("region", { name: "Decisions" })).toBeNull();
-    openTab("History");
-    expect(await screen.findAllByRole("button", { name: "Wrong" })).not.toHaveLength(0);
-    openTab("Settings");
+    expect(within(screen.getByRole("region", { name: "Decisions" })).getAllByRole("button", { name: "Wrong" })).not.toHaveLength(0);
+    expect(screen.getAllByText("Practice mode").length).toBeGreaterThan(0);
     expect((screen.getByRole("switch", { name: "Auto-stop" }) as HTMLButtonElement).getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByRole("tablist")).toBeNull();
   });
 
-  it("keeps a long list of sessions in its own scrolling list, each session closing and showing its first rows", async () => {
+  it("keeps a long list in its own scrolling list, largest first", async () => {
     const st = JSON.parse(fixture("status")) as { resources: Record<string, Record<string, unknown>> };
     const [base] = Object.values(st.resources) as [Record<string, unknown>];
     const many: Record<string, unknown> = {};
@@ -59,17 +73,12 @@ describe("Resources", () => {
       many[id] = { ...base, id, name: `server-${i}`, mem_mb: 100 * (i + 1), lease_id: undefined, started_by: undefined, owner_gone_at: undefined, pinned: false, paused_at: undefined, next_step: undefined };
     }
     setup({}, { lines: [JSON.stringify({ ...st, resources: { ...st.resources, ...many } })] });
-    const holders = await screen.findByRole("region", { name: "Who Holds What" });
-    const list = within(holders).getByRole("group", { name: "Sessions and what they hold" });
+    const holders = await screen.findByRole("region", { name: "What’s using memory" });
+    const list = within(holders).getByRole("group", { name: "Chats and what they’re using" });
     expect(list.tabIndex).toBe(0);
-    const nobody = within(list).getByRole("region", { name: "Held by No Session" });
-    // Largest first, five shown, the rest behind Show all.
-    expect(within(nobody).getByText("server-11")).toBeTruthy();
-    expect(within(nobody).queryByText("server-0")).toBeNull();
-    fireEvent.click(within(nobody).getByRole("button", { name: /^Show all \d+$/ }));
-    expect(within(nobody).getByText("server-0")).toBeTruthy();
-    fireEvent.click(within(nobody).getByRole("button", { name: /Held by No Session/ }));
-    await waitFor(() => expect(within(nobody).queryByText("server-11")).toBeNull());
+    const names = within(list).getAllByText(/^server-\d+$/).map((n) => n.textContent);
+    expect(names.slice(0, 2)).toEqual(["server-11", "server-10"]);
+    expect(names).toHaveLength(12);
   });
 
   it("runs each action as an allow-listed resources verb and reads the page again", async () => {
@@ -78,12 +87,11 @@ describe("Resources", () => {
       "resources approve 0badc0de": done,
       "resources review mark d8 wrong": REVIEW,
     });
-    const holders = await screen.findByRole("region", { name: "Who Holds What" });
-    fireEvent.click(within(holders).getAllByRole("button", { name: "Release" })[0]!);
+    const holders = await screen.findByRole("region", { name: "What’s using memory" });
+    fireEvent.click(within(holders).getAllByRole("button", { name: "Free up" })[0]!);
     await waitFor(() => expect(cli.argsOf()).toContain("resources release a1b2c3d4"));
-    fireEvent.click(within(screen.getByRole("region", { name: "Needs You" })).getByRole("button", { name: "Approve" }));
+    fireEvent.click(within(screen.getByRole("region", { name: "Needs you" })).getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(cli.argsOf()).toContain("resources approve 0badc0de"));
-    openTab("History");
     const decisions = await screen.findByRole("region", { name: "Decisions" });
     fireEvent.click(within(decisions).getAllByRole("button", { name: "Wrong" })[0]!);
     await waitFor(() => expect(cli.argsOf()).toContain("resources review mark d8 wrong"));
@@ -92,31 +100,160 @@ describe("Resources", () => {
 
   it("asks before stopping something and before turning auto-stop on", async () => {
     const cli = setup({ "resources stop srv:48211": { lines: [doc({ restart: "openbox resources restore srv:48211" })] }, "resources config --dry-run false": done });
-    press(await screen.findByRole("button", { name: "Actions for vite" }));
-    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: /Stop…/ }));
+    const vite = (await screen.findByText("vite")).closest('[data-slot="settings-item"]') as HTMLElement;
+    fireEvent.click(within(vite).getByRole("button", { name: "Stop" }));
     expect(cli.argsOf()).not.toContain("resources stop srv:48211");
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(cli.argsOf()).toContain("resources stop srv:48211"));
 
-    openTab("Settings");
     fireEvent.click(screen.getByRole("switch", { name: "Auto-stop" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("Turn On Auto-Stop?")).toBeTruthy();
+    expect(within(dialog).getByText("Turn on auto-stop?")).toBeTruthy();
     expect(cli.argsOf()).not.toContain("resources config --dry-run false");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Turn On" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Turn on" }));
     await waitFor(() => expect(cli.argsOf()).toContain("resources config --dry-run false"));
+  });
+
+  describe("runaway protection", () => {
+    const region = () => screen.findByRole("region", { name: "Runaway protection" });
+    const row = (within_: HTMLElement, text: string) => within(within_).getByText(text).closest('[data-slot="settings-item"]') as HTMLElement;
+
+    it("shows what was stopped: the agent, the project, the peak in plain words, when, and one state", async () => {
+      setup();
+      const section = await region();
+      expect(within(section).getByRole("switch", { name: "Runaway protection" }).getAttribute("aria-checked")).toBe("true");
+      const needsYou = row(section, "bash shard.sh");
+      expect(needsYou.textContent).toContain("Needs you");
+      expect(needsYou.textContent).toContain("Claude Code · billing · stopped twice, last 9 min ago");
+      expect(needsYou.textContent).toContain("Reached 163 processes, 151 of them cmd_openbox.bin.");
+      act(() => within(needsYou).getByText("billing").focus());
+      expect((await screen.findByRole("tooltip")).textContent).toBe("/Users/you/src/billing");
+      const waiting = row(section, "make fixtures");
+      expect(waiting.textContent).toContain("Waiting for fix");
+      expect(waiting.textContent).toContain("Codex · mobile · stopped 50 min ago");
+      expect(waiting.textContent).toContain("Wrote 42.0 GB, with 0.9 GB of disk space left.");
+      expect(waiting.textContent).toContain("The agent ended its turn without fixing it.");
+      const resolved = row(section, "npm run images");
+      expect(resolved.textContent).toContain("Resolved");
+      expect(resolved.textContent).toContain("Reached 13.9 GB of memory.");
+    });
+
+    it("labels every state, with what needs you first and the rest newest first", async () => {
+      setup({}, inEveryState());
+      const section = await region();
+      const list = within(section).getByRole("group", { name: "Stopped commands" });
+      expect(list.tabIndex).toBe(0);
+      const rows = [...list.querySelectorAll('[data-slot="settings-item"]')].map((r) => r.textContent ?? "");
+      const want: [string, string][] = [
+        ["bash shard.sh", "Needs you"], ["npm run seed", "Waiting for fix"], ["make gen", "Trial allowed"], ["make fixtures", "Waiting for fix"],
+        ["node load.js", "One run allowed"], ["bash fork.sh", "Kept blocked"], ["npm run images", "Resolved"],
+      ];
+      expect(rows).toHaveLength(want.length);
+      want.forEach(([command, label], i) => {
+        expect(rows[i]).toContain(command);
+        expect(rows[i]).toContain(label);
+      });
+      expect(rows[1]).not.toContain("without fixing it");
+      expect(rows[6]).toContain("stopped 2 days ago");
+    });
+
+    it("answers with one run allowed or kept blocked, says how far an allowed run may go, and can still allow a blocked one", async () => {
+      const cli = setup({ "resources incident ra07 allow": done, "resources incident ra07 block": done, "resources incident ra06 allow": done }, inEveryState());
+      const section = await region();
+      const needsYou = row(section, "bash shard.sh");
+      expect(needsYou.textContent).toContain("may start up to 400 processes, twice the usual number");
+      expect(needsYou.textContent).toContain("memory or disk");
+      fireEvent.click(within(needsYou).getByRole("button", { name: "Keep blocked: bash shard.sh" }));
+      await waitFor(() => expect(cli.argsOf()).toContain("resources incident ra07 block"));
+      const allow = () => within(needsYou).getByRole<HTMLButtonElement>("button", { name: "Allow one run: bash shard.sh" });
+      await waitFor(() => expect(allow().disabled).toBe(false));
+      fireEvent.click(allow());
+      await waitFor(() => expect(cli.argsOf()).toContain("resources incident ra07 allow"));
+
+      const blocked = row(section, "bash fork.sh");
+      expect(blocked.textContent).toContain("may start up to 400 processes, twice the usual number");
+      expect(within(blocked).queryByRole("button", { name: /Keep blocked/ })).toBeNull();
+      const again = () => within(blocked).getByRole<HTMLButtonElement>("button", { name: "Allow one run: bash fork.sh" });
+      await waitFor(() => expect(again().disabled).toBe(false));
+      fireEvent.click(again());
+      await waitFor(() => expect(cli.argsOf()).toContain("resources incident ra06 allow"));
+      // The fix may lie outside the project's code, which the agent's trial depends on.
+      const first = row(section, "npm run seed");
+      expect(first.textContent).toContain("you can allow one run of up to 400 processes");
+      expect(within(first).getByRole("button", { name: "Allow one run: npm run seed" })).toBeTruthy();
+      expect(within(first).queryByRole("button", { name: /Keep blocked/ })).toBeNull();
+      for (const other of ["make gen", "node load.js", "npm run images"]) expect(within(row(section, other)).queryByRole("button")).toBeNull();
+      expect(section.textContent).not.toMatch(/ra0\d/);
+    });
+
+    it("asks before turning it off, saying what is lost, and turns it on without asking", async () => {
+      const off = statusWith((st) => { st.config.runaway_stop = false; });
+      const cli = fakeCli({ "resources status": [STATUS, off, off, off, off], "resources review --all": REVIEW, "resources config --runaway-stop=false": done, "resources config --runaway-stop=true": done });
+      renderWith(inShell(<Resources embedded />, fakeShell()), cli);
+      const toggle = () => screen.getByRole<HTMLButtonElement>("switch", { name: "Runaway protection" });
+      await region();
+      fireEvent.click(toggle());
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog.textContent).toContain("Turn off runaway protection?");
+      expect(dialog.textContent).toContain("keeps starting copies of itself");
+      expect(dialog.textContent).toContain("fills up memory or disk");
+      expect(cli.argsOf()).not.toContain("resources config --runaway-stop=false");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+      await waitFor(() => expect(cli.argsOf()).toContain("resources config --runaway-stop=false"));
+      await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("false"));
+      const section = await region();
+      expect(section.textContent).toContain("The commands below can run again until you turn it on.");
+      // Nothing is held back now, so there is nothing to answer.
+      expect(within(section).queryByRole("button", { name: /Allow one run|Keep blocked/ })).toBeNull();
+      expect(section.textContent).not.toMatch(/allow one run/i);
+      expect(section.textContent).toContain("The agent ended its turn without fixing it.");
+      await waitFor(() => expect(toggle().disabled).toBe(false));
+      fireEvent.click(toggle());
+      await waitFor(() => expect(cli.argsOf()).toContain("resources config --runaway-stop=true"));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+
+    it("says when some of what it stopped is still running", async () => {
+      setup({}, statusWith((st) => { st.incidents = [{ ...st.incidents![2], left: true }]; }));
+      expect((await region()).textContent).toContain("Some of its processes are still running.");
+    });
+
+    it("says nothing was stopped when the list is empty or left out", async () => {
+      setup({}, statusWith((st) => { delete st.incidents; }));
+      const section = await region();
+      expect(section.textContent).toContain("Nothing has been stopped.");
+      expect(within(section).queryByRole("group")).toBeNull();
+    });
+
+    it("is hidden with an older CLI, and on Windows", async () => {
+      setup({}, statusWith((st) => { delete st.incidents; for (const key of ["runaway_stop", "run_processes", "trial_processes"]) delete st.config[key]; }));
+      await screen.findByRole("region", { name: "What’s using memory" });
+      expect(screen.queryByRole("region", { name: "Runaway protection" })).toBeNull();
+      cleanup();
+      const cli = fakeCli({ "resources status": STATUS, "resources review --all": REVIEW });
+      renderWith(<Resources />, cli, fakePlatform(cli, { strings: windowsStrings }));
+      await screen.findByRole("region", { name: "What’s using memory" });
+      expect(screen.queryByRole("region", { name: "Runaway protection" })).toBeNull();
+    });
   });
 
   it("says so when the resource lane isn't running", async () => {
     setup({}, { lines: [], code: 1, stderr: "openbox resources: the resource lane is not running" });
-    expect(await screen.findByText("Resource management isn't running")).toBeTruthy();
-    expect(screen.getByText(/Diagnostics to check this Mac/)).toBeTruthy();
+    expect(await screen.findByText("Resource management isn’t running")).toBeTruthy();
+    expect(screen.getByText(/Diagnostics to fix it/)).toBeTruthy();
+  });
+
+  it("says plainly that the read failed, without the command's own text, and offers Try again", async () => {
+    setup({}, { lines: [], code: 1, stderr: "visual fixture has no route for resources status" });
+    expect(await screen.findByText("Catalyst couldn’t read this right now. Try again.")).toBeTruthy();
+    expect(screen.queryByText(/no route/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
   it("explains the Windows limit instead of suggesting a repair", async () => {
     const cli = fakeCli({ "resources status": { lines: [], code: 1, stderr: "openbox resources: the resource lane is not running" }, "resources review --all": REVIEW });
     renderWith(<Resources />, cli, fakePlatform(cli, { strings: windowsStrings }));
     expect(await screen.findByText("Resource management isn’t available on Windows.")).toBeTruthy();
-    expect(screen.queryByText(/check this Mac/)).toBeNull();
+    expect(screen.queryByText(/Diagnostics to fix it/)).toBeNull();
   });
 });

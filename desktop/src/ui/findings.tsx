@@ -1,8 +1,6 @@
 import type { KeyboardEvent } from "react";
-import { cn } from "cn";
 import type { TodayEntry } from "../cli/types";
-import { OPENS, SettingRow, opens } from "./layout";
-import { Verdict, clock, humanize } from "./parts";
+import { humanize } from "./parts";
 
 /** Outcomes that stopped the action: a blocked call, or a prompt held before it was sent. */
 const STOPPED = new Set(["blocked", "held"]);
@@ -17,8 +15,8 @@ export function verdictOf(e: TodayEntry): string {
 
 const OUTCOMES: Record<string, string> = {
   blocked: "Blocked before it ran",
-  held: "Held before it was sent",
-  needs_answer: "Blocked until you answer",
+  held: "Stopped before it was sent",
+  needs_answer: "Waiting for you",
   allowed_once: "You allowed it once",
   allowed_always: "You allowed it always",
 };
@@ -38,7 +36,7 @@ const COMMAND_PATH = "tool_input.command";
 /** A readable title from the authoritative catalogue, with neutral fallbacks. */
 export function headlineOf(e: TodayEntry): string {
   if (e.title?.trim()) return e.title.trim();
-  return e.kind === "rule" ? "Rule block" : "Safety check";
+  return e.kind === "rule" ? "Rule block" : e.kind === "catalyst" ? "Catalyst check" : "Safety check";
 }
 
 /** Keep default rows readable without leaking captured commands or structural paths. */
@@ -57,28 +55,4 @@ export function rowKeys(open: () => void) {
       open();
     }
   };
-}
-
-/**
- * Today's findings as one-line rows; a row opens the finding (click or Return). Under the headline,
- * what the action was and what was kept of it. The group's heading already names its verdict, so a
- * row carries a verdict tag only where it differs.
- */
-export function FindingRows({ entries, verdict, onOpen, tour }: { entries: TodayEntry[]; verdict: string; onOpen: (e: TodayEntry) => void; /** The product tour's name for the first row (`data-tour`). */ tour?: string }) {
-  return entries.map((e, index) => (
-    <SettingRow
-      key={`${e.finding_id}-${e.ts}`}
-      {...opens(() => onOpen(e))}
-      data-tour={index === 0 ? tour : undefined}
-      className={cn("items-center", OPENS)}
-      title={<span className="block truncate font-normal">{headlineOf(e)}</span>}
-      description={<span className="block truncate">{[actionOf(e), actionDetailsText(e), e.report === "useful_block" && USEFUL_BLOCK_LABEL].filter(Boolean).join(" · ")}</span>}
-      control={
-        <>
-          {verdictOf(e) !== verdict && <Verdict verdict={verdictOf(e)} />}
-          <time dateTime={e.ts} className="w-16 text-right text-xs text-muted-foreground tabular-nums">{clock(e.ts)}</time>
-        </>
-      }
-    />
-  ));
 }

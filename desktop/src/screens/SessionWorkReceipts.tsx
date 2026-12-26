@@ -18,7 +18,7 @@ type Snapshot = { status: FinopsStatus; receipt: Receipt; items: ItemSummary[]; 
 
 /**
  * A session's Work Receipts: what the session cost, its tokens and tasks; its tasks in the table
- * FinOps uses (a row opens its receipt here, under a link back to these tasks); and what is recorded.
+ * Costs uses (a row opens its receipt here, under a link back to these tasks); and what is recorded.
  * It reads `finops status`, the session's `receipt` (which pins a snapshot), then its `items`.
  */
 export default function SessionWorkReceipts({ sessionRef, onOpenTimeline }: { sessionRef: string; onOpenTimeline: () => void }) {
@@ -31,7 +31,7 @@ export default function SessionWorkReceipts({ sessionRef, onOpenTimeline }: { se
  const [renaming, setRenaming] = useState<ItemSummary | null>(null);
  useEffect(() => {
   let live = true;
-  if (!sessionRef) { setError('This session has no reference to read its work by. Open it again from Sessions.'); return; }
+  if (!sessionRef) { setError('Catalyst can’t find this chat’s work. Open it again from the Workspace.'); return; }
   setError(null);
   (async () => {
    const status = await finopsRequest(runCli, 'status');
@@ -70,16 +70,16 @@ export default function SessionWorkReceipts({ sessionRef, onOpenTimeline }: { se
   {!snapshot && !error && <Loading label="Loading tasks…"/>}
   {snapshot && coding && <>
    <div className={metricRow(3)}>
-    {/* "(partial)" moves to the label, so the figure stays on one line. */}
-    <Metric label={cost.includes('partial') ? 'Estimated cost, partial' : 'Estimated cost'} value={cost.replace(/\s*\(partial\)/, '') || '—'}/>
+    {/* "priced so far" moves to the label, so the figure stays on one line. */}
+    <Metric label={cost.includes('priced so far') ? 'Estimated cost (so far)' : 'Estimated cost'} value={cost.replace(/\s*priced so far/, '') || '—'}/>
     <Metric label="Tokens" value={count(coding.tokens.total)}/>
     <Metric label="Tasks" value={snapshot.total.toLocaleString('en-US')}/>
    </div>
    <Card title="Tasks">
-    <TaskTable items={snapshot.items} outcomes={outcomes} costLabel="Session Cost" columns={DEFAULT_COLUMNS} empty="No tasks yet"
+    <TaskTable items={snapshot.items} outcomes={outcomes} costLabel="Chat cost" columns={DEFAULT_COLUMNS} empty="No tasks yet"
      onOpen={setOpen} onStatus={(item, s) => void changeStatus(item, s)} onRename={setRenaming}/>
    </Card>
-   {unassigned && unassigned.units > 0 && <Note>{unassigned.tokens.total == null ? 'Some usage has' : `${count(unassigned.tokens.total)} tokens have`} no task yet. Recent prompts are grouped within a few minutes.</Note>}
+   {unassigned && unassigned.units > 0 && <Note>{unassigned.tokens.total == null ? 'Some usage isn’t' : `${count(unassigned.tokens.total)} tokens aren’t`} linked to a task yet. Catalyst groups prompts sent a few minutes apart.</Note>}
    <FinopsCoverage summary={snapshot.receipt.summary} status={snapshot.status} device={platform.strings.device}/>
   </>}
   {renaming && <RenameTask title={renaming.title} onClose={() => setRenaming(null)} onRename={title => renameTask(runCli, renaming.id, title).then(() => setReloads(n => n + 1))}/>}

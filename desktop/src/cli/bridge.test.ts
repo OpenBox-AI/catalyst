@@ -57,13 +57,13 @@ describe("timeline bridge", () => {
     const older = fakeTransport([JSON.stringify({ ...list, projection_version: 1 })]);
     const behind = await createBridge(older).runCli(["timeline", "--session-ref", list.session_ref]).done;
     // The older CLI's snapshot still opens Raw trace, whose projection both sides read.
-    expect(behind).toEqual({ kind: "error", code: "upgrade_required", message: "Update the OpenBox CLI to use the session timeline.", snapshot: list.snapshot, session_ref: list.session_ref });
+    expect(behind).toEqual({ kind: "error", code: "upgrade_required", message: "Update Catalyst to see this chat’s history.", snapshot: list.snapshot, session_ref: list.session_ref });
     const newer = fakeTransport([JSON.stringify({ ...list, projection_version: 3 })]);
-    await expect(createBridge(newer).runCli(["timeline"]).done).resolves.toMatchObject({ kind: "error", code: "app_upgrade_required", message: "Update the OpenBox app to use the session timeline." });
+    await expect(createBridge(newer).runCli(["timeline"]).done).resolves.toMatchObject({ kind: "error", code: "app_upgrade_required", message: "Update Catalyst to see this chat’s history." });
     const newerRaw = fakeTransport([JSON.stringify({ ...JSON.parse(golden("timeline__raw.json.golden")), projection_version: 2 })]);
     await expect(createBridge(newerRaw).runCli(["timeline"]).done).resolves.toMatchObject({ kind: "error", code: "app_upgrade_required" });
     const unrelated = fakeTransport([JSON.stringify({ ...list, projection_version: 1, snapshot: "not a token!" })]);
-    expect(await createBridge(unrelated).runCli(["timeline"]).done).toEqual({ kind: "error", code: "upgrade_required", message: "Update the OpenBox CLI to use the session timeline." });
+    expect(await createBridge(unrelated).runCli(["timeline"]).done).toEqual({ kind: "error", code: "upgrade_required", message: "Update Catalyst to see this chat’s history." });
   });
 });
 
@@ -200,7 +200,7 @@ describe("parseLine", () => {
     } catch (e) {
       expect((e as SchemaMismatchError).reported).toBeNull();
       expect((e as Error).message).toBe(
-        "This OpenBox app needs CLI schema 1; installed CLI reports none",
+        "Parts of Catalyst are out of step. Update Catalyst, then reopen it.",
       );
     }
   });
@@ -212,7 +212,7 @@ describe("parseLine", () => {
     } catch (e) {
       expect(e).toBeInstanceOf(SchemaMismatchError);
       expect((e as SchemaMismatchError).reported).toBe(2);
-      expect((e as Error).message).toBe("This OpenBox app needs CLI schema 1; installed CLI reports 2");
+      expect((e as Error).message).toBe("Parts of Catalyst are out of step. Update Catalyst, then reopen it.");
     }
   });
 
@@ -364,7 +364,7 @@ describe("type guards", () => {
     expect(isConfigGet({ ...body, values: [{ key: "findings" }] })).toBe(false);
   });
 
-  it("session list", () => {
+  it("validates Workspace origins, context and requested view while preserving legacy lists", async () => {
     const body = {
       schema_version: 1,
       sessions: [
@@ -384,6 +384,17 @@ describe("type guards", () => {
     };
     expect(isSessionList(body)).toBe(true);
     expect(isSessionList({ schema_version: 1, sessions: null })).toBe(false);
+    const row = { ...body.sessions[0], origin: "user", origin_reason: "provider_user", extra: true };
+    const projected = { ...body, sessions: [row], workspace_view: "chats", origin_version: 1 };
+    const args = ["session", "list", "--workspace-view", "chats"];
+    const read = (response: unknown) => createBridge(fakeTransport([JSON.stringify(response)])).runCli(args).done;
+    await expect(read(projected)).resolves.toEqual({ kind: "document", body: projected });
+    for (const invalid of [body, { ...projected, workspace_view: "all" }, { ...projected, origin_version: 2 },
+      { ...projected, ancestors: [{ ...row, origin: "other" }] }, { ...projected, sessions: [{ ...row, origin_reason: "unsupported" }] }]) {
+      await expect(read(invalid)).resolves.toMatchObject({ kind: "error", code: "unsupported_workspace_view" });
+    }
+    const old = fakeTransport([], 2, "flag provided but not defined: -workspace-view");
+    await expect(createBridge(old).runCli(args).done).resolves.toMatchObject({ kind: "error", code: "unsupported_workspace_view" });
   });
 });
 

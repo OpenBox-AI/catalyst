@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { useApp, type RunCli } from "../app-context";
+import { useApp, useDevice, type RunCli } from "../app-context";
 import { isTimeline, type TimelineActivityDoc, type TimelineContent, type TimelineDoc, type TimelineEvidence, type TimelineGovernance, type TimelineItem } from "../cli/types";
 import { Button } from "../ui/controls";
 import { Icon } from "../ui/icons";
@@ -12,17 +12,17 @@ import { reviewReason, type TimelineSelection } from "./SessionActivityList";
 import { type Agent, commandNotice, decide, emittedAllow, executionText, CapturedText, findingTrigger, goalCheckText, HoldOutcomeDetails, StatusMark, statusOf, TOOL_OUTPUT_FINDING } from "./timeline-actions";
 
 const failureText: Record<string, string> = {
-  snapshot_expired: "This view has expired. Refresh to read the current evidence.",
+  snapshot_expired: "This is out of date. Refresh to see the latest.",
   evidence_unreadable: "The stored evidence could not be read. Retry or refresh the view.",
-  index_unavailable: "The timeline index is unavailable. You can retry or open fresh raw diagnostics.",
-  response_too_large: "The response is too large to display. Narrow your search or retry with previews.",
-  query_budget_exceeded: "This session has more evidence than one timeline read can load in time. Retry the request.",
+  index_unavailable: "Catalyst couldn’t load this chat’s history. Try again.",
+  response_too_large: "There’s too much to show at once. Search for something narrower, or choose Use previews.",
+  query_budget_exceeded: "This chat has a lot of history and took too long to load. Try again.",
   activity_not_found: "This activity is no longer available in the current view.",
   evidence_not_found: "This evidence is not available in the selected view.",
-  upgrade_required: "Update the OpenBox CLI to use the session timeline.",
-  app_upgrade_required: "Update the OpenBox app to use the session timeline.",
-  invalid_query: "The search is invalid. Search is limited to 256 UTF-8 bytes.",
-  invalid_snapshot: "This view could not be validated. Refresh to read current evidence.",
+  upgrade_required: "Update Catalyst to see this chat’s history.",
+  app_upgrade_required: "Update the Catalyst app to use the session timeline.",
+  invalid_query: "That search is too long. Try a shorter one.",
+  invalid_snapshot: "This may be out of date. Refresh to see the latest.",
 };
 const UPGRADES = ["upgrade_required", "app_upgrade_required"];
 export class TimelineReadError extends Error {
@@ -41,7 +41,7 @@ export async function readTimeline(runCli: RunCli, args: string[], mode: Timelin
 }
 export function TimelineFailure({ error, onRetry, onRefresh, onPreviews }: { error: TimelineReadError | null; onRetry: () => void; onRefresh: () => void; onPreviews?: () => void }) {
   if (!error) return null;
-  if (error.code === "response_too_large" && onPreviews) return <Stack gap="sm" className="items-start"><ErrorNote message={error.message} /><Button variant="secondary" size="sm" onClick={onPreviews}>Use Previews</Button></Stack>;
+  if (error.code === "response_too_large" && onPreviews) return <Stack gap="sm" className="items-start"><ErrorNote message={error.message} /><Button variant="secondary" size="sm" onClick={onPreviews}>Use previews</Button></Stack>;
   const refresh = error.code === "snapshot_expired" || error.code === "invalid_snapshot";
   return <Stack gap="sm" className="items-start"><ErrorNote message={error.message} />{!UPGRADES.includes(error.code) && <Button variant="secondary" size="sm" onClick={refresh ? onRefresh : onRetry}>{refresh ? "Refresh" : "Retry"}</Button>}</Stack>;
 }
@@ -56,9 +56,9 @@ const RULED = `${SECTION} border-t pt-5`;
 export function EvidenceRecord({ evidence }: { evidence: TimelineEvidence }) {
   return <section className={FIELD} aria-label="Evidence record">
     <Heading level={5}>{evidence.record.stage}</Heading>
-    <Note>{evidence.record.provider ?? "Provider unreported"} · {when(evidence.record.ts)}</Note>
+    <Note>{evidence.record.provider ?? "Agent didn’t say"} · {when(evidence.record.ts)}</Note>
     {evidence.record.err && <p className="text-sm">{evidence.record.err}</p>}
-    {evidence.representation.truncated && <Note>Evidence representation shortened for display.</Note>}
+    {evidence.representation.truncated && <Note>Shortened to fit.</Note>}
     <pre data-slot="captured-content" className={SNIPPET}>{JSON.stringify(evidence.record, null, 2)}</pre>
   </section>;
 }
@@ -76,26 +76,27 @@ export function EvidenceDetail({ sessionRef, snapshot, evidenceId, onRefresh }: 
     }).catch((e: unknown) => { if (live) setError(timelineError(e)); });
     return () => { live = false; };
   }, [runCli, sessionRef, snapshot, evidenceId, bodies, revision]);
-  return <><TimelineFailure error={error} onRetry={() => retry((n) => n + 1)} onRefresh={onRefresh} onPreviews={bodies ? () => setBodies(false) : undefined} />{!data && !error && <Loading label="Loading evidence…" lines={2} />}{data && <EvidenceRecord evidence={data} />}{data?.representation.truncated && !bodies && <div><Button variant="secondary" size="sm" onClick={() => setBodies(true)}>Load full bounded evidence</Button></div>}</>;
+  return <><TimelineFailure error={error} onRetry={() => retry((n) => n + 1)} onRefresh={onRefresh} onPreviews={bodies ? () => setBodies(false) : undefined} />{!data && !error && <Loading label="Loading evidence…" lines={2} />}{data && <EvidenceRecord evidence={data} />}{data?.representation.truncated && !bodies && <div><Button variant="secondary" size="sm" onClick={() => setBodies(true)}>Show everything</Button></div>}</>;
 }
 
 /** Claim a refusal only for a complete write that applied a block or halt. */
 function plainCheck(check: TimelineGovernance, activity: TimelineItem, agent: Agent): string {
-  const who = check.source === "safety" ? "an OpenBox safety check" : check.source === "local_constraints" ? "your session rules" : "your rules";
+  const who = check.source === "safety" ? "a Catalyst safety check" : check.source === "local_constraints" ? "this chat’s rules" : "your rules";
+  const Who = who.charAt(0).toUpperCase() + who.slice(1);
   const applied = decide(check.applied);
   const reached = activity.status !== "conflicting" && activity.status !== "block_not_applied" &&
     check.emitted && check.refused && check.write_state === "complete" && (applied === "block" || applied === "halt");
   switch (decide(check.verdict)) {
     case "block":
-      if (activity.hold_outcome?.source === "catalyst" && reached) return "OpenBox denied the original attempt.";
-      if (activity.hold_outcome && check.source === "personal_warn" && reached) return "Personal Warn held the action for a decision.";
-      return reached ? `Blocked by ${who}. The block reached ${agent.name}, so this did not run.` : `The block from ${who} has no confirmed refusal from ${agent.name}.`;
-    case "halt": return reached ? `Halted by ${who}. The halt reached ${agent.name}, so this did not run.` : `The halt from ${who} has no confirmed refusal from ${agent.name}.`;
+      if (activity.hold_outcome?.source === "catalyst" && reached) return "Catalyst denied the original attempt.";
+      if (activity.hold_outcome && check.source === "personal_warn" && reached) return "Catalyst paused this so you could decide.";
+      return reached ? `Blocked by ${who}. ${agent.name} got the message, so this didn’t run.` : `${Who} blocked this, but we can’t confirm ${agent.name} stopped. Check the result below.`;
+    case "halt": return reached ? `Stopped by ${who}. ${agent.name} got the message, so this didn’t run.` : `${Who} stopped this, but we can’t confirm ${agent.name} stopped. Check the result below.`;
     case "warn": return `Warning from ${who}.`;
     case "hold": return `Held for ${activity.hold_outcome ? "a decision" : "your approval"} by ${who}.`;
     case "allow": return `Allowed by ${who}.`;
-    case "not_checked": return `This check was inconclusive (${who}).`;
-    case "unknown": return `OpenBox returned a decision this app does not recognise (${check.verdict}).`;
+    case "not_checked": return `${Who} couldn’t decide on this one.`;
+    case "unknown": return "Catalyst made a decision this version of the app can’t show. Update Catalyst to see it.";
   }
 }
 const capturedValue = (field: TimelineContent | undefined) => (field?.state === "captured" ? field.value ?? "" : undefined);
@@ -110,7 +111,7 @@ const EXPLAINED = new Set(["block", "halt", "hold", "warn", "not_checked"]);
 function CapturedField({ name, field, shortened, tool }: { tool?: string; name?: string; field: TimelineContent; shortened?: boolean }) {
   return <section className={FIELD}>{name && <Heading level={5}>{name}</Heading>}
     <CapturedText value={field.value ?? ""} tool={tool} className={SNIPPET} slot="captured-content" />
-    {field.redacted && <Note>Secrets were redacted at recording.</Note>}
+    {field.redacted && <Note>Secrets were removed before saving.</Note>}
     {field.truncated && <Note>The source was truncated when recorded.</Note>}
     {shortened && <Note>Preview shortened for display; the stored source may contain more.</Note>}
   </section>;
@@ -120,6 +121,7 @@ type DetailBodyProps = { sessionRef: string; snapshot: string; data: TimelineAct
 
 function DetailBody({ sessionRef, snapshot, data, selection, agent, bodies, busy, onBodies, onOpenGoal, onMarkedWrong }: DetailBodyProps) {
   const { activity, content } = data;
+  const device = useDevice();
   const checks = [...new Set(data.checks.map((check) => plainCheck(check, activity, agent)))];
   const findings = activity.findings ?? [];
   const outputFinding = findings.some((finding) => finding.tool_output);
@@ -138,37 +140,37 @@ function DetailBody({ sessionRef, snapshot, data, selection, agent, bodies, busy
   const message = content.message?.state === "captured" || content.message?.state === "capture_disabled" ? content.message : undefined;
   const truncated = Object.values(data.representation_truncated ?? {}).some(Boolean);
   // One button reads every field in full; it closes the last section that shows captured text.
-  const loadFull = !bodies && truncated && <div><Button variant="secondary" size="sm" disabled={busy} onClick={onBodies}>Load Full Content</Button></div>;
+  const loadFull = !bodies && truncated && <div><Button variant="secondary" size="sm" disabled={busy} onClick={onBodies}>Load full content</Button></div>;
   return <>
-    {(checks.length > 0 || findings.length > 0 || denied || selection.review || goalCheck) && <section className={RULED}><Heading level={4}>OpenBox checks</Heading>
+    {(checks.length > 0 || findings.length > 0 || denied || selection.review || goalCheck) && <section className={RULED}><Heading level={4}>Catalyst checks</Heading>
       {checks.map((sentence) => <p key={sentence} className="text-sm">{sentence}</p>)}
       {outputFinding && <p className="text-sm">{TOOL_OUTPUT_FINDING}</p>}
       {findings.length > 0 && <p data-slot="finding-trigger" className="text-sm wrap-anywhere">Trigger{" "}{[...new Set(findings.map(findingTrigger))].join(", ")}</p>}
       {activity.status === "not_checked" && activity.check_reason && reasonText(activity.check_reason) !== reason && <p className="text-sm">{activity.check_reason}</p>}
       {checkReason && <p data-slot="check-reason" className="text-sm whitespace-pre-wrap wrap-anywhere">Reason: {reason}.</p>}
       {activity.kind === "tool" && activity.status === "not_checked" && <p className="text-sm">
-        {data.checks.some(emittedAllow) && "OpenBox sent an allow decision. "}{executionText[activity.execution]}
+        {data.checks.some(emittedAllow) && "Catalyst allowed this. "}{executionText[activity.execution]}
       </p>}
       {goalCheck && <p data-slot="goal-check" className="text-sm text-muted-foreground">{goalCheckText(goalCheck)}</p>}
-      {denied && <p className="text-sm">OpenBox did not decide this one: {agent.product} refused it on its own.{reason ? ` Reason: ${reason}.` : ""}</p>}
+      {denied && <p className="text-sm">Catalyst did not decide this one: {agent.product} refused it itself.{reason ? ` Reason: ${reason}.` : ""}</p>}
       {selection.review && <p className="text-sm">{selection.label}{selection.review.reason ? ` because ${reviewReason(selection.review.reason, agent)}` : ""}.</p>}
-      {onOpenGoal && data.checks.some((check) => check.source === "local_constraints") && <div><Button variant="link" className="h-auto px-0" onClick={onOpenGoal}>Open Goal & Rules</Button></div>}
+      {onOpenGoal && data.checks.some((check) => check.source === "local_constraints") && <div><Button variant="link" className="h-auto px-0" onClick={onOpenGoal}>Open Goal & rules</Button></div>}
     </section>}
-    {activity.hold_outcome && <section className={RULED}><Heading level={4}>Hold outcome</Heading>
+    {activity.hold_outcome && <section className={RULED}><Heading level={4}>What happened after the pause</Heading>
       <HoldOutcomeDetails outcome={activity.hold_outcome} />
     </section>}
     {data.occurrences?.length ? <section data-slot="detail-occurrences" className={RULED}><Heading level={4}>Was it wrong?</Heading>
-      <Note>If a check should not have interrupted this, mark it wrong. Your answer stays on this machine.</Note>
+      <Note>If a check shouldn’t have stopped this, mark it wrong. Your answer stays on this {device}.</Note>
       <OccurrenceList occurrences={data.occurrences} onMarked={(id) => onMarkedWrong?.(selection.id, id)} />
     </section> : null}
     {message && <section className={RULED}><Heading level={4}>Message</Heading>
-      {message.state === "captured" ? <CapturedField field={message} shortened={data.representation_truncated?.message} /> : <Note>Capture is off</Note>}
+      {message.state === "captured" ? <CapturedField field={message} shortened={data.representation_truncated?.message} /> : <Note>Not saved — turn on Save prompts and commands in Settings › Privacy</Note>}
       {!inputOutput && loadFull}
     </section>}
     {inputOutput && <section className={RULED}><Heading level={4}>Input and output</Heading>
       {notice && <section className={FIELD}><Heading level={5}>Input</Heading><Note>{notice}</Note></section>}
       {fields.map(({ name, field, key }) => <CapturedField key={name} name={name} field={field} tool={key === "input" ? activity.tool : undefined} shortened={data.representation_truncated?.[key]} />)}
-      {!notice && fields.length === 0 && <Note>Capture is off</Note>}
+      {!notice && fields.length === 0 && <Note>Not saved — turn on Save prompts and commands in Settings › Privacy</Note>}
       {loadFull}
     </section>}
     <div className="border-t pt-5"><PreserveEvidence sessionRef={sessionRef} snapshot={snapshot} activityId={selection.id} /></div>

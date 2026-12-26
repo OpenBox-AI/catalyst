@@ -27,6 +27,9 @@ unclear: anything else.
 A rule that forbids something ("do not", "never") is action or unclear, never workflow.
 When a rule names a specific moment, list in commandTriggers the command prefixes that are that moment and label it action;
 otherwise leave commandTriggers empty. Only an action rule has command prefixes.
+Set subject to "ui" only for a workflow that applies specifically to creating or changing
+a visual interface, such as checking contrast when styling a screen. For a general duty,
+a mixed or ambiguous subject, a prohibition or an action, use "unspecified".
 
 "Plan each change with a definition of done and confirm it with me" -> workflow.
 "After you finish a fix, ask me whether to open a pull request" -> action, commandTriggers ["gh pr create", "hub pull-request"].

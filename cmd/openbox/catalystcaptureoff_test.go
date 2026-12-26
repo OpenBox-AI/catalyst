@@ -20,6 +20,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/client/fakecore"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
@@ -175,6 +176,9 @@ func runCatalystEgressSession(t *testing.T, capture bool) catalystEgress {
 	// A judged session rule holds the action, and with autonomous judging off
 	// the agent asks the developer in chat.
 	write := map[string]string{"command": "printf '%s\\n' '" + catalystEgressSentinel + "' > notes.txt"}
+	if first := preToolUse("toolu_corrected", "Bash", write); !strings.Contains(first, hookflowtest.OnlyCorrected) {
+		t.Fatalf("the first hold is not a correction: %s", first)
+	}
 	held := preToolUse("toolu_hold", "Bash", write)
 	if !strings.Contains(held, `"permissionDecision":"deny"`) || !catalystChatLabel.MatchString(held) {
 		t.Fatalf("the judged rule did not hold the action for a chat question: %s", held)

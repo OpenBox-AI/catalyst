@@ -1,16 +1,17 @@
 # Architecture
 
-One static Go binary, one engine, and one thin **adapter** per coding tool.
-Adding a tool means writing an adapter, not changing the engine.
+The Go CLI runs a shared governance engine. Each coding tool has its own
+**adapter** for native events, installation and responses. Packaged installations
+also include platform helpers and the Jev scorer.
 
-OpenBox has two interfaces over the same local engine: the **desktop app** is
+Catalyst has two interfaces over the same local engine: the **desktop app** is
 the primary workflow for people (setup, review and settings), and the
 **`openbox` CLI** is the alternative for agents, automation and terminal
 users. Both interfaces read the local store; local history is available in
-Personal mode and does not depend on an OpenBox organization.
+Personal mode and does not depend on an organization.
 
 `openbox` does not have its own hosted backend. In Organization mode it
-onboards the developer's machine onto the pipeline the OpenBox platform runs
+onboards the developer's machine onto the pipeline the organization platform runs
 for production agents: each installed tool registers as an agent
 (`kind=developer`), each coding session is a child record of that agent, and
 events go to the same `/api/v3/governance/evaluate` endpoint with the same auth
@@ -22,16 +23,16 @@ respective providers.
 
 | Term | Meaning |
 |---|---|
-| **Platform** | The OpenBox service `openbox` talks to. Two parts: **core** (data plane: receives events, evaluates policy) and **backend** (control plane: agents, policies, approvals, dashboard). |
+| **Platform** | The organization service that the `openbox` CLI contacts. Two parts: **core** (data plane: receives events, evaluates policy) and **backend** (control plane: agents, policies, approvals, dashboard). |
 | **Provider** / **tool** | A supported coding tool: `claude-code`, `codex` or `muse` (Muse Code). |
 | **Adapter** | The per-tool code that reads the tool's native hook payload, maps it to the common event, and writes the tool's expected hook response. |
 | **Engine** | The tool-independent code every adapter runs on (`hookflow`): queueing, delivery, enforcement, approvals, halts. |
 | **Agent** | The identity one tool install has on the platform. One per tool per machine. |
 | **Session** / **run** | One coding session. A run is one uninterrupted stretch of it; `--resume` continues a session in a new run. |
-| **Gated event** | A tool call or a prompt. It waits for required local review and, when applicable, the platform's verdict before the action runs. Everything else is sent in the background. |
+| **Gated event** | An event that waits for a decision before the action runs. Examples include tool calls, prompts and Muse’s pre-send model checks. [Provider coverage](coverage.md#1-lifecycle-coverage-matrix) |
 | **Verdict** | The platform's answer for a gated event: allow, block, require approval, or halt. |
-| **Catalyst** | The local pre-action review that combines native security with active goal, session, repository and personal checks before a gated action reaches the provider. |
-| **Jev** | The on-device scorer for contextual rules, goal alignment and an advisory security assessment. Each rule’s configured action determines whether an inconclusive check holds the call for review or is only recorded ([outcomes](coverage.md#4a-local-constraint-coverage)). |
+| **Catalyst review** | The local pre-action review that combines native security with active goal, session, repository and personal checks before a gated action reaches the provider. |
+| **Jev** | The on-device scorer for contextual rules, goal alignment, uncertain security findings and background rule review. Each rule’s configured action determines whether an inconclusive check holds the call, gives a warning or only records the result ([outcomes](coverage.md#4a-local-constraint-coverage)). |
 | **Halt latch** | A small local file written after a HALT verdict. It refuses the rest of that run locally, without asking the platform again. |
 | **Lane** | A local background service. The model-call lanes are `transport` (HTTPS proxy) and `telemetry` (OTLP receiver). The resource lane manages local resources and Vault grants. |
 | **Content capture** | The per-tool `content_capture` setting controls body capture for local history and platform reporting. Eligible Catalyst scoring remains on-device with either setting. |
@@ -47,9 +48,9 @@ flowchart LR
   dev(["Developer"]):::person
   admin(["Organization administrator"]):::person
   tool["Claude Code / Codex / Muse Code"]:::external
-  ob["OpenBox desktop and CLI"]:::system
+  ob["Catalyst desktop and CLI"]:::system
   model["Configured model provider"]:::external
-  platform["OpenBox platform"]:::external
+  platform["organization platform"]:::external
   vault["Approved Vault destination"]:::external
   ci["CI pipeline"]:::external
   dev -->|uses| ob
@@ -88,7 +89,7 @@ flowchart LR
     desktop["Desktop app"]:::container
     cli["CLI"]:::container
   end
-  core["OpenBox Core"]:::external
+  core["Organization service"]:::external
   tool -->|hook calls| hook
   tool -->|relay or telemetry| capture
   hook -->|gated evaluation| core
@@ -165,7 +166,7 @@ flowchart LR
     cfg["<b>Settings</b><br/>internal/adapters/common/devconfig"]:::component
     client["<b>Core client</b><br/>internal/client<br/>auth, wire payload, verdicts"]:::component
   end
-  core["<b>OpenBox core</b>"]:::external
+  core["<b>Organization service</b>"]:::external
   tool -- "hook event" --> adapter
   adapter -- "common event" --> engine
   engine --> catalyst
@@ -187,8 +188,8 @@ flowchart LR
 ```mermaid
 sequenceDiagram
   participant T as Coding tool
-  participant H as OpenBox hook
-  participant C as OpenBox Core
+  participant H as Catalyst hook
+  participant C as Organization service
   T->>H: PreToolUse
   H->>H: Apply local security, rule and goal checks
   alt Final local block
@@ -226,23 +227,43 @@ The hook applies the security checks, active rules and session goal before
 dispatch. Jev scores eligible evidence on-device with content capture on or
 off. The goal check skips verified inspection, including recognized read-only
 shell commands. An unfamiliar tool or a delegated prompt still needs evaluation.
-Private evidence stays out of the scorer. A rule asking for review can
-hold an inconclusive result, while Jev’s independent security assessment is
-advisory. Personal rules are evaluated locally.
+Private action bodies stay out of the scorer. Personal rules are evaluated locally.
+
+### How a security decision is made
+
+A decision describes the checks that ran. It cannot establish that a provider delivered or executed the action.
+
+1. The hook, browser relay, MCP guard, CLI diagnostic, proxy inspector or resident scanner selects a checkpoint and snapshots its policy. Proxy inspection stays off the forwarding path.
+2. The checks produce [findings](../internal/safety/decision/finding.go). The [Proof readers](../internal/safety/proof/assemble/scan.go) classify the current tool call and its targets. [What they read](coverage.md#what-the-proof-readers-see) depends on the tool. They do not join separate calls.
+3. [Evaluate](../internal/safety/decision/evaluate.go) takes the first matching [row](../internal/safety/decision/rows.yaml) for each finding and selects its mode column. [Generated Proof rows](../internal/safety/decision/rows_proof.yaml) share the same table. The strongest action wins. Table order breaks ties.
+4. If an uncertain finding wins a Catalyst tool check, [the resolver](../internal/safety/decision/askjev.go) asks Jev once and evaluates the same inputs with the answer. An independent stronger finding still applies. [Mode and outage behavior](coverage.md#4a-local-constraint-coverage) determines whether review is required.
+5. The lane applies the decision through its native channel. A releasable hold binds to the exact action. The local decision journal records the policy, finding classifications, observation digests and deciding row separately from the Core outbox.
+6. After the decision, an existing warm spare Jev stream can review eligible confident outcomes. Live work has priority. A disagreement is available in [Rule Review](operations.md#review-local-security-decisions) and cannot change the original action.
+
+The local expression compiler uses CEL and generated protobuf facts. Hostname classification uses the bundled public suffix list. [Dependency checks](../internal/depguard/guards_test.go) restrict these imports to the corresponding Proof packages.
 
 Packaged hooks share one local Jev inference worker
 per user and scorer revision. Initial setup downloads one model based on available
 memory. Hooks reuse that model across requests and upgrades. The worker exits
 after 60 seconds without a request. The next request reloads the file from disk.
 
-Autonomous judging selects the reviewer for eligible rule, goal, privacy and
-bundled ATR holds. The acting agent reviews with the switch on. With it off,
-the developer answers in the main coding-agent chat. Releasing an eligible
+**Let my agent decide** (`local_constraints.autonomous_judging`) selects the
+reviewer for eligible rule, goal, privacy and bundled ATR holds. The acting
+agent reviews with the switch on. With it off, which is the default, the
+developer answers in the main coding-agent chat, including a Claude Code background session. Releasing an eligible
 hard block also requires a system confirmation outside chat. Organization ATR
 policy, unreadable session state and an action the developer already declined
 stay blocked. The hook rechecks the exact retry against current findings and
 policy before the normal provider gate. A review decision, authorization and
 observed execution are distinct events.
+
+The first refusal for a finding gives the agent a fixed correction from a
+table and asks nobody. The same action again starts the review above. A short
+list of action types in the session state records silently when several steps
+together look harmful. Neither can clear a finding or release an action.
+
+[Routing](operations.md#guided-answers-to-held-actions) ·
+[Local records](data-and-privacy.md) ·
 [Review and retry behavior](operations.md#agent-decisions-for-catalyst-denials)
 
 ### Why Core remains the platform decider
@@ -269,11 +290,11 @@ Organization setup registers each installed coding tool as a developer agent. Th
 | Transport | Calls routed through the optional macOS system PAC. Only [allowlisted destinations](../internal/transport/hosttable.go) are decrypted. Tools that ignore the system proxy remain outside this lane. |
 | Legacy gateway | Base-URL relay retained on older installations. New setups use the supported lanes above. |
 
-OpenBox elects one usage producer per provider to avoid double counting. A Muse pre-send gate is a policy decision, separate from the usage record. Turning on the relay changes machine-wide proxy settings and trust, so it requires consent. Install and verify the listener before pointing traffic at it. Restore routing before stopping it. [Coverage by provider](coverage.md#1b-model-call-coverage-matrix)
+Catalyst elects one usage producer per provider to avoid double counting. A Muse pre-send gate is a policy decision, separate from the usage record. Turning on the relay changes machine-wide proxy settings and trust, so it requires consent. Install and verify the listener before pointing traffic at it. Restore routing before stopping it. [Coverage by provider](coverage.md#1b-model-call-coverage-matrix)
 
 ### Developer session timeline
 
-The timeline separates the policy verdict, its delivery, developer authorization and observed execution. A denied attempt and a later successful retry are different events. Missing evidence stays unknown. The [projection](../internal/readindex/timeline_query.go) groups events for one session. The desktop reads its [versioned contract](../api/timeline.v1.schema.json).
+The timeline separates the policy verdict, its delivery, developer authorization and observed execution. A denied attempt and a later successful retry are different events. Missing evidence stays unknown. The [projection](../internal/readindex/timeline_query.go) groups events for one session. Its [decision summary](../internal/timeline/decision-summary.go) counts questions, corrections and stopped actions from the same records, and leaves out a number that was not recorded. The desktop reads its [versioned contract](../api/timeline.v1.schema.json).
 
 ### Local store
 

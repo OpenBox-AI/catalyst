@@ -164,8 +164,10 @@ func configKeys() []configKey {
 		configKey{Key: "org_constraints", Scope: "tool", Type: "bool", Applies: "immediate", Advanced: true, env: devconfig.EnvOrgConstraints},
 		configKey{Key: "approval_hold_ms", Scope: "tool", Type: "int", Max: 3_600_000, Unit: "milliseconds", Applies: "immediate", Advanced: true, env: devconfig.EnvApprovalHold},
 		configKey{Key: "mode", Scope: "tool", Type: "enum", Values: []string{devconfig.ModeCloud, devconfig.ModeStandalone}, Applies: "reinit", ReadOnly: true, ChangedBy: "init --standalone or auth", env: devconfig.EnvMode},
-		configKey{Key: "backend_url", Scope: "tool", Type: "string", Applies: "reinit", ReadOnly: true, ChangedBy: "auth", env: devconfig.EnvBackendURL},
-		configKey{Key: "core_url", Scope: "tool", Type: "string", Applies: "reinit", ReadOnly: true, ChangedBy: "auth", env: devconfig.EnvBaseURL},
+		configKey{Key: "backend_url", Scope: "tool", Type: "string", Applies: "reinit", ReadOnly: true, ChangedBy: "auth"},
+		configKey{Key: "core_url", Scope: "tool", Type: "string", Applies: "reinit", ReadOnly: true, ChangedBy: "auth"},
+		// The organization alias the saved login is for, so a connection made in a terminal is named too.
+		configKey{Key: "organization", Scope: "tool", Type: "string", Applies: "reinit", ReadOnly: true, ChangedBy: "auth"},
 	)
 	return keys
 }
@@ -311,6 +313,7 @@ func (a *app) toolValues(tool string) ([]configValue, error) {
 		return nil, err
 	}
 	cfg, loadErr := devconfig.Load(path)
+	endpoints, endpointErr := devconfig.ReportEndpoints(cfg)
 	settingsEnv := map[string]string{}
 	if tool == string(provider.ClaudeCode) {
 		settingsEnv = activation.CurrentEnv(claudeSettingsPath(a.homeDir()))
@@ -369,10 +372,40 @@ func (a *app) toolValues(tool string) ([]configValue, error) {
 			}
 		case "mode":
 			v.Value, v.Source = firstNonEmptyStr(cfg.Mode, devconfig.ModeCloud), "user"
-		case "backend_url":
-			v.Value, v.Source = cfg.BackendURL, "user"
-		case "core_url":
-			v.Value, v.Source = cfg.BaseURL, "user"
+			// A managed lock wins over dev.json and `init --standalone`, so the
+			// mode it fixes is the one reported, with the lock as its source.
+			if locked, ok := devconfig.ManagedModeLock(); ok {
+				v.Value, v.Source = locked, string(devconfig.SourceManaged)
+			}
+		case "backend_url", "core_url":
+			switch {
+			case loadErr != nil:
+				v.Source, v.Reason = "invalid", "cannot read the tool configuration"
+			case endpointErr != nil:
+				v.Source, v.Reason = "invalid", endpointErr.Error()
+			case k.Key == "core_url":
+				v.Value, v.Source = endpoints.Core, string(endpoints.CoreSource)
+				if endpoints.CoreSource == devconfig.SourceEnv {
+					v.Reason = devconfig.EnvBaseURL
+				}
+			default:
+				v.Value, v.Source = endpoints.Backend, string(endpoints.BackendSource)
+				if endpoints.BackendSource == devconfig.SourceEnv {
+					v.Reason = devconfig.EnvBackendURL
+				}
+			}
+		case "organization":
+			alias, _, err := devconfig.ResolveOrganizationWithSource()
+			switch {
+			case err != nil:
+				v.Source, v.Reason = "invalid", err.Error()
+			case alias == "":
+				v.Value, v.Source = nil, "unset"
+			case !devconfig.RequireEnrollment && strings.TrimSpace(os.Getenv(devconfig.EnvOrganization)) != "":
+				v.Value, v.Source, v.Reason = alias, "env", devconfig.EnvOrganization
+			default:
+				v.Value, v.Source = alias, "user"
+			}
 		default:
 			b, src, ok := devconfig.ResolveBoolAtWithSource(path, k.Key)
 			if !ok {

@@ -19,17 +19,17 @@ fn setup_wording(os: &str) -> SetupWording {
         "windows" => SetupWording {
             checking: "Checking your PC",
             hooks_approval: "Approve the Windows administrator prompt",
-            notifications: "Setup is complete. Enable notifications in Windows Settings when ready.",
+            notifications: "Setup is complete. Turn on notifications in Windows Settings when you’re ready.",
         },
         "macos" => SetupWording {
             checking: "Checking your Mac",
             hooks_approval: "Enter an administrator's name and password in the macOS prompt",
-            notifications: "Setup is complete. Enable notifications in System Settings when ready.",
+            notifications: "Setup is complete. Turn on notifications in System Settings when you’re ready.",
         },
         _ => SetupWording {
             checking: "Checking your computer",
             hooks_approval: "Approve the administrator prompt",
-            notifications: "Setup is complete. Enable notifications in your system settings when ready.",
+            notifications: "Setup is complete. Turn on notifications in your system settings when you’re ready.",
         },
     }
 }
@@ -86,6 +86,10 @@ pub struct SetupState {
     jev: Option<JevProgress>,
     #[serde(skip_serializing_if = "Option::is_none")]
     admin_failure: Option<AdminStepOutcome>,
+    /// Setup is ready for the administrator step and waits for the developer: the app asks first,
+    /// and macOS asks for the password only after Continue. "hooks" or "enrollment".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    awaiting_admin: Option<String>,
 }
 #[derive(Clone, Serialize)]
 struct JevProgress {
@@ -115,6 +119,7 @@ impl Default for SetupState {
             progress: None,
             jev: None,
             admin_failure: None,
+            awaiting_admin: None,
         }
     }
 }
@@ -132,6 +137,8 @@ pub struct Setup {
     done: tokio::sync::Notify,
     /// Wakes an open administrator prompt so Cancel can stop it.
     prompt: tokio::sync::Notify,
+    /// The developer's answer to "Allow administrator access?", while setup waits for it.
+    admin_gate: Mutex<Option<tokio::sync::oneshot::Sender<bool>>>,
     /// Agents whose administrator step this app saw apply. Rollback cannot
     /// undo it, so it lasts until a commit or Remove.
     admin_applied: Mutex<Vec<String>>,
@@ -178,7 +185,7 @@ pub(crate) fn exclusive_operation(
         .operation
         .clone()
         .try_write_owned()
-        .map_err(|_| "Another OpenBox operation is in progress".into())
+        .map_err(|_| "Another Catalyst operation is in progress".into())
 }
 pub(crate) async fn wait_ordinary_operation(
     app: &tauri::AppHandle,
@@ -206,7 +213,7 @@ impl Setup {
         // time to finish before asking the user to retry a protection action.
         tokio::time::timeout(Duration::from_secs(5), self.wait_exclusive())
             .await
-            .map_err(|_| "Another OpenBox operation is in progress".into())
+            .map_err(|_| "Another Catalyst operation is in progress".into())
     }
 
     async fn wait_exclusive(&self) -> tokio::sync::OwnedRwLockWriteGuard<()> {
@@ -287,8 +294,8 @@ pub(crate) async fn inspect_cleanup_journal(app: &tauri::AppHandle) -> Result<Va
 fn cleanup_allowed(document: &Value) -> Result<(), String> {
     match document.get("recovery_required").and_then(Value::as_bool) {
         Some(false) => Ok(()),
-        Some(true) => Err("Setup recovery is still pending. Choose Retry Recovery and wait for local restoration to finish before uninstalling. The recovery journal was kept.".into()),
-        None => Err("The bundled CLI did not verify setup recovery. No uninstall changes were made.".into()),
+        Some(true) => Err("A previous setup is still being undone. Choose Retry recovery and wait for it to finish before removing Catalyst.".into()),
+        None => Err("Catalyst couldn’t confirm the earlier setup was undone, so nothing was removed. Try again.".into()),
     }
 }
 
@@ -391,7 +398,7 @@ fn validate(request: &SetupRequest) -> Result<(), String> {
         return Err("Choose each supported coding agent at most once".into());
     }
     if !["standalone", "org"].contains(&request.mode.as_str()) {
-        return Err("Choose standalone or organization setup".into());
+        return Err("Choose personal or organization setup".into());
     }
     let model = &request.default_model;
     if !request.providers.contains(&model.provider)
@@ -406,7 +413,7 @@ fn validate(request: &SetupRequest) -> Result<(), String> {
         let org = request
             .organization
             .as_ref()
-            .ok_or("Organization setup needs its connection details")?;
+            .ok_or("Organization setup needs its connection details.")?;
         for url in [&org.backend_url, &org.core_url] {
             let parsed = reqwest::Url::parse(url).map_err(|_| "Invalid organization address")?;
             if parsed.scheme() != "https"
@@ -426,7 +433,7 @@ fn verify_prerequisites(request: &SetupRequest, document: &Value) -> Result<(), 
     let tools = document
         .get("tools")
         .and_then(Value::as_array)
-        .ok_or("Prerequisite checks did not list coding agents")?;
+        .ok_or("Catalyst couldn’t find your agents. Check again.")?;
     for selected in &request.providers {
         if !tools.iter().any(|tool| {
             tool.get("provider").and_then(Value::as_str) == Some(selected)
@@ -434,7 +441,7 @@ fn verify_prerequisites(request: &SetupRequest, document: &Value) -> Result<(), 
                 && tool.get("sign_in").and_then(Value::as_str) == Some("signed_in")
         }) {
             return Err(format!(
-                "{selected} must be installed and signed in. Recheck prerequisites."
+                "{selected} must be installed and signed in. Check again."
             ));
         }
     }
@@ -465,7 +472,7 @@ fn verify_prerequisites(request: &SetupRequest, document: &Value) -> Result<(), 
             })
         });
     if !offered {
-        return Err("The selected model is no longer available. Recheck prerequisites.".into());
+        return Err("The selected model is no longer available. Check again.".into());
     }
     Ok(())
 }
@@ -705,7 +712,7 @@ pub(crate) async fn lanes_need_reconcile(
     let result = invoke(app, runner, program, "check-lanes", None, None, false).await?;
     result["needs_reconcile"]
         .as_bool()
-        .ok_or_else(|| "OpenBox services returned no reconciliation status.".into())
+        .ok_or_else(|| "Catalyst services returned no reconciliation status.".into())
 }
 
 pub(crate) async fn ensure_resources(
@@ -831,6 +838,32 @@ fn cancelled(app: &tauri::AppHandle) -> Result<(), String> {
         Ok(())
     }
 }
+/// Shows "Allow administrator access?" in the app and waits for the answer: Some(true) for
+/// Continue, Some(false) for Not now, None when setup was cancelled meanwhile.
+async fn ask_before_admin_prompt(app: &tauri::AppHandle, phase: &AdminPhase) -> Option<bool> {
+    let setup = app.state::<Setup>();
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    *setup.admin_gate.lock().unwrap_or_else(|p| p.into_inner()) = Some(answer);
+    publish(app, |s| s.awaiting_admin = Some(phase.name().into()));
+    let result = tokio::select! {
+        given = answered => given.ok(),
+        () = prompt_cancelled(app) => None,
+    };
+    setup.admin_gate.lock().unwrap_or_else(|p| p.into_inner()).take();
+    publish(app, |s| s.awaiting_admin = None);
+    result
+}
+
+/// The developer's answer to "Allow administrator access?": Continue (true) or Not now (false).
+#[tauri::command]
+pub fn answer_admin_access(app: tauri::AppHandle, allow: bool) -> Result<(), String> {
+    let gate = app.state::<Setup>().admin_gate.lock().unwrap_or_else(|p| p.into_inner()).take();
+    let Some(gate) = gate else {
+        return Err("Setup isn’t waiting for administrator access.".into());
+    };
+    gate.send(allow).map_err(|_| "Setup stopped before the answer arrived.".into())
+}
+
 /// Finishes when Cancel is chosen, including before this was awaited.
 async fn prompt_cancelled(app: &tauri::AppHandle) {
     let setup = app.state::<Setup>();
@@ -1123,7 +1156,7 @@ async fn apply(
     crate::startup_upgrade::check_replacement(app).await?;
     cancelled(app)?;
     crate::install::check_setup_install(&paths)?;
-    stage(app, "Installing OpenBox");
+    stage(app, "Installing Catalyst");
     let stable = crate::install::cli_path().map_err(|e| e.to_string())?;
     let store = app.state::<crate::notify::NotificationStore>();
     let receipt = json!({"schema_version":1,"complete":true,"mode":request.mode});
@@ -1160,6 +1193,14 @@ async fn apply(
         .unwrap_or_else(|p| p.into_inner()) = Some(id.clone());
     cancelled(app)?;
     let prepare = begun["prepare_jev"].as_bool().ok_or("Setup did not report model requirements")?;
+    // The first protected engine installation copies the verified model from
+    // this transaction. Organization enrollment may need that engine before login.
+    let prepare_before_login = prepare && request.mode == "org";
+    if prepare_before_login {
+        invoke(app, runner, &program, "prepare-jev", Some(&id), Some(json!({})), true).await?;
+        publish(app, |s| s.jev = None);
+        cancelled(app)?;
+    }
     let local = async {
         let report = tauri::async_runtime::spawn_blocking(move || {
             crate::install::ensure(&paths, &crate::install::probe_version, false)
@@ -1188,6 +1229,18 @@ async fn apply(
                 .organization
                 .as_ref()
                 .ok_or("Missing organization details")?;
+            add_stages(app, 1);
+            stage(app, "Preparing secure organization sign-in");
+            let outcome = admin_step(app, runner, &program, &id, AdminPhase::Enrollment).await;
+            if !outcome.ok {
+                if matches!(outcome.kind.as_deref(), Some("cancelled" | "not_admin")) {
+                    usage.failure_reason = Some("permission_denied");
+                }
+                let message = outcome.detail.clone().unwrap_or_else(|| "Could not prepare organization sign-in".into());
+                publish(app, |s| s.admin_failure = Some(outcome));
+                return Err(message);
+            }
+            cancelled(app)?;
             stage(app, "Connecting to your organization");
             run_choice(app, runner, &program, &id, vec!["auth".into()], Some(json!({"backend_url":org.backend_url,"core_url":org.core_url,"organization":org.organization}))).await?;
         }
@@ -1245,7 +1298,7 @@ async fn apply(
         cancelled(app)?;
         Ok(report)
     };
-    let report = if prepare {
+    let report = if prepare && !prepare_before_login {
         let download_runner = crate::cli::Runner::new();
         let download = async {
             invoke(app, &download_runner, &program, "prepare-jev", Some(&id), Some(json!({})), true).await?;
@@ -1263,8 +1316,8 @@ async fn apply(
     };
     cancelled(app)?;
     add_stages(app, 1);
-    stage(app, "Installing protection");
-    let outcome = admin_step(app, runner, &program, &id).await;
+    stage(app, "Turning on checks");
+    let outcome = admin_step(app, runner, &program, &id, AdminPhase::Hooks).await;
     if !outcome.ok {
         if matches!(outcome.kind.as_deref(), Some("cancelled" | "not_admin")) {
             usage.failure_reason = Some("permission_denied");
@@ -1274,7 +1327,7 @@ async fn apply(
         return Err(message);
     }
     cancelled(app)?;
-    stage(app, "Checking your agents are protected");
+    stage(app, "Making sure your agents are checked");
     usage.step(app, "verification_started");
     usage.failure_reason = Some("verification_failed");
     invoke(
@@ -1473,7 +1526,7 @@ pub async fn remove_setup_admin_hooks(app: tauri::AppHandle) -> Result<SetupStat
         return Ok(current_status(&app));
     }
     if ready(&app) {
-        return Err("OpenBox is set up on this computer, so its hooks stay. Use Uninstall OpenBox to remove them.".into());
+        return Err("Catalyst is set up on this computer, so its hooks stay. Use Remove Catalyst to remove them.".into());
     }
     if setup
         .active
@@ -1486,7 +1539,7 @@ pub async fn remove_setup_admin_hooks(app: tauri::AppHandle) -> Result<SetupStat
         Ok(operation) => operation,
         Err(_) => {
             setup.active.store(false, Ordering::SeqCst);
-            return Err("Wait for the current OpenBox operation before removing the hooks".into());
+            return Err("Wait for the current Catalyst operation before removing the hooks".into());
         }
     };
     setup.cancelled.store(false, Ordering::SeqCst);
@@ -1494,7 +1547,7 @@ pub async fn remove_setup_admin_hooks(app: tauri::AppHandle) -> Result<SetupStat
     phase(
         &app,
         "running",
-        "Removing OpenBox's administrator-owned hooks…",
+        "Removing Catalyst's administrator-owned hooks…",
     );
     let removed = remove_admin_hooks(&app).await;
     drop(operation);
@@ -1508,7 +1561,7 @@ pub async fn remove_setup_admin_hooks(app: tauri::AppHandle) -> Result<SetupStat
             phase(
                 &app,
                 &previous,
-                "OpenBox's administrator-owned hooks were removed. You can try setup again.",
+                "Catalyst's administrator-owned hooks were removed. You can try setup again.",
             );
             publish(&app, |s| {
                 s.error = None;
@@ -1548,7 +1601,7 @@ async fn remove_admin_hooks(app: &tauri::AppHandle) -> Result<(), String> {
         app,
         "running",
         &format!(
-            "{} to remove OpenBox's hooks…",
+            "{} to remove Catalyst's hooks…",
             setup_wording(std::env::consts::OS).hooks_approval
         ),
     );
@@ -1640,18 +1693,39 @@ impl AdminStepOutcome {
     }
 }
 
+enum AdminPhase {
+    Enrollment,
+    Hooks,
+}
+
+impl AdminPhase {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Enrollment => "enrollment",
+            Self::Hooks => "hooks",
+        }
+    }
+    fn input(&self) -> Value {
+        match self {
+            Self::Enrollment => json!({"args":["admin-hooks-plan", "--enrollment"]}),
+            Self::Hooks => json!({"args":["admin-hooks-plan"]}),
+        }
+    }
+}
+
 async fn admin_step(
     app: &tauri::AppHandle,
     runner: &crate::cli::Runner,
     program: &Path,
     id: &str,
+    phase: AdminPhase,
 ) -> AdminStepOutcome {
     let plan_command = command("run", Some(id));
     let plans = app.state::<crate::admin::AdminPlans>();
     let plans = plans.inner();
     let mut planned = PlannedAdminStep::default();
     let exit = runner
-        .run(program, &plan_command, Some(json!({"args":["admin-hooks-plan"]}).to_string()), |line| {
+        .run(program, &plan_command, Some(phase.input().to_string()), |line| {
             plans.record_line(&line);
             planned.read(&line);
         })
@@ -1677,6 +1751,11 @@ async fn admin_step(
     };
     if cancelled(app).is_err() {
         return AdminStepOutcome::failed("cancelled", "Setup was cancelled.", false);
+    }
+    // The app asks first; macOS asks for the password only once the developer chooses Continue.
+    // Not now, or Cancel, ends setup here as a declined prompt would: nothing was changed.
+    if ask_before_admin_prompt(app, &phase).await != Some(true) {
+        return AdminStepOutcome::failed("cancelled", "Administrator access was not given.", false);
     }
     let step = crate::admin::apply_hooks_plan(app, &plan, prompt_cancelled(app)).await;
     if let Err(e) = &step {
@@ -1796,7 +1875,7 @@ pub async fn finish_onboarding(
         Ok(operation) => operation,
         Err(_) => {
             setup.active.store(false, Ordering::SeqCst);
-            return Err("Wait for the current OpenBox operation before finishing setup".into());
+            return Err("Wait for the current Catalyst operation before finishing setup".into());
         }
     };
     setup.cancelled.store(false, Ordering::SeqCst);
@@ -1885,7 +1964,7 @@ pub async fn retry_setup_recovery(app: tauri::AppHandle) -> Result<SetupState, S
         Ok(operation) => operation,
         Err(_) => {
             setup.active.store(false, Ordering::SeqCst);
-            return Err("Wait for the current OpenBox operation before recovery".into());
+            return Err("Wait for the current Catalyst operation before recovery".into());
         }
     };
     let owned = app.clone();
@@ -2057,6 +2136,11 @@ mod tests {
         serde_json::from_value(json!({"providers":["codex"],"mode":"standalone","default_model":{"provider":"codex","model":"model","effort":"default"},"notifications":false,"analytics":false})).unwrap()
     }
     #[test]
+    fn enrollment_requests_no_provider_hook_operations() {
+        assert_eq!(AdminPhase::Enrollment.input(), json!({"args":["admin-hooks-plan", "--enrollment"]}));
+        assert_eq!(AdminPhase::Hooks.input(), json!({"args":["admin-hooks-plan"]}));
+    }
+    #[test]
     fn plans_one_stage_per_agent_and_two_for_an_organization() {
         let migrate = u32::from(cfg!(target_os = "macos"));
         let mut r = request();
@@ -2083,7 +2167,7 @@ mod tests {
         let checking = setup_wording(std::env::consts::OS).checking;
         advance(&mut p, checking);
         assert_eq!((p.done, p.label.as_str()), (0, checking));
-        advance(&mut p, "Installing OpenBox");
+        advance(&mut p, "Installing Catalyst");
         advance(&mut p, "Protecting Codex");
         assert_eq!(p.done, 2);
         // More stages than planned hold the bar short of full instead of overrunning it.
@@ -2215,7 +2299,7 @@ mod tests {
     fn declined() -> AdminStepError {
         AdminStepError {
             permission_denied: true,
-            message: "The administrator prompt was cancelled, so this administrator step changed nothing.".into(),
+            message: "You closed the administrator prompt, so nothing changed.".into(),
             may_have_applied: false,
         }
     }

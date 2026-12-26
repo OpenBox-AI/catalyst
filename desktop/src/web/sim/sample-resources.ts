@@ -4,11 +4,23 @@
 // Resources page runs. Each answer is one line, as the CLI prints it with --json.
 import statusGolden from "../../cli/__fixtures__/resources__status.json.golden?raw";
 import reviewGolden from "../../cli/__fixtures__/resources__review.json.golden?raw";
-import type { ResourcesDecision, ResourcesReview, ResourcesStatus } from "../../cli/resources-types";
+import type { ResourcesDecision, ResourcesIncident, ResourcesReview, ResourcesStatus } from "../../cli/resources-types";
 
 /** The goldens' clock (sampleResourcesAt in cmd/openbox/resourcesdesktop_test.go). */
 const GOLDEN_AT = Date.parse("2026-12-07T10:00:00Z");
 const STAMP = /"(\d{4}-\d\d-\d\dT[\d:.]+Z)"/g;
+
+/** The states the golden has no incident for, made from its own: one trial, one allowed and one kept blocked. */
+function moreIncidents(status: ResourcesStatus, now: number): ResourcesIncident[] {
+  const from = status.incidents?.at(-1);
+  if (!from) return [];
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  return [
+    { ...from, id: "ra02", project: "/Users/you/src/web", agent: "muse", command: "npm run build:icons", state: "blocked", times: 2, program: "node", peak: 158, copies: 158, created: at(2 * 24 * 60), updated: at(2 * 24 * 60 - 30) },
+    { ...from, id: "ra03", project: "/Users/you/src/mobile", agent: "codex", command: "./scripts/snapshots.sh --all", state: "allowed", times: 2, program: "snap", peak: 152, copies: 149, created: at(200), updated: at(20) },
+    { ...from, id: "ra04", command: "go test ./internal/billing/...", state: "trial", times: 1, program: "billing.test", peak: 150, copies: 97, created: at(90), updated: at(3) },
+  ];
+}
 
 /** A golden with every time moved by the same amount, so the sample's "now" is now. */
 function shifted<T>(text: string, now: number): T {
@@ -25,8 +37,9 @@ const line = (value: object) => JSON.stringify({ schema_version: 1, ...value });
 export function sampleResources(history: boolean, now: () => number = Date.now) {
   const status = shifted<ResourcesStatus>(statusGolden, now());
   const review = shifted<ResourcesReview>(reviewGolden, now());
+  status.incidents = [...moreIncidents(status, now()), ...(status.incidents ?? [])];
   if (!history) {
-    Object.assign(status, { leases: {}, resources: {}, sessions: {}, questions: {}, approvals: {}, waiters: [], stopped: [], leaks: [], freed_today_mb: 0, freed_week_mb: 0 });
+    Object.assign(status, { leases: {}, resources: {}, sessions: {}, questions: {}, approvals: {}, waiters: [], stopped: [], leaks: [], incidents: [], freed_today_mb: 0, freed_week_mb: 0 });
     review.decisions = [];
     Object.assign(review, { reviewed: 0, wrong: 0, false_rate: -1 });
   }
@@ -103,9 +116,17 @@ export function sampleResources(history: boolean, now: () => number = Date.now) 
         return [line({ n: l ? 1 : 0, note: answer === "accept" ? "stopping it" : "left alone" })];
       }
       case "config": {
-        const value = args[args.indexOf("--dry-run") + 1];
-        if (value === "true" || value === "false") status.config.dry_run = value === "true";
+        const [name, value] = args.slice(2).flatMap((a) => a.split("="));
+        if (value === "true" || value === "false") {
+          if (name === "--dry-run") status.config.dry_run = value === "true";
+          if (name === "--runaway-stop") status.config.runaway_stop = value === "true";
+        }
         return [line(status.config)];
+      }
+      case "incident": {
+        const i = (status.incidents ?? []).find((x) => x.id === id);
+        if (i) Object.assign(i, { state: pos[1] === "allow" ? "allowed" : "blocked", updated: new Date(now()).toISOString() });
+        return [line({ n: i ? 1 : 0, note: i?.state ?? "" })];
       }
       case "collect":
         return [line({ n: 0, note: "nothing ended sessions left is running" })];

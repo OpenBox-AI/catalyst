@@ -18,9 +18,9 @@ function sentence(message: string): string {
 /**
  * Signs one coding tool's own CLI in, the CLI OpenBox lists models and runs checks through:
  * `lms login --provider`, which runs the tool's sign-in and waits on the browser. `control` is the
- * row's trailing control (Signed in, or Signed out with Sign In…); `panel` is what the row shows under
+ * row's trailing control (Signed in, or Signed out with Sign in…); `panel` is what the row shows under
  * its title while the sign-in waits (the page, its code, Open Browser and Cancel) or after it failed.
- * `action` is Sign In… alone, for a row that already says the tool is signed out. Success calls
+ * `action` is Sign in… alone, for a row that already says the tool is signed out. Success calls
  * `onSignedIn`, which reloads the caller's document. Leaving the screen cancels a sign-in still
  * waiting, so no login process outlives the row.
  */
@@ -92,7 +92,7 @@ export function useAgentSignIn({ provider, state, onSignedIn, bundled = false, e
   const action =
     state !== "signed_out" && !bundled ? null : cli.busy ? signing : (
       <Button variant="secondary" size="sm" aria-label={`Sign in to ${name}`} onClick={() => void signIn()}>
-        {bundled ? "Connect…" : "Sign In…"}
+        Sign in…
       </Button>
     );
   let control: ReactNode = null;
@@ -103,7 +103,7 @@ export function useAgentSignIn({ provider, state, onSignedIn, bundled = false, e
   } else if (state === "signed_out" || bundled) {
     control = (
       <Row wrap justify="end">
-        <Badge tone="warn" dot>{state === "signed_out" ? "Signed out" : "Sign-in unconfirmed"}</Badge>
+        <Badge tone="warn" dot>{state === "signed_out" ? "Signed out" : "Can’t confirm sign-in"}</Badge>
         {action}
       </Row>
     );
@@ -127,27 +127,29 @@ export function useAgentSignIn({ provider, state, onSignedIn, bundled = false, e
             Cancel
           </Button>
           <Button variant="secondary" size="sm" onClick={() => openBrowser(prompt)} disabled={!prompt?.url}>
-            Open Browser
+            Open browser
           </Button>
         </Row>
       )}
       {codePrompt && codeState === "ready" && (
         <form className="flex w-full flex-col items-start gap-2" onSubmit={(event) => void submitCode(event)}>
-          <Field label="Claude Code authentication code" htmlFor={codeId}>
+          <Field label="Claude sign-in code" htmlFor={codeId}>
             <Input id={codeId} ref={codeInput} type="password" autoComplete="off" spellCheck={false} maxLength={4096} required />
           </Field>
           <p className="text-sm text-muted-foreground">If Claude asks you to copy a code, paste it here.</p>
           <Row wrap>
-            <Button type="submit" size="sm">Submit Code</Button>
+            <Button type="submit" size="sm">Submit code</Button>
             {codePage && codePage !== prompt?.url && (
-              <Button size="sm" onClick={() => openBrowser({ url: codePage, code: null })}>Open Code Page</Button>
+              <Button size="sm" onClick={() => openBrowser({ url: codePage, code: null })}>Open code page</Button>
             )}
           </Row>
         </form>
       )}
       {codePrompt && codeState === "submitted" && <p role="status" className="text-sm text-muted-foreground">Finishing Claude Code sign-in…</p>}
-      {codePrompt && codeState === "failed" && <ErrorNote title="Couldn’t submit the authentication code" message="Cancel this attempt and reconnect to get a new code." />}
-      {!cli.busy && <ErrorNote title={`Couldn't sign in to ${name}`} message={cli.error && sentence(cli.error)} />}
+      {codePrompt && codeState === "failed" && <ErrorNote title="Couldn’t submit the sign-in code" message="Cancel, then sign in again to get a new code." />}
+      {!cli.busy && (unfinishedSignIn(cli.error)
+        ? <ErrorNote title={`${name} didn’t finish signing in`} message="Try again." details={cli.error} />
+        : <ErrorNote title={`Couldn’t sign in to ${name}`} message={cli.error && sentence(cli.error)} />)}
     </Stack>
   );
 
@@ -159,12 +161,16 @@ export function useAgentSignIn({ provider, state, onSignedIn, bundled = false, e
 
 export type AgentSignIn = ReturnType<typeof useAgentSignIn>;
 
+/** The CLI's "<tool> did not finish signing in (exit status 1): …": the tool's own sign-in ended
+ *  without an account. Said in words, with the exit status and the tool's last line under Details. */
+export const unfinishedSignIn = (error: string | null) => !!error && / did not finish signing in \(/.test(error);
+
 /** One signed-out agent's sign-in, for a row built by a list's own render function. */
 export function AgentSignInScope({ provider, onSignedIn, children }: { provider: string; onSignedIn: () => void; children: (account: AgentSignIn) => ReactNode }) {
   return children(useAgentSignIn({ provider, state: "signed_out", onSignedIn }));
 }
 
-/** A chosen agent whose CLI is signed out, so it lists no models: its name, and Sign In…. */
+/** A chosen agent whose CLI is signed out, so it lists no models: its name, and Sign in…. */
 export function SignedOutAgentRow({ provider, onSignedIn }: { provider: string; onSignedIn: () => void }) {
   const account = useAgentSignIn({ provider, state: "signed_out", onSignedIn });
   const name = toolName(provider);

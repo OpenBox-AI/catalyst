@@ -1,5 +1,5 @@
-// Sample FinOps records for the tour: a week of coding work across four projects, shaped exactly like
-// the CLI's `finops` documents so the real FinOps screens render them. Every number is made up.
+// Sample Costs records for the tour: a week of coding work across four projects, shaped exactly like
+// the CLI's `finops` documents so the real Costs screens render them. Every number is made up.
 import type { Effort, FinopsOutcome, ItemSummary, ReceiptUnit, Totals } from "../../cli/finops-types";
 import { STORY_AS_OF, sessionList as storySessions } from "./sample-story";
 
@@ -72,10 +72,10 @@ function sum(list: Totals[]): Totals {
 
 /** A task, and the story's sessions that worked on it (the sessions whose goal it is), newest first. */
 interface Task { item: ItemSummary; seed: TaskSeed; refs: string[] }
-/** The statuses a simulated Mac's FinOps ledger has had set on its tasks, by task id. */
+/** The statuses a simulated Mac's Costs ledger has had set on its tasks, by task id. */
 type Statuses = Map<string, string>;
 const TASKS: Task[] = SEEDS.map((source, i) => {
-  // A task the story's sessions worked on is dated by them and counts them, so Sessions and FinOps agree.
+  // A task the story's sessions worked on is dated by them and counts them, so Sessions and Costs agree.
   const worked = storySessions.filter((s) => s.goal.text === source.title);
   const refs = worked.map((s) => s.session_ref);
   const seed: TaskSeed = worked.length
@@ -101,7 +101,7 @@ const TASKS: Task[] = SEEDS.map((source, i) => {
 /**
  * A task as one of its sessions sees it: that session's share of the task's cost. As in the CLI's
  * `items`, the whole task's totals stay unscoped, so its comparison with the typical task is the same
- * from a session as from FinOps.
+ * from a session as from Costs.
  */
 function inSession(task: Task): Task {
   const share = (t: Totals) => scaled(t, 1 / task.seed.sessions);
@@ -193,7 +193,7 @@ function outcome(statuses: Statuses, task: Task) {
   });
 }
 
-/** One simulated Mac's FinOps ledger: the sample records, with the statuses set on its own tasks. The
+/** One simulated Mac's Costs ledger: the sample records, with the statuses set on its own tasks. The
  *  returned answerer takes a `finops` command, and gives undefined for one it does not answer. Without
  *  `history` (a Mac set up from scratch) the ledger holds no task, so every total is zero. */
 export function sampleFinops(): (args: string[], stdin: string | undefined, history?: boolean) => string | undefined {

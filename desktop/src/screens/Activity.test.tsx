@@ -66,9 +66,12 @@ const review = {
 
 afterEach(() => vi.restoreAllMocks());
 const toolbar = () => document.querySelector('[data-slot="toolbar"]') as HTMLElement;
+const filter = (label: string) => within(toolbar()).getByRole("radiogroup", { name: label });
+const filters = () => within(toolbar()).queryAllByRole("radiogroup").map((group) => group.getAttribute("aria-label"));
+const options = (label: string) => within(filter(label)).getAllByRole("radio").map((radio) => radio.textContent);
+const chosen = (label: string) => within(filter(label)).getAllByRole("radio").find((radio) => radio.getAttribute("aria-checked") === "true")?.textContent;
 function choose(label: string, option: string) {
-  fireEvent.pointerDown(within(toolbar()).getByRole("combobox", { name: label }), { button: 0, ctrlKey: false, pointerType: "mouse" });
-  fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: option }));
+  fireEvent.click(within(filter(label)).getByRole("radio", { name: option }));
 }
 function show(cli: ReturnType<typeof fakeCli>) {
   vi.spyOn(Date.prototype, "toISOString").mockReturnValue(AS_OF);
@@ -82,36 +85,46 @@ describe("Activity", () => {
   it("puts its views and filters in the toolbar, each view with its own", async () => {
     show(fakeCli({ "activity --since today": reply(activity([group()])), [`today --as-of ${AS_OF}`]: { lines: [doc(today)] }, [`review --since 7d --as-of ${AS_OF}`]: { lines: [doc(review)] } }));
     expect(within(toolbar()).getByRole("heading", { name: "Activity" })).toBeTruthy();
-    expect(within(toolbar()).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Goal Checks", "Findings", "Rule Activity"]);
-    expect(screen.getByRole("tab", { name: "Goal Checks" }).getAttribute("aria-selected")).toBe("true");
-    expect(within(toolbar()).getAllByRole("combobox").map((box) => box.getAttribute("aria-label"))).toEqual(["Period", "Agent"]);
-    expect(within(toolbar()).getByRole("combobox", { name: "Period" }).textContent).toBe("Today");
+    expect(within(toolbar()).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Goal checks", "Findings", "Rule activity"]);
+    expect(screen.getByRole("tab", { name: "Goal checks" }).getAttribute("aria-selected")).toBe("true");
+    // Period and Agent are segmented switches, each named beside it.
+    expect(filters()).toEqual(["Period", "Agent"]);
+    expect(options("Period")).toEqual(["Today", "Last 7 days"]);
+    expect(chosen("Period")).toBe("Today");
+    expect(options("Agent")).toEqual(["All", "Claude Code", "Codex", "Muse Code"]);
+    expect(chosen("Agent")).toBe("All");
+    expect(within(toolbar()).getByText("Period", { selector: "span" })).toBeTruthy();
+    // Findings are today's; rule activity covers seven or thirty days; neither reads by agent.
     fireEvent.click(screen.getByRole("tab", { name: "Findings" }));
-    expect(within(toolbar()).queryAllByRole("combobox")).toEqual([]);
-    fireEvent.click(screen.getByRole("tab", { name: "Rule Activity" }));
-    expect(within(toolbar()).getAllByRole("combobox").map((box) => box.textContent)).toEqual(["Last 7 Days"]);
+    expect(filters()).toEqual(["Period"]);
+    expect(options("Period")).toEqual(["Today"]);
+    fireEvent.click(screen.getByRole("tab", { name: "Rule activity" }));
+    expect(filters()).toEqual(["Period"]);
+    expect(options("Period")).toEqual(["Last 7 days", "Last 30 days"]);
+    expect(chosen("Period")).toBe("Last 7 days");
     // No page subtitle, no panel description, no Refresh button.
     expect(screen.queryByText(/across your sessions|When agents went off/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
   });
 
-  it("shows each goal check as one row, with the period's outcomes as badges on the card, and opens its session on the Timeline", async () => {
+  it("shows each goal check as one row under the period's summary, and opens its session on the Timeline", async () => {
     const { onOpenSession } = show(fakeCli({ "activity --since today": reply(activity([group()])) }));
-    const card = (await screen.findByRole("heading", { name: "Goal Checks" })).closest('[data-slot="card"]') as HTMLElement;
-    const header = within(card.querySelector('[data-slot="card-header"]') as HTMLElement);
-    expect(header.getByText("1 Blocked")).toBeTruthy();
-    expect(header.getByText("1,204 Warned")).toBeTruthy();
-    expect(header.getByText("1 Resolved")).toBeTruthy();
-    expect(header.queryByText(/Retried/)).toBeNull();
+    const card = (await screen.findByRole("heading", { name: "Goal checks" })).closest('[data-slot="card"]') as HTMLElement;
+    const header = card.querySelector('[data-slot="card-header"]') as HTMLElement;
+    expect(header.textContent).toContain("Passed 1 · Blocked 1 · Warned 1,204 · Answered by you 1");
+    expect(header.textContent).not.toContain("Retried");
     const row = (await within(card).findByText("Ship the Activity redesign")).closest('[data-slot="setting-row"]') as HTMLElement;
     expect(within(row).getByText("Ship the Activity redesign").closest("[data-user-content]")).toBeTruthy();
-    expect(row.textContent).toContain("openbox-desktop · Off Goal");
-    // The agent shows as its logo; its name stays for VoiceOver only.
-    expect(within(row).getByText("Codex").className).toContain("sr-only");
+    // project · agent · time · what the check found, then its status and View.
+    expect(row.textContent).toMatch(/openbox-desktop · Codex · .+ · Off goal/);
+    expect(within(row).getByText("Blocked")).toBeTruthy();
     expect(row.textContent).not.toContain("session-hidden");
     expect(row.textContent).not.toContain("event-hidden");
-    fireEvent.click(row);
+    fireEvent.click(within(row).getByRole("button", { name: "View Ship the Activity redesign" }));
+    expect(onOpenSession).toHaveBeenCalledTimes(1);
     expect(onOpenSession).toHaveBeenCalledWith(REF, "timeline");
+    fireEvent.click(row);
+    expect(onOpenSession).toHaveBeenCalledTimes(2);
   });
 
   it("titles a check with no recorded goal by its session's goal, first line only", async () => {
@@ -123,7 +136,7 @@ describe("Activity", () => {
     ]);
     show(fakeCli({ "activity --since today": reply(activity(items)), "session list --all": sessions }));
     const row = (await screen.findByText("Port the shell")).closest('[data-slot="setting-row"]') as HTMLElement;
-    expect(row.textContent).toContain("openbox-desktop · Off Goal");
+    expect(row.textContent).toMatch(/openbox-desktop · Codex · .+ · Off goal/);
     // A session with no goal either keeps the check's own name.
     expect(screen.getByText("Goal check")).toBeTruthy();
   });
@@ -134,13 +147,20 @@ describe("Activity", () => {
       group({ goal_text: undefined, cause: "internal_unknown_key", session_id: "two" }),
     ];
     const { onOpenSession } = show(fakeCli({ "activity --since today": reply(activity(items)), "session list --all": sessionList([]) }));
-    const combined = (await screen.findByText("Goal and session rule check")).closest('[data-slot="setting-row"]') as HTMLElement;
+    const combined = (await screen.findByText("Goal and chat rule check")).closest('[data-slot="setting-row"]') as HTMLElement;
     expect(combined.getAttribute("role")).toBeNull();
+    expect(within(combined).queryByRole("button", { name: /^View/ })).toBeNull();
     fireEvent.click(combined);
     expect(onOpenSession).not.toHaveBeenCalled();
-    expect(screen.getByText("Session check")).toBeTruthy();
+    expect(screen.getByText("Chat check")).toBeTruthy();
     expect(screen.queryByText("internal_unknown_key")).toBeNull();
     expect(screen.queryByText("Goal revision 3")).toBeNull();
+  });
+
+  it("gives a cause for missing history in the period", async () => {
+    const doc = activity([group()]);
+    show(fakeCli({ "activity --since today": reply({ ...doc, summary: { ...doc.summary, history_gaps: 1 } }) }));
+    expect(await screen.findByText("Some history for this period is missing because Catalyst was off for part of it.")).toBeTruthy();
   });
 
   it("filters by period and agent from the toolbar and pages as the CLI does", async () => {
@@ -153,7 +173,7 @@ describe("Activity", () => {
     });
     show(cli);
     await screen.findByText("Ship the Activity redesign");
-    choose("Period", "Last 7 Days");
+    choose("Period", "Last 7 days");
     choose("Agent", "Codex");
     await screen.findByText("Goal 0");
     expect(screen.queryByText(/Showing 6 of 7/)).toBeNull();
@@ -164,13 +184,14 @@ describe("Activity", () => {
 
   it("says when there are no goal checks in the period", async () => {
     show(fakeCli({ "activity --since today": reply(activity([])) }));
-    expect(await screen.findByText("No goal checks today")).toBeTruthy();
+    expect(await screen.findByText("No goal checks yet")).toBeTruthy();
+    expect(screen.getByText("Catalyst compares each chat’s actions with its goal. Results appear here.")).toBeTruthy();
   });
 
   it("shows a retry state for a failed goal check read", async () => {
     show(fakeCli({ "activity --since today": [fail("failed", "activity unavailable"), reply(activity([group()]))] }));
     expect((await screen.findByRole("alert")).textContent).toContain("activity unavailable");
-    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Ship the Activity redesign")).toBeTruthy();
   });
 
@@ -178,16 +199,18 @@ describe("Activity", () => {
     const { onOpenSettings } = show(fakeCli({ "activity --since today": reply(activity([])), [`today --as-of ${AS_OF}`]: { lines: [doc(today)] } }));
     fireEvent.click(screen.getByRole("tab", { name: "Findings" }));
     fireEvent.click(await screen.findByText("Context exfiltration"));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Open Safety Checks" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Open built-in checks" }));
     expect(onOpenSettings).toHaveBeenCalledWith("safety");
   });
 
-  it("opens a rule in its Edit Rule on Rules and a safety check in Safety Checks from Rule Activity", async () => {
+  it("opens a rule in its Edit rule on Rules and a safety check in Safety Checks from Rule Activity", async () => {
     const { onOpenSettings, onOpenRule } = show(fakeCli({ "activity --since today": reply(activity([])), [`review --since 7d --as-of ${AS_OF}`]: { lines: [doc(review)] } }));
-    fireEvent.click(screen.getByRole("tab", { name: "Rule Activity" }));
-    fireEvent.click(await screen.findByText("No backend edits"));
+    fireEvent.click(screen.getByRole("tab", { name: "Rule activity" }));
+    fireEvent.click(await screen.findByRole("button", { name: "No backend edits" }));
     expect(onOpenRule).toHaveBeenCalledWith("no-backend");
-    fireEvent.click(screen.getByText("Pipe to a shell"));
+    // A rule with no recent records says when it last blocked, as a sentence.
+    expect(screen.getAllByText(/^Last blocked .+ at .+$/).length).toBe(2);
+    fireEvent.click(screen.getByRole("button", { name: "Pipe to a shell" }));
     expect(onOpenSettings).toHaveBeenCalledWith("safety");
   });
 });

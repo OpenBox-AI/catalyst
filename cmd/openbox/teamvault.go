@@ -194,6 +194,10 @@ func (a *app) teamVaultEnroll(ctx context.Context, label string, asJSON bool) er
 	if r := []rune(label); len(r) > 80 {
 		label = string(r[:80])
 	}
+	deployment, err := devconfig.CurrentDeployment()
+	if err != nil || (devconfig.RequireEnrollment && (deployment.Backend != backendURL || deployment.Organization != org)) {
+		return devconfig.ErrEnrollment
+	}
 	fmt.Fprintln(a.stderr, "Enrolling needs a fresh sign-in.")
 	res, err := a.newLogin(ctx, backendURL, org)
 	if err != nil {
@@ -209,7 +213,7 @@ func (a *app) teamVaultEnroll(ctx context.Context, label string, asJSON bool) er
 		return fmt.Errorf("enrolled as %s, but could not record it: %w", d.ID, err)
 	}
 	if envPath, err := devconfig.OrgEnvFilePath(); err == nil {
-		if code := a.writeLogin(envPath, backendURL, res); code != exitOK {
+		if code := a.saveLogin(envPath, deployment, deployment, res); code != exitOK {
 			fmt.Fprintln(a.stderr, "warning: the fresh sign-in was not saved; the earlier login is kept")
 		}
 	}

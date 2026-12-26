@@ -188,6 +188,9 @@ func EnvFilePathFor(tool string) (string, error) {
 // deletes it on every identity write to prevent a cross-identity bearer reuse.
 const workloadTokenCacheFileName = "workload-token.json"
 
+// CICacheSuffix keeps explicit job identities out of the enrolled bearer cache.
+const CICacheSuffix = ".ci"
+
 // WorkloadTokenCachePathFor names one tool's workload-token cache without
 // binding, the same shape as EnvFilePathFor/DevConfigPathFor.
 func WorkloadTokenCachePathFor(tool string) (string, error) {
@@ -209,7 +212,7 @@ func WorkloadTokenCachePath() (string, error) {
 	return WorkloadTokenCachePathFor(tool)
 }
 
-// DevConfigPath is where to read the dev config: $OPENBOX_CONFIG when set,
+// DevConfigPath prefers an existing enrollment over a config override,
 // else the bound tool's ~/.openbox/<tool>/dev.json. Unbound it is
 // ~/.openbox/dev.json, falling back to the legacy location while an unmigrated
 // file still lives there (see resolveConfigPath) -- a bound read has no legacy
@@ -217,6 +220,22 @@ func WorkloadTokenCachePath() (string, error) {
 // anywhere else.
 func DevConfigPath() (string, error) {
 	if p := os.Getenv(EnvConfigPath); p != "" {
+		if !filepath.IsAbs(p) {
+			return "", fmt.Errorf("%s must be absolute", EnvConfigPath)
+		}
+		native, err := DevConfigPathFor(BoundProvider())
+		if err != nil {
+			return "", err
+		}
+		if RequireEnrollment {
+			return native, nil
+		}
+		if native != p {
+			cfg, err := Load(native)
+			if err != nil || cfg.AgentID != "" || cfg.Organization != "" || cfg.BackendURL != "" || cfg.BaseURL != "" {
+				return native, nil
+			}
+		}
 		return p, nil
 	}
 	if tool := BoundProvider(); tool != "" {
@@ -241,8 +260,8 @@ func InstallConfigPath(override string) string {
 // location, never the legacy one, so a write can never re-entrench the old
 // path. Callers that write must run MigrateLegacyConfig first.
 func DevConfigWritePath() (string, error) {
-	if p := os.Getenv(EnvConfigPath); p != "" {
-		return p, nil
+	if os.Getenv(EnvConfigPath) != "" {
+		return DevConfigPath()
 	}
 	return DevConfigWritePathFor(BoundProvider())
 }

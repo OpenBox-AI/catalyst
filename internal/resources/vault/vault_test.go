@@ -49,7 +49,7 @@ func TestGitHubMintAndRevoke(t *testing.T) {
 	key, pemKey := testKey(t)
 	now := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
 	revoked := ""
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/42/access_tokens":
 			jwt := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -95,20 +95,20 @@ func TestGitHubMintAndRevoke(t *testing.T) {
 	if ask.Scope != "contents:read,pull_requests:write" || ask.Minutes != DefaultMinutes {
 		t.Fatalf("normalized to %+v", ask)
 	}
-	c, err := Mint(context.Background(), a, Material{"private_key": pemKey}, ask, Opts{Now: now})
+	c, err := Mint(context.Background(), a, Material{"private_key": pemKey}, ask, Opts{Now: now, Client: srv.Client()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Env["GH_TOKEN"] != "ghs_abc" || c.Token != "ghs_abc" || !c.Expires.Equal(now.Add(time.Hour)) {
 		t.Fatalf("credential %+v", c)
 	}
-	if c.Env["GIT_CONFIG_VALUE_0"] != "" || c.Env["GIT_CONFIG_KEY_1"] != "credential.https://"+strings.TrimPrefix(srv.URL, "http://")+".helper" {
+	if c.Env["GIT_CONFIG_VALUE_0"] != "" || c.Env["GIT_CONFIG_KEY_1"] != "credential.https://"+strings.TrimPrefix(srv.URL, "https://")+".helper" {
 		t.Fatalf("git is not told to use the token: %v", c.Env)
 	}
 	if env := gitEnv("https://api.github.com", "t"); env["GIT_CONFIG_KEY_1"] != "credential.https://github.com.helper" || env["GH_HOST"] != "" {
 		t.Fatalf("github.com: %v", env)
 	}
-	if err := Revoke(context.Background(), a, c, Opts{}); err != nil || revoked != "Bearer ghs_abc" {
+	if err := Revoke(context.Background(), a, c, Opts{Client: srv.Client()}); err != nil || revoked != "Bearer ghs_abc" {
 		t.Fatalf("revoke: %v, %q", err, revoked)
 	}
 }
@@ -177,7 +177,7 @@ func TestCovers(t *testing.T) {
 
 func TestAWSMint(t *testing.T) {
 	now := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		form, _ := url.ParseQuery(string(b))
 		if form.Get("Action") != "AssumeRole" || form.Get("RoleArn") != "arn:aws:iam::111:role/deploy" ||
@@ -201,7 +201,7 @@ func TestAWSMint(t *testing.T) {
 	if ask.Minutes != 15 || ask.Scope != "arn:aws:iam::111:role/deploy" {
 		t.Fatalf("normalized %+v", ask)
 	}
-	c, err := Mint(context.Background(), a, Material{"access_key_id": "AKID", "secret_access_key": "x"}, ask, Opts{Now: now})
+	c, err := Mint(context.Background(), a, Material{"access_key_id": "AKID", "secret_access_key": "x"}, ask, Opts{Now: now, Client: srv.Client()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestAWSMint(t *testing.T) {
 
 func TestProxyPutsTheKeyOn(t *testing.T) {
 	var gotAuth, gotPath, gotXAPI string
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth, gotPath, gotXAPI = r.Header.Get("Authorization"), r.URL.Path, r.Header.Get("X-Api-Key")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
@@ -226,7 +226,7 @@ func TestProxyPutsTheKeyOn(t *testing.T) {
 			return Route{}, "unknown token", false
 		}
 		uses++
-		return Route{Upstream: u, Header: "Authorization", Prefix: "Bearer ", Key: "sk-real", ReadOnly: readOnly}, "", true
+		return Route{Transport: up.Client().Transport, Upstream: u, Header: "Authorization", Prefix: "Bearer ", Key: "sk-real", ReadOnly: readOnly}, "", true
 	}))
 	defer p.Close()
 
@@ -303,12 +303,12 @@ func TestCheckAccount(t *testing.T) {
 
 // A grant for an API under a path reaches only that path.
 func TestProxyStaysUnderTheBasePath(t *testing.T) {
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer up.Close()
 	u, _ := url.Parse(up.URL + "/v1")
 	tok := NewProxyToken()
 	p := httptest.NewServer(NewProxy(func(string) (Route, string, bool) {
-		return Route{Upstream: u, Key: "k"}, "", true
+		return Route{Transport: up.Client().Transport, Upstream: u, Key: "k"}, "", true
 	}))
 	defer p.Close()
 	for path, want := range map[string]int{"/v1/models": 200, "/v1": 200, "/admin/keys": 403, "/v10/x": 403,

@@ -132,14 +132,14 @@ func TestCatalystProbationRecordsPassesAndUnevaluatedChecks(t *testing.T) {
 
 // A judged rule in probation costs a judge call, and its violation, which
 // would have asked, stops nothing and is not told to the agent; an undecided
-// answer that would have asked is recorded as undecided and would-stop.
+// answer, which would only have warned, is recorded as undecided.
 func TestCatalystProbationJudgedRuleIsEvaluated(t *testing.T) {
 	for _, tc := range []struct {
 		answer, result string
 		wouldStop      bool
 	}{
 		{"violating", "advisory", true},
-		{"insufficient", "unsure", true},
+		{"insufficient", "unsure", false},
 		{"compliant", "ok", false},
 	} {
 		t.Run(tc.answer, func(t *testing.T) {

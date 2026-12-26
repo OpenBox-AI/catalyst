@@ -42,3 +42,60 @@ func TestATRSecurityRejectsAmbiguousVerdicts(t *testing.T) {
 		}
 	}
 }
+
+func TestSecurityWindowsAndWithheldToolEvidence(t *testing.T) {
+	const proofID = "proof.cmd/structural"
+	input := ATRSecurityEvidence{Checkpoint: "tool_call", Tool: "private-tool-name", Proofs: []string{proofID}, Content: "withheld-value", Structural: true}
+	var payload ATRSecurityEvidence
+	c := Client{Respond: func(_ context.Context, r Request) (Result, error) {
+		payload = ATRSecurityEvidence{}
+		if err := json.Unmarshal(r.Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		return Result(`{"verdict":"DENY"}`), nil
+	}}
+	ask := func() {
+		t.Helper()
+		if answer, err := c.DecideATRSecurity(t.Context(), testSession("structural"), input); err != nil || answer != ATRSecurityDeny {
+			t.Fatalf("decision %q: %v", answer, err)
+		}
+	}
+	ask()
+	if !payload.Structural || payload.Content != "" || payload.Tool != "tool" || len(payload.Proofs) != 1 || payload.Proofs[0] != proofID {
+		t.Fatal("private action crossed the local boundary or lost its proof")
+	}
+	input.Structural = false
+	input.Content = "begin " + strings.Repeat("界", 4000) + "center " + strings.Repeat("界", 4000) + "end"
+	input.MatchOffsets = []int{strings.Index(input.Content, "center")}
+	ask()
+	if !payload.Windowed || len(payload.Content) > atrEvidenceLimit || !strings.HasPrefix(payload.Content, "begin") || !strings.Contains(payload.Content, "center") || !strings.HasSuffix(payload.Content, "end") || strings.Contains(payload.Content, "�") {
+		t.Fatal("invalid action windows")
+	}
+	input.Proofs = []string{"proof.invalid/private value"}
+	if _, err := c.DecideATRSecurity(t.Context(), testSession("structural"), input); err == nil {
+		t.Fatal("accepted free text as a proof")
+	}
+}
+
+func TestPrivateSecurityRequestBoundary(t *testing.T) {
+	ctx := WithPrivate(t.Context(), true)
+	session := testSession("private")
+	calls := 0
+	c := Client{Respond: func(_ context.Context, r Request) (Result, error) {
+		calls++
+		var e ATRSecurityEvidence
+		if json.Unmarshal(r.Payload, &e) != nil || e.Content != "" || !e.Structural || e.Windowed || e.Tool != "tool" || strings.Contains(string(r.Payload), "withheld") {
+			t.Fatal("unsafe private evidence")
+		}
+		return Result(`{"verdict":"DENY"}`), nil
+	}}
+	in := ATRSecurityEvidence{Checkpoint: "tool_call", Tool: "withheld", Content: "withheld", Structural: true, RuleIDs: []string{"ATR-2026-00010"}}
+	if _, err := c.DecideATRSecurity(ctx, session, in); err != nil || calls != 1 {
+		t.Fatalf("private summary: calls=%d err=%v", calls, err)
+	}
+	for _, bad := range []any{in, &in, ATRSecurityEvidence{Checkpoint: "tool_call", Tool: "withheld", Structural: true}, ATRSecurityEvidence{Checkpoint: "tool_call", Tool: "Bash", Structural: true, Windowed: true}, ATRSecurityEvidence{Checkpoint: "tool_call", Tool: "Bash", Structural: true, Proofs: []string{"free text"}}, ATRSecurityEvidence{Checkpoint: "tool_call", Tool: "Bash"}} {
+		if _, err := c.Do(ctx, session, OpATRSecurity, bad); err == nil || calls != 1 {
+			t.Fatal("unvalidated evidence reached inference")
+		}
+	}
+}

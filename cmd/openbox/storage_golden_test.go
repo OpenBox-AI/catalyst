@@ -30,6 +30,8 @@ func storageNormalize(t *testing.T, out, base string) string {
 		out = strings.ReplaceAll(out, b, "/tmp/openbox-storage")
 	}
 	out = regexp.MustCompile(`openbox-scratch-\d+`).ReplaceAllString(out, "openbox-scratch-501")
+	out = regexp.MustCompile(`"disk_free_percent":\s*[0-9.]+`).ReplaceAllString(out, `"disk_free_percent": 50`)
+	out = regexp.MustCompile(`"warnings":\s*\[\s*"disk"\s*\]`).ReplaceAllString(out, `"warnings":[]`)
 	seen := map[string]string{}
 	return storageTrashID.ReplaceAllStringFunc(out, func(id string) string {
 		if v, ok := seen[id]; ok {
@@ -57,7 +59,7 @@ func TestStorageJSONGoldens(t *testing.T) {
 	if os.Getenv("OPENBOX_UPDATE_GOLDENS") != "1" {
 		t.Setenv("OPENBOX_UPDATE_GOLDENS", "")
 	}
-	run, _, _, _, base := storageAppWith(t, storageGoldenClock())
+	run, st, _, _, base := storageAppWith(t, storageGoldenClock())
 	golden := func(name string, args ...string) string {
 		t.Helper()
 		code, out, errs := run(args...)
@@ -70,8 +72,8 @@ func TestStorageJSONGoldens(t *testing.T) {
 	}
 
 	golden("status-open", "status", "--json")
-	if code, _, errs := run("collect", "--provider", "codex", "--session", "thr-1", "--json"); code != exitOK {
-		t.Fatalf("collect = %d %q", code, errs)
+	if _, err := st.Collect("codex", "thr-1"); err != nil {
+		t.Fatal(err)
 	}
 	out := golden("status", "status", "--json")
 	ids := storageTrashID.FindAllString(out, -1)
@@ -79,6 +81,10 @@ func TestStorageJSONGoldens(t *testing.T) {
 		t.Fatalf("status has %d trash ids: %s", len(ids), out)
 	}
 	golden("restore", "restore", ids[0], "--json")
-	golden("empty", "empty", "--all", "--json")
+	preview, err := st.Action("empty", ids[1], "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden("empty", "empty", ids[1], "--confirm", preview.Token, "--json")
 	golden("config", "config", "--retention-days", "14", "--json")
 }

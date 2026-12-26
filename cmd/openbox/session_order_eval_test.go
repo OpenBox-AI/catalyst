@@ -97,7 +97,7 @@ func TestLaneRecordAndAGatedHookOrderThroughTheSameSpool(t *testing.T) {
 	seedV3EnvIdentity(t)
 
 	const sessionID = "sess-lane-and-hook-order"
-	hookSpool := hookflow.Spool{Dir: devconfig.SpoolDir("cc-spool")}
+	hookSpool := seededHookSpool(t, devconfig.SpoolDir("cc-spool"))
 	if err := hookSpool.Append(client.DevEvent{
 		SchemaVersion: client.SchemaVersion,
 		EventID:       "racing-hook-session-started",
@@ -333,7 +333,7 @@ func TestGatedVerdictWithinBudgetUnderBacklog(t *testing.T) {
 		evalEnv(t, fake, dir, spool, fakecore.Posture{})
 
 		const sessionID = "backlog-session"
-		seedSpool := hookflow.Spool{Dir: spool}
+		seedSpool := seededHookSpool(t, spool)
 		for i := 0; i < backlogSize; i++ {
 			ev := client.DevEvent{
 				SchemaVersion: client.SchemaVersion,
@@ -449,7 +449,7 @@ func TestGatedVerdictWhileAFlusherHoldsTheStripeOnASlowEvent(t *testing.T) {
 		evalEnv(t, fake, dir, spool, fakecore.Posture{})
 
 		sessionID := fmt.Sprintf("stripe-held-session-%d", run)
-		seedSpool := hookflow.Spool{Dir: spool}
+		seedSpool := seededHookSpool(t, spool)
 		if err := seedSpool.Append(client.DevEvent{
 			SchemaVersion: client.SchemaVersion,
 			EventID:       fmt.Sprintf("stripe-held-slow-event-%d", run),
@@ -480,6 +480,7 @@ func TestGatedVerdictWhileAFlusherHoldsTheStripeOnASlowEvent(t *testing.T) {
 		}
 		key := creds.APIKey
 		clientCfg.APIKey = key
+		hookflow.BindQueue(&clientCfg, "claude-code", creds.DID)
 		client0, err := client.New(clientCfg)
 		if err != nil {
 			t.Fatalf("run %d: build client: %v", run, err)
@@ -539,4 +540,13 @@ func TestGatedVerdictWhileAFlusherHoldsTheStripeOnASlowEvent(t *testing.T) {
 
 	p50, p95, maxT := wallPercentiles(wallTimes)
 	t.Logf("gated-verdict-while-stripe-held: wall times over %d runs: %v; p50=%v p95=%v max=%v", runs, wallTimes, p50, p95, maxT)
+}
+
+func seededHookSpool(t *testing.T, dir string) hookflow.Spool {
+	t.Helper()
+	binding, err := devconfig.DeliveryBindingFor("claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hookflow.Spool{Dir: dir, DeliveryBinding: binding}
 }

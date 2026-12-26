@@ -9,16 +9,16 @@ import { useShell } from "../ui/window";
 type Show = "all" | "stopped" | "asked" | "marked_wrong" | "restored" | "changes";
 const SHOWS: { value: Show; label: string }[] = [
   { value: "all", label: "All" }, { value: "stopped", label: "Stopped" }, { value: "asked", label: "Asked" },
-  { value: "marked_wrong", label: "Marked Wrong" }, { value: "restored", label: "Restored" }, { value: "changes", label: "Changes" },
+  { value: "marked_wrong", label: "Marked wrong" }, { value: "restored", label: "Restored" }, { value: "changes", label: "Changes" },
 ];
 const matches = (item: QualityItem, show: Show) => show === "all" || (show === "changes" ? item.kind === "promoted" || item.kind === "demoted" : item.kind === show);
 
 /** A kind's word and tone: calm throughout, since nothing here is an alarm. */
 const KIND: Record<string, [label: string, tone: Tone]> = {
-  stopped: ["Stopped", "warn"], asked: ["Asked", "brand"], noted: ["Noted", "gray"], marked_wrong: ["Marked wrong", "gray"],
-  restored: ["Restored", "ok"], promoted: ["Promoted", "brand"], demoted: ["Demoted", "warn"],
+  stopped: ["Stopped", "warn"], asked: ["Asked", "brand"], noted: ["Warned", "gray"], marked_wrong: ["Marked wrong", "gray"],
+  restored: ["Restored", "ok"], promoted: ["Made stricter", "brand"], demoted: ["Made looser", "warn"],
 };
-/** How many rows show before Show More. */
+/** How many rows show before Show more. */
 const PAGE = 10;
 
 const plural = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
@@ -35,8 +35,8 @@ function About({ item }: { item: QualityItem }) {
 }
 
 /** A check group's name, in the app's words; a newer CLI's group is humanized. */
-const GROUP: Record<string, string> = { all: "All calls", rules: "Rules", goal: "Goal", security: "Security", org_policy: "Organization policy" };
-const GAP_SOURCE: Record<string, string> = { observation: "Worktree observation", "result-safety": "Tool result safety" };
+const GROUP: Record<string, string> = { all: "All actions", rules: "Rules", goal: "Goal", security: "Security", org_policy: "Organization policy" };
+const GAP_SOURCE: Record<string, string> = { observation: "File changes", "result-safety": "Agent results" };
 
 /** n of total and its rounded share. */
 const share = (n: number, total: number) => (total === 0 ? "0" : `${n.toLocaleString()} (${Math.round((n * 100) / total)}%)`);
@@ -55,8 +55,8 @@ function ActivityFigures({ activity }: { activity: CheckActivity }) {
   return (
     <div data-slot="quality-activity" className="border-t">
       <CardBody className="flex flex-col gap-2">
-        <span className="font-medium">Calls by check group</span>
-        <Note>Covers {plural(covered.days, "day")} since {from}.{covered.short && ` The trace keeps ${plural(covered.retained_days, "day")}, so this covers ${plural(covered.days, "day")} of the ${covered.requested_days.toLocaleString()} in this window. Earlier days are not counted.`}</Note>
+        <span className="font-medium">Actions by check group</span>
+        <Note>Covers {plural(covered.days, "day")} since {from}.{covered.short && ` Catalyst keeps ${plural(covered.retained_days, "day")} of history, so this shows ${covered.days.toLocaleString()} of the ${plural(covered.requested_days, "day")} you picked.`}</Note>
       </CardBody>
       {gaps.length > 0 && <CardBody className="flex flex-col gap-2">
         <span className="font-medium">Checks that could not finish</span>
@@ -67,8 +67,8 @@ function ActivityFigures({ activity }: { activity: CheckActivity }) {
           </li>)}
         </ul>
       </CardBody>}
-      <DataTable scrollLabel="Calls by check group" aria-label="Calls by check group">
-        <TableHeader><TableRow><TableHead>Group</TableHead><TableHead>Calls checked</TableHead><TableHead>Nothing said</TableHead><TableHead>Noted</TableHead><TableHead>Held or denied</TableHead></TableRow></TableHeader>
+      <DataTable scrollLabel="Actions by check group" aria-label="Actions by check group">
+        <TableHeader><TableRow><TableHead>Group</TableHead><TableHead>Actions checked</TableHead><TableHead>Allowed quietly</TableHead><TableHead>Warned</TableHead><TableHead>Stopped</TableHead></TableRow></TableHeader>
         <TableBody>{activity.groups.map((g) => (
           <TableRow key={g.group}>
             <TableCell className="font-medium">{GROUP[g.group] ?? humanize(g.group)}</TableCell>
@@ -79,11 +79,11 @@ function ActivityFigures({ activity }: { activity: CheckActivity }) {
           </TableRow>
         ))}</TableBody>
       </DataTable>
-      <CardBody><Note>Nothing said: the call went ahead and no finding reached the agent beyond the pass note.</Note></CardBody>
+      <CardBody><Note>Allowed quietly: the action went ahead without a warning.</Note></CardBody>
       {activity.rules.length > 0 && <div data-slot="quality-hints" className="border-t">
         <CardBody className="flex flex-col gap-2">
           <span className="font-medium">Hints</span>
-          <Note>To help tune a rule. They change no check and count toward nothing. Often undecided: {activity.flag.min_evaluated} or more checks, {activity.flag.undecided_percent}% or more undecided. Repeated: holds of an action the rule already held in the same session, other than one you declined.</Note>
+          <Note>Hints help you tune a rule; they don’t change anything. “Often undecided” means the rule couldn’t decide on {activity.flag.undecided_percent}% or more of at least {activity.flag.min_evaluated} actions. “Repeated” means it stopped the same action twice in one chat.</Note>
         </CardBody>
         <DataTable scrollLabel="Hints" aria-label="Hints">
           <TableHeader><TableRow><TableHead>Rule</TableHead><TableHead>Checked</TableHead><TableHead>Undecided</TableHead><TableHead>Repeated</TableHead><TableHead><span className="sr-only">Hint</span></TableHead></TableRow></TableHeader>
@@ -120,14 +120,14 @@ export default function QualityCard({ quality, since }: { quality: ReviewQuality
   const shell = useShell();
   const [show, setShow] = useState<Show>("all");
   const [shown, setShown] = useState(PAGE);
-  const title = since === "7d" ? "This week's quality" : "Quality over the last 30 days";
+  const title = since === "7d" ? "How well checks did this week" : "How well checks did over the last 30 days";
   if (!quality) {
     return <Card title={title} label={title}><EmptyState title="Nothing was checked or stopped in this window" /></Card>;
   }
   const rows = quality.items.filter((item) => matches(item, show));
   const stats: [string, number][] = [
-    ["Calls checked", quality.calls_checked], ["Stopped", quality.stopped], ["Asked", quality.asked],
-    ...(quality.noted > 0 ? [["Noted", quality.noted] as [string, number]] : []),
+    ["Actions checked", quality.calls_checked], ["Stopped", quality.stopped], ["Asked", quality.asked],
+    ...(quality.noted > 0 ? [["Warned", quality.noted] as [string, number]] : []),
     ["Marked wrong", quality.marked_wrong], ["Restored", quality.restored],
   ];
   return (
@@ -138,8 +138,8 @@ export default function QualityCard({ quality, since }: { quality: ReviewQuality
         </div>
         {(quality.promoted > 0 || quality.demoted > 0) && (
           <div data-slot="quality-changes" className="flex flex-wrap items-center gap-2">
-            {quality.promoted > 0 && <Badge tone="brand">{plural(quality.promoted, "check")} promoted</Badge>}
-            {quality.demoted > 0 && <Badge tone="warn">{plural(quality.demoted, "check")} demoted</Badge>}
+            {quality.promoted > 0 && <Badge tone="brand">{plural(quality.promoted, "check")} made stricter</Badge>}
+            {quality.demoted > 0 && <Badge tone="warn">{plural(quality.demoted, "check")} made looser</Badge>}
           </div>
         )}
         <SegmentedControl label="Show rows" options={SHOWS} value={show} onChange={(next) => { setShow(next); setShown(PAGE); }} />
@@ -148,7 +148,7 @@ export default function QualityCard({ quality, since }: { quality: ReviewQuality
         ? <div className="border-t"><EmptyState title="Nothing here for this filter" /></div>
         : <div className="border-t">
           <DataTable scrollLabel="What the counts are made of">
-            <TableHeader><TableRow><TableHead>Time</TableHead><TableHead>What happened</TableHead><TableHead>Check</TableHead><TableHead><span className="sr-only">Session</span></TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>Time</TableHead><TableHead>What happened</TableHead><TableHead>Check</TableHead><TableHead><span className="sr-only">Chat</span></TableHead></TableRow></TableHeader>
             <TableBody>{rows.slice(0, shown).map((item, index) => {
               const [label, tone] = KIND[item.kind] ?? [humanize(item.kind), "gray" as Tone];
               const session = item.session_ref;
@@ -157,12 +157,12 @@ export default function QualityCard({ quality, since }: { quality: ReviewQuality
                 <TableCell className={FIT_CELL}><Badge tone={tone}>{label}</Badge></TableCell>
                 <TableCell className="min-w-40"><About item={item} /></TableCell>
                 <TableCell className={`${FIT_CELL} text-right`}>
-                  {session && <Button variant="link" size="sm" className="h-auto px-0" aria-label={`View session: ${label}, ${item.check ? humanize(item.check) : when(item.at)}`} onClick={() => shell.openSession(session, "timeline")}>View Session</Button>}
+                  {session && <Button variant="link" size="sm" className="h-auto px-0" aria-label={`View chat: ${label}, ${item.check ? humanize(item.check) : when(item.at)}`} onClick={() => shell.openSession(session, "timeline")}>View chat</Button>}
                 </TableCell>
               </TableRow>;
             })}</TableBody>
           </DataTable>
-          {rows.length > shown && <div className="flex justify-center border-t p-3"><Button variant="tertiary" size="sm" onClick={() => setShown(shown + PAGE)}>Show More ({rows.length - shown} left)</Button></div>}
+          {rows.length > shown && <div className="flex justify-center border-t p-3"><Button variant="tertiary" size="sm" onClick={() => setShown(shown + PAGE)}>Show more ({rows.length - shown} left)</Button></div>}
         </div>}
       {quality.activity && <ActivityFigures activity={quality.activity} />}
     </Card>

@@ -6,7 +6,7 @@ import { Callout } from "./callout";
 import { SettingRow } from "./layout";
 import { Card } from "./parts";
 
-const updateLabel = "Update Protection";
+const updateLabel = "Update checks";
 const ManagedEngineContext = createContext<{
   status: ManagedEngineStatus | null;
   busy: boolean;
@@ -30,7 +30,7 @@ function isCurrent(status: ManagedEngineStatus) {
 const componentStateLabel = {
   stale: "Update needed",
   missing: "Missing",
-  unverified: "Unverified",
+  unverified: "Couldn’t check",
 };
 
 function ManagedComponentIssues({ status, className }: { status: ManagedEngineStatus; className?: string }) {
@@ -39,7 +39,7 @@ function ManagedComponentIssues({ status, className }: { status: ManagedEngineSt
   );
   if (!issues?.length) return null;
   return (
-    <ul aria-label="Managed components that need attention" className={className}>
+    <ul aria-label="Catalyst parts that need attention" className={className}>
       {issues}
     </ul>
   );
@@ -89,11 +89,11 @@ function engineAction(engine: NonNullable<ContextType<typeof ManagedEngineContex
     return (
       <AlertDialog>
         <AlertDialogTrigger asChild>
-          <Button size="sm" disabled={engine.busy}>Recover Protection</Button>
+          <Button size="sm" disabled={engine.busy}>Repair checks</Button>
         </AlertDialogTrigger>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Recover managed protection?</AlertDialogTitle>
+            <AlertDialogTitle>Repair Catalyst?</AlertDialogTitle>
             <AlertDialogDescription>{status.recovery_impact}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -118,12 +118,12 @@ export function ManagedEngineNotice() {
   const status = engine?.status;
   if (!engine || !status || !engine.notice || status.state === "unmanaged") return null;
   const current = isCurrent(status);
-  const title = current ? "Managed engine is up to date"
-    : status.state === "available" ? "Protection update available" : "Protection needs attention";
-  const progress = canUpdate(status) ? "Waiting for administrator approval and checking protection…" : "Checking managed protection…";
+  const title = current ? "Catalyst is up to date"
+    : status.state === "available" ? "Catalyst update available" : "Catalyst needs attention";
+  const progress = canUpdate(status) ? "Waiting for administrator approval and checking Catalyst…" : "Checking Catalyst…";
   return (
     <Callout
-      label="Managed protection update"
+      label="Catalyst update"
       tone={current ? "neutral" : "warn"}
       title={title}
       action={(
@@ -148,7 +148,7 @@ export function ManagedEngineCard() {
   const status = engine?.status;
   if (!engine || !status || status.state === "unmanaged") return null;
   return (
-    <Card title="Managed engine">
+    <Card title="Catalyst background service">
       <SettingRow
         title={isCurrent(status) ? "Up to date" : status.state === "available" ? "Update available" : "Needs attention"}
         description={status.message || undefined}

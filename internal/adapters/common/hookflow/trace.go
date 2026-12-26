@@ -343,6 +343,12 @@ func traceGateVerdict(sessionID, toolKind string, verdict string, source string,
 // is still fully traced. sessionID is "" when parsing failed before a session
 // id could be read.
 func TraceHookIn(providerName, hook, sessionID string, raw []byte, err error, activity ...TraceActivity) {
+	TraceParsedHookIn(providerName, hook, sessionID, raw, err, nil, activity...)
+}
+
+// TraceParsedHookIn keeps only the structural child identifier or a known
+// observer flag when content capture omits the native payload.
+func TraceParsedHookIn(providerName, hook, sessionID string, raw []byte, err error, event any, activity ...TraceActivity) {
 	var input any
 	if (hook == "PreToolUse" || hook == "PostToolUse" || hook == "PostToolUseFailure" || hook == "PermissionRequest") && privateShellPayload(raw) {
 		input = trace.BodyWithCapture(string(raw), false)
@@ -361,6 +367,16 @@ func TraceHookIn(providerName, hook, sessionID string, raw []byte, err error, ac
 		r.Outcome = "parse_error"
 	} else {
 		r.Outcome = "ok"
+		if (hook == "SubagentStart" || hook == "SubagentStop") && sessionID != "" {
+			if ev, ok := event.(interface{ SubagentOrigin(string) (string, bool) }); ok {
+				child, observer := ev.SubagentOrigin(hook)
+				if observer {
+					r.Detail["background_observer"] = true
+				} else if id := structuralLabel(child); id != "" && id != sessionID {
+					r.Detail["subagent_id"] = id
+				}
+			}
+		}
 	}
 	if len(activity) > 0 {
 		a := activity[0]

@@ -82,21 +82,56 @@ if [ "$goos" = windows ]; then
   if [ "${OPENBOX_RELEASE_BUILD:-}" = 1 ]; then
     [ -n "${OPENBOX_WINDOWS_SIGNER_THUMBPRINT:-}" ] \
       || { echo "sidecar: a Windows release build needs OPENBOX_WINDOWS_SIGNER_THUMBPRINT" >&2; exit 1; }
+    # The job derives this pin from the PFX only for a self-signed leaf.
+    # Both executables must enforce the same policy, including during repair.
+    if [ -n "${OPENBOX_WINDOWS_SELF_SIGNED_SHA256:-}" ]; then
+      [[ "$OPENBOX_WINDOWS_SELF_SIGNED_SHA256" =~ ^[0-9A-Fa-f]{64}$ ]] \
+        || { echo "sidecar: invalid SHA-256 for the self-signed Windows certificate" >&2; exit 1; }
+      pins="$pins -X main.windowsSelfSignedSHA256=$OPENBOX_WINDOWS_SELF_SIGNED_SHA256"
+    fi
     pins="$pins -X $pkg/adapters/common/devconfig.BuildChannel=release"
   fi
 fi
 if [ "$goos" = darwin ] || [ "$goos" = windows ]; then
   manifest="$repo/internal/providerruntime/manifests/$triple.json"
   [ -f "$manifest" ] || { echo "sidecar: no pinned agent manifest for $triple" >&2; exit 1; }
+  # Hash standard input: sha256sum escapes a path that holds a backslash.
   if command -v sha256sum >/dev/null; then
-    runtime_hash="$(sha256sum "$manifest" | cut -d' ' -f1)"
+    runtime_hash="$(sha256sum < "$manifest" | cut -d' ' -f1)"
   else
-    runtime_hash="$(shasum -a 256 "$manifest" | cut -d' ' -f1)"
+    runtime_hash="$(shasum -a 256 < "$manifest" | cut -d' ' -f1)"
   fi
   pins="$pins -X $pkg/adapters/common/devconfig.ProviderRuntimeManifestSHA256=$runtime_hash"
 fi
 
-scorer_hashes="$(bash "$here/stage-jev-resources.sh" "$goos" "$goarch" "$here/../src-tauri/resources/jev-bundle")"
+source "$here/jev-target.sh"
+resolve_jev_target "$triple"
+pilot=0
+if [ -n "${OPENBOX_JEV_INPUT_PINS:-}" ]; then
+  pilot=1
+  scorer_hashes="$(cd "$repo" && go run ./desktop/scripts/jev-pilot "$triple")"
+elif [ "$goos" != linux ] && [ -z "${OPENBOX_JEV_BUNDLE_DIR:-}" ]; then
+  if [ "${OPENBOX_RELEASE_BUILD:-}" = 1 ]; then
+    echo "sidecar: release requires a signed OPENBOX_JEV_BUNDLE_DIR" >&2
+    exit 1
+  fi
+  if [ "$goos" = windows ] && ! command -v cygpath >/dev/null; then
+    echo "sidecar: provide OPENBOX_JEV_BUNDLE_DIR built on native Windows for $triple" >&2
+    exit 1
+  fi
+  if [ -n "${OPENBOX_JEV_PILOT_ROOT:-}" ]; then
+    pilot=1
+    scorer_hashes="$(cd "$repo" && go run ./desktop/scripts/jev-pilot "$triple")"
+  else
+    OPENBOX_JEV_BUNDLE_DIR="$(mktemp -d)"
+    export OPENBOX_JEV_BUNDLE_DIR
+    trap 'rm -rf -- "$OPENBOX_JEV_BUNDLE_DIR"' EXIT
+    bash "$here/build-jev-scorer.sh" "$triple" "$OPENBOX_JEV_BUNDLE_DIR"
+  fi
+fi
+if [ "$pilot" = 0 ]; then
+  scorer_hashes="$(bash "$here/stage-jev-resources.sh" "$goos" "$goarch" "$here/../src-tauri/resources/jev-bundle")"
+fi
 if [ -n "$scorer_hashes" ]; then
   scorer_hash="${scorer_hashes%%$'\n'*}"
   pins="$pins -X $pkg/lms.JevScorerSHA256=$scorer_hash"

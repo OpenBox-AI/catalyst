@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,12 +18,14 @@ const storageUsage = `Usage: openbox storage <command>
   status [--json]                         what sessions created, and what is in the trash
   restore <id>... | --session KEY | --all [--json]
                                           move trash items back where they were
-  empty <id>... | --session KEY | --older-than-days N | --all [--json]
-                                          remove trash items for good
+  empty <id> --confirm TOKEN [--json]      confirm a preview of one trash item
   config [--cleanup on|off] [--retention-days N] [--session-tmpdir on|off] [--json]
+         [--session-gib N] [--total-gib N] [--critical-gib N] [--free-percent N]
+  preview ACTION KEY [--json]             inspect keep, finish, release, retry, restore or empty
+  apply ACTION KEY TOKEN [--json]         confirm a fresh preview
   purge [--json]                          remove trash items past the retention now
-  collect --provider P --session S [--json]
-                                          end a session by hand: move its leftovers to the trash`
+  collect --provider P --session S --generation N [--json]
+                                          record a hook end without moving mixed files`
 
 // openStorage is the store of this OpenBox home; a variable for tests.
 var openStorage = func() (*storage.Store, error) {
@@ -38,12 +41,20 @@ func (a *app) runStorage(args []string) int {
 		fmt.Fprintln(a.stderr, storageUsage)
 		return exitUsage
 	}
+	switch args[0] {
+	case "preview", "apply", "restore", "empty", "purge", "config":
+		if code, stop := a.refuseInAgentSession("openbox storage " + args[0]); stop {
+			return code
+		}
+	}
 	st, err := openStorage()
 	if err != nil {
 		fmt.Fprintln(a.stderr, "storage:", err)
 		return exitError
 	}
 	switch args[0] {
+	case "preview", "apply":
+		return storageAction(st, args[0], args[1:], a.stdout, a.stderr)
 	case "status":
 		return storageStatus(st, args[1:], a.stdout, a.stderr)
 	case "restore":
@@ -55,7 +66,7 @@ func (a *app) runStorage(args []string) int {
 	case "purge":
 		return storagePurge(st, args[1:], a.stdout, a.stderr)
 	case "collect":
-		return storageCollect(st, args[1:], a.stdout, a.stderr)
+		return a.storageCollect(st, args[1:], a.stdout, a.stderr)
 	case "help", "-h", "--help":
 		fmt.Fprintln(a.stdout, storageUsage)
 		return exitOK
@@ -107,7 +118,7 @@ func storageStatus(st *storage.Store, args []string, stdout, stderr io.Writer) i
 		return printJSON(stdout, stderr, s)
 	}
 	if !s.Supported {
-		fmt.Fprintln(stdout, "storage cleanup: not supported on this platform (macOS and Linux only)")
+		fmt.Fprintln(stdout, "storage cleanup: not supported on this platform")
 	}
 	on := "on"
 	if !s.Config.Cleanup {
@@ -131,6 +142,10 @@ func storageStatus(st *storage.Store, args []string, stdout, stderr io.Writer) i
 		}
 	}
 	fmt.Fprintf(stdout, "sessions: %d recorded, %d not ended; %s held now\n", len(s.Sessions), open, humanBytes(s.LiveBytes))
+	fmt.Fprintf(stdout, "estimated at %s, incomplete %v, unknown %d (%s), pending %s, protected %s, failed %s\n", s.ScannedAt, s.Incomplete, s.UnknownCount, humanBytes(s.UnknownBytes), humanBytes(s.PendingBytes), humanBytes(s.ProtectedBytes), humanBytes(s.FailedBytes))
+	if len(s.Warnings) > 0 {
+		fmt.Fprintln(stdout, "Storage warnings", strings.Join(s.Warnings, ", "))
+	}
 	for _, ss := range s.Sessions {
 		state := "open"
 		if ss.EndedAt != nil {
@@ -221,26 +236,25 @@ func storageEmpty(st *storage.Store, args []string, stdout, stderr io.Writer) in
 	fs := flag.NewFlagSet("storage empty", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print JSON")
-	session := fs.String("session", "", "remove every item of this session (its key, from status)")
-	older := fs.Int("older-than-days", 0, "remove items trashed more than this many days ago")
-	all := fs.Bool("all", false, "remove everything in the trash")
+	token := fs.String("confirm", "", "token from storage preview empty ID")
 	ids, code, ok := parseInterspersed(fs, args)
 	if !ok {
 		return code
 	}
-	f := storage.EmptyFilter{IDs: ids, SessionKey: *session, All: *all}
-	if *older > 0 {
-		f.OlderThan = time.Duration(*older) * 24 * time.Hour
-	}
-	if len(ids) == 0 && *session == "" && *older <= 0 && !*all {
-		fmt.Fprintln(stderr, "openbox storage empty: name the items, --session KEY, --older-than-days N or --all; nothing was removed")
+	if len(ids) != 1 || len(*token) != 64 {
+		fmt.Fprintln(stderr, "openbox storage empty: preview one item and supply --confirm TOKEN, nothing was removed")
 		return exitUsage
 	}
-	res, err := st.Empty(f)
+	item, err := st.Action("empty", ids[0], *token)
 	if err != nil {
 		fmt.Fprintln(stderr, "storage:", err)
 		return exitError
 	}
+	now := time.Now
+	if st.Now != nil {
+		now = st.Now
+	}
+	res := storage.EmptyResult{SchemaVersion: storage.SchemaVersion, Removed: ids, Bytes: item.Bytes, At: now().UTC()}
 	if *asJSON {
 		return printJSON(stdout, stderr, res)
 	}
@@ -259,6 +273,10 @@ func storageConfig(st *storage.Store, args []string, stdout, stderr io.Writer) i
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print JSON")
 	cleanup := fs.String("cleanup", "", "on or off: the scratch folder, the record, the Stop request and the move at SessionEnd")
+	session := fs.Int("session-gib", 0, "session warning in GiB")
+	total := fs.Int("total-gib", 0, "total warning in GiB")
+	critical := fs.Int("critical-gib", 0, "critical warning in GiB")
+	free := fs.Int("free-percent", 0, "low disk warning in percent")
 	days := fs.Int("retention-days", 0, fmt.Sprintf("days a trashed item is kept (1-%d)", storage.MaxRetentionDays))
 	tmpdir := fs.String("session-tmpdir", "", "on or off: point TMPDIR at the scratch folder where the agent allows it (Claude Code)")
 	if code, ok := parseFlags(fs, args); !ok {
@@ -285,6 +303,31 @@ func storageConfig(st *storage.Store, args []string, stdout, stderr io.Writer) i
 		return true
 	}
 	if !onOff("cleanup", *cleanup, &c.Cleanup) || !onOff("session-tmpdir", *tmpdir, &c.SessionTmpdir) {
+		return exitUsage
+	}
+	invalid := false
+	fs.Visit(func(f *flag.Flag) {
+		var dst *int
+		var value int
+		switch f.Name {
+		case "session-gib":
+			dst, value = &c.SessionGiB, *session
+		case "total-gib":
+			dst, value = &c.TotalGiB, *total
+		case "critical-gib":
+			dst, value = &c.CriticalGiB, *critical
+		case "free-percent":
+			dst, value = &c.FreePercent, *free
+		default:
+			return
+		}
+		if value <= 0 {
+			invalid = true
+		}
+		*dst, changed = value, true
+	})
+	if invalid {
+		fmt.Fprintln(stderr, "storage: warning thresholds must be positive")
 		return exitUsage
 	}
 	if *days != 0 {
@@ -325,12 +368,21 @@ func storagePurge(st *storage.Store, args []string, stdout, stderr io.Writer) in
 	return exitOK
 }
 
-func storageCollect(st *storage.Store, args []string, stdout, stderr io.Writer) int {
+func (a *app) storageCollect(st *storage.Store, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("storage collect", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print JSON")
 	provider := fs.String("provider", "", "the coding tool (claude-code, codex, muse)")
 	session := fs.String("session", "", "the tool's session id")
+	var generation uint64
+	fs.Func("generation", "run generation observed by the SessionEnd hook", func(value string) error {
+		n, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || n == 0 || generation != 0 {
+			return errors.New("provide one positive decimal generation")
+		}
+		generation = n
+		return nil
+	})
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -338,7 +390,21 @@ func storageCollect(st *storage.Store, args []string, stdout, stderr io.Writer) 
 		fmt.Fprintln(stderr, "openbox storage collect: --provider and --session are required")
 		return exitUsage
 	}
-	res, err := st.Collect(*provider, *session)
+	if fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "openbox storage collect: unexpected positional arguments")
+		return exitUsage
+	}
+	var res storage.CollectResult
+	var err error
+	if generation != 0 {
+		res, err = st.CollectGeneration(*provider, *session, generation)
+	} else {
+		if code, stop := a.refuseInAgentSession("openbox storage collect"); stop {
+			return code
+		}
+		fmt.Fprintln(stderr, "storage collect requires the observed run generation")
+		return exitUsage
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "storage:", err)
 		if errors.Is(err, storage.ErrUnsupported) {

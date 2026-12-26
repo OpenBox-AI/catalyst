@@ -5,6 +5,7 @@
 // `onStandIn`, which the page's note shows. Nothing here imports Tauri.
 import type { CliOutcome, CliRun } from "../cli/bridge";
 import { stringsFor } from "../platform/strings";
+import { disabledWorkspace } from "../platform/workspace";
 import type { AdminReadiness, Platform, PlatformStrings } from "../platform/types";
 
 /** A native-only action the browser answered in place, and what the page says about it. */
@@ -30,7 +31,7 @@ const DESKTOP_ONLY = "Desktop only: nothing ran in the browser.";
 /** A run that never starts a process: the administrator step exists only inside the signed app. */
 function adminStandIn(): CliRun {
   standIn("Administrator step", DESKTOP_ONLY);
-  const outcome: CliOutcome = { kind: "error", code: "desktop_only", message: "The administrator step runs only in the OpenBox app." };
+  const outcome: CliOutcome = { kind: "error", code: "desktop_only", message: "The administrator step runs only in the Catalyst app." };
   return { events: { async *[Symbol.asyncIterator]() { /* no events */ } }, done: Promise.resolve(outcome) };
 }
 
@@ -61,31 +62,32 @@ export function browserPlatform(options: BrowserPlatformOptions = {}): Platform 
   let notificationsOn = options.notificationsOn ?? true;
   const readiness: AdminReadiness = options.runAdmin
     ? { ready: true, reason: null }
-    : { ready: false, reason: "This page runs in a browser; the administrator step runs only in the OpenBox app." };
+    : { ready: false, reason: "This page runs in a browser; the administrator step runs only in the Catalyst app." };
   return {
     strings: options.strings ?? stringsFor(navigator.userAgent),
-    setupPrerequisites: async () => { throw new Error("Prerequisite checks are unavailable in this browser view. Open the OpenBox app."); },
+    workspaceSession: disabledWorkspace,
+    setupPrerequisites: async () => { throw new Error("Prerequisite checks are unavailable in this browser view. Open the Catalyst app."); },
     setupStatus: async () => ({ phase: "idle", message: "" }),
     finishOnboarding: async () => {
-      standIn("Set up OpenBox", DESKTOP_ONLY);
-      return { phase: "idle", message: "Setup runs only in the OpenBox app. Nothing on this computer was changed." };
+      standIn("Set up Catalyst", DESKTOP_ONLY);
+      return { phase: "idle", message: "Setup runs only in the Catalyst app. Nothing on this computer was changed." };
     },
     cancelSetup: async () => ({ phase: "idle", message: "No native setup is running in this browser." }),
-    retrySetupRecovery: async () => ({ phase: "recovery_required", message: "Open the OpenBox app to finish recovery." }),
-    removeSetupAdminHooks: async () => ({ phase: "rolled_back", message: "Open the OpenBox app to remove administrator-owned hooks." }),
+    retrySetupRecovery: async () => ({ phase: "recovery_required", message: "Open the Catalyst app to finish recovery." }),
+    removeSetupAdminHooks: async () => ({ phase: "rolled_back", message: "Open the Catalyst app to remove administrator-owned hooks." }),
     onSetupState: async () => () => undefined,
     ...options.setup,
     ...(options.agentDownloads ? { agentDownloads: options.agentDownloads } : {}),
     openUrl: async (url) => {
-      if (!url.startsWith("https://")) throw new Error("OpenBox only opens https links");
+      if (!url.startsWith("https://") && !url.startsWith("mailto:")) throw new Error("Catalyst only opens https and email links");
       window.open(url, "_blank", "noopener,noreferrer");
     },
     runAdmin: options.runAdmin ?? adminStandIn,
     adminReadiness: async () => readiness,
     uninstall: {
       launch: async () => {
-        standIn("Uninstall OpenBox", DESKTOP_ONLY);
-        throw new Error("Open the OpenBox desktop app to uninstall it.");
+        standIn("Remove Catalyst", DESKTOP_ONLY);
+        throw new Error("Open the Catalyst desktop app to uninstall it.");
       },
     },
     notifications: {

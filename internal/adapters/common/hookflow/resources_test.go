@@ -168,8 +168,8 @@ func TestResourceNoteRenewsAndReadsTheInbox(t *testing.T) {
 	serveFakeLane(t, f)
 	in := json.RawMessage(`{"command":"npm run dev","run_in_background":true}`)
 	note := ResourceNote(quietLog, ResourceEvent{Agent: "claude", Session: "s", Tool: "Bash", Input: in})
-	if !strings.Contains(note, "no lease") || !strings.Contains(note, "running hot") {
-		t.Fatalf("note = %q", note)
+	if !strings.Contains(note.Text, "no lease") || !strings.Contains(note.Text, "running hot") {
+		t.Fatalf("note = %q", note.Text)
 	}
 	if got := strings.Join(f.asked(), " "); got != "/renew /inbox" {
 		t.Fatalf("asked %s", got)
@@ -194,7 +194,7 @@ func TestResourceEndTellsTheLane(t *testing.T) {
 // check writes, or written alone when nothing else is.
 func TestWithResourceNoteMergesIntoTheOneLine(t *testing.T) {
 	var out bytes.Buffer
-	w, finish := WithResourceNote(&out, "PostToolUse", "is srv:3000 yours?", 0)
+	w, finish := WithResourceNote(&out, "PostToolUse", ResourceNotes{Text: "is srv:3000 yours?"}, 0)
 	line := `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"a finding"}}` + "\n"
 	if n, err := io.WriteString(w, line); err != nil || n != len(line) {
 		t.Fatalf("write = %d, %v", n, err)
@@ -218,7 +218,7 @@ func TestWithResourceNoteMergesIntoTheOneLine(t *testing.T) {
 	}
 
 	out.Reset()
-	_, finish = WithResourceNote(&out, "UserPromptSubmit", "is srv:3000 yours?", 0)
+	_, finish = WithResourceNote(&out, "UserPromptSubmit", ResourceNotes{Text: "is srv:3000 yours?"}, 0)
 	finish()
 	if err := json.Unmarshal(out.Bytes(), &doc); err != nil || doc.HSO.Event != "UserPromptSubmit" || doc.HSO.Context != "is srv:3000 yours?" {
 		t.Fatalf("alone: %q (%v)", out.String(), err)
@@ -226,7 +226,7 @@ func TestWithResourceNoteMergesIntoTheOneLine(t *testing.T) {
 
 	// No note: the writer is the hook's own, untouched.
 	out.Reset()
-	w, finish = WithResourceNote(&out, "PostToolUse", "", 0)
+	w, finish = WithResourceNote(&out, "PostToolUse", ResourceNotes{Text: ""}, 0)
 	finish()
 	if w != io.Writer(&out) || out.Len() != 0 {
 		t.Fatalf("no note changed the output: %q", out.String())
@@ -237,7 +237,7 @@ func TestWithResourceNoteMergesIntoTheOneLine(t *testing.T) {
 // line the tool cannot read, and the answer it joins is kept whole.
 func TestWithResourceNoteKeepsTheOutputCap(t *testing.T) {
 	var out bytes.Buffer
-	w, finish := WithResourceNote(&out, "PreLLMCall", strings.Repeat("x", 5000), 512)
+	w, finish := WithResourceNote(&out, "PreLLMCall", ResourceNotes{Text: strings.Repeat("x", 5000)}, 512)
 	line := `{"decision":"block","reason":"r"}` + "\n"
 	if _, err := io.WriteString(w, line); err != nil {
 		t.Fatal(err)
@@ -249,7 +249,7 @@ func TestWithResourceNoteKeepsTheOutputCap(t *testing.T) {
 	}
 	// A cap nothing fits under leaves the answer as it was.
 	out.Reset()
-	w, finish = WithResourceNote(&out, "PreLLMCall", strings.Repeat("x", 5000), 40)
+	w, finish = WithResourceNote(&out, "PreLLMCall", ResourceNotes{Text: strings.Repeat("x", 5000)}, 40)
 	if _, err := io.WriteString(w, line); err != nil {
 		t.Fatal(err)
 	}

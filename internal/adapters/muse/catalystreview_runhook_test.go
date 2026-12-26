@@ -74,6 +74,7 @@ func newMuseReviewSession(t *testing.T, sid string) museReviewSession {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	agentDecides(t)
 	return museReviewSession{t: t, sid: sid, root: root, core: core}
 }
 
@@ -86,7 +87,7 @@ func (s museReviewSession) apiEdit(session, id, replace string) string {
 
 func (s museReviewSession) hold(payload string) string {
 	s.t.Helper()
-	out, _ := runHook(s.t, "PreToolUse", payload)
+	out := heldHook(s.t, payload)
 	m := catalystReviewRef.FindStringSubmatch(denyReasonOf(s.t, out))
 	if len(m) != 2 {
 		s.t.Fatalf("expected an agent-review hold: %q", out)
@@ -149,9 +150,21 @@ func TestCatalystAgentReviewReachability_Muse(t *testing.T) {
 	})
 	t.Run("no tool call id", func(t *testing.T) {
 		s := newMuseReviewSession(t, "review-no-id-muse")
-		out, _ := runHook(t, "PreToolUse", s.apiEdit(s.sid, "", "fetch('/v2/login')"))
+		out := heldHook(t, s.apiEdit(s.sid, "", "fetch('/v2/login')"))
 		if reason := denyReasonOf(t, out); strings.Contains(reason, ": catalyst-review") || !strings.Contains(reason, "Revise the proposed action") {
 			t.Fatalf("an unidentified call must be revised, not reviewed: %q", out)
 		}
 	})
+}
+
+// heldHook makes a tool call that OpenBox holds. The first hold for a finding
+// only gives a correction, so the agent makes the same call again after one,
+// and the answer is the one that names who decides.
+func heldHook(t *testing.T, payload string) string {
+	t.Helper()
+	out, _ := runHook(t, "PreToolUse", payload)
+	if strings.Contains(out, hookflowtest.OnlyCorrected) {
+		out, _ = runHook(t, "PreToolUse", payload)
+	}
+	return out
 }

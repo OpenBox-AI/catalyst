@@ -119,6 +119,57 @@ export interface ResourcesTrustLevel {
   evidence: string;
 }
 
+/** One agent command that ran away and was stopped, and what became of it. */
+export interface ResourcesIncident {
+  id: string;
+  /** The project's folder, as a path. */
+  project: string;
+  agent: string;
+  session: string;
+  /** The command as it may be shown: one line, secrets removed. */
+  command: string;
+  /** What it ran away with: processes, memory or disk. */
+  why: string;
+  /** The program most of its processes ran. */
+  program?: string;
+  count: number;
+  /** How many of `count` ran `program`. */
+  copies: number;
+  line?: number;
+  /** Nanoseconds. */
+  took: number;
+  mem_mb?: number;
+  grew_mb?: number;
+  wrote_b?: number;
+  free_b?: number;
+  /** The most processes, and the most memory, it had at once. */
+  peak: number;
+  peak_mb: number;
+  /** waiting, trial, needs_you, allowed, blocked or resolved. */
+  state: string;
+  /** How often it ran away; `updated` is the last time while it is needs_you. */
+  times: number;
+  created: string;
+  updated: string;
+  /** Some of its processes did not end. */
+  left?: boolean;
+  reminded?: boolean;
+  /** The agent was reminded, and ended its turn again with this open. */
+  unresolved?: boolean;
+}
+
+export interface ResourcesConfig {
+  dry_run: boolean;
+  headroom_gb: number;
+  auto_stop?: Record<string, boolean> | null;
+  /** Whether runaway commands are stopped. Absent from a CLI that cannot stop them. */
+  runaway_stop?: boolean;
+  /** How many processes one command may start. */
+  run_processes?: number;
+  /** The same, for the one run after a fix. */
+  trial_processes?: number;
+}
+
 export interface ResourcesStatus {
   schema_version: number;
   mem: ResourcesMem;
@@ -126,7 +177,7 @@ export interface ResourcesStatus {
   pending_mb: number;
   hot_since?: string;
   waiters: ResourcesWaiter[] | null;
-  config: { dry_run: boolean; headroom_gb: number; auto_stop?: Record<string, boolean> | null };
+  config: ResourcesConfig;
   leases: Record<string, ResourcesLease> | null;
   resources: Record<string, ResourcesResource> | null;
   sessions: Record<string, ResourcesSession> | null;
@@ -138,6 +189,8 @@ export interface ResourcesStatus {
   trust_levels?: ResourcesTrustLevel[] | null;
   fail_open?: string;
   leaks?: ResourcesLeak[] | null;
+  /** Oldest first. Left out when there are none. */
+  incidents?: ResourcesIncident[] | null;
 }
 
 export interface ResourcesDecision {
@@ -179,12 +232,17 @@ const session = (v: unknown) => object(v) && str(v.id) && str(v.agent) && str(v.
 const approval = (v: unknown) => object(v) && str(v.id) && str(v.what) && str(v.state) && str(v.expires);
 const decision = (v: unknown) => object(v) && str(v.id) && str(v.time) && str(v.action) && str(v.resource) && num(v.mem_mb) && str(v.why) && typeof v.dry_run === "boolean";
 
+const incident = (v: unknown) => object(v) && str(v.id) && str(v.project) && str(v.agent) && str(v.command) && str(v.why) && str(v.state)
+  && num(v.copies) && num(v.peak) && num(v.peak_mb) && num(v.times) && str(v.created) && str(v.updated);
+
 /** `openbox resources status --json`, as far as the page reads it. */
 export function isResourcesStatus(v: unknown): v is ResourcesStatus {
   if (!object(v) || v.schema_version !== 1 || !object(v.mem) || !object(v.config)) return false;
   const mem = v.mem;
   return num(mem.total_mb) && num(mem.available_mb) && num(mem.free_percent) && num(mem.pressure_level)
     && num(v.headroom_mb) && typeof v.config.dry_run === "boolean"
+    && (v.config.runaway_stop === undefined || typeof v.config.runaway_stop === "boolean")
+    && listOf(v.incidents, incident)
     && mapOf(v.leases, lease) && mapOf(v.resources, resource) && mapOf(v.sessions, session) && mapOf(v.approvals, approval)
     && listOf(v.waiters, (w) => object(w) && str(w.session) && num(w.need_mb))
     && listOf(v.stopped, (s) => object(s) && resource(s.resource) && str(s.stopped_at))

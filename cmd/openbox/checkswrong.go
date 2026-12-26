@@ -187,12 +187,26 @@ func checksWrong(id, reason string, mode readindex.ReadMode, now time.Time) (che
 	if !found && fromChat {
 		occ, occAt, found = chat, chatAt, true
 	}
+	labelOnly := false
+	if !found {
+		// A local Jev disagreement can identify a reviewed interruption
+		// without an issued check occurrence. Only the developer's explicit
+		// answer creates a label. It cannot change a measured check mode.
+		a, ok, err := db.DisputedInterruption(id, now)
+		if err != nil {
+			return checksWrongResult{}, err
+		}
+		if ok {
+			occ = constraints.CheckOccurrence{ID: id, Check: constraints.LabelCheckSafety, Rule: a.RuleID}
+			found, labelOnly = true, true
+		}
+	}
 	if !found {
 		return checksWrongResult{}, fmt.Errorf("no interruption %s in the local record; the desktop's This is wrong control, `openbox review --json` (quality.items) and `openbox review` (holds called wrong in chat) list the ids", id)
 	}
 	res := checksWrongResult{OccurrenceID: id, Check: occ.Check, Rule: occ.Rule}
 	dir := store.Dir(home)
-	measured := occ.Check == constraints.LabelCheckSafety
+	measured := !labelOnly && occ.Check == constraints.LabelCheckSafety
 	declines := consentDeclines.Load()
 	if measured {
 		check, would, err := settings.WouldDemote(dir, occ.Rule, id, occAt, now)

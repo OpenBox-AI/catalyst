@@ -51,14 +51,14 @@ describe("This is wrong", () => {
     expect((why as HTMLTextAreaElement).maxLength).toBe(500);
     fireEvent.change(why, { target: { value: "Only a scratch folder" } });
     expect(within(dialog).getByText("21 of 500")).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Mark as Wrong" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark as wrong" }));
     // Exactly what the bridge is given: it adds --json itself.
     await waitFor(() => expect(cli.argsOf()).toContain(wrongKey("Only a scratch folder")));
     const done = await screen.findByRole("dialog", { name: "Marked wrong" });
     expect(within(done).getByText("Marked wrong. The answer is in your local record and the next corpus export; nothing left this machine.")).toBeTruthy();
     // A check stepping back is said prominently, in its own panel.
     expect(done.querySelector('[data-slot="wrong-change"]')?.textContent).toContain("dangerous_commands steps back to monitor: 5 of 12 answers marked wrong in 30 days");
-    expect(within(done).getByText("A check stepped back")).toBeTruthy();
+    expect(within(done).getByText("A check now only warns")).toBeTruthy();
     fireEvent.click(within(done).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     // The row has the answer without a full reload: a badge, no button, and no second read.
@@ -74,9 +74,9 @@ describe("This is wrong", () => {
 
   it("names what the second line is: a held-back step back, an uncounted mark, a plain note", async () => {
     const cases = [
-      { fields: { needs_confirmation: true, text: "OpenBox: marked wrong.\nThis mark meets the bar to step dangerous_commands back to monitor, but that needs your confirmation." }, heading: "A step back needs your confirmation" },
-      { fields: { not_counted: true, text: "OpenBox: marked wrong.\nThe approval key is not reachable, so this mark is kept as a label but does not count toward the check's mode." }, heading: "This mark was not counted" },
-      { fields: { text: "OpenBox: marked wrong.\nSomething else to know." }, heading: "More from OpenBox" },
+      { fields: { needs_confirmation: true, text: "OpenBox: marked wrong.\nThis mark meets the bar to step dangerous_commands back to monitor, but that needs your confirmation." }, heading: "Turn a check down to a warning?" },
+      { fields: { not_counted: true, text: "OpenBox: marked wrong.\nThe approval key is not reachable, so this mark is kept as a label but does not count toward the check's mode." }, heading: "Your answer wasn’t saved" },
+      { fields: { text: "OpenBox: marked wrong.\nSomething else to know." }, heading: "More from Catalyst" },
     ];
     for (const { fields, heading } of cases) {
       const cli = fakeCli({
@@ -87,10 +87,10 @@ describe("This is wrong", () => {
       show(cli);
       const story = await openRow(cli);
       fireEvent.click(await story.findByRole("button", { name: "This is wrong: Dangerous commands rm rf" }));
-      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Mark as Wrong" }));
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Mark as wrong" }));
       const done = await screen.findByRole("dialog", { name: "Marked wrong" });
       expect(within(done).getByText(heading)).toBeTruthy();
-      expect(within(done).queryByText("A check stepped back")).toBeNull();
+      expect(within(done).queryByText("A check now only warns")).toBeNull();
       cleanup();
     }
   });
@@ -107,7 +107,7 @@ describe("This is wrong", () => {
     expect(await story.findAllByRole("button", { name: /^This is wrong:/ })).toHaveLength(2);
     expect(story.getByText("No env writes")).toBeTruthy();
     fireEvent.click(story.getByRole("button", { name: "This is wrong: No env writes" }));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Mark as Wrong" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Mark as wrong" }));
     await waitFor(() => expect(cli.argsOf()).toContain(wrongKey(undefined, other)));
     const done = await screen.findByRole("dialog", { name: "Marked wrong" });
     // No second line: nothing stepped back.
@@ -146,12 +146,12 @@ describe("This is wrong", () => {
     fireEvent.click(await story.findByRole("button", { name: /^This is wrong:/ }));
     const dialog = await screen.findByRole("dialog", { name: "Mark this as wrong?" });
     fireEvent.change(within(dialog).getByLabelText("Why was it wrong? (optional)"), { target: { value: "Too strict" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Mark as Wrong" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark as wrong" }));
     expect(await within(dialog).findByText("no interruption in the local record")).toBeTruthy();
     expect((within(dialog).getByLabelText("Why was it wrong? (optional)") as HTMLTextAreaElement).value).toBe("Too strict");
     // Nothing was marked, and the row still offers it.
     expect(story.queryByText("Marked wrong")).toBeNull();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Try Again" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("dialog", { name: "Marked wrong" })).toBeTruthy();
     expect(cli.argsOf().filter((args) => args === wrongKey("Too strict"))).toHaveLength(2);
   });
@@ -165,7 +165,7 @@ describe("This is wrong", () => {
     show(cli);
     const story = await openRow(cli);
     fireEvent.click(await story.findByRole("button", { name: /^This is wrong:/ }));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Mark as Wrong" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Mark as wrong" }));
     const done = await screen.findByRole("dialog", { name: "Marked wrong" });
     expect(within(done).getByText("This was already marked wrong; nothing was recorded again.")).toBeTruthy();
     fireEvent.click(within(done).getByRole("button", { name: "Done" }));
@@ -196,7 +196,7 @@ describe("This is wrong", () => {
     expect(await within(detailDialog).findByText("Prefer small diffs")).toBeTruthy();
     fireEvent.click(within(detailDialog).getByRole("button", { name: "This is wrong: Prefer small diffs" }));
     const asking = (await screen.findAllByRole("dialog", { name: "Mark this as wrong?" }))[0]!;
-    fireEvent.click(within(asking).getByRole("button", { name: "Mark as Wrong" }));
+    fireEvent.click(within(asking).getByRole("button", { name: "Mark as wrong" }));
     await waitFor(() => expect(cli.argsOf()).toContain(wrongKey(undefined, noted.occurrence_id)));
     fireEvent.click(within(await screen.findByRole("dialog", { name: "Marked wrong" })).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(within(detailDialog).getByText("Marked wrong")).toBeTruthy());

@@ -13,7 +13,6 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/sessionkey"
 	"github.com/openbox-ai/openbox-shift-left/internal/client"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/identity"
-	"github.com/openbox-ai/openbox-shift-left/internal/provider"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proxy"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
@@ -23,11 +22,16 @@ import (
 // tool and re-read per record, so a machine with one tool in each mode sends
 // only the cloud tool's records.
 
-// recordProvider is the tool a relayed record belongs to: a claude.ai chat
-// follows Claude Code, whose provider governs Anthropic's hosts here.
+// A coding client can supply a session identifier with the chat prefix.
+// Only the relay assigns a consumer tool name.
+func chatRecord(ev client.DevEvent) bool {
+	return sessionkey.IsChatKey(ev.SessionID) && (ev.Tool.Name == sessionkey.ChatSurfaceClaudeAI || ev.Tool.Name == sessionkey.ChatSurfaceGPT)
+}
+
+// Consumer chats follow the provider governing the corresponding host.
 func recordProvider(ev client.DevEvent) string {
-	if sessionkey.IsChatKey(ev.SessionID) {
-		return string(provider.ClaudeCode)
+	if chatRecord(ev) {
+		return string(sessionkey.ChatProvider(ev.SessionID))
 	}
 	return ev.Tool.Name
 }
@@ -40,6 +44,11 @@ func deliverLocalOrRemote(lane, stage string, remote func(context.Context, clien
 	return func(ctx context.Context, ev client.DevEvent) bool {
 		capture := timelineCaptureFor(recordProvider(ev))
 		evidence := hookflow.EventActivity(ctx, ev, lane, capture)
+		if lane == "proxy" && chatRecord(ev) {
+			if kind, ok := ev.Metadata["chat_client"].(string); ok && (kind == "browser" || kind == "desktop") {
+				evidence.Activity.Tool = ev.Tool.Name + "-" + kind
+			}
+		}
 		hookflow.CollectFinopsEvent(ctx, ev, evidence, "")
 		trace.Emit(evidence)
 		if toolStandalone(recordProvider(ev)) {
@@ -60,7 +69,7 @@ func deliverLocalOrRemote(lane, stage string, remote func(context.Context, clien
 func traceTimelineDelivery(evidence trace.Record, status string) {
 	evidence.Detail = nil
 	evidence.Stage = "activity.delivery"
-	evidence.Activity = &trace.ActivityEvidence{Version: 1, Kind: evidence.Activity.Kind, Source: evidence.Activity.Source, Delivery: status}
+	evidence.Activity = &trace.ActivityEvidence{Version: 1, Kind: evidence.Activity.Kind, Source: evidence.Activity.Source, Tool: evidence.Activity.Tool, Delivery: status}
 	trace.Emit(evidence)
 }
 
@@ -104,6 +113,7 @@ func laneDID(identities map[string]providerIdentity, tool string) func() string 
 }
 
 const relayChatPromptShape = "claude-ai-browser-chat"
+const relayClaudeActionShape = "claude-ai-action"
 
 type promptCheck func(ctx context.Context, providerName, sessionRef, prompt string) bool
 
@@ -111,17 +121,47 @@ type promptCheck func(ctx context.Context, providerName, sessionRef, prompt stri
 // inspector worker. The browser protocol has no coding hook for model context.
 // The trace keeps the relay's chat key; Safety uses a file-safe session ref.
 func inspectRelayedChatPrompt(ctx context.Context, r proxy.Request, check promptCheck) bool {
-	if r.Shape != relayChatPromptShape {
+	if r.Shape != relayChatPromptShape && r.Shape != relayClaudeActionShape {
 		return false
 	}
 	if !toolStandalone(r.Provider) {
 		return true
 	}
 	var chat struct {
-		Prompt *string `json:"prompt"`
+		Prompt   *string `json:"prompt"`
+		Messages []struct {
+			Author  struct{ Role string }
+			Content struct{ Parts []json.RawMessage }
+		}
 	}
 	outcome, reason := "local_allow", ""
-	if r.Undecodable || json.Unmarshal(r.Body, &chat) != nil || chat.Prompt == nil {
+	readable := false
+	if !r.Undecodable && r.Shape == relayClaudeActionShape {
+		id, prompt, ok := sessionkey.ClaudeAction(string(r.Body))
+		if ok && r.SessionID == "chat:claude-ai:"+id && r.Provider == "claude-code" {
+			chat.Prompt, readable = &prompt, true
+		}
+	} else if !r.Undecodable {
+		readable = json.Unmarshal(r.Body, &chat) == nil
+	}
+	if r.Provider == "codex" && readable {
+		chat.Prompt = nil
+		if len(chat.Messages) > 0 {
+			last := chat.Messages[len(chat.Messages)-1]
+			if last.Author.Role == "user" {
+				var text []string
+				for _, raw := range last.Content.Parts {
+					var part string
+					if json.Unmarshal(raw, &part) == nil && part != "" {
+						text = append(text, part)
+					}
+				}
+				joined := strings.Join(text, "\n")
+				chat.Prompt = &joined
+			}
+		}
+	}
+	if !readable || chat.Prompt == nil {
 		outcome, reason = "unchecked", "body_not_readable"
 	} else if prompt := strings.TrimSpace(*chat.Prompt); prompt == "" {
 		outcome, reason = "not_checked", "empty_prompt"

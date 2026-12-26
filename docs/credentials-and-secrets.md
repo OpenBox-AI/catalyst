@@ -6,11 +6,11 @@
 
 ## Where credentials live
 
-| Location under OpenBox home | Contents |
+| Location under Catalyst home | Contents |
 |---|---|
 | `.env` | Your saved organization login refresh token |
 | `<tool>/.env` | That developer agent's API key and workload private key |
-| `<tool>/workload-token.json` | Short-lived access token cache |
+| `<tool>/workload-token.json` and `<tool>/workload-token.json.ci` | Separate short-lived access token caches for enrollment and CI |
 | `dev.json` and `<tool>/dev.json` | Organization, endpoint or agent coordinates and settings |
 
 These files are plaintext. Muse keeps its own provider credentials separately.
@@ -38,8 +38,15 @@ legacy organization-key enrollment needs a new personal login and enrollment.
 
 ### Precedence
 
-Agent credentials from environment variables override per-tool files and can affect
-**every** connected tool. Keep CI identities scoped to the intended job. The saved
+On macOS and Windows, the first organization login may require administrator
+approval to prepare the protected signing key. Verify the organization and both
+addresses before confirming. If an enrollment is missing or no longer verifies,
+follow the [re-enrollment steps](../deployments/managed/README.md#organization-destinations).
+Existing credentials stay offline until the deployment can be verified.
+
+Exporting a URL alone cannot redirect a stored identity. A complete CI identity
+provides its own agent ID, API key and workload signing key. It can affect
+**every** connected tool. Keep it scoped to the intended job. The saved
 login is read only from the organization-level file. Never paste its value into a
 command, issue, transcript or diagnostic report.
 
@@ -53,6 +60,13 @@ original. The [uninstaller](operations.md#uninstall) removes these files.
 1. Add a personal account in **Vault**. Its underlying secret is kept in the macOS Keychain.
 2. Have the agent request a grant and state its purpose. Review the account, scope and duration in Desktop.
 3. Approve with Touch ID or your password. Inspect or revoke the grant after the task.
+
+Use an absolute HTTPS address for an API key, GitHub App or AWS STS endpoint.
+A port and path prefix are allowed. Omit credentials, queries and fragments.
+Leaving the GitHub or AWS address empty uses the provider default. Enter the
+final address directly because Vault does not follow redirects. If a saved
+address fails validation, correct that account in Vault. Other accounts remain
+available.
 
 ### What the vault protects, and what it does not
 
@@ -71,18 +85,30 @@ has a different account store and audit trail.
 
 ## The transport CA key is a credential too
 
-Enabling the optional macOS relay trusts a local certificate authority in the
-System keychain. Its private key under OpenBox home is readable by the same user.
-The relay limits which hosts it decrypts, but the CA itself can sign for other
-hosts. To remove the trust, run `openbox relay disable` and check the result.
-If uninstall reports a trust-removal failure, follow its cleanup instructions.
+The optional macOS relay requires a device-bound Secure Enclave key and SSL-only
+administrator trust. The administrator-owned launcher passes the protected key
+reference to the signed Relay worker. Keep this reference out of backups. If
+protected signing is unavailable, leave Relay off. Hooks and telemetry are independent.
+
+Older releases stored an account-readable private key in Catalyst home. Approve
+retirement only for fingerprints you recognize. Never copy the old key to a new
+installation. Removing the file alone leaves any copies useful wherever the old
+root is trusted. Run `openbox relay disable` to retire old trust without enabling
+Relay. Review any remaining user or managed trust with your administrator.
+See [Relay recovery](operations.md#the-relay-is-optional-macos).
 
 ## Secret detection stays local
 
-OpenBox scans eligible content on-device for recognizable credential shapes
+Catalyst scans eligible content on-device for recognizable credential shapes
 and values in sensitive contexts. Ordinary reporting uses redaction where
 configured. [Gated shell and MCP inputs](data-and-privacy.md#what-an-enforced-call-sends)
 have verbatim exceptions.
+
+Secret detection defaults to on. A managed lock takes precedence. Otherwise,
+`OPENBOX_SECRET_DETECTION=1` can turn detection on. False, empty and unrecognized
+values are ignored. To opt out where policy permits, confirm the change through
+`openbox config set`. Check `openbox doctor` for ignored overrides. Content capture
+and the safety checks that can hold an action are separate settings.
 
 ### What the scanner catches; and where it stops
 

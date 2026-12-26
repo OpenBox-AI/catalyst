@@ -377,3 +377,88 @@ func TestErrorsNeverContainTokenAssertionOrKey(t *testing.T) {
 		t.Fatal("error message contains an access token")
 	}
 }
+
+func TestCacheRejectsDifferentIdentityAndDestination(t *testing.T) {
+	srv := newCountingWorkloadServer(t)
+	other := newCountingWorkloadServer(t)
+	encoded, err := EncodePrivateKey(testRSAKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, url, apiKey string }{
+		{"host", other.srv.URL, "obx_testkey"},
+		{"prefix", srv.srv.URL + "/another", "obx_testkey"},
+		{"api-key", srv.srv.URL, "rotated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "cache")
+			a := newTestAuthenticator(t, path, srv)
+			b, err := NewAuthenticator(tc.apiKey, encoded, path, tc.url, other.srv.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := a.Token(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if _, hit, err := b.checkCache(); hit || err != nil {
+				t.Error("foreign cache hit")
+			}
+			if _, hit, err := b.Token(t.Context()); hit || err != nil {
+				t.Fatalf("expected cold token, hit=%v err=%v", hit, err)
+			}
+			if err := a.Invalidate(); err != nil {
+				t.Fatal(err)
+			}
+			srv.setBootstrapCode(http.StatusForbidden)
+			_, _, err = a.Token(t.Context())
+			srv.setBootstrapCode(http.StatusOK)
+			if err == nil {
+				t.Fatal("expected bootstrap rejection")
+			}
+			if _, _, err := a.checkCache(); err == nil {
+				t.Fatal("missing negative entry")
+			}
+			if _, _, err := b.checkCache(); err != nil {
+				t.Error("foreign negative hit")
+			}
+			if err := b.Warm(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if _, hit, err := b.checkCache(); !hit || err != nil {
+				t.Fatal("warm did not replace foreign negative entry")
+			}
+		})
+	}
+}
+
+func TestRejectLegacyCacheIncludingRefreshFallback(t *testing.T) {
+	srv := newCountingWorkloadServer(t)
+	a := newTestAuthenticator(t, "", srv)
+	srv.setExchange(http.StatusServiceUnavailable, false)
+	for _, lifetime := range []time.Duration{time.Minute, 5 * time.Minute} {
+		if err := a.cache.Store(Entry{KeyThumbprint: a.thumb, AccessToken: "legacy", ExpiresAt: time.Now().Add(lifetime)}); err != nil {
+			t.Fatal(err)
+		}
+		if token, hit, err := a.Token(t.Context()); err == nil || hit || token != "" {
+			t.Error("legacy token reused")
+		}
+	}
+}
+
+func TestAuthRedirectsNeverReachSecondReceiver(t *testing.T) {
+	var hits, attempts atomic.Int32
+	target := memhttptest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	source := memhttptest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	if _, err := Bootstrap(t.Context(), source.Client(), source.URL, "test", testSDKVersion); err == nil {
+		t.Error("bootstrap accepted redirect")
+	}
+	if _, err := Exchange(t.Context(), source.Client(), &BootstrapDocument{TokenEndpoint: source.URL + tokenEndpointSuffix}, "test"); err == nil {
+		t.Error("exchange accepted redirect")
+	}
+	if attempts.Load() != 2 || hits.Load() != 0 {
+		t.Fatalf("source %d target %d", attempts.Load(), hits.Load())
+	}
+}

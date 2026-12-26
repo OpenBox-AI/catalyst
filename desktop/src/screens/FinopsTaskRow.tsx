@@ -10,12 +10,16 @@ import type { PageInfo } from '../cli/types';
 import { Button, RowMenu, type RowAction } from '../ui/controls';
 import { PagerBar, usePaged } from '../ui/Pager';
 import { CLICKABLE_ROW, DataTable, FIT_CELL, Row, Sub } from '../ui/layout';
-import { Badge, EmptyState, ErrorNote, Modal, Spinner, toolName } from '../ui/parts';
+import { Badge, EmptyState, ErrorNote, Modal, Spinner, ToolLogo, toolName } from '../ui/parts';
+import { EventRow, RowButton } from './activity-row';
 import { workCost, workTypeLabel } from './FinopsUsage';
 import { comparison, percent, pricingOf, producedLine, rereading, rework, statusLabel, tokenLine } from './finops-roi';
 import { STATUS_ACTIONS, statusChoices, titleProblem, type TaskStatus, suggestionView } from './finops-status';
 
 /** A task's linked commits and status suggestion: the outcome, 'failed' when git could not be read, absent while loading. */
+/** A task with no price, and why, said where the price would be. */
+export const NOT_PRICED = 'Not priced: no rate for this model yet';
+
 export type RowOutcome = Pick<FinopsOutcome, 'linked' | 'totals' | 'suggestion'> | 'failed' | undefined;
 
 /**
@@ -28,8 +32,8 @@ export function roiFacts(item: ItemSummary, outcome: RowOutcome, scope: 'whole' 
  const rw = rework(item.effort);
  const compared = wholeComparison(item);
  return {
-  cost: workCost(scope === 'whole' ? whole : item.totals) || 'Not priced',
-  sessions: `${item.sessions} session${item.sessions === 1 ? '' : 's'}`,
+  cost: workCost(scope === 'whole' ? whole : item.totals) || NOT_PRICED,
+  sessions: `${item.sessions} chat${item.sessions === 1 ? '' : 's'}`,
   tokens: tokenLine((scope === 'whole' ? whole : item.totals).tokens) || 'Not reported',
   produced: outcome === undefined ? 'Checking commits…' : outcome === 'failed' ? 'Commits unavailable' : producedLine(outcome),
   rereading: rr ? percent(rr.bp) : '—',
@@ -76,7 +80,7 @@ export function TaskBadges({ item, outcome, onStatus }: { item: ItemSummary; out
   <Row wrap className="gap-2">
    <Badge>{workTypeLabel(item.type)}</Badge><Badge>{provenanceLabel(item)}</Badge><Badge tone={item.status === 'completed' ? 'ok' : 'gray'}>{statusLabel(item.status)}</Badge>
    {onStatus && <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button variant="tertiary" size="sm" disabled={busy} aria-label={`Change status of ${item.title}`}>{busy && <Spinner/>}Change Status</Button></DropdownMenuTrigger>
+    <DropdownMenuTrigger asChild><Button variant="tertiary" size="sm" disabled={busy} aria-label={`Change status of ${item.title}`}>{busy && <Spinner/>}Change status</Button></DropdownMenuTrigger>
     <DropdownMenuContent align="start">{statusChoices(item.status).map(s => <DropdownMenuItem key={s} onSelect={() => choose(s)}>{STATUS_ACTIONS[s]}</DropdownMenuItem>)}</DropdownMenuContent>
    </DropdownMenu>}
   </Row>
@@ -88,19 +92,19 @@ export function TaskBadges({ item, outcome, onStatus }: { item: ItemSummary; out
  </div>;
 }
 
-/* ---------- the task table FinOps and a session's Work Receipts share ---------- */
+/* ---------- the task table Costs and a session's Work Receipts share ---------- */
 
 /** The columns after Task and its cost; the first two are shown until the developer chooses otherwise. */
-export const OPTIONAL_COLUMNS = ['Commits', 'vs. Typical', 'Tokens', 'Re-reading', 'Rework', 'Agents'] as const;
+export const OPTIONAL_COLUMNS = ['Commits', 'vs typical', 'Tokens', 'Re-reading', 'Rework', 'Agents'] as const;
 export type TaskColumn = typeof OPTIONAL_COLUMNS[number];
-export const DEFAULT_COLUMNS: readonly TaskColumn[] = ['Commits', 'vs. Typical'];
+export const DEFAULT_COLUMNS: readonly TaskColumn[] = ['Commits', 'vs typical'];
 
 /** What each column header means, as its tooltip. */
 const COLUMN_TIPS: Record<TaskColumn | 'cost', string> = {
- cost: 'An API-equivalent estimate, not a subscription bill.',
- Commits: 'Commits stamped with this task’s sessions.',
- 'vs. Typical': 'Against your typical task of the same type.',
- Tokens: 'Tokens read and written: input, output and cache.',
+ cost: 'What this would cost at pay-as-you-go prices. Not your bill.',
+ Commits: 'Commits made from this task’s chats.',
+ 'vs typical': 'Against your typical task of the same type.',
+ Tokens: 'How much text the AI read and wrote.',
  'Re-reading': 'Share of cost spent re-reading context the model had already seen.',
  Rework: 'Share of cost spent redoing earlier work.',
  Agents: 'The coding agents that worked on this task.',
@@ -151,7 +155,7 @@ export function TaskTable({ items, outcomes, costLabel, columns, empty, resetKey
     <TableHead>Task</TableHead>
     <TableHead className={cn(FIT_CELL, 'text-right')} title={COLUMN_TIPS.cost}>{costLabel}</TableHead>
     {col('Commits') && <TableHead className={cn(FIT_CELL, NARROW_HIDDEN)} title={COLUMN_TIPS.Commits}>Commits</TableHead>}
-    {col('vs. Typical') && <TableHead className={cn(FIT_CELL, 'text-right')} title={COLUMN_TIPS['vs. Typical']}>vs. Typical</TableHead>}
+    {col('vs typical') && <TableHead className={cn(FIT_CELL, 'text-right')} title={COLUMN_TIPS['vs typical']}>vs typical</TableHead>}
     {col('Tokens') && <TableHead title={COLUMN_TIPS.Tokens}>Tokens</TableHead>}
     {col('Re-reading') && <TableHead className={cn(FIT_CELL, 'text-right')} title={COLUMN_TIPS['Re-reading']}>Re-reading</TableHead>}
     {col('Rework') && <TableHead className={cn(FIT_CELL, 'text-right')} title={COLUMN_TIPS.Rework}>Rework</TableHead>}
@@ -170,19 +174,47 @@ export function TaskTable({ items, outcomes, costLabel, columns, empty, resetKey
       </TableCell>
       <TableCell className={cn(FIT_CELL, 'text-right tabular-nums text-foreground')}>{workCost(item.totals) || '—'}</TableCell>
       {col('Commits') && <TableCell className={cn(FIT_CELL, NARROW_HIDDEN, 'text-muted-foreground')} title={f.produced}><CommitsCount outcome={outcomes[item.id]}/></TableCell>}
-      {col('vs. Typical') && <TableCell className={FIGURE} title={f.compared}>{/^[\d.]+×/.exec(f.compared)?.[0] ?? '—'}</TableCell>}
+      {col('vs typical') && <TableCell className={FIGURE} title={f.compared}>{/^[\d.]+×/.exec(f.compared)?.[0] ?? '—'}</TableCell>}
       {col('Tokens') && <TableCell className="text-xs text-muted-foreground">{f.tokens}</TableCell>}
       {col('Re-reading') && <TableCell className={FIGURE}>{f.rereading}</TableCell>}
       {col('Rework') && <TableCell className={FIGURE}>{f.rework}</TableCell>}
       {col('Agents') && <TableCell className="text-muted-foreground">{agentNames(item)}</TableCell>}
       <TableCell className={FIT_CELL}>
-       <RowMenu label="Task Actions" items={[{ label: 'Open Receipt', shortcut: '↩', onSelect: () => onOpen(item.id) }, '-', ...taskActions(item, onStatus, onRename)]}/>
+       <RowMenu label="Task actions" items={[{ label: 'Open details', shortcut: '↩', onSelect: () => onOpen(item.id) }, '-', ...taskActions(item, onStatus, onRename)]}/>
       </TableCell>
      </TableRow>;
     })}
    </TableBody>
   </DataTable>
   {footer}
+ </>;
+}
+
+/**
+ * Costs' tasks as a list: each task's agent, what was asked, "project · agent · type", its cost, and
+ * Details, which opens its task panel (as a click or Return on the row does). Its ⋯ menu changes its
+ * status or renames it. `page` is the page the caller read from the CLI.
+ */
+export function TaskList({ items, projects, page, onOpen, onStatus, onRename, tour }: {
+ items: ItemSummary[]; projects: Record<string, string>; page: TaskPage;
+ /** The product tour's name for the first task's row (`data-tour`). */ tour?: string;
+ onOpen: (id: string) => void; onStatus: (item: ItemSummary, status: TaskStatus) => void; onRename: (item: ItemSummary) => void;
+}) {
+ return <>
+  {items.map((item, index) => {
+   const status = STATUS_BADGE[item.status];
+   const provider = item.providers[0];
+   return <EventRow key={item.id} tour={index === 0 ? tour : undefined} onOpen={() => onOpen(item.id)}
+    mark={provider ? <ToolLogo provider={provider}/> : undefined}
+    title={<span className="flex min-w-0 items-center gap-2"><span data-user-content className="truncate">{item.title}</span>{status && <Badge>{status}</Badge>}</span>}
+    meta={<span className="block truncate"><span data-user-content>{projects[item.project] ?? (item.project || 'Unknown project')}</span> · {agentNames(item)} · {workTypeLabel(item.type)}</span>}
+    status={<span className="font-heading text-sm text-foreground tabular-nums">{workCost(item.totals) || NOT_PRICED}</span>}
+    action={<>
+     <RowButton label={`Details for ${item.title}`} onClick={() => onOpen(item.id)}>Details</RowButton>
+     <span onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}><RowMenu label="Task actions" items={taskActions(item, onStatus, onRename)}/></span>
+    </>}/>;
+  })}
+  {page.info.pages > 1 && <div className="border-t px-6"><PagerBar page={page.info} onPage={page.onPage} onSize={page.onSize}/></div>}
  </>;
 }
 
@@ -197,7 +229,7 @@ export function RenameTask({ title, onRename, onClose }: { title: string; onRena
   setBusy(true); setError(null);
   onRename(name.trim()).then(onClose, e => setError(e instanceof Error ? e.message : 'The task could not be renamed.')).finally(() => setBusy(false));
  };
- return <Modal label="Rename Task" title="Rename Task" actions={<>
+ return <Modal label="Rename task" title="Rename task" actions={<>
   <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
   <Button variant="primary" disabled={Boolean(problem) || busy} onClick={save}>{busy && <Spinner/>}Rename</Button>
  </>}>

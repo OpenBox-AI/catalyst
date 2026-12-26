@@ -22,6 +22,8 @@ type judge struct {
 	strict bool
 	// vars are the variables a wrapper gave the script being judged.
 	vars []shellcmd.VarAssign
+	// held collects the local effects of a held call. It is nil elsewhere.
+	held *LocalEffects
 }
 
 // calls is the first reason a call of p is irreversible. nested is the program
@@ -32,6 +34,9 @@ func (j judge) calls(p shellcmd.Parsed, nested *shellcmd.Nested) string {
 			return "a shell command that cannot be read (" + p.Reason + ")"
 		}
 		return ""
+	}
+	if j.held != nil {
+		j.held.assigns(p)
 	}
 	j.vars = append(slices.Clone(j.vars), p.Vars...)
 	for _, c := range p.Calls {

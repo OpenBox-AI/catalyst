@@ -26,15 +26,17 @@ fn main() {
         println!("cargo:rerun-if-changed={lane}");
     }
 
-    // The native resources are built before strict macOS bundle builds.
+    // The native resources are built before strict macOS bundle builds. Only a
+    // macOS build watches them: Cargo treats a watched file that does not exist
+    // as changed, so elsewhere every cargo call would compile the app again.
     let helper = "resources/openbox-confirm";
-    println!("cargo:rerun-if-changed={helper}");
-
     let dialog = "resources/OpenBox Approval.app/Contents/MacOS/openbox-approval";
-    println!("cargo:rerun-if-changed={dialog}");
-
     let vault = "resources/openbox-vault";
-    println!("cargo:rerun-if-changed={vault}");
+    if triple.contains("apple-darwin") {
+        for resource in [helper, dialog, vault] {
+            println!("cargo:rerun-if-changed={resource}");
+        }
+    }
 
     let strict = env::var("OPENBOX_REQUIRE_SIDECAR").is_ok_and(|v| v == "1");
     let mut merged: serde_json::Value = env::var("TAURI_CONFIG")

@@ -1,1 +1,1 @@
-{"schema_version":1,"cleanup":true,"retention_days":14,"session_tmpdir":true}
+{"schema_version":1,"free_percent":10,"critical_gib":25,"total_gib":10,"session_gib":5,"cleanup":true,"retention_days":14,"session_tmpdir":true}

@@ -9,19 +9,16 @@ import { windowStorage } from "./memory-storage";
  * - `dismissed`: the person hid the card.
  * - `sessionTour`: the first-session tour was offered (and put off), or taken to the end.
  * - `scanned`: the person ran a protection scan from the card.
- * - `toured`: the pages whose own tour has shown (finished, skipped or closed), which it does by itself
- *   only the first time the person opens each page. Show Onboarding empties it.
  */
 export interface GettingStarted {
   started: boolean;
   dismissed: boolean;
   sessionTour: "not_offered" | "offered" | "done";
   scanned: boolean;
-  toured: readonly string[];
 }
 
 const KEY = "openbox.getting-started.v1";
-const EMPTY: GettingStarted = { started: false, dismissed: false, sessionTour: "not_offered", scanned: false, toured: [] };
+const EMPTY: GettingStarted = { started: false, dismissed: false, sessionTour: "not_offered", scanned: false };
 const TOURS = new Set<GettingStarted["sessionTour"]>(["not_offered", "offered", "done"]);
 
 function rawState(): string | null {
@@ -41,7 +38,6 @@ function parse(raw: string | null): GettingStarted {
       dismissed: value.dismissed === true,
       sessionTour: TOURS.has(value.sessionTour as GettingStarted["sessionTour"]) ? (value.sessionTour as GettingStarted["sessionTour"]) : "not_offered",
       scanned: value.scanned === true,
-      toured: Array.isArray(value.toured) ? [...new Set(value.toured.filter((page): page is string => typeof page === "string"))] : [],
     };
   } catch {
     return EMPTY;
@@ -73,12 +69,6 @@ export function updateGettingStarted(change: Partial<GettingStarted>) {
     unsaved = next;
   }
   for (const listener of listeners) listener();
-}
-
-/** Records that `page`'s own tour has shown, so it does not show by itself again. */
-export function markPageToured(page: string) {
-  const { toured } = readGettingStarted();
-  if (!toured.includes(page)) updateGettingStarted({ toured: [...toured, page] });
 }
 
 /** Forgets Getting Started (a reset of the app's data, and tests). */

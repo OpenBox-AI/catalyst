@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -19,9 +20,6 @@ import (
 	"time"
 )
 
-//   - The key is 0600 and the loader refuses to run when it is looser; - the
-//     CA is
-
 const (
 	caCertFile = "transport-ca.pem"
 	caKeyFile  = "transport-ca.key"
@@ -34,9 +32,10 @@ var ErrCAPermissions = errors.New("transport: CA key permissions are too open")
 
 // CA is the project certificate authority plus its minted leaves.
 type CA struct {
-	cert *x509.Certificate
-	key  *ecdsa.PrivateKey
-	pem  []byte
+	cert   *x509.Certificate
+	key    crypto.Signer
+	policy *protectedPolicy
+	pem    []byte
 
 	mu     sync.Mutex
 	leaves map[string]*tls.Config
@@ -106,45 +105,15 @@ func createCA(dir, certPath, keyPath string) (*CA, error) {
 	if err != nil {
 		return nil, fmt.Errorf("transport: generate CA key: %w", err)
 	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	cert, err := newRoot(key)
 	if err != nil {
-		return nil, fmt.Errorf("transport: generate CA serial: %w", err)
+		return nil, err
 	}
-
-	now := time.Now()
-	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject: pkix.Name{
-			Organization: []string{"OpenBox"},
-			CommonName:   "OpenBox Transport CA (local)",
-		},
-		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(caLifetime - time.Hour),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		MaxPathLen:            0,
-		MaxPathLenZero:        true,
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
-		// No PermittedDNSDomains: the CA is unconstrained. It may sign a leaf
-		// for any host; the allowlist, not the CA, is what a widening provider
-		// union or a leaked key is contained by. See CANeedsReissue for the
-		// one-time migration a CA minted with the older name constraint still
-		// needs.
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		return nil, fmt.Errorf("transport: create CA certificate: %w", err)
-	}
-	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		return nil, fmt.Errorf("transport: parse generated CA certificate: %w", err)
-	}
-
 	keyDER, err := x509.MarshalECPrivateKey(key)
 	if err != nil {
 		return nil, fmt.Errorf("transport: marshal CA key: %w", err)
 	}
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -172,18 +141,11 @@ func CANeedsReissue(ca *CA) bool {
 	return ca != nil && ca.cert != nil && len(ca.cert.PermittedDNSDomains) > 0
 }
 
-// CanIssueFor reports whether ca can mint a usable leaf for host: always true
-// for an unconstrained CA (the shape every newly minted CA has), and for a
-// legacy CA still carrying PermittedDNSDomains, true
-// only when host equals or is a label-boundary subdomain of one of them --
-// the same boundary rule Allowlist.Allows uses, so a legacy CA constrained to
-// "api.anthropic.com" does not also claim "evilapi.anthropic.com.evil.test".
-// This is what keeps a machine holding today's CA from ever attempting a
-// handshake for a host outside its constraint: Proxy.intercepts gates on it
-// so that host stays blind-tunnelled -- exactly today's behaviour -- instead
-// of hitting a mintLeaf failure that closes the connection and looks like the
-// provider being down.
+// CanIssueFor checks protected provider consent or legacy name constraints.
 func (c *CA) CanIssueFor(host string) bool {
+	if c != nil && c.policy != nil {
+		return c.policy.allows(host) && c.validAt(time.Now())
+	}
 	if c == nil || c.cert == nil || len(c.cert.PermittedDNSDomains) == 0 {
 		return true
 	}
@@ -208,11 +170,28 @@ func (c *CA) CertPEM() []byte { return c.pem }
 // ServerConfigFor returns the TLS server configuration for one intercepted
 // host.
 func (c *CA) ServerConfigFor(host string) (*tls.Config, error) {
-	host = normalizeHost(host)
+	if c.policy != nil {
+		if !c.CanIssueFor(host) {
+			return nil, errSigningHost
+		}
+		name := normalizeHost(host)
+		return &tls.Config{MinVersion: tls.VersionTLS12, SessionTicketsDisabled: true, GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			if asciiLower(hello.ServerName) != name {
+				return nil, errSigningHost
+			}
+			return c.cachedConfig(name)
+		}}, nil
+	}
+	return c.cachedConfig(normalizeHost(host))
+}
 
+func (c *CA) cachedConfig(host string) (*tls.Config, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if cfg, ok := c.leaves[host]; ok {
+	if c.policy != nil && !c.CanIssueFor(host) {
+		return nil, errSigningHost
+	}
+	if cfg, ok := c.leaves[host]; ok && (c.policy == nil || time.Until(cfg.Certificates[0].Leaf.NotAfter) > time.Minute) {
 		return cfg, nil
 	}
 
@@ -225,11 +204,20 @@ func (c *CA) ServerConfigFor(host string) (*tls.Config, error) {
 		MinVersion:   tls.VersionTLS12,
 		NextProtos:   []string{"http/1.1"},
 	}
+	if c.policy != nil {
+		cfg.SessionTicketsDisabled = true
+		if len(c.leaves) >= maxProtectedHosts {
+			clear(c.leaves)
+		}
+	}
 	c.leaves[host] = cfg
 	return cfg, nil
 }
 
 func (c *CA) mintLeaf(host string) (*tls.Certificate, error) {
+	if c.policy != nil && (!c.CanIssueFor(host) || host != normalizeHost(host)) {
+		return nil, errSigningHost
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("transport: generate leaf key for %s: %w", host, err)
@@ -249,7 +237,19 @@ func (c *CA) mintLeaf(host string) (*tls.Certificate, error) {
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 	}
-	if ip := net.ParseIP(host); ip != nil {
+	if c.policy != nil {
+		tmpl.Subject = pkix.Name{}
+		tmpl.NotBefore = now.Add(-time.Minute)
+		if tmpl.NotBefore.Before(c.cert.NotBefore) {
+			tmpl.NotBefore = c.cert.NotBefore
+		}
+		tmpl.NotAfter = now.Add(15 * time.Minute)
+		if tmpl.NotAfter.After(c.cert.NotAfter) {
+			tmpl.NotAfter = c.cert.NotAfter
+		}
+		tmpl.KeyUsage = x509.KeyUsageDigitalSignature
+		tmpl.DNSNames = []string{host}
+	} else if ip := net.ParseIP(host); ip != nil {
 		tmpl.IPAddresses = []net.IP{ip}
 	} else {
 		tmpl.DNSNames = []string{host}
@@ -294,4 +294,39 @@ func requireOwnerOnly(keyPath string) error {
 			"provider to this machine. Run: chmod 600 %s", ErrCAPermissions, keyPath, perm, keyPath)
 	}
 	return nil
+}
+
+func newRoot(key crypto.Signer) (*x509.Certificate, error) {
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return nil, fmt.Errorf("transport: generate CA serial: %w", err)
+	}
+
+	now := time.Now()
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject: pkix.Name{
+			Organization: []string{"OpenBox"},
+			CommonName:   "OpenBox Transport CA (local)",
+		},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(caLifetime - time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		MaxPathLen:            0,
+		MaxPathLenZero:        true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
+		// The relay enforces host restrictions. Possession of a legacy PEM
+		// key bypasses them. See CANeedsReissue for historical constraints.
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	if err != nil {
+		return nil, fmt.Errorf("transport: create CA certificate: %w", err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, fmt.Errorf("transport: parse generated CA certificate: %w", err)
+	}
+
+	return cert, nil
 }

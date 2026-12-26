@@ -150,7 +150,7 @@ describe("timeline preview fixtures", () => {
     expect(screen.queryByRole("button", { name: "Show full text" })).toBeNull();
     const divider = screen.getAllByRole("button").find((b) => b.querySelector('[data-slot="prompt"]')?.textContent?.includes(CUT_TEXT.prompt.split(/\s+/).slice(0, 4).join(" ")));
     expect(divider).toBeTruthy();
-    const full = within(divider!.closest('[data-slot="turn"]') as HTMLElement).getByRole("button", { name: "Full Prompt" });
+    const full = within(divider!.closest('[data-slot="turn"]') as HTMLElement).getByRole("button", { name: "Full prompt" });
     fireEvent.click(full);
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ label: "Your prompt" }), full);
   });

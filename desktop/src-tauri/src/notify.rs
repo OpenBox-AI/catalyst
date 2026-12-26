@@ -1,6 +1,7 @@
 //! Native notifications with no window open: every 60 s the app runs
 //! `status --summary`, and notifies on a new BLOCK, HALT or WARN finding or a
-//! lane going from up to down. Actionable questions arrive through the bounded
+//! lane going from up to down. Network changes also wake the poller on macOS
+//! to check for VPN interruptions. Actionable questions arrive through the bounded
 //! `attention notifications` cursor, at most once each.
 //! What was already notified is kept in the app's own data directory (never
 //! `~/.openbox`), so a restart neither repeats nor skips.
@@ -54,6 +55,7 @@ pub struct NotifyState {
     questions: VecDeque<String>,
     lanes: BTreeMap<String, bool>,
     attention_cursor: String,
+    relay_interrupted: bool,
 }
 
 #[derive(Debug)]
@@ -156,7 +158,7 @@ pub async fn set_notifications_enabled(
 ) -> Result<(), String> {
     let _workflow = crate::setup::ordinary_operation(&app)?;
     if !crate::setup::ready(&app) || crate::setup::active(&app) {
-        return Err("Save notification choices with Done during setup".into());
+        return Err("Finish setup to save notification choices.".into());
     }
     store.set_enabled(enabled).await.map_err(|e| e.to_string())
 }
@@ -167,7 +169,7 @@ pub async fn set_notifications_enabled(
 pub fn open_notification_settings(app: tauri::AppHandle) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     let url = notification_settings_url(&app.config().identifier).ok_or(if cfg!(windows) {
-        "Open Windows Settings and go to System → Notifications."
+        "Open Windows Settings › System › Notifications."
     } else {
         "Open your system’s notification settings."
     })?;
@@ -201,8 +203,8 @@ pub async fn clear_desktop_state(
     if !clear_delivered_notifications(&app).await {
         use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
         app.dialog()
-            .message("Previously delivered OpenBox alerts may still appear in Notification Center. You can dismiss them there.")
-            .title("OpenBox couldn’t clear delivered notifications")
+            .message("Earlier Catalyst notifications may still appear in Notification Center. You can dismiss them there.")
+            .title("Catalyst couldn’t clear its notifications")
             .kind(MessageDialogKind::Warning)
             .show(|_| {});
     }
@@ -303,6 +305,7 @@ pub enum Notice {
     ManyWarned {
         count: usize,
     },
+    RelayInterrupted,
     LaneDown {
         lane: String,
     },
@@ -314,25 +317,30 @@ pub enum Notice {
 }
 
 impl Notice {
+    /// What happened, what it means, and nothing more: the notification opens Catalyst,
+    /// where the one thing to do next is.
     pub fn title_body(&self) -> (String, String) {
+        let or_open = |summary: &str| {
+            if summary.is_empty() {
+                "Open Catalyst to see what happened.".to_string()
+            } else {
+                summary.to_string()
+            }
+        };
         match self {
             Notice::Blocked {
                 verdict, summary, ..
             } => (
                 if verdict == "HALT" {
-                    "OpenBox stopped an agent".into()
+                    "Catalyst stopped an agent".into()
                 } else {
-                    "OpenBox blocked an action".into()
+                    "Catalyst blocked an action".into()
                 },
-                if summary.is_empty() {
-                    "Open OpenBox to see what happened.".into()
-                } else {
-                    summary.clone()
-                },
+                or_open(summary),
             ),
             Notice::ManyBlocked { count } => (
-                "OpenBox blocked several actions".into(),
-                format!("{count} actions were blocked. Open OpenBox to review them."),
+                format!("Catalyst blocked {count} actions"),
+                "Open Catalyst to see them.".into(),
             ),
             Notice::Warned {
                 source, summary, ..
@@ -340,25 +348,31 @@ impl Notice {
                 if source == "goal" {
                     "An agent may be going off its goal".into()
                 } else {
-                    "OpenBox warned an agent".into()
+                    "Catalyst warned an agent".into()
                 },
-                if summary.is_empty() {
-                    "Open OpenBox to see what happened.".into()
-                } else {
-                    summary.clone()
-                },
+                or_open(summary),
             ),
             Notice::ManyWarned { count } => (
-                "OpenBox warned about several actions".into(),
-                format!("{count} actions got a warning. Open OpenBox to review them."),
+                format!("Catalyst warned about {count} actions"),
+                "Nothing was stopped. Open Catalyst to see them.".into(),
             ),
-            Notice::LaneDown { lane } => (
-                "An OpenBox check stopped working".into(),
-                format!("The {lane} model-call lane is down. Open Health to repair it."),
+            Notice::RelayInterrupted => (
+                "Browser chats paused".into(),
+                "It won’t record new chats while your VPN is connected. Disconnect the VPN to resume.".into(),
             ),
-            Notice::Question { tool, reason, .. } => {
-                (format!("{tool} is asking about a rule"), reason.clone())
-            }
+            // The model the checks use can't be reached: say what still works, not which lane.
+            Notice::LaneDown { .. } => (
+                "Goal checks are paused".into(),
+                "Catalyst can’t work out your goal right now. Clear rules still work.".into(),
+            ),
+            Notice::Question { tool, reason, .. } => (
+                format!("{} needs your answer", crate::tray::agent_name(tool)),
+                if reason.is_empty() {
+                    "Open Catalyst to answer.".into()
+                } else {
+                    reason.clone()
+                },
+            ),
         }
     }
 }
@@ -407,6 +421,16 @@ pub fn deliver_status<E>(
     status: &Value,
     mut deliver: impl FnMut(Notice) -> Result<(), E>,
 ) -> Result<(), E> {
+    // Missing or inconclusive readings must not rearm a warning.
+    let relay = &status["relay"];
+    match relay["vpn_active"].as_bool() {
+        Some(false) => state.relay_interrupted = false,
+        Some(true) if relay["consent"] == "granted" && !state.relay_interrupted => {
+            deliver(Notice::RelayInterrupted)?;
+            state.relay_interrupted = true;
+        }
+        _ => {}
+    }
     let mut blocked = Vec::new();
     let mut warned = Vec::new();
     for f in status
@@ -574,9 +598,19 @@ pub fn save(dir: &Path, state: &NotifyState) -> std::io::Result<()> {
 pub fn start(app: tauri::AppHandle, runner: Arc<crate::cli::Runner>, store: NotificationStore) {
     tauri::async_runtime::spawn(async move {
         let mut tick = tokio::time::interval(POLL);
+        #[cfg(target_os = "macos")]
+        let network = NetworkChange::register();
+        let mut vpn_active = None;
         // The decisions waiting as last read, so one failed read does not hide the count.
         let mut waiting = None;
         loop {
+            #[cfg(target_os = "macos")]
+            tokio::select! {
+                biased;
+                _ = tick.tick() => (),
+                _ = NetworkChange::wait(network.as_ref()) => (),
+            }
+            #[cfg(not(target_os = "macos"))]
             tick.tick().await;
             if !crate::setup::ready(&app)
                 || crate::setup::active(&app)
@@ -603,6 +637,12 @@ pub fn start(app: tauri::AppHandle, runner: Arc<crate::cli::Runner>, store: Noti
             );
             let applied = store
                 .update_if_current(generation, |state| {
+                    if let Some(active) = status["relay"]["vpn_active"].as_bool() {
+                        if vpn_active.replace(active) != Some(active) {
+                            use tauri::Emitter;
+                            let _ = app.emit("openbox-relay-vpn-changed", active);
+                        }
+                    }
                     crate::tray::set_health(
                         &app,
                         str_of(&status, "health"),
@@ -657,6 +697,69 @@ pub fn start(app: tauri::AppHandle, runner: Arc<crate::cli::Runner>, store: Noti
             }
         }
     });
+}
+
+// Darwin coalesces network configuration changes. Only check the shared
+// flag here. The CLI owns VPN detection, with the normal minute poll as
+// fallback if registration fails or a change is missed.
+#[cfg(target_os = "macos")]
+struct NetworkChange(i32);
+
+#[cfg(target_os = "macos")]
+impl NetworkChange {
+    fn register() -> Option<Self> {
+        unsafe extern "C" {
+            fn notify_register_check(name: *const libc::c_char, token: *mut i32) -> u32;
+        }
+        let mut token = 0;
+        // SAFETY: the notification name is NUL-terminated and token is writable.
+        let result = unsafe {
+            notify_register_check(
+                c"com.apple.system.config.network_change".as_ptr(),
+                &mut token,
+            )
+        };
+        if result != 0 {
+            return None;
+        }
+        let registration = Self(token);
+        registration.changed(); // The first check always signals. Startup already polls.
+        Some(registration)
+    }
+
+    fn changed(&self) -> bool {
+        unsafe extern "C" {
+            fn notify_check(token: i32, changed: *mut i32) -> u32;
+        }
+        let mut changed = 0;
+        // SAFETY: self owns this registration and changed is writable.
+        unsafe { notify_check(self.0, &mut changed) == 0 && changed != 0 }
+    }
+
+    async fn wait(network: Option<&Self>) {
+        let Some(network) = network else {
+            return std::future::pending().await;
+        };
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            if network.changed() {
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for NetworkChange {
+    fn drop(&mut self) {
+        unsafe extern "C" {
+            fn notify_cancel(token: i32) -> u32;
+        }
+        // SAFETY: this is the sole owner of a successfully registered token.
+        unsafe {
+            notify_cancel(self.0);
+        }
+    }
 }
 
 async fn poll_status(app: &tauri::AppHandle, runner: &crate::cli::Runner) -> Option<Value> {
@@ -723,6 +826,45 @@ async fn poll_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notifications_say_catalyst_and_name_what_still_works() {
+        let lane = Notice::LaneDown {
+            lane: "judge".into(),
+        }
+        .title_body();
+        assert_eq!(
+            lane,
+            (
+                "Goal checks are paused".to_string(),
+                "Catalyst can’t work out your goal right now. Clear rules still work.".to_string()
+            )
+        );
+        let question = Notice::Question {
+            id: "Q-1".into(),
+            tool: "claude-code".into(),
+            reason: "It wants to change config.json.".into(),
+        }
+        .title_body();
+        assert_eq!(question.0, "Claude Code needs your answer");
+        assert_eq!(question.1, "It wants to change config.json.");
+        for notice in [
+            Notice::Blocked {
+                id: "b".into(),
+                verdict: "BLOCK".into(),
+                summary: String::new(),
+            },
+            Notice::ManyBlocked { count: 4 },
+            Notice::RelayInterrupted,
+        ] {
+            let (title, body) = notice.title_body();
+            assert!(
+                !title.contains("OpenBox") && !body.contains("OpenBox"),
+                "{title}: {body}"
+            );
+            assert!(!body.contains("Health") && !body.contains("lane"), "{body}");
+        }
+    }
     use serde_json::json;
 
     fn status(findings: Value, lanes: Value, questions: Value) -> Value {
@@ -780,7 +922,7 @@ mod tests {
         );
         assert_eq!(
             notices[0].title_body(),
-            ("OpenBox warned an agent".into(), "warned w1".into())
+            ("Catalyst warned an agent".into(), "warned w1".into())
         );
         assert_eq!(
             notices[1].title_body(),
@@ -806,7 +948,7 @@ mod tests {
         let notices = diff(&mut s, &st);
         assert_eq!(
             notices[0].title_body().1,
-            "Open OpenBox to see what happened."
+            "Open Catalyst to see what happened."
         );
     }
 
@@ -831,8 +973,8 @@ mod tests {
         assert_eq!(
             notices[1].title_body(),
             (
-                "OpenBox warned about several actions".into(),
-                "4 actions got a warning. Open OpenBox to review them.".into()
+                "Catalyst warned about 4 actions".into(),
+                "Nothing was stopped. Open Catalyst to see them.".into()
             )
         );
         assert!(diff(&mut s, &st).is_empty());
@@ -897,6 +1039,28 @@ mod tests {
         known = waiting_after_poll(known, Some(json!({"total_items": 0})).as_ref());
         assert_eq!(known, Some(0));
         assert_eq!(waiting_after_poll(None, None), None);
+    }
+
+    #[test]
+    fn relay_warns_once_per_vpn_connection_even_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = NotifyState::default();
+        let status = |consent: &str, active: bool| json!({"relay":{"consent":consent,"vpn_active":active,"active":false}});
+        let interrupted = status("granted", true);
+        assert!(diff(&mut state, &status("not_asked", true)).is_empty());
+        assert_eq!(
+            diff(&mut state, &interrupted),
+            vec![Notice::RelayInterrupted]
+        );
+        save(dir.path(), &state).unwrap();
+        let mut state = load(dir.path());
+        assert!(diff(&mut state, &json!({})).is_empty());
+        assert!(diff(&mut state, &interrupted).is_empty());
+        assert!(diff(&mut state, &status("granted", false)).is_empty());
+        assert_eq!(
+            diff(&mut state, &interrupted),
+            vec![Notice::RelayInterrupted]
+        );
     }
 
     #[test]

@@ -27,39 +27,34 @@ export type GoalDialog = { kind: "goal" } | { kind: "rule"; uid?: string } | { k
 
 /** Rule sources the developer cannot remove from a session, and where each is changed instead. */
 const LOCKED: Record<string, string> = {
-  org: "From your organization; can't be removed here",
-  repo: "From this repository's rule file; can't be removed here, edit it in Rules",
+  org: "Set by your organization. You can’t remove it here.",
+  repo: "From this project’s rules. Edit it on the Rules page.",
   group: "From your group; can't be removed here",
 };
 
-const ALIGNMENT_LABEL = { off: "Off", inactive: "Inactive", notify: "Warn", block: "Block" };
+const ALIGNMENT_LABEL = { off: "Off", inactive: "Off", notify: "Warn", block: "Block" };
 const ALIGNMENT_SOURCE_LABEL = new Map([
   ["config", "Configuration"],
-  ["managed-invalid", "Invalid managed policy"],
+  ["managed-invalid", "Your organization’s rules couldn’t be read. Ask your administrator."],
   ["no-goal", "No active goal"],
 ]);
-const GOAL_SOURCES = new Map([
-  ["cli", "Set by you"],
-  ["drift_reply", "Set by you"],
-  ["extracted", "From your prompt"],
-]);
 const SCOPE_FIELDS = [
-  { key: "area_paths", label: "Paths" },
-  { key: "requirements", label: "Requirements" },
-  { key: "non_goals", label: "Not in scope" },
+  { key: "area_paths", label: "Files" },
+  { key: "requirements", label: "Must do" },
+  { key: "non_goals", label: "Not part of this task" },
 ] as const;
 
 const RULE_STATUS = {
-  Pending: "OpenBox hasn’t finished classifying this rule.",
-  "Reminder Only": "OpenBox tells the agent about this rule without running an automatic violation check.",
-  Checked: "OpenBox prepared an automatic check. This status describes the check’s setup. Check results appear separately.",
+  Pending: "Catalyst is still working out how to check this rule.",
+  "Reminder only": "Catalyst reminds the agent of this rule but doesn’t check it automatically.",
+  Checked: "Catalyst checks this rule automatically. Results appear in the timeline.",
   Released: "This rule is no longer active in this session.",
 };
 
 function ruleStatus(rule: ConstraintView): keyof typeof RULE_STATUS {
   if (rule.released) return "Released";
   if (!rule.check || rule.check === "pending") return "Pending";
-  if (rule.check.startsWith("advisory")) return "Reminder Only";
+  if (rule.check.startsWith("advisory")) return "Reminder only";
   return "Checked";
 }
 
@@ -79,7 +74,7 @@ function SessionRuleRow({ rule, archived, busy, edit, remove }: {
   const items: RowAction[] = [{ label: "About this status", onSelect: () => setHelpOpen(true) }];
   if (canEdit) {
     items.unshift({ label: "Edit…", shortcut: "↩", onSelect: edit });
-    items.push("-", { label: "Remove", destructive: true, disabled: busy, onSelect: remove });
+    items.push("-", { label: "Remove", description: rule.id, destructive: true, disabled: busy, onSelect: remove });
   }
 
   return (
@@ -88,6 +83,7 @@ function SessionRuleRow({ rule, archived, busy, edit, remove }: {
         {...(canEdit && opens(edit))}
         className={cn("items-center", canEdit && OPENS)}
         title={<span data-user-content="" className={archived ? "wrap-anywhere" : "block truncate font-normal"} title={archived ? undefined : rule.text}>{rule.text}</span>}
+        description={<span className="whitespace-nowrap">{rule.id}</span>}
         control={
           <>
             <Tooltip>
@@ -122,8 +118,7 @@ function denialLine(denial: NonNullable<ConstraintView["denial"]>): string {
 }
 
 function goalRevision(goal: GoalView): string {
-  const source = goal.source ? GOAL_SOURCES.get(goal.source) ?? humanize(goal.source) : null;
-  return `Revision ${goal.revision}${source ? ` · ${source}` : ""}`;
+  return `Version ${goal.revision}`;
 }
 
 /** A goal's paths, requirements and what is out of scope, as bulleted lists. The current goal's
@@ -132,7 +127,7 @@ function GoalScope({ goal, current = false }: { goal: GoalView; current?: boolea
   return SCOPE_FIELDS.map(({ key, label }) => {
     const values = goal[key];
     if (!values?.length) return null;
-    const heading = current && key === "requirements" ? null : current && key === "area_paths" ? "Enforced paths" : label;
+    const heading = current && key === "requirements" ? null : current && key === "area_paths" ? "Protected files" : label;
     return (
       <div key={key} className="flex flex-col gap-1 text-sm">
         {heading && <span className="text-xs font-semibold text-muted-foreground">{heading}</span>}
@@ -161,7 +156,7 @@ function AgentPlan({ plan }: { plan?: string[] }) {
   return (
     <div role="group" aria-labelledby={headingId} className="flex flex-col gap-1.5 border-t pt-3">
       <span id={headingId} className="text-xs font-semibold text-muted-foreground">Agent's plan</span>
-      <Note>The agent's own task list. OpenBox weighs your goal first; this plan never widens it.</Note>
+      <Note>The agent’s own to-do list. Your goal always comes first; the plan can’t add to it.</Note>
       {list(items.slice(0, PLAN_VISIBLE), 1)}
       {items.length > PLAN_VISIBLE && (
         <Disclosure summary={`Show all ${items.length} tasks`}>
@@ -181,7 +176,7 @@ function OffGoalQuestions({ session, busy, onAllowOnce }: { session: SessionDoc;
   const reply = session.drift_approval ? `Reply in ${toolName(session.tool)} from any device, or allow only this exact action once on this ${device}.` : providerReply(session.tool);
 
   return (
-    <Card title="Off-Goal Questions" label="Off-Goal Questions">
+    <Card title="Off-goal questions" label="Off-goal questions">
       {questions?.map((q) => (
         <SettingRow
           key={q.id}
@@ -212,10 +207,9 @@ function OffGoalQuestions({ session, busy, onAllowOnce }: { session: SessionDoc;
 function intentNote(session: SessionDoc): string | null {
   const intent = session.intent_capture;
   if (!intent || intent.status === "applied") return null;
-  const source = intent.source === "developer_plan" ? "your selected plan" : "your prompt";
-  if (intent.status === "pending") return `Reading intent from ${source}…`;
-  if (intent.status === "unavailable") return `OpenBox couldn't read intent from ${source}.`;
-  return `Share the plan path in ${toolName(session.tool)} to complete intent capture.`;
+  if (intent.status === "pending") return "Working out your goal…";
+  if (intent.status === "unavailable") return "Catalyst couldn’t work out your goal.";
+  return `In ${toolName(session.tool)}, tell it where your plan file is.`;
 }
 
 /** "Claude Code · claude-opus-5-5 · high" from the checker pinned for the session; null when none is recorded. */
@@ -327,7 +321,7 @@ export default function SessionGoal({ sessionId, sessionRef, onChange, dialog: s
           <p data-user-content="" className="text-sm wrap-anywhere">{s.goal.text || "No goal recorded."}</p>
           <GoalScope goal={s.goal} />
           <AgentPlan plan={s.agent_plan} />
-          {!!s.goal_history?.length && <Disclosure summary="Previous Goals" contentClassName="flex flex-col">
+          {!!s.goal_history?.length && <Disclosure summary="Previous goals" contentClassName="flex flex-col">
             {s.goal_history.map((prior) => <div key={prior.revision} className="grid gap-1 border-t py-3 text-sm">
               <p data-user-content="" className="wrap-anywhere">{prior.text}</p>
               <Note>{goalRevision(prior)}</Note>
@@ -401,22 +395,25 @@ export default function SessionGoal({ sessionId, sessionRef, onChange, dialog: s
     <>
       <ErrorNote title="Couldn't refresh this session" message={session.error} />
       {s.transfer_review && <TransferReviewNotice review={s.transfer_review} />}
-      {(s.pending_handoff || !!s.tracked_rules?.length) && (
-        <Card title="Handoff review" label="Handoff review">
+      {(s.readiness_complete !== undefined || s.rule_reviews || !!s.retired_violations?.length || s.pending_handoff || !!s.tracked_rules?.length) && (
+        <Card title="Ready to hand over?" label="Ready to hand over?">
           <CardBody className="flex flex-col gap-2">
             {s.pending_handoff && <Note className="text-sm text-foreground">{s.pending_handoff === "unverified"
-              ? "Handoff is pending. Catalyst could not verify the current rules or checkout. In Decisions, retry verification or return the work for correction."
-              : "Review the outstanding rules in Decisions, then return the work for correction or authorize this handoff once."}</Note>}
-            <HandoffReview reviews={s.rule_reviews} tracked={s.tracked_rules} binding={s.pending_handoff} />
-            <Note>These are the last recorded observations. Catalyst checks the current work again before handoff.</Note>
+              ? "A handover is waiting. Catalyst couldn’t check the work against your rules. Open Decisions to try again or send it back."
+              : "Review the outstanding rules in Decisions, then return the work for correction or authorise this handover once."}</Note>}
+            <HandoffReview key={s.session_ref} reviews={s.rule_reviews} tracked={s.tracked_rules} binding={s.pending_handoff}
+              readiness={{ complete: s.readiness_complete, retired: s.retired_violations, stale: !!(session.error || s.recovery || s.history_gap) }} />
+            <Note>Last check {s.readiness_checked_at
+              ? <time dateTime={s.readiness_checked_at}>{when(s.readiness_checked_at)}</time>
+              : "unavailable"}. Catalyst checks the current work again before handover.</Note>
           </CardBody>
         </Card>
       )}
       {(s.recovery || s.history_gap) && (
         <Callout
           tone="warn"
-          title="Part of this session's history was lost"
-          action={<Button variant="secondary" size="sm" onClick={() => void run(["recover"])} disabled={act.busy}>Keep What Is Shown</Button>}
+          title="Some of this chat’s history is missing"
+          action={<Button variant="secondary" size="sm" onClick={() => void run(["recover"])} disabled={act.busy}>OK</Button>}
         >
           {s.history_gap ? `${humanize(s.history_gap)}.` : null}
         </Callout>
@@ -435,7 +432,7 @@ export default function SessionGoal({ sessionId, sessionRef, onChange, dialog: s
                 disabled={disabled}
                 answers={(reason) => question.action.type === "answer" && (
                   <>
-                    {pending && <Button variant="tertiary" size="sm" onClick={() => void reconcileQuestion(question)}>Refresh Again</Button>}
+                    {pending && <Button variant="tertiary" size="sm" onClick={() => void reconcileQuestion(question)}>Refresh again</Button>}
                     <Button variant="secondary" size="sm" aria-label={`${ALLOW_ONCE}: ${question.summary}`} onClick={() => { if (reason !== null) void answerQuestion(question, "continue", reason); }} disabled={disabled || reason === null}>{ALLOW_ONCE}</Button>
                     <Button variant="primary" size="sm" aria-label={`${KEEP_BLOCKED}: ${question.summary}`} onClick={() => { if (reason !== null) void answerQuestion(question, "stop", reason); }} disabled={disabled || reason === null}>{KEEP_BLOCKED}</Button>
                   </>
@@ -447,23 +444,31 @@ export default function SessionGoal({ sessionId, sessionRef, onChange, dialog: s
       )}
       <OffGoalQuestions session={s} busy={act.busy} onAllowOnce={(question) => void allowDriftOnce(question)} />
 
-      <Card title="Goal" label="Goal" tour="session-goal" right={<Button size="sm" variant="secondary" onClick={() => setDialog({ kind: "goal" })} disabled={act.busy}>Edit Goal…</Button>}>
+      <Card title="Goal" label="Goal" tour="session-goal" right={<Button size="sm" variant="secondary" onClick={() => setDialog({ kind: "goal" })} disabled={act.busy}>{hasGoal ? "Edit goal…" : "Set goal…"}</Button>}>
         <CardBody className="flex flex-col gap-3">
           {note && <Note>{note}</Note>}
-          <p className="text-sm wrap-anywhere text-foreground">
-            {hasGoal ? <span data-user-content="">{goal.text}</span> : released ? "Released until a prompt states a task." : "No goal yet."}
-          </p>
+          {/* A goal read from the prompts is Catalyst's guess, said as one, with the way to correct it. */}
+          {hasGoal && !setByYou ? (
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <p className="min-w-0 flex-1 text-sm wrap-anywhere text-foreground">We think you want: <span data-user-content="">{goal.text}</span></p>
+              <Button size="sm" variant="tertiary" onClick={() => setDialog({ kind: "goal" })} disabled={act.busy}>That’s not right</Button>
+            </div>
+          ) : (
+            <p className="text-sm wrap-anywhere text-foreground">
+              {hasGoal ? <span data-user-content="">{goal.text}</span> : released ? "Not checking a goal until you give a new task." : "No goal yet."}
+            </p>
+          )}
           {hasGoal && <GoalScope goal={goal} current />}
           {hasGoal && (
             <Note>
-              {setByYou ? "Set by you" : "From your prompt"}
+              {setByYou ? "Set by you" : "Read from your prompt"}
               {goal.status === "complete" && " · Done"}
               {goal.updated_at && ` · updated ${when(goal.updated_at)}`}
             </Note>
           )}
           <AgentPlan plan={s.agent_plan} />
           {!!s.goal_history?.length && (
-            <Disclosure summary="Previous Goals" contentClassName="flex flex-col">
+            <Disclosure summary="Previous goals" contentClassName="flex flex-col">
               {s.goal_history.map((prior) => (
                 <div key={prior.revision} className="flex flex-col gap-1 border-t py-3 text-sm">
                   <div data-user-content="" className="wrap-anywhere">{prior.text}</div>
@@ -477,7 +482,7 @@ export default function SessionGoal({ sessionId, sessionRef, onChange, dialog: s
       </Card>
 
       <TooltipProvider>
-        <Card title="Rules" label="Rules" right={<Button size="sm" variant="secondary" onClick={() => setDialog({ kind: "rule" })} disabled={act.busy}><Icon name="plus" size={16} />Add Rule</Button>}>
+        <Card title="Rules" label="Rules" right={<Button size="sm" variant="secondary" onClick={() => setDialog({ kind: "rule" })} disabled={act.busy}><Icon name="plus" size={16} />Add rule</Button>}>
           {active.length === 0 && <EmptyState title="No rules for this session" />}
           {active.map((rule) => (
             <SessionRuleRow
@@ -492,7 +497,7 @@ export default function SessionGoal({ sessionId, sessionRef, onChange, dialog: s
       </TooltipProvider>
 
       {orgBlocks.length > 0 && (
-        <Card title="Rule Blocks" label="Rule Blocks">
+        <Card title="Rule blocks" label="Rule blocks">
           {orgBlocks.map((b) => (
             <SettingRow
               key={b.id}
@@ -501,7 +506,7 @@ export default function SessionGoal({ sessionId, sessionRef, onChange, dialog: s
               description={<span data-user-content="" className="block truncate font-mono">{humanize(b.result)}{b.path ? ` at ${b.path}` : ""}</span>}
               control={
                 <>
-                  {b.answer ? <Badge>Answered: {humanize(b.answer)}</Badge> : b.replies.length > 0 ? <Badge tone="warn">Waiting on You</Badge> : <Badge>Blocked</Badge>}
+                  {b.answer ? <Badge>Answered: {humanize(b.answer)}</Badge> : b.replies.length > 0 ? <Badge tone="warn">Waiting for you</Badge> : <Badge>Blocked</Badge>}
                   <time dateTime={b.at} className="w-16 text-right text-xs text-muted-foreground tabular-nums">{clock(b.at)}</time>
                 </>
               }
@@ -511,13 +516,12 @@ export default function SessionGoal({ sessionId, sessionRef, onChange, dialog: s
       )}
 
       {ackChoices.length > 0 && (
-        <Card title="Answer a Block" label="Answer a Block">
+        <Card title="Answer a block" label="Answer a block">
           <CardBody className="flex flex-col gap-4">
-            <div role="group" aria-label="Blocks to answer" className="flex flex-col gap-3">
+            <div role="group" aria-label="Blocks waiting for you" className="flex flex-col gap-3">
               {ackChoices.map((c) => (
                 <Label key={c.key} className="cursor-pointer font-normal wrap-anywhere">
                   <Checkbox
-                    aria-label={`Acknowledge ${c.id}`}
                     checked={ackIds.has(c.id)}
                     onCheckedChange={(checked) =>
                       setAckIds((set) => {
@@ -562,7 +566,7 @@ export default function SessionGoal({ sessionId, sessionRef, onChange, dialog: s
                 }
                 disabled={act.busy || !ackReady}
               >
-                Send Answer
+                Send answer
               </Button>
             </div>
           </CardBody>
@@ -586,8 +590,8 @@ export default function SessionGoal({ sessionId, sessionRef, onChange, dialog: s
 
       {dialog?.kind === "goal" && (
         <Modal
-          label="Edit Goal"
-          title="Edit Goal"
+          label="Edit goal"
+          title="Edit goal"
           actions={
             <>
               <Button variant="secondary" onClick={close} disabled={act.busy}>Cancel</Button>
@@ -601,17 +605,17 @@ export default function SessionGoal({ sessionId, sessionRef, onChange, dialog: s
       )}
       {dialog?.kind === "rule" && (
         <Modal
-          label={editing ? "Edit Session Rule" : "Add Session Rule"}
-          title={editing ? "Edit Session Rule" : "Add Session Rule"}
+          label={editing ? "Edit rule for this chat" : "Add rule for this chat"}
+          title={editing ? "Edit rule for this chat" : "Add rule for this chat"}
           actions={
             <>
               <Button variant="secondary" onClick={close} disabled={act.busy}>Cancel</Button>
-              <Button variant="primary" disabled={act.busy || !draft.trim() || (!!editing && draft.trim() === editing.text)} onClick={() => void saveRule()}>{editing ? "Save" : "Add Rule"}</Button>
+              <Button variant="primary" disabled={act.busy || !draft.trim() || (!!editing && draft.trim() === editing.text)} onClick={() => void saveRule()}>{editing ? "Save" : "Add rule"}</Button>
             </>
           }
         >
           <Field label="Rule" htmlFor={ruleId}>
-            <Textarea id={ruleId} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="For example: Don't change package.json" rows={3} autoFocus />
+            <Textarea id={ruleId} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="For example: Don’t change package.json" rows={3} autoFocus />
           </Field>
           <ErrorNote message={act.error} />
         </Modal>

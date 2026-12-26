@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -71,28 +70,19 @@ func (m *fakeMac) run(_ context.Context, name string, args ...string) ([]byte, e
 		}
 		m.trusted[sha1] = true
 		return nil, nil
-	case name == "security" && args[0] == "trust-settings-export" && args[1] == "-d":
+	case name == "security" && args[0] == "trust-settings-export":
+		if args[1] != "-d" {
+			return nil, os.WriteFile(args[len(args)-1], []byte(`<plist><dict><key>trustVersion</key><integer>1</integer><key>trustList</key><dict/></dict></plist>`), 0o600)
+		}
+
 		raw := `<plist><dict><key>trustVersion</key><integer>1</integer><key>trustList</key><dict>`
 		for sha1, trusted := range m.trusted {
 			if trusted {
-				raw += `<key>` + sha1 + `</key><dict/>`
+				raw += `<key>` + sha1 + `</key><dict><key>trustSettings</key><array><dict><key>kSecTrustSettingsPolicy</key><data>KoZIhvdjZAED</data><key>kSecTrustSettingsPolicyName</key><string>sslServer</string></dict></array></dict>`
 			}
 		}
 		raw += `</dict></dict></plist>`
 		return nil, os.WriteFile(args[2], []byte(raw), 0o600)
-	case name == "security" && args[0] == "verify-cert":
-		raw, err := os.ReadFile(args[2])
-		if err != nil {
-			return nil, err
-		}
-		sha1, err := activation.SHA1Fingerprint(raw)
-		if err != nil {
-			return nil, err
-		}
-		if !m.trusted[sha1] {
-			return nil, errors.New("certificate is not trusted")
-		}
-		return nil, nil
 	case name == "security" && args[0] == "find-certificate":
 		var b strings.Builder
 		for h, ok := range m.trusted {

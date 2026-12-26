@@ -41,6 +41,14 @@ type BootstrapDocument struct {
 	Kid               string `json:"kid"`
 }
 
+// NoRedirects keeps credentials, assertions and event bodies on the selected
+// endpoint. Copy the client so callers sharing its transport are unaffected.
+func NoRedirects(hc *http.Client) *http.Client {
+	c := *hc
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &c
+}
+
 // Bootstrap performs the GET {baseURL}/api/v3/auth/bootstrap call: API key
 // only, no workload header, no body. It returns a strictly-validated document
 // or a typed *Error naming the bootstrap stage.
@@ -54,7 +62,7 @@ func Bootstrap(ctx context.Context, hc *http.Client, baseURL, apiKey, sdkVersion
 	req.Header.Set("User-Agent", "OpenBox-SDK/"+sdkVersion)
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := hc.Do(req)
+	resp, err := NoRedirects(hc).Do(req)
 	if err != nil {
 		return nil, &Error{Stage: StageBootstrap, Reason: "network fault", Detail: netCause(err), Transient: true}
 	}
@@ -132,10 +140,10 @@ func validateBootstrapDocument(doc *BootstrapDocument) error {
 	}
 
 	iss, err := url.Parse(doc.Issuer)
-	if err != nil || iss.Host == "" {
+	if err != nil || iss.Hostname() == "" {
 		return fmt.Errorf("issuer is not an absolute URL")
 	}
-	if iss.RawQuery != "" || iss.Fragment != "" || iss.User != nil {
+	if strings.ContainsAny(doc.Issuer, "?#") || iss.User != nil {
 		return fmt.Errorf("issuer must carry no query, fragment or userinfo")
 	}
 	switch iss.Scheme {

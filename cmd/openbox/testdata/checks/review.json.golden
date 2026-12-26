@@ -1,0 +1,1 @@
+{"schema_version":1,"items":[{"at":"2026-11-09T14:04:00Z","decision_id":"AAAAAAAAAAAAAAAAAAAAAAAAAA","row_id":"hook-review","rule_id":"ATR-2026-00403","action":"hold","jev":"safe"}],"total_items":1,"rows":[{"row_id":"hook-review","agreed":1,"disagreed":1,"missed":1,"agreement_rate":0.5}],"miss_reasons":{"busy":1}}

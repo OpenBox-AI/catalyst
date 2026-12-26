@@ -12,6 +12,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig"
 	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig/approvalsigtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore"
 	"github.com/openbox-ai/openbox-shift-left/internal/provider"
 )
@@ -58,7 +59,8 @@ func TestNativeFirstChangeReminderDelivery(t *testing.T) {
 					t.Fatalf("%s context: %q (%v)", event, out, err)
 				}
 				context := result.HookSpecificOutput
-				if context.HookEventName != event || !strings.Contains(context.AdditionalContext, promptText) || strings.Contains(out, firstText) {
+				wantEarly := event == "UserPromptSubmit"
+				if context.HookEventName != event || !strings.Contains(context.AdditionalContext, promptText) || strings.Contains(context.AdditionalContext, firstText) != wantEarly {
 					t.Errorf("%s delivered the wrong reminders: %s", event, out)
 				}
 			}
@@ -80,7 +82,9 @@ func TestNativeFirstChangeReminderDelivery(t *testing.T) {
 			// The fixture starts isolated turns. The compiled CLI handles the
 			// native provider payloads for each read, edit and retry.
 			for _, turn := range []string{"turn-1", "turn-2"} {
-				if turn == "turn-2" {
+				// The synthetic edit has no prompt of its own. In particular, it
+				// cannot inherit a receipt from the preceding Muse resume.
+				if turn == "turn-2" || tool == "muse" {
 					if _, err := constraints.Update(f.scope, func(s *constraints.State) error {
 						constraints.StartRun(s, "Update the desktop user guide again")
 						return nil
@@ -107,7 +111,9 @@ func TestNativeFirstChangeReminderDelivery(t *testing.T) {
 				assertAllowed("read", observedNativeCommand(tool, "cat docs/guide.md"))
 				const shellEdit = "echo changed > docs/guide.md"
 				edit := observedNativeCommand(tool, shellEdit)
-				if turn == "turn-2" {
+				// The synthetic edit has no prompt of its own. In particular, it
+				// cannot inherit a receipt from the preceding Muse resume.
+				if turn == "turn-2" || tool == "muse" {
 					switch tool {
 					case "claude-code":
 						edit = map[string]any{"tool_name": "Write", "tool_input": map[string]string{"file_path": filepath.Join(f.repo, "docs", "guide.md"), "content": "changed"}}
@@ -145,6 +151,89 @@ func TestNativeFirstChangeReminderDelivery(t *testing.T) {
 					}
 				}
 				assertAllowed("second", observedNativeCommand(tool, "echo another >> docs/guide.md"))
+			}
+		})
+	}
+}
+
+// The hook can deliver guidance before the first edit without completing the duty.
+func TestNativeEarlyWorkflowGuidance(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and executes the native hook CLI")
+	}
+	bin := buildTimelineIntegrationCLI(t)
+	for _, tool := range provider.Supported() {
+		t.Run(tool, func(t *testing.T) {
+			f := newObservedWorktreeFixture(t, bin, tool, false)
+			if tool == "claude-code" {
+				f.env = append(f.env, "CLAUDE_CODE_SESSION_ATTENDED=1")
+			}
+			// Exercise the compiled defaults without any development overrides.
+			for _, key := range []string{"HOME", "LOCALAPPDATA", "XDG_CACHE_HOME"} {
+				t.Setenv(key, t.TempDir())
+			}
+			prev := keyStoreFn
+			keyStoreFn = testFileStore
+			t.Cleanup(func() { keyStoreFn = prev })
+			if err := provisionLocal(testFileStore(), testLocalPin()); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(approvalsig.SetSigner(storeSigner(testLocalPin().Read)))
+			approvalsigtest.Confirmed(t, false)
+			text := hookflowtest.FirstChange(t, f.scope)
+			type output struct{ HookEventName, AdditionalContext, PermissionDecision, PermissionDecisionReason string }
+			turn := "019c6e27-e55b-73d1-87d8-4e01f1f75043"
+			call := func(event, id string, payload map[string]any) output {
+				payload["turn_id"] = turn
+				if tool == "claude-code" {
+					payload["prompt_id"] = turn
+					payload["turn_id"] = ""
+				}
+				if id != "" {
+					payload["tool_use_id"] = id
+				}
+				raw := f.hookAs(t, event, "", "", payload)
+				var reply struct{ HookSpecificOutput output }
+				if raw != "" {
+					if err := json.Unmarshal([]byte(raw), &reply); err != nil || reply.HookSpecificOutput.HookEventName != event {
+						t.Fatalf("%s: %q", event, raw)
+					}
+				}
+
+				return reply.HookSpecificOutput
+			}
+			prompt := call("UserPromptSubmit", "", map[string]any{"prompt": "Update the desktop user guide in docs/guide.md"})
+			st, err := constraints.Load(f.scope)
+			if err != nil || st.PendingExtraction == nil {
+				t.Fatalf("missing prompt revision: %v", err)
+			}
+			rev := st.PendingExtraction.ToRevision
+			if !constraints.ApplyExtraction(f.scope, rev, lms.ExtractResult{Revision: rev, Op: lms.GoalPreserve}) {
+				t.Fatal("prompt extraction failed")
+			}
+			if !strings.Contains(prompt.AdditionalContext, text) {
+				t.Fatal("missing first-change guidance in prompt")
+			}
+			first := call("PreToolUse", "first", observedNativeCommand(tool, "echo changed > docs/guide.md"))
+			if first.PermissionDecision == "deny" || strings.Contains(first.PermissionDecisionReason, text) || !(tool == "muse" && first == (output{}) || strings.Contains(first.AdditionalContext, "ALLOW")) {
+				t.Fatalf("unexpected retry %+v", first)
+			}
+			s, err := constraints.Load(f.scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			delivered := 0
+			for _, o := range s.FollowThrough.Items {
+				if o.Source == constraints.SourcePersonal && o.Mode == "reminder" && o.Delivered && !o.Acknowledged && o.Outcome == constraints.ObligationUnverified {
+					delivered++
+				}
+			}
+			if delivered != 1 {
+				t.Errorf("unverified receipts=%d", delivered)
+			}
+			denied := call("PreToolUse", "protected", observedNativeCommand(tool, "echo changed > src/owner.txt"))
+			if denied.PermissionDecision != "deny" || !strings.Contains(denied.PermissionDecisionReason, "Keep source files unchanged") {
+				t.Error("protected edit missed")
 			}
 		})
 	}

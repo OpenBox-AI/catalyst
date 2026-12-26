@@ -22,47 +22,41 @@ const session = (over: Partial<SessionListEntry> = {}): SessionListEntry => ({
 const classes = (el: Element | null | undefined) => (el?.getAttribute("class") ?? "").split(/\s+/).filter(Boolean);
 
 describe("SessionRow", () => {
-  it("shows the agent's small logo, the goal's first line with the whole goal as its tooltip, and the project and rules under it", () => {
+  it("shows the agent's mark, the goal's first line with the whole goal as its tooltip, and project · agent · Active under it", () => {
     const { container } = render(<SessionRow session={session()} onOpen={vi.fn()} />);
     const row = container.querySelector("[data-session-row]")!;
-    expect(row).not.toBeNull();
-    const logo = row.querySelector('[aria-hidden="true"]');
-    expect(classes(logo)).toContain("size-7");
+    expect(classes(row.querySelector('[aria-hidden="true"]'))).toContain("size-9");
     const goal = screen.getByText("Fix login");
     expect(goal.getAttribute("title")).toBe("Fix login\nand the session tests");
     expect(classes(goal)).toContain("truncate");
-    expect(row.textContent).toContain("api, Codex · 2 rules");
-    // The agent's name is for VoiceOver only; the logo shows it on screen.
-    expect(classes(screen.getByText(", Codex"))).toContain("sr-only");
+    expect(row.textContent).toContain("api · Codex · Active");
+    expect(screen.getByText("On track")).toBeTruthy();
     // Goal and project are the developer's own words, marked for the word meter.
     expect([...row.querySelectorAll("[data-user-content]")].map((el) => el.textContent)).toEqual(["Fix login", "api"]);
   });
 
-  it("says No goal yet, one rule in the singular, and nothing about rules when there are none", () => {
-    const { container, rerender } = render(<SessionRow session={session({ goal: { text: "", status: "active", revision: 0 }, active_constraints: 1 })} onOpen={vi.fn()} />);
-    expect(screen.getByText("No goal yet")).toBeTruthy();
-    expect(container.textContent).toContain("· 1 rule");
-    expect(container.textContent).not.toContain("1 rules");
-    rerender(<SessionRow session={session({ active_constraints: 0 })} onOpen={vi.fn()} />);
-    expect(container.textContent).not.toContain("rule");
+  it("says Goal not read yet when there is none", () => {
+    render(<SessionRow session={session({ goal: { text: "", status: "active", revision: 0 } })} onOpen={vi.fn()} />);
+    expect(screen.getByText("Goal not read yet")).toBeTruthy();
   });
 
-  it("badges only a state that is not the default, then the time, right-aligned in tabular figures", () => {
-    const { container, rerender } = render(<SessionRow session={session()} onOpen={vi.fn()} />);
-    expect(container.querySelector('[data-slot="badge"]')).toBeNull();
-    const time = container.querySelector("time")!;
-    expect(time.getAttribute("dateTime")).toBe("2026-11-20T09:00:00Z");
-    expect(classes(time)).toEqual(expect.arrayContaining(["w-16", "text-right", "tabular-nums"]));
-    rerender(<SessionRow session={session({ pending_question: true })} onOpen={vi.fn()} />);
-    expect(screen.getByText("Waiting on You")).toBeTruthy();
+  it("badges the state, and shows the time once the session is no longer active", () => {
+    const { container, rerender } = render(<SessionRow session={session({ pending_question: true })} onOpen={vi.fn()} />);
+    expect(screen.getByText("Waiting for you")).toBeTruthy();
+    expect(container.querySelector("time")).toBeNull();
+    rerender(<SessionRow session={session({ goal: { text: "Fix login", status: "complete", revision: 1 } })} onOpen={vi.fn()} />);
+    expect(screen.getByText("Done")).toBeTruthy();
+    expect(container.querySelector("time")!.getAttribute("dateTime")).toBe("2026-11-20T09:00:00Z");
   });
 
-  it("opens the session on a click or Return anywhere on the row", () => {
+  it("opens the session from Open, or a click or Return anywhere on the row, once each", () => {
     const onOpen = vi.fn();
-    render(<SessionRow session={session()} onOpen={onOpen} />);
-    const row = screen.getByRole("button", { name: /Fix login/ });
+    const { container } = render(<SessionRow session={session()} onOpen={onOpen} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open Fix login" }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    const row = container.querySelector("[data-session-row]")!;
     fireEvent.click(row);
     fireEvent.keyDown(row, { key: "Enter" });
-    expect(onOpen).toHaveBeenCalledTimes(2);
+    expect(onOpen).toHaveBeenCalledTimes(3);
   });
 });

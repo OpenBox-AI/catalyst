@@ -128,6 +128,9 @@ type ProviderCoverage struct {
 	Scanned     int `json:"scanned"`
 	Skipped     int `json:"skipped"`
 	Unavailable int `json:"unavailable"`
+	// Truncated counts this provider's artifacts read only in part (a size limit), as
+	// Summary.Truncated does for all of them.
+	Truncated int `json:"truncated"`
 }
 
 type Skip struct {
@@ -205,6 +208,9 @@ type CheckerAdvice struct {
 }
 
 type Result struct {
+	// Run orders this device's scans by when they started, so a reader can tell
+	// the newer of two results that share a scanned_at, in Unix microseconds. Omitted by a CLI that does not number runs.
+	Run           uint64          `json:"run,omitempty"`
 	Outcome       string          `json:"outcome"`
 	ScannedAt     time.Time       `json:"scanned_at"`
 	Corpus        Corpus          `json:"corpus"`

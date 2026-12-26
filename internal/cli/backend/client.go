@@ -76,15 +76,8 @@ const (
 // New builds a control-plane client. The credential is never logged (INV-1).
 func New(baseURL, credential, clientID string) *Client {
 	c := &Client{
-		BaseURL: strings.TrimRight(baseURL, "/"),
-		// No redirects: a redirected request would carry the bearer, and a
-		// 307 its body, to wherever it points.
-		HTTP: &http.Client{
-			Timeout: 30 * time.Second,
-			CheckRedirect: func(req *http.Request, _ []*http.Request) error {
-				return fmt.Errorf("refusing to follow a redirect to %s", req.URL.Redacted())
-			},
-		},
+		BaseURL:  strings.TrimRight(baseURL, "/"),
+		HTTP:     &http.Client{Timeout: 30 * time.Second},
 		clientID: clientID,
 	}
 	if strings.HasPrefix(credential, "obx_key_") {
@@ -298,7 +291,7 @@ func (c *Client) send(ctx context.Context, method, path string, body, out any) e
 	}
 	httpReq.Header.Set("Accept", "application/json")
 
-	resp, err := c.HTTP.Do(httpReq)
+	resp, err := c.sendOnce(httpReq)
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", method, path, err)
 	}
@@ -313,6 +306,15 @@ func (c *Client) send(ctx context.Context, method, path string, body, out any) e
 		}
 	}
 	return nil
+}
+
+// Apply the redirect policy at every send, including CSRF bootstrap, even
+// when a caller supplies its own transport or timeouts. Return 3xx responses
+// to the ordinary non-success path without replaying credentials or bodies.
+func (c *Client) sendOnce(req *http.Request) (*http.Response, error) {
+	hc := *c.HTTP
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return hc.Do(req)
 }
 
 func (c *Client) setAuth(r *http.Request) {
@@ -337,7 +339,7 @@ func (c *Client) ensureCSRF(ctx context.Context) error {
 	c.setAuth(req)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.sendOnce(req)
 	if err != nil {
 		return fmt.Errorf("POST /auth/csrf: %w", err)
 	}
@@ -432,4 +434,56 @@ func (c *Client) BundleSigningKey(ctx context.Context) (*SigningKey, error) {
 // record's author or a publisher do it.
 func (c *Client) RetractLedgerRecord(ctx context.Context, recordUID string) error {
 	return c.do(ctx, http.MethodPost, "/constraints/ledger/"+url.PathEscape(recordUID)+"/retract", map[string]any{}, nil)
+}
+
+// OrgReview is what an organization asks of a developer before any agent of theirs is linked: the
+// rules it requires, who reviews their approvals, and the settings it enforces on the device. It is
+// read with the developer's own login (GET /organization/review).
+type OrgReview struct {
+	Organization  string       `json:"organization"`
+	RequiredRules []OrgRule    `json:"required_rules"`
+	Reviewer      *OrgReviewer `json:"reviewer"`
+	Locks         []OrgLock    `json:"locks"`
+}
+
+// OrgRule is one required rule; Action is block, warn or observe.
+type OrgRule struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Action string `json:"action"`
+}
+
+// OrgReviewer reviews the developer's approvals.
+type OrgReviewer struct {
+	Name  string `json:"name"`
+	Email string `json:"email,omitempty"`
+}
+
+// OrgLock is a setting the organization enforces, by its `config` key.
+type OrgLock struct {
+	Key   string `json:"key"`
+	Value any    `json:"value"`
+}
+
+// OrganizationReview reads the organization's review. A server without the endpoint answers an
+// *APIError with status 404, 405 or 501 (see IsUnsupported).
+func (c *Client) OrganizationReview(ctx context.Context) (*OrgReview, error) {
+	var env Envelope[OrgReview]
+	if err := c.do(ctx, http.MethodGet, "/organization/review", nil, &env); err != nil {
+		return nil, err
+	}
+	return &env.Data, nil
+}
+
+// IsUnsupported reports an error from a server that does not offer the endpoint at all.
+func IsUnsupported(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	switch apiErr.StatusCode {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return true
+	}
+	return false
 }

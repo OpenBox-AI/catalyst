@@ -6,6 +6,8 @@ const COUNT_KEYS = ["scanned", "skipped", "truncated", "unavailable", "findings"
 
 export interface LastScanSummary {
   schema_version: 1;
+  /** The report's run number, when its CLI numbers runs. */
+  run?: number;
   scanned_at: string;
   outcome: "complete" | "partial";
   counts: Record<typeof COUNT_KEYS[number], number>;
@@ -36,8 +38,9 @@ function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boo
 function validSummary(value: unknown): value is LastScanSummary {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const summary = value as Record<string, unknown>;
-  const allowed = ["schema_version", "scanned_at", "outcome", "counts", "severity_counts", "max_severity", "corpus_version"];
-  const present = allowed.filter((key) => key !== "max_severity" || summary.max_severity !== undefined);
+  const allowed = ["schema_version", "run", "scanned_at", "outcome", "counts", "severity_counts", "max_severity", "corpus_version"];
+  const present = allowed.filter((key) => (key !== "max_severity" || summary.max_severity !== undefined) && (key !== "run" || summary.run !== undefined));
+  if (summary.run !== undefined && !nonNegativeInteger(summary.run)) return false;
   if (!exactKeys(summary, present) || summary.schema_version !== 1 ||
     typeof summary.scanned_at !== "string" || !Number.isFinite(Date.parse(summary.scanned_at)) ||
     (summary.outcome !== "complete" && summary.outcome !== "partial") ||
@@ -58,6 +61,7 @@ export function summaryOf(report: ScanDoc): LastScanSummary {
   const { summary } = report;
   return {
     schema_version: 1,
+    ...(report.run !== undefined ? { run: report.run } : {}),
     scanned_at: report.scanned_at,
     outcome: report.outcome,
     counts: {
@@ -73,8 +77,19 @@ export function summaryOf(report: ScanDoc): LastScanSummary {
   };
 }
 
+/** Whether summary `a` comes from a scan started before `b`'s: by run number when both have one, else
+ *  by when each finished. */
+export function summaryIsOlder(a: Pick<LastScanSummary, "run" | "scanned_at">, b: Pick<LastScanSummary, "run" | "scanned_at">): boolean {
+  if (a.run !== undefined && b.run !== undefined) return a.run < b.run;
+  return Date.parse(a.scanned_at) < Date.parse(b.scanned_at);
+}
+
+/** Saves `report`'s summary for Overview, unless the one saved (by another window, say) is newer: that
+ *  one is returned instead, so the last scan to start wins, not the last to finish. */
 export function persistScanSummary(report: ScanDoc, storage?: Storage): LastScanSummary {
   const summary = summaryOf(report);
+  const saved = readScanSummary(storage);
+  if (saved && summaryIsOlder(summary, saved)) return saved;
   try {
     storageOf(storage)?.setItem(SCAN_SUMMARY_STORAGE_KEY, JSON.stringify(summary));
   } catch {

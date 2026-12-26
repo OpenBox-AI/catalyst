@@ -84,13 +84,45 @@ func TestEveryGatedEventAgainstEveryVerdict(t *testing.T) {
 // Redaction on the proceed path rewrites a write's body and nothing else, and
 // rides alone: no permissionDecision, hence no allow.
 func TestSecretInAWriteBodyIsRewrittenAsUpdatedInputAlone(t *testing.T) {
-	setHookEnv(t)
+	for _, capture := range []string{"0", "1"} {
+		t.Run("capture="+capture, func(t *testing.T) {
+			setHookEnv(t)
+			t.Setenv(devconfig.EnvContentCapture, capture)
+			t.Setenv(devconfig.EnvSecretDetection, "0")
+			checkWriteRedaction(t, true)
+		})
+	}
+	t.Run("confirmed opt-out", func(t *testing.T) {
+		setHookEnv(t)
+		devconfigtest.ConfirmSecretDetectionOff(t)
+		checkWriteRedaction(t, false)
+	})
+	t.Run("confirmed opt-out with capture", func(t *testing.T) {
+		setHookEnv(t)
+		t.Setenv(devconfig.EnvContentCapture, "1")
+		devconfigtest.ConfirmSecretDetectionOff(t)
+		checkWriteRedaction(t, true)
+	})
+	t.Run("default", func(t *testing.T) {
+		setHookEnv(t)
+		checkWriteRedaction(t, true)
+	})
+}
+
+func checkWriteRedaction(t *testing.T, wantRewrite bool) {
+	t.Helper()
 	serveCore(t, fakecore.Script{Default: allowJSON})
 	secret := "npm_" + strings.Repeat("k3v9x2", 6)
 	payload := `{"hook_event_name":"PreToolUse","session_id":"s-redact","cwd":"/tmp/proj","tool_name":"Write","tool_use_id":"toolu-9",` +
 		`"tool_input":{"file_path":"/tmp/proj/config.txt","content":"credential = ` + secret + `\nmode = on\n"}}`
 
 	stdout, _ := runHook(t, "PreToolUse", payload)
+	if !wantRewrite {
+		if strings.TrimSpace(stdout) != "" {
+			t.Fatalf("confirmed opt-out should proceed silently, got %q", stdout)
+		}
+		return
+	}
 	if strings.Contains(stdout, secret) {
 		t.Fatalf("the rewrite still carries the secret: %q", stdout)
 	}

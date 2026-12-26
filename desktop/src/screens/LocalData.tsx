@@ -5,69 +5,75 @@ import { finopsRequest } from "../cli/finops-client";
 import { isFinops, type FinopsDoc } from "../cli/finops-types";
 import type { ConfigValue } from "../cli/types";
 import { Button, Field, PopUp } from "../ui/controls";
-import { SettingRow } from "../ui/layout";
-import { Card, ConfirmDialog, ErrorNote, Modal, Spinner } from "../ui/parts";
+import { ConfirmDialog, ErrorNote, Modal, Spinner } from "../ui/parts";
+import { SettingsBlock, SettingsItem, SettingsSection } from "./settings-rows";
+import { Locked } from "./Locked";
 
 const KEEP = "Keep detailed records for";
 const RETENTION_CHOICES = [7, 30, 90, 365];
-const NAMED: Record<number, string> = { 7: "1 Week", 30: "1 Month", 90: "3 Months", 365: "1 Year" };
-const daysLabel = (days: number) => NAMED[days] ?? `${days} ${days === 1 ? "Day" : "Days"}`;
+const NAMED: Record<number, string> = { 7: "1 week", 30: "1 month", 90: "3 months", 365: "1 year" };
+const daysLabel = (days: number) => NAMED[days] ?? `${days} ${days === 1 ? "day" : "days"}`;
+
+/** "seven days", "30 days": how long detailed records cover, in the History sentence. */
+const spelled = (days: number) => (days === 7 ? "seven days" : days === 1 ? "one day" : `${days} days`);
 
 const isFinopsStatus = (v: unknown): v is FinopsDoc<"status"> => isFinops(v) && v.kind === "status";
 
 /**
- * Privacy → Records: how long detailed records stay (`retention_days`, machine-wide) and clearing
- * every local FinOps record. The record-keeping choice is held for Settings' save bar like any other
+ * Privacy → History: how long detailed records stay (`retention_days`, machine-wide) and clearing
+ * every local Costs record. The record-keeping choice is held for Settings' save bar like any other
  * setting (`days` is what it shows, saved or not); a shorter time is confirmed when it is saved, with
- * ShortenRetention. Clear All… is an action and runs from its own dialog.
+ * ShortenRetention. Clear all… is an action and runs from its own dialog.
  */
-export default function LocalData(props: { retention?: ConfigValue; days: number | null; disabled: boolean; onChange: (days: number) => void }) {
-  const { retention, days, disabled, onChange } = props;
+export default function LocalData(props: { retention?: ConfigValue; days: number | null; /** The window the local store applies now, from `status`. */ effectiveDays?: number; disabled: boolean; onChange: (days: number) => void }) {
+  const { retention, days, effectiveDays, disabled, onChange } = props;
+  const { platform } = useApp();
   const locked = retention?.read_only === true;
   // A damaged retention file reads as the default; saving any value, even that default, rewrites it.
   const invalid = retention?.source === "invalid";
   const choices = days === null || RETENTION_CHOICES.includes(days) ? RETENTION_CHOICES : [...RETENTION_CHOICES, days].sort((a, b) => a - b);
 
   return (
-    <Card title="Records" label="Records">
+    <SettingsSection title="History">
+      <SettingsBlock>
+        Detailed records cover {spelled(effectiveDays ?? days ?? 7)}. History on this {platform.strings.device} isn’t encrypted.
+      </SettingsBlock>
       {days !== null && (
-        <SettingRow
-          className="items-center"
+        <SettingsItem
           title={KEEP}
+          description={`Detailed activity, findings and usage on this ${platform.strings.device}. Daily summaries are kept for up to 400 days.`}
           control={<PopUp label={KEEP} value={String(days)} disabled={disabled || locked} onChange={(v) => onChange(Number(v))} items={choices.map((d) => ({ value: String(d), label: daysLabel(d) }))} />}
         >
-          {locked && (
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Set by <span data-user-content>{retention?.reason ?? retention?.source}</span>
-            </p>
-          )}
+          <Locked value={retention} />
           {invalid && (
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <p role="status" className="text-xs text-muted-foreground">
-                Couldn&apos;t read the saved setting{retention?.reason ? ` (${retention.reason})` : ""}, so the default is shown.
+                Couldn’t read the saved setting{retention?.reason ? ` (${retention.reason})` : ""}, so the default is shown.
               </p>
               <Button variant="secondary" size="sm" disabled={disabled} onClick={() => onChange(days)}>
-                Use Default
+                Use default
               </Button>
             </div>
           )}
-        </SettingRow>
+        </SettingsItem>
       )}
       <ClearFinops />
-    </Card>
+    </SettingsSection>
   );
 }
 
-/** Asked when a shorter record-keeping time is saved: older detail is deleted at the next cleanup. */
-export function ShortenRetention({ days, onConfirm, onCancel }: { days: number; onConfirm: () => void; onCancel: () => void }) {
+/** Asked when a shorter record-keeping time is saved: names what is deleted at the next cleanup, and
+ *  where a backup can be exported, that a backup keeps a copy. */
+export function ShortenRetention({ days, backup = false, onConfirm, onCancel }: { days: number; backup?: boolean; onConfirm: () => void; onCancel: () => void }) {
   return (
-    <ConfirmDialog title="Shorten Record Keeping?" confirmLabel="Shorten" destructive onCancel={onCancel} onConfirm={onConfirm}>
-      Records older than {daysLabel(days)} are deleted at the next cleanup and can&apos;t be recovered. Daily totals and rule counts are kept.
+    <ConfirmDialog title="Keep records for less time?" confirmLabel="Shorten" destructive onCancel={onCancel} onConfirm={onConfirm}>
+      Records older than {daysLabel(days)} will be deleted at the next cleanup and can’t be recovered. Daily summaries, settings and rules are kept.
+      {backup && " To keep a copy, export a backup in General first."}
     </ConfirmDialog>
   );
 }
 
-/** FinOps data: every local measurement, label and receipt, cleared only once CLEAR is typed. */
+/** Costs data: every local measurement, label and receipt, cleared only once CLEAR is typed. */
 function ClearFinops() {
   const { runCli, platform } = useApp();
   const confirmId = useId();
@@ -95,7 +101,7 @@ function ClearFinops() {
       setCleared(true);
       finops.reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "FinOps data could not be cleared.");
+      setError(e instanceof Error ? e.message : "Usage and cost data could not be cleared.");
     } finally {
       setBusy(false);
     }
@@ -103,27 +109,26 @@ function ClearFinops() {
 
   return (
     <>
-      <SettingRow
-        className="items-center"
-        title="FinOps data"
+      <SettingsItem
+        title="Usage and cost data"
         description={cleared ? "Cleared." : undefined}
         control={
           <Button variant="danger-secondary" size="sm" disabled={!status || busy} onClick={() => setOpen(true)}>
-            Clear All…
+            Clear all…
           </Button>
         }
       >
         <ErrorNote message={open ? null : finops.error} />
         {status?.capacity_warning && (
           <p role="status" className="mt-0.5 text-xs text-muted-foreground">
-            Local storage is nearly full. Some collection may pause until there is room.
+            Your disk is nearly full. Catalyst may stop recording until there’s room.
           </p>
         )}
-      </SettingRow>
+      </SettingsItem>
       {open && (
         <Modal
-          label="Clear all FinOps data?"
-          title="Clear all FinOps data?"
+          label="Clear all usage and cost data?"
+          title="Clear all usage and cost data?"
           icon="trash"
           tone="danger"
           actions={
@@ -133,7 +138,7 @@ function ClearFinops() {
               </Button>
               <Button variant="danger" disabled={busy || typed !== "CLEAR"} onClick={() => void clear()}>
                 {busy && <Spinner />}
-                Clear All
+                Clear all
               </Button>
             </>
           }

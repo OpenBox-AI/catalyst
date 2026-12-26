@@ -45,6 +45,11 @@ const sessionEndInlineWindow = 12 * time.Second
 // the same reason sessionStartAttemptTimeout is not equal to its window.
 const sessionEndAttemptTimeout = 10 * time.Second
 
+// maxStopReasonBytes bounds the one Stop message. Claude Code cuts a hook's
+// context and messages at 10,000 characters and documents no limit for a Stop
+// reason, so the reason stays under the limit that is known.
+const maxStopReasonBytes = 9500
+
 // RunHook executes the observe-only path for one Claude Code hook invocation.
 // It is the single engine behind `openbox hook claude-code <event>`, which is
 // the only way in: the standalone alias binary it once also served was never
@@ -223,9 +228,9 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 	// The resource lane (optional, fails open): what the session holds is
 	// renewed and its questions ride on this hook's one answer line; a
 	// session's end lets the lane collect what it left.
-	resourceEv := hookflow.ResourceEvent{Agent: "claude", Session: ev.SessionID, Cwd: ev.Cwd, Tool: ev.ToolName, Input: ev.ToolInput, Reason: ev.Reason}
+	resourceEv := hookflow.ResourceEvent{Agent: "claude", Session: ev.SessionID, Cwd: ev.Cwd, Tool: ev.ToolName, Input: ev.ToolInput, Reason: ev.Reason, Output: ev.ErrorType + ev.toolOutputText()}
 	switch hook {
-	case HookPostToolUse, HookUserPromptSubmit:
+	case HookPostToolUse, HookPostToolUseFailure, HookUserPromptSubmit:
 		var finishResources func()
 		stdout, finishResources = hookflow.WithResourceNote(stdout, string(hook), hookflow.ResourceNote(logger, resourceEv), 0)
 		defer finishResources()
@@ -371,6 +376,8 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 		hookflow.RealtimeTrigger{Spool: ad.Spool, Provider: provider}.Maybe(logger, ev.SessionID)
 	}
 
+	var afterReply hookflow.AfterReply
+	defer afterReply.Run()
 	warn := func(string) {}
 	if personal || hook == HookPreToolUse {
 		stdout = activity.ObserveDecisionOutput(stdout)
@@ -422,15 +429,23 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 		// Storage cleanup's request to remove what the session created rides
 		// the same hold (or, in Personal mode, the same queued advisory).
 		var cleanup *hookflow.CleanupAsk
-		if personal {
+		if hook == HookStop && devconfig.GuidedRouting() {
+			hookflow.StopMessage(hookCtx, logger, stdout, hookflow.StopEvent{Scope: goalScope, Hook: string(hook),
+				StopHookActive: ev.StopHookActive, LastAssistantMessage: ev.LastAssistantMessage,
+				NoNativeAsk:    askFor(ev, "", "").NoNativePrompt,
+				CaptureContent: ad.Mapper.CaptureContent && !activity.ContentPrivate && !ad.Mapper.SafetyPrivate, Redact: ad.Mapper.RedactContent,
+				Cleanup:  hookflow.JoinAsks(hookflow.StorageCleanupAsk(logger, provider, ev.SessionID), hookflow.ResourceTurnEnd(logger, resourceEv)),
+				Personal: personal, NativeSession: ev.SessionID, Start: hookStart, MaxReasonBytes: maxStopReasonBytes})
+		} else if personal {
 			hookflow.RuleHandoffStop(hookCtx, logger, stdout, hookflow.StopEvent{Scope: goalScope, Hook: string(hook), CaptureContent: ad.Mapper.CaptureContent && !activity.ContentPrivate && !ad.Mapper.SafetyPrivate, StopHookActive: ev.StopHookActive, LastAssistantMessage: ev.LastAssistantMessage})
 			hookflow.QueueReviewAdvisory(logger, goalScope, ev.SessionID)
 			if hook == HookStop {
 				hookflow.QueueStorageAdvisory(logger, provider, ev.SessionID, ev.SessionID)
+				hookflow.QueueRunawayReminder(logger, provider, ev.SessionID, hookflow.ResourceTurnEnd(logger, resourceEv))
 			}
 		} else {
 			if hook == HookStop {
-				cleanup = hookflow.StorageCleanupAsk(logger, provider, ev.SessionID)
+				cleanup = hookflow.JoinAsks(hookflow.StorageCleanupAsk(logger, provider, ev.SessionID), hookflow.ResourceTurnEnd(logger, resourceEv))
 			}
 			hookflow.EndOfRunReview(hookCtx, logger, stdout, hookflow.StopEvent{Scope: goalScope, Hook: string(hook),
 				StopHookActive: ev.StopHookActive, LastAssistantMessage: ev.LastAssistantMessage,
@@ -501,6 +516,7 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 		safetyDenied := func(in hookflow.SafetyInput) bool {
 			in.DeferCatalystVerdict = hook == HookPreToolUse
 			in.Personal, in.Delivery = personal, safetyDelivery
+			in.AfterReply = afterReply.Add
 			r := hookflow.SafetyGate(hookCtx, logger, stdout, in)
 			activity = activity.WithLocalShell(in, r, ad.Mapper.CaptureContent)
 			catalystSecurity = r.CatalystSecurity
@@ -722,7 +738,7 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 	if hook == HookPostToolUse {
 		resultNote = hookflow.EvaluateToolResultSafety(hookCtx, logger, hookflow.ToolResult{Provider: provider,
 			SessionRef: ev.SessionID, Tool: ev.ToolName, ToolUseID: ev.ToolUseID, Input: ev.ToolInput, Response: ev.ToolResponse,
-			Visibility: ResponseVisibility{}, Delivery: safetyDelivery, BlockDecision: true})
+			Visibility: ResponseVisibility{}, Delivery: safetyDelivery, BlockDecision: true, AfterReply: afterReply.Add})
 	}
 	if hook == HookSessionStart || hook == HookSessionEnd || hook == HookPostToolUse || hook == HookPostToolUseFailure {
 		drainSafety()
@@ -742,6 +758,7 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 		// The session's scratch folder is told in the same line; TMPDIR is
 		// pointed at it through the session's env file.
 		scratch := hookflow.StorageSessionStart(logger, provider, ev.SessionID, projectDir, ev.Cwd, os.Getenv("CLAUDE_ENV_FILE"))
+		hookflow.RunLimitSessionStart(logger, ev.SessionID, os.Getenv("CLAUDE_ENV_FILE"))
 		hookflow.LifecycleGoalHooks(logger, string(hook), hookflow.GoalEvent{Activity: activity, Scope: goalScope, OrgContext: orgContext, Storage: scratch, Source: ev.Source, Reason: ev.Reason}, hookStart, stdout)
 	}
 	// A subagent is told the session's goal and constraints as its own

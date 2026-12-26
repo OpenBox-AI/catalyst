@@ -64,6 +64,7 @@ func (m *Manager) bypass(c api.Caller, r api.Req) (any, []Effect, error) {
 	if !c.Human {
 		return nil, nil, fmt.Errorf("only you can let everything through; an agent cannot")
 	}
+	defer m.guard.nudge() // the shells' process limit follows
 	now := m.now()
 	n := r.UntilMinutes
 	if n <= 0 {

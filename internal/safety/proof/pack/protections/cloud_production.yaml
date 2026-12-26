@@ -1,0 +1,32 @@
+# Copyright 2026 Cisco Systems, Inc. and its affiliates
+# SPDX-License-Identifier: Apache-2.0
+# Modified by OpenBox AI in 2026: adapted for Catalyst.
+
+# An optional pack. It adds rules and replaces none. An exact reader decides
+# each rule, so the pattern matches nothing.
+version: 1
+category: cloud-production
+rules:
+  - id: proof.cmd/impact-cloud_bulk_data_delete
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Bulk deletion of cloud data"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [destructive, cloud, production]
+
+  - id: proof.cmd/impact-cloud_resource_delete
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Deletion of cloud infrastructure or a managed data service"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [destructive, cloud, production]
+
+  - id: proof.cmd/tamper-production_cloud_audit_disable
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Cloud audit logging stopped or deleted"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [defense-evasion, cloud, production]

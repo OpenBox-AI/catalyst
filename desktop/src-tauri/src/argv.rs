@@ -88,7 +88,11 @@ enum Value {
     StorageKey,
     /// Days a trashed item is kept: 1 to 365, no sign, no leading zero.
     RetentionDays,
+    StorageGiB,
+    FreePercent,
     CommandPrefix,
+    /// One part of what a rule is about. The CLI reads it in full.
+    RuleAbout,
     OneOf(&'static [&'static str]),
 }
 
@@ -150,6 +154,14 @@ fn none(pos: &[String], _: &[(Flag, Option<String>)]) -> Result<(), String> {
     } else {
         Err("takes no arguments".into())
     }
+}
+
+fn session_list(pos: &[String], flags: &[(Flag, Option<String>)]) -> Result<(), String> {
+    none(pos, flags)?;
+    if has(flags, "--workspace-agent") && !has(flags, "--workspace-view") {
+        return Err("--workspace-agent requires --workspace-view".into());
+    }
+    Ok(())
 }
 
 fn rules_compile(pos: &[String], flags: &[(Flag, Option<String>)]) -> Result<(), String> {
@@ -263,6 +275,14 @@ fn rule_mode(pos: &[String], flags: &[(Flag, Option<String>)]) -> Result<(), Str
         Ok(())
     } else {
         Err("needs a rule id and a valid reminder, enforcement, or suggested setting".into())
+    }
+}
+
+fn rule_scope(pos: &[String], flags: &[(Flag, Option<String>)]) -> Result<(), String> {
+    let about = flags.iter().filter(|(f, _)| f.name == "--about").count();
+    match pos {
+        [id] if is_token(id, 200) && (1..=16).contains(&about) => Ok(()),
+        _ => Err("needs a rule id and 1 to 16 parts it is about".into()),
     }
 }
 
@@ -406,11 +426,31 @@ fn storage_selection(pos: &[String], flags: &[(Flag, Option<String>)]) -> Result
     }
 }
 
+fn storage_preview(pos: &[String], _: &[(Flag, Option<String>)]) -> Result<(), String> {
+    if let [action, key] = pos {
+        match action.as_str() {
+            "keep" | "finish" | "release" | "retry" if valid_value(Value::StorageKey, key) => return Ok(()),
+            "restore" | "empty" if is_trash_id(key) => return Ok(()),
+            _ => {}
+        }
+    }
+    Err("needs one action and its session key or trash item id".into())
+}
+
+fn storage_apply(pos: &[String], flags: &[(Flag, Option<String>)]) -> Result<(), String> {
+    match pos {
+        [action, key, token] if valid_value(Value::Digest, token) => {
+            storage_preview(&[action.clone(), key.clone()], flags)
+        }
+        _ => Err("needs a preview token".into()),
+    }
+}
+
 /// `openbox storage config`: at least one change; a bare read is `status`.
 fn storage_config(pos: &[String], flags: &[(Flag, Option<String>)]) -> Result<(), String> {
     none(pos, flags)?;
     if flags.is_empty() {
-        return Err("needs --retention-days or --cleanup".into());
+        return Err("needs a storage setting".into());
     }
     Ok(())
 }
@@ -502,6 +542,7 @@ fn timeline(pos: &[String], flags: &[(Flag, Option<String>)]) -> Result<(), Stri
             "--result",
             "--evidence-state",
             "--source",
+            "--outcome",
             "--query-stdin",
             "--attention",
         ]
@@ -584,6 +625,22 @@ fn resources_leak(pos: &[String], _: &[(Flag, Option<String>)]) -> Result<(), St
     }
 }
 
+/// `openbox resources config`: one setting at a time.
+fn resources_config(pos: &[String], flags: &[(Flag, Option<String>)]) -> Result<(), String> {
+    match (pos, flags) {
+        ([], [_]) => Ok(()),
+        _ => Err("takes one setting".into()),
+    }
+}
+
+/// `openbox resources incident`: the id of a stopped command, then allow or block.
+fn resources_incident(pos: &[String], _: &[(Flag, Option<String>)]) -> Result<(), String> {
+    match pos {
+        [id, answer] if is_token(id, 64) && ["allow", "block"].contains(&answer.as_str()) => Ok(()),
+        _ => Err("takes an incident id, then allow or block".into()),
+    }
+}
+
 const SPECS: &[Spec] = &[
     Spec {
         path: &["setup", "runtime"],
@@ -657,8 +714,15 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["resources", "config"],
-        flags: &[flag("--dry-run", Value::OneOf(&["true", "false"]))],
-        required: &["--dry-run"], check: none, mutating: true,
+        flags: &[
+            flag("--dry-run", Value::OneOf(&["true", "false"])),
+            flag("--runaway-stop", Value::OneOf(&["true", "false"])),
+        ],
+        required: &[], check: resources_config, mutating: true,
+    },
+    Spec {
+        path: &["resources", "incident"],
+        flags: &[], required: &[], check: resources_incident, mutating: true,
     },
     Spec {
         path: &["finops", "status"],
@@ -716,9 +780,27 @@ const SPECS: &[Spec] = &[
         mutating: true,
     },
     Spec {
+        path: &["storage", "preview"],
+        flags: &[],
+        required: &[],
+        check: storage_preview,
+        mutating: true,
+    },
+    Spec {
+        path: &["storage", "apply"],
+        flags: &[],
+        required: &[],
+        check: storage_apply,
+        mutating: true,
+    },
+    Spec {
         path: &["storage", "config"],
         flags: &[
             flag("--retention-days", Value::RetentionDays),
+            flag("--session-gib", Value::StorageGiB),
+            flag("--total-gib", Value::StorageGiB),
+            flag("--critical-gib", Value::StorageGiB),
+            flag("--free-percent", Value::FreePercent),
             flag("--cleanup", Value::OneOf(&["on", "off"])),
         ],
         required: &[],
@@ -777,6 +859,10 @@ const SPECS: &[Spec] = &[
             flag(
                 "--source",
                 Value::OneOf(&["hook", "model", "inference", "openbox"]),
+            ),
+            flag(
+                "--outcome",
+                Value::OneOf(&["asked", "corrected", "stopped"]),
             ),
         ],
         required: &["--session-ref"],
@@ -991,6 +1077,13 @@ const SPECS: &[Spec] = &[
         check: safety_report,
         mutating: true,
     },
+    Spec {
+        path: &["checks", "review"],
+        flags: &[flag("--no-ingest", Value::Switch)],
+        required: &[],
+        check: none,
+        mutating: false,
+    },
     // Marks one interruption a check made as a mistake; the reason stays on this machine.
     Spec {
         path: &["checks", "wrong"],
@@ -1072,6 +1165,21 @@ const SPECS: &[Spec] = &[
         ],
         required: &["--repo"],
         check: rule_mode,
+        mutating: true,
+    },
+    // Shows or confirms what a rule is about. Confirming refuses an agent
+    // session and asks for a confirmation out of band, as "rules mode" does.
+    Spec {
+        path: &["rules", "scope"],
+        flags: &[
+            flag("--repo", Value::AbsPath),
+            flag("--personal", Value::Switch),
+            flag("--about", Value::RuleAbout),
+            flag("--preview", Value::Switch),
+            flag("--expected-text-hash", Value::Digest),
+        ],
+        required: &["--repo", "--expected-text-hash"],
+        check: rule_scope,
         mutating: true,
     },
     Spec {
@@ -1189,11 +1297,13 @@ const SPECS: &[Spec] = &[
             AS_OF,
             flag("--all", Value::Switch),
             flag("--state", Value::SessionState),
+            flag("--workspace-view", Value::OneOf(&["chats", "unconfirmed", "background", "all"])),
+            flag("--workspace-agent", Value::Provider),
             flag("--query-stdin", Value::Switch),
             NO_INGEST,
         ],
         required: &[],
-        check: none,
+        check: session_list,
         mutating: false,
     },
     Spec {
@@ -1202,6 +1312,17 @@ const SPECS: &[Spec] = &[
         required: &[],
         check: none,
         mutating: false,
+    },
+    // Hands one session's goal and standing restrictions to another in the same project.
+    Spec {
+        path: &["session", "handoff"],
+        flags: &[
+            flag("--from", Value::SessionId),
+            flag("--to", Value::SessionId),
+        ],
+        required: &["--from", "--to"],
+        check: none,
+        mutating: true,
     },
     Spec {
         path: &["session", "show"],
@@ -1372,8 +1493,19 @@ fn valid_value(kind: Value, v: &str) -> bool {
                 && words.join(" ") == v
                 && !v.contains(|c: char| c.is_control() || "|&;<>()$`\\\"'*?[]{}".contains(c))
         }
+        Value::RuleAbout => {
+            let kind = v.split(' ').next().unwrap_or_default();
+            v.len() <= 2000
+                && ["read", "change", "delete", "network", "command"].contains(&kind)
+                && v.bytes().all(|b| matches!(b, b' '..=b'~'))
+        }
         Value::Text => v.len() <= 2000 && !v.trim().is_empty(),
         Value::StorageKey => v.len() == 12 && v.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        Value::StorageGiB | Value::FreePercent => {
+            let max = if matches!(kind, Value::FreePercent) { 100 } else { 1_048_576 };
+            !v.starts_with('0') && v.bytes().all(|b| b.is_ascii_digit())
+                && v.parse::<u32>().is_ok_and(|n| (1..=max).contains(&n))
+        }
         Value::RetentionDays => {
             !v.is_empty()
                 && v.len() <= 3
@@ -1432,7 +1564,15 @@ pub fn cancellable(cmd: &Command) -> bool {
     matches!(
         cmd.argv.get(..2),
         Some([a, b]) if a == "rules" && b == "compile"
-    ) || holds_stdin(cmd)
+    ) || organization_sign_in(cmd)
+        || holds_stdin(cmd)
+}
+
+/// `auth` (not `auth --login`): it waits on the browser, so it can be cancelled there. It ignores a
+/// cancel once it reports `saving_login`, so the coordinates and the login are never left half written.
+fn organization_sign_in(cmd: &Command) -> bool {
+    cmd.argv.first().is_some_and(|verb| verb == "auth")
+        && !cmd.argv.iter().any(|arg| arg.starts_with("--login"))
 }
 
 /// These actions may use the app's own OpenBox executable before installation.
@@ -1509,7 +1649,7 @@ fn validate_inner(args: &[String]) -> Result<Command, ArgvError> {
                     verb: verb.clone(),
                     flag: name.to_string(),
                 })?;
-        if has(&flags, f.name) && !matches!(f.value, Value::CommandPrefix) {
+        if has(&flags, f.name) && !matches!(f.value, Value::CommandPrefix | Value::RuleAbout) {
             return Err(ArgvError::RepeatedFlag {
                 flag: f.name.into(),
             });
@@ -1575,7 +1715,8 @@ fn validate_inner(args: &[String]) -> Result<Command, ArgvError> {
         }
     }
     argv.extend(pos);
-    let mutating = spec.mutating || (spec.path == ["rules", "compile"] && argv.iter().any(|v| v == "--all"));
+    let preview = spec.path == ["rules", "scope"] && argv.iter().any(|v| v == "--preview");
+    let mutating = (spec.mutating && !preview) || (spec.path == ["rules", "compile"] && argv.iter().any(|v| v == "--all"));
     Ok(Command {
         argv,
         mutating,
@@ -1717,6 +1858,9 @@ mod tests {
             (vec!["resources", "approve", "0badc0de"], vec!["resources", "approve", "--json", "0badc0de"], true),
             (vec!["resources", "leak", "dismiss", "lk42"], vec!["resources", "leak", "--json", "dismiss", "lk42"], true),
             (vec!["resources", "config", "--dry-run", "false"], vec!["resources", "config", "--json", "--dry-run", "false"], true),
+            (vec!["resources", "config", "--runaway-stop=false"], vec!["resources", "config", "--json", "--runaway-stop", "false"], true),
+            (vec!["resources", "incident", "ra07", "allow"], vec!["resources", "incident", "--json", "ra07", "allow"], true),
+            (vec!["resources", "incident", "ra07", "block"], vec!["resources", "incident", "--json", "ra07", "block"], true),
             (vec!["resources", "collect"], vec!["resources", "collect", "--json"], true),
         ] {
             let command = v(&args).unwrap();
@@ -1742,9 +1886,26 @@ mod tests {
             vec!["resources", "config"],
             vec!["resources", "config", "--dry-run", "maybe"],
             vec!["resources", "config", "--dry-run", "false", "--headroom", "2"],
+            vec!["resources", "config", "--runaway-stop=maybe"],
+            vec!["resources", "config", "--dry-run", "false", "--runaway-stop=false"],
+            vec!["resources", "config", "--runaway-stop=true", "x"],
+            vec!["resources", "incident"],
+            vec!["resources", "incident", "ra07"],
+            vec!["resources", "incident", "ra07", "maybe"],
+            vec!["resources", "incident", "ra 07", "allow"],
+            vec!["resources", "incident", "ra07", "allow", "x"],
         ] {
             assert!(v(&args).is_err(), "{args:?} was accepted");
         }
+    }
+
+    #[test]
+    fn local_rule_review_is_a_closed_read() {
+        assert_eq!(argv(&["checks", "review"]), ["checks", "review", "--json"]);
+        assert!(!v(&["checks", "review", "--no-ingest"]).unwrap().mutating);
+        assert!(v(&["checks", "review", "other"]).is_err());
+        assert!(v(&["checks", "review", "--reason", "no"]).is_err());
+        assert!(v(&["checks", "wrong", "ABC234"]).unwrap().mutating);
     }
 
     #[test]
@@ -1817,7 +1978,27 @@ mod tests {
     }
 
     #[test]
-    fn storage_config_changes_only_retention_and_cleanup() {
+    fn storage_actions_bind_exact_selection() {
+        let key = "4acd0c4d772d";
+        let token = "a".repeat(64);
+        let id = "20261207T101112Z-0a1b2c3d";
+        for (action, target, wrong) in [("keep", key, id), ("finish", key, id), ("retry", key, id), ("release", key, id), ("empty", id, key), ("restore", id, key)] {
+            assert!(v(&["storage", "preview", action, target]).unwrap().mutating);
+            assert!(v(&["storage", "apply", action, target, &token]).unwrap().mutating);
+            assert!(v(&["storage", "apply", action, wrong, &token]).is_err());
+            assert!(v(&["storage", "apply", action, target, "00"]).is_err());
+        }
+        assert!(v(&["storage", "preview", "unknown", key]).is_err());
+        for (flag, upper, invalid) in [("--session-gib", "1048576", "1048577"), ("--free-percent", "100", "101")] {
+            assert!(v(&["storage", "config", flag, upper]).is_ok());
+            for bad in [invalid, "0", "01", "+1"] {
+                assert!(v(&["storage", "config", flag, bad]).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn storage_config_changes_only_allowed_settings() {
         let c = v(&["storage", "config", "--retention-days", "14"]).unwrap();
         assert!(c.mutating);
         assert_eq!(c.argv, ["storage", "config", "--json", "--retention-days", "14"]);
@@ -1872,6 +2053,7 @@ mod tests {
         for extra in [
             vec![],
             vec!["--query-stdin", "--kind", "tool", "--source", "hook"],
+            vec!["--from-end", "--outcome", "stopped"],
             vec![
                 "--snapshot",
                 "encoded",
@@ -1960,6 +2142,7 @@ mod tests {
             vec!["activity", "--since", "today"],
             vec!["today", "--section", "blocked"],
             vec!["review", "--since", "7d"],
+            vec!["checks", "review"],
             vec!["status"],
             vec!["status", "--summary"],
             vec!["trace", "--list"],
@@ -2159,6 +2342,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn rule_scope_takes_its_parts_and_only_saving_changes_state() {
+        let digest = "a".repeat(64);
+        let base = ["rules", "scope", "--repo", "/r", "--expected-text-hash", digest.as_str(), "plan"];
+        let with = |extra: &[&str]| v(&[&base[..], extra].concat());
+        let about = ["--about", "change src/**,docs/*.md", "--about", "command git push"];
+        assert!(with(&about).unwrap().mutating);
+        assert!(!with(&[&about[..], &["--preview"]].concat()).unwrap().mutating);
+        for bad in [
+            &[][..],
+            &["--about", "touch src/**"],
+            &["--about", ""],
+            &["--about", "change a\nb"],
+            &["--preview"],
+            &["--about", "change", "extra"],
+            &["--about", "change", "--accept", "repo:plan=1"],
+        ] {
+            assert!(with(bad).is_err(), "{bad:?}");
+        }
+        assert!(with(&["--about", "read"].repeat(17)).is_err());
+        assert!(v(&["rules", "scope", "--repo", "/r", "plan", "--about", "read"]).is_err());
+    }
+
     fn v(args: &[&str]) -> Result<Command, ArgvError> {
         validate(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
     }
@@ -2197,7 +2403,10 @@ mod tests {
             Value::Text => ("text", None),
             Value::StorageKey => ("storage_key", None),
             Value::RetentionDays => ("retention_days", None),
+            Value::StorageGiB => ("storage_gib", None),
+            Value::FreePercent => ("free_percent", None),
             Value::CommandPrefix => ("command_prefix", None),
+            Value::RuleAbout => ("rule_about", None),
             Value::OneOf(choices) => ("one_of", Some(choices)),
         }
     }
@@ -2329,6 +2538,20 @@ mod tests {
     }
 
     #[test]
+    fn workspace_list_requires_a_known_view_and_provider() {
+        for view in ["chats", "unconfirmed", "background", "all"] {
+            for provider in PROVIDERS {
+                let cmd = v(&["session", "list", "--workspace-view", view,
+                    "--workspace-agent", provider, "--no-ingest"]).unwrap();
+                assert!(!cmd.mutating);
+            }
+        }
+        assert!(v(&["session", "list", "--workspace-agent", "codex"]).is_err());
+        assert!(v(&["session", "list", "--workspace-view", "unknown"]).is_err());
+        assert!(v(&["session", "list", "--workspace-view", "all", "--workspace-agent", "other"]).is_err());
+    }
+
+    #[test]
     fn session_publish_is_rejected() {
         assert!(matches!(
             v(&["session", "publish"]),
@@ -2421,6 +2644,14 @@ mod tests {
         assert!(cancellable(&compile) && !holds_stdin(&compile));
         let status = v(&["lms", "status"]).unwrap();
         assert!(!cancellable(&status) && !holds_stdin(&status));
+    }
+
+    #[test]
+    fn organization_sign_in_is_cancellable_but_takes_its_answers_on_stdin() {
+        let auth = v(&["auth"]).unwrap();
+        assert!(cancellable(&auth) && !holds_stdin(&auth));
+        let relink = v(&["auth", "--login"]).unwrap();
+        assert!(!cancellable(&relink));
     }
 
     #[test]

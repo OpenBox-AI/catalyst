@@ -46,7 +46,7 @@ func ReadHookEventRaw[E any](provider, hook string, stdin io.Reader, sessionOf f
 	if ev != nil {
 		sessionID = sessionOf(ev)
 	}
-	TraceHookIn(provider, hook, sessionID, rawStdin, err, activity...)
+	TraceParsedHookIn(provider, hook, sessionID, rawStdin, err, ev, activity...)
 	if err != nil && len(activity) > 0 {
 		activity[0].Emit(trace.Record{Stage: "activity.abort", Outcome: "parse_error"})
 	}

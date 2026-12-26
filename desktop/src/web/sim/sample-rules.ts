@@ -140,7 +140,7 @@ function answer(personal: Seed[], repos: Record<string, Seed[]>, args: string[],
   if (args[0] !== "rules") return undefined;
   const repo = repoOf(args);
   const list = (repos[repo] ??= []);
-  if (args[1] === "mode") {
+  if (args[1] === "mode" || args[1] === "scope") {
     // Lasting choices require the protected signer on the developer's machine.
     return [line({ event: "error", code: "confirmation_required", message: "Open the desktop app to confirm a lasting rule choice.", exit_code: 1 })];
   }

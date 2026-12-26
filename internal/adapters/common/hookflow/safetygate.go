@@ -2,6 +2,7 @@ package hookflow
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -19,7 +20,6 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
-	"github.com/openbox-ai/openbox-shift-left/internal/localcore"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/allow"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/atr"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/blocklist"
@@ -39,6 +39,12 @@ import (
 // SafetyInput is one call the safety gate checks: a tool call (Tool set) or
 // a typed prompt (Tool empty, Prompt set).
 type SafetyInput struct {
+	// AfterReply receives work to run once the hook has answered. Nil runs
+	// it when the gate returns.
+	AfterReply    func(func())
+	offline       bool
+	offlinePolicy func(string) (settings.Settings, error)
+	pass          *securityDecision
 	// DeferCatalystVerdict collects pre-action security findings for the combined native response.
 	DeferCatalystVerdict bool
 	Personal             bool // explicit lane or bound hook mode
@@ -315,20 +321,30 @@ func SafetyGate(ctx context.Context, logger *log.Logger, stdout io.Writer, in Sa
 	// session private: a hard block's confirmation may still show the
 	// action, redacted, unless it was private before the gate ran.
 	sessionPrivate := in.Activity.ContentPrivate
+	in.pass = hookDecision(in, logger)
+	in.pass.afterReply = in.AfterReply
 	defer func() {
+		// Adapters withhold legacy Personal replies after this gate returns.
+		// An audit must honor that decision before it leaves the hook.
+		if res.Private || sessionPrivate || (in.Personal && in.Tool == "" && IsLegacyApprovalReply(in.Prompt)) {
+			in.pass.audit = nil
+		}
+		verdict := in.pass.finish()
 		if res.CatalystSecurity != nil {
 			res.CatalystSecurity.actionShown = !sessionPrivate
+			res.CatalystSecurity.verdict = verdict
 		}
 	}()
 	w := &countingWriter{w: stdout}
 	defer func() {
 		if r := recover(); r != nil {
+			a := in.pass.gateFailure(in.Personal && !in.DeferCatalystVerdict)
 			if in.DeferCatalystVerdict {
 				logger.Print("safety: pre-action check could not finish")
 				res = catalystSecurityUnavailable()
 				return
 			}
-			if in.Personal {
+			if !a.Stops() {
 				logger.Printf("safety: check could not finish: %v", r)
 				res = safetyUnavailable(in)
 				return
@@ -355,13 +371,21 @@ func safetyUnavailable(in SafetyInput) SafetyResult {
 		Reason: "The safety check could not evaluate the action.", Next: checkUnavailableNext, ReasonCode: "safety_unavailable"})}
 }
 
+func (in SafetyInput) resolvePolicy(dir string) (settings.Settings, error) {
+	if in.offline && in.offlinePolicy != nil {
+		return in.offlinePolicy(dir)
+	}
+	return settings.Resolve(dir)
+}
+
 func safetyGate(ctx context.Context, stdout io.Writer, logger *log.Logger, in SafetyInput) SafetyResult {
 	var protected *RuntimeATRDecision
 	unavailable := func(decision string) SafetyResult {
+		a := in.pass.gateFailure(in.Personal && !in.DeferCatalystVerdict)
 		if in.DeferCatalystVerdict {
 			return catalystSecurityUnavailable()
 		}
-		if in.Personal {
+		if !a.Stops() {
 			return safetyUnavailable(in)
 		}
 		return failed(writeSafetyLine(stdout, logger, in, decision, safetyGateFailedText, safetyFailedNotice))
@@ -372,7 +396,8 @@ func safetyGate(ctx context.Context, stdout io.Writer, logger *log.Logger, in Sa
 		return unavailable(DecisionDeny)
 	}
 	dir := store.Dir(home)
-	s, err := settings.Resolve(dir)
+	in.pass.dir = dir
+	s, err := in.resolvePolicy(dir)
 	if err != nil {
 		logger.Printf("safety: settings: %v", err)
 		return unavailable(decisionFor(in))
@@ -380,15 +405,19 @@ func safetyGate(ctx context.Context, stdout io.Writer, logger *log.Logger, in Sa
 	for _, line := range s.Ignored {
 		logger.Printf("safety: %s", line)
 	}
+	in.pass.configure(dir, s, in.Personal)
+	if in.offline && in.offlinePolicy != nil {
+		in.pass.input.Deployment = "managed"
+	}
 	// Self-protection runs whether or not the other checks are on, under
 	// its own mode: Block refuses the change, Warn lets it through with a
 	// warning, Off skips it. Lowering it from Block needs the developer's
 	// confirmation (settings seal), so an agent cannot switch it off first.
 	var protectedWarning *CatalystActionCheck
 	if in.Tool != "" {
-		if bad, v := constraints.SelfTamperViolation(in.Tool, in.Input, in.Cwd, home, in.Personal || devconfig.Standalone(), localcore.ProtectedRepoRulePath); bad {
+		if bad, v := selfTamperViolation(in.Tool, in.Input, in.Cwd, home, in.Personal || devconfig.Standalone()); bad {
 			mode := hookCheckMode(s, in.Personal, builtin.CheckSelfProtection)
-			outcome := outcomeFor(mode)
+			outcome := checkTrace(in.pass.add(selfProtectionFinding(v.Rule)))
 			traceCheckDecision(&in.Activity, "", "", builtin.CheckSelfProtection, mode, outcome, v.Rule)
 			switch {
 			case outcome == outcomeBlock && in.DeferCatalystVerdict:
@@ -403,7 +432,7 @@ func safetyGate(ctx context.Context, stdout io.Writer, logger *log.Logger, in Sa
 			case outcome == outcomeWarn && in.DeferCatalystVerdict:
 				in.Activity.ContentPrivate = true
 				protectedWarning = &CatalystActionCheck{Group: "security", RuleUID: v.Rule, Method: "protection", Verdict: catalystAllow, Advisory: true,
-					Reason: selfProtectionWarnReason}
+					Reason: selfProtectionWarnReason, next: guidedNext(correctable{source: "self", rule: v.Rule})}
 			case outcome == outcomeWarn:
 				o := constraints.CheckOccurrence{ID: constraints.NewCheckOccurrenceID(), Provider: in.Provider,
 					SessionID: in.SessionRef, Check: constraints.LabelCheckSafety, Rule: v.Rule, Action: "note", Stage: "pre_tool"}
@@ -411,7 +440,8 @@ func safetyGate(ctx context.Context, stdout io.Writer, logger *log.Logger, in Sa
 				ref := in.Activity.decisionFindingRef("security", v.Rule, "self_protection")
 				in.Activity.decisionFinding(ref, "security", v.Rule)
 				note := in.Activity.DeliverAgentNotices(findingNotice("security", v.Rule, in.Tool, selfProtectionWarnReason,
-					"Verify the target and its effect. Keep changes outside OpenBox's protected configuration and use the documented commands for intentional settings changes."))
+					cmp.Or(guidedNext(correctable{source: "self", rule: v.Rule}),
+						"Verify the target and its effect. Keep changes outside OpenBox's protected configuration and use the documented commands for intentional settings changes.")))
 				return SafetyResult{Private: true, Warning: decisionRefNote(note, ref)}
 			}
 		}
@@ -509,6 +539,7 @@ func writeSafetyLine(stdout io.Writer, logger *log.Logger, in SafetyInput, decis
 
 // safetyHit is one result with what the gate needs to decide it.
 type safetyHit struct {
+	proofs []string
 	check.Result
 	mode     string
 	category string
@@ -718,7 +749,9 @@ func (r *safetyRun) record(h safetyHit, outcome string) (store.Record, bool) {
 		safety["path"] = store.TailPath(h.Path)
 	}
 	rec := store.Record{V: store.RecordVersion, TS: time.Now().UTC(), SessionRef: ref, Provider: r.in.Provider,
-		RequestID: r.requestID, Safety: safety, DedupeKey: store.DedupeKey(ref, h.Rule, dedupeFP)}
+		RequestID: r.requestID, Safety: safety, DedupeKey: store.DedupeKey(ref, h.Rule, dedupeFP),
+		InvocationID: r.in.Activity.InvocationID}
+	rec.Proofs = h.proofs[:min(len(h.proofs), store.MaxProofs)]
 	if err := rec.Validate(); err != nil {
 		r.logger.Printf("safety: finding for %s not recorded: %v", h.Rule, err)
 		return store.Record{}, false

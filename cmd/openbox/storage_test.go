@@ -71,12 +71,11 @@ func storageAppWith(t *testing.T, now func() time.Time) (run func(args ...string
 }
 
 func TestStorageCollectStatusRestoreEmpty(t *testing.T) {
-	run, _, made, note := storageApp(t)
-
-	code, out, errs := run("collect", "--provider", "codex", "--session", "thr-1", "--json")
-	var col storage.CollectResult
-	if code != exitOK || json.Unmarshal([]byte(out), &col) != nil || len(col.Trashed) != 2 {
-		t.Fatalf("collect = %d %q %q", code, out, errs)
+	run, store, made, note := storageApp(t)
+	// Seed an older installation's mixed trash to verify recovery after upgrade.
+	col, err := store.Collect("codex", "thr-1")
+	if err != nil || len(col.Trashed) != 2 {
+		t.Fatalf("legacy trash: %+v %v", col, err)
 	}
 	for _, p := range []string{made, note} {
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
@@ -84,7 +83,7 @@ func TestStorageCollectStatusRestoreEmpty(t *testing.T) {
 		}
 	}
 
-	code, out, _ = run("status", "--json")
+	code, out, _ := run("status", "--json")
 	var st storage.Status
 	if code != exitOK || json.Unmarshal([]byte(out), &st) != nil {
 		t.Fatalf("status = %d %q", code, out)
@@ -114,23 +113,27 @@ func TestStorageCollectStatusRestoreEmpty(t *testing.T) {
 }
 
 func TestStorageEmptyRefusesWithoutASelection(t *testing.T) {
-	run, _, _, _ := storageApp(t)
-	run("collect", "--provider", "codex", "--session", "thr-1")
-	if code, _, errs := run("empty"); code != exitUsage || !strings.Contains(errs, "nothing was removed") {
-		t.Fatalf("empty with no selection = %d %q", code, errs)
+	run, st, _, _ := storageApp(t)
+	col, err := st.Collect("codex", "thr-1")
+	if err != nil || len(col.Trashed) != 2 {
+		t.Fatal(err)
 	}
-	code, out, _ := run("empty", "--all", "--json")
-	var res storage.EmptyResult
-	if code != exitOK || json.Unmarshal([]byte(out), &res) != nil || len(res.Removed) != 2 {
-		t.Fatalf("empty --all = %d %q", code, out)
+	for _, args := range [][]string{{"empty"}, {"empty", "--all", "--json"}, {"empty", col.Trashed[0].ID}} {
+		if code, _, _ := run(args...); code == exitOK {
+			t.Fatal("unconfirmed permanent empty")
+		}
+	}
+	if items, err := st.Items(); err != nil || len(items) != 2 {
+		t.Fatal("trash changed")
 	}
 }
 
 func TestStorageRestoreNamesWhatFailed(t *testing.T) {
-	run, _, made, _ := storageApp(t)
-	_, out, _ := run("collect", "--provider", "codex", "--session", "thr-1", "--json")
-	var col storage.CollectResult
-	_ = json.Unmarshal([]byte(out), &col)
+	run, st, made, _ := storageApp(t)
+	col, err := st.Collect("codex", "thr-1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Mkdir(made, 0o700); err != nil { // something is there again
 		t.Fatal(err)
 	}
@@ -169,7 +172,7 @@ func TestStorageHousekeepingPurgesOnTheLaneTick(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		storageHousekeeping(ctx, home, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		storageHousekeeping(ctx, home, slog.New(slog.NewTextHandler(io.Discard, nil)), func() bool { return false })
 		close(done)
 	}()
 	deadline := time.Now().Add(5 * time.Second)

@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -20,7 +21,15 @@ func ContextOnlyToolAllow(out string) bool {
 // ToolDenialRequiresRevision checks that a local rule rejection goes back to
 // the current agent without rewriting the action or granting native permission.
 func ToolDenialRequiresRevision(out string, rules ...string) bool {
-	return ToolDenial(out, append(rules, "Revise the proposed action")...)
+	return ToolDenial(out, append(slices.Clone(rules), "Revise the proposed action")...) ||
+		ToolDenial(out, append(slices.Clone(rules), "Do this instead: ")...)
+}
+
+// ToolDenialAsksDeveloper checks the native refusal that holds the action
+// until the developer answers in the chat, which is the default for an action
+// a rule holds.
+func ToolDenialAsksDeveloper(out string, rules ...string) bool {
+	return ToolDenial(out, append(rules, "Stop and ask the developer here in chat")...)
 }
 
 // ToolDenial checks the native refusal and its stated reasons.

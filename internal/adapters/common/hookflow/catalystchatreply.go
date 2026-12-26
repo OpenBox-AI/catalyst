@@ -455,6 +455,9 @@ func applyCatalystReplies(ctx context.Context, scope constraints.Scope, requests
 			batch = slices.DeleteFunc(slices.Clone(requests), func(req catalystReplyRequest) bool { return !catalystHardBlockAnswer(*s, req) })
 		}
 		for _, req := range batch {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			res := constraints.AnswerCatalyst(s, constraints.CatalystAnswer{SessionID: scope.SessionID, QuestionID: req.id,
 				Explicit: req.explicit, Form: req.form, EventID: req.event}, time.Now())
 			if res.Status != constraints.CatalystApplied && res.Status != constraints.CatalystAlreadyApplied {

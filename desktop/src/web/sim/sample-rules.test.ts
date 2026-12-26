@@ -38,7 +38,7 @@ describe("sample rules", () => {
     expect(actionOf(cli, "keep-legacy-api-frozen")).toBe("acknowledge");
   });
 
-  it("refuses Block or Approval Required on an AI-judged rule, as the CLI does", () => {
+  it("refuses Block or Approval required on an AI-judged rule, as the CLI does", () => {
     const cli = sampleRules();
     const judged = { method: "judged", explanation: "Asks you." };
     for (const action of ["block", "approve"]) {
@@ -46,7 +46,7 @@ describe("sample rules", () => {
       expect(out.event).toBe("error");
     }
     expect(actionOf(cli, "migrations-need-review")).toBe("acknowledge");
-    // Warn and Ask Me are fine.
+    // Warn and Ask me are fine.
     expect(set(cli, { id: "migrations-need-review", text: "Migrations need review", on_violation: "warn", compiled: judged }).event).toBeUndefined();
     expect(actionOf(cli, "migrations-need-review")).toBe("warn");
   });

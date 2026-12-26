@@ -16,6 +16,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/api"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/discover"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/model"
+	"github.com/openbox-ai/openbox-shift-left/internal/resources/sysinfo"
 )
 
 const approvalTTL = 2 * time.Minute
@@ -73,7 +74,7 @@ func (m *Manager) approve(c api.Caller, r api.Req) (any, []Effect, error) {
 	b, _ := json.Marshal(a.Request)
 	_ = json.Unmarshal(b, &req)
 	h := m.routes()[a.Path]
-	you := api.Caller{Agent: "you", Session: "you", Human: true, ViaApp: true, App: "OpenBox.app"}
+	you := api.Caller{Agent: "you", Session: "you", Human: true, ViaApp: true, App: sysinfo.AppBundleName}
 	resp, effects, err := h(you, req)
 	a.State = "approved"
 	out := &api.ApprovalResp{Approval: a, Result: resp}
@@ -154,6 +155,10 @@ func (m *Manager) setConfig(c api.Caller, r api.Req) (any, []Effect, error) {
 		cfg.DryRun = *r.DryRun
 		changes = append(changes, fmt.Sprintf("dry_run=%v", cfg.DryRun))
 	}
+	if r.RunawayStop != nil {
+		cfg.RunawayStop = *r.RunawayStop
+		changes = append(changes, fmt.Sprintf("runaway_stop=%v", cfg.RunawayStop))
+	}
 	if r.GraceMinutes >= 1 {
 		cfg.GraceMinutes = r.GraceMinutes
 		changes = append(changes, fmt.Sprintf("grace=%dm", r.GraceMinutes))
@@ -196,6 +201,7 @@ func (m *Manager) setConfig(c api.Caller, r api.Req) (any, []Effect, error) {
 	m.cfgDirty = true
 	m.applyLogLevel()
 	m.event("CONFIG %s", strings.Join(changes, " "))
+	m.guard.nudge()
 	return m.cfg, nil, nil
 }
 

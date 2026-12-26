@@ -31,7 +31,7 @@ const appSources = (dir: string): string[] =>
     return /\.tsx?$/.test(entry) && !/\.test\.tsx?$/.test(entry) ? [path] : [];
   });
 
-describe("shadcn theme on the OpenBox design system", () => {
+describe("shadcn theme on the Catalyst design system", () => {
   it("loads every stylesheet through index.css, not from a screen", () => {
     const direct = appSources(SRC).filter((file) => /import\s+["'][^"']+\.css["']/.test(readFileSync(file, "utf8")));
     expect(direct.map((file) => relative(SRC, file)).sort()).toEqual(["main.tsx", "web/main.tsx"]);
@@ -59,7 +59,7 @@ describe("shadcn theme on the OpenBox design system", () => {
     expect(theme).not.toMatch(/@theme \{/);
   });
 
-  it("registers the FinOps effort colours inline from the design system's brand, warning and quaternary tokens", () => {
+  it("registers the Costs effort colours inline from the design system's brand, warning and quaternary tokens", () => {
     // A data visualisation: one colour per activity, never a verdict colour.
     const block = theme.slice(theme.indexOf("@theme inline {"), theme.indexOf("@theme inline {") + expressionLength(theme, theme.indexOf("@theme inline {") + "@theme inline ".length));
     for (const [activity, token] of [
@@ -153,5 +153,14 @@ describe("design-system focus ring covers every shadcn control", () => {
       });
     });
     expect([...new Set(ringed)].filter((slot) => !focusSlots.has(slot)).sort()).toEqual([]);
+  });
+});
+
+describe("The sidebar's current place", () => {
+  it("labels it in brand-800 in light mode, where brand-700 on the tint falls short of 4.5:1, and keeps the soft foreground in dark mode", () => {
+    const appTokens = stripComments(read("app-tokens.css"));
+    const values = [...appTokens.matchAll(/--nav-current-fg:\s*([^;]+);/g)].map(([, v]) => v!.trim());
+    expect(values).toEqual(["var(--color-brand-800)", "var(--brand-soft-fg)"]);
+    expect(theme).toContain("--color-nav-current-fg: var(--nav-current-fg);");
   });
 });

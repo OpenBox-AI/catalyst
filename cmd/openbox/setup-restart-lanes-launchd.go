@@ -82,9 +82,17 @@ func knownLaunchAgentTarget(path, bin string, lane laneIdentity) bool {
 	}
 	// These are the two per-machine/per-user Applications layouts used by
 	// the former desktop bundle definition. A custom path requires setup.
-	const bundleHelper = "OpenBox.app/Contents/MacOS/openbox"
-	return filepath.Clean(bin) == filepath.Join(lane.homeDir, ".local", "bin", "openbox") &&
-		(path == filepath.Join("/Applications", bundleHelper) || path == filepath.Join(lane.homeDir, "Applications", bundleHelper))
+	// The app is Catalyst.app; OpenBox.app was its name before.
+	if filepath.Clean(bin) != filepath.Join(lane.homeDir, ".local", "bin", "openbox") {
+		return false
+	}
+	for _, app := range []string{"Catalyst.app", "OpenBox.app"} {
+		helper := filepath.Join(app, "Contents", "MacOS", "openbox")
+		if path == filepath.Join("/Applications", helper) || path == filepath.Join(lane.homeDir, "Applications", helper) {
+			return true
+		}
+	}
+	return false
 }
 
 func launchAgentDisabled(domain, label string, fallback bool) (bool, error) {

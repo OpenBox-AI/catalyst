@@ -755,12 +755,14 @@ var (
 // The shape arm only runs when source == "". A task notification must match
 // the WHOLE prompt after its leading reminders, prefix AND suffix: a real
 // prompt that merely quotes one mid-text stays a goal. Another session's
-// message is matched on its head alone, an exact header line followed by
-// the opening <agent-message from="…"> or <cross-session-message from="…">
-// line: everything after the head is the other session's text, and its
-// tail (the app's note, even the closing tag) varies by version, so
-// requiring it would let a reworded or cut message regain the developer's
-// trust. Typed text before the header keeps the prompt a goal.
+// message is matched on its head alone, the opening
+// <agent-message from="…"> or <cross-session-message from="…"> tag. This hook
+// receives the message starting at that tag; the saved transcript puts a
+// header line in front of it, which is accepted too. Everything after the
+// head is the other session's text, and its tail (the app's note, even the
+// closing tag) varies by version, so requiring it would let a reworded or cut
+// message regain the developer's trust. Typed text before the head keeps the
+// prompt a goal.
 func machineInjectedPrompt(source, prompt string) (kind string, fromVendor bool) {
 	switch {
 	case source == "user":

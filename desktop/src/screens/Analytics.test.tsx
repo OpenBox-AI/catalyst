@@ -5,11 +5,12 @@ import { fail, fakeCli, ok, renderWith } from "../testing/harness";
 import AnalyticsSettings, { AnalyticsBanner } from "./Analytics";
 
 describe("Analytics", () => {
-  it("is a Sharing card whose switch shows the held answer and reports a change without recording it", () => {
+  it("is a Share app analytics row whose switch shows the held answer and reports a change without recording it", () => {
     const onChange = vi.fn();
     const cli = fakeCli({});
     renderWith(<AnalyticsSettings consent="declined" checked={false} disabled={false} onChange={onChange} />, cli);
-    const card = screen.getByRole("region", { name: "Sharing" });
+    const card = screen.getByRole("switch", { name: "Share app analytics" }).closest('[data-slot="settings-item"]') as HTMLElement;
+    expect(card.textContent).toContain("Send optional usage statistics to help improve Catalyst.");
     const toggle = within(card).getByRole("switch", { name: "Share app analytics" });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(toggle);
@@ -30,10 +31,10 @@ describe("AnalyticsBanner", () => {
     const cli = fakeCli({ "analytics disable": ok() });
     renderWith(<AnalyticsBanner onAnswered={onAnswered} />, cli);
     expect(screen.queryByRole("dialog")).toBeNull();
-    const banner = screen.getByRole("region", { name: "Share app analytics with OpenBox?" });
+    const banner = screen.getByRole("region", { name: "Share app analytics to help improve Catalyst?" });
     // The answer that shares is the primary, on the trailing edge.
-    expect(within(banner).getAllByRole("button").map((b) => b.textContent)).toEqual(["Not Now", "Share"]);
-    fireEvent.click(within(banner).getByRole("button", { name: "Not Now" }));
+    expect(within(banner).getAllByRole("button").map((b) => b.textContent)).toEqual(["Not now", "Share"]);
+    fireEvent.click(within(banner).getByRole("button", { name: "Not now" }));
     await waitFor(() => expect(onAnswered).toHaveBeenCalled());
     expect(cli.argsOf()).toEqual(["analytics disable"]);
   });

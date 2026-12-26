@@ -61,6 +61,9 @@ type InstructionFile struct {
 // Session holds what the list shows once for the whole session.
 type Session struct {
 	InstructionFiles []InstructionFile `json:"instruction_files"`
+	// Decisions is absent when nothing was held, or the numbers were not
+	// recorded.
+	Decisions *DecisionSummary `json:"decisions,omitempty"`
 }
 
 type pendingEntry struct {

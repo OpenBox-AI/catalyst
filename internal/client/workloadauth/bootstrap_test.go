@@ -191,3 +191,15 @@ func TestResponsesAreBounded(t *testing.T) {
 		t.Fatal("expected a truncated 2 MiB body to fail to parse")
 	}
 }
+
+func TestIssuerMustHaveHostAndNoEmptyQueryOrFragment(t *testing.T) {
+	for _, issuer := range []string{"https://:443/realm", "https://identity.example.com/realm?", "https://identity.example.com/realm#"} {
+		doc := validBootstrapDoc()
+		doc["issuer"] = issuer
+		doc["token_endpoint"] = issuer + tokenEndpointSuffix
+		srv := bootstrapServer(t, http.StatusOK, doc)
+		if _, err := Bootstrap(t.Context(), srv.Client(), srv.URL, "test", testSDKVersion); err == nil {
+			t.Errorf("accepted malformed issuer %q", issuer)
+		}
+	}
+}

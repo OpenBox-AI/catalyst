@@ -247,6 +247,10 @@ func TestPlainSealSignsOnlyReviewedOneTimeKinds(t *testing.T) {
 			case kind == "" && dynamicSealers[rel]:
 			case kind == "":
 				bad = append(bad, at+" seals a kind this test cannot read; use a constant")
+				// An integrity receipt for one rotating refresh token. The
+			// deployment itself requires independent lasting confirmation.
+			// Only the writer that checks that active seal can issue it.
+			case kind == "deployment.login" && rel == "internal/adapters/common/devconfig/enrollment.go":
 			case !oneTimeSealKinds[kind]:
 				bad = append(bad, at+" seals "+kind+" with plain Seal: a weakening or a grant that outlives its call is declared lasting and sealed by SealConfirmed")
 			}

@@ -1,8 +1,69 @@
 # Data and privacy
 
 1. Choose [Personal](#standalone-mode) or Organization during setup.
-2. Review **Settings → Privacy** for each connected tool. Content and usage reporting default to on.
+2. Review **Settings → Privacy** for each connected tool. Content and usage reporting default to on. Desktop analytics requires a separate opt-in.
 3. Check the destinations below before enabling team features, model review or Browser Chats. See [local privacy](local-data-and-privacy.md) to manage history and backups.
+
+## Workspace desktop trial
+
+Catalyst keeps live drafts and streamed conversation text in app memory.
+Closing a conversation clears its in-memory view. Account changes detected
+during verification clear open conversations. Sending a message passes its
+content and selected skill to the chosen agent, which can use its configured
+services. The agent and Catalyst can each retain history under their own
+settings. Closing the view does not delete those records. The offline
+simulator uses examples and does not connect to a local agent.
+
+To group existing sessions, the local session list uses recorded subagent
+links and saved Muse parent links. Subagent hooks can keep a child identifier
+or a reminder observer flag even when content capture is off. For listed Codex
+IDs, Catalyst can also read thread origin and parent metadata from the local
+Codex state database in read-only mode. This lookup does not request messages
+or titles. Missing or ambiguous links leave sessions separate. Hiding a row
+in Workspace does not delete records or change enforcement.
+
+After a completed Workspace turn, Desktop can mark an existing local session
+as launched or resumed from Workspace. It matches the provider, account scope,
+working directory and confirmed native session ID. This display hint stores
+no new message content and grants no permissions. Opening history alone
+does not set it.
+
+The optional Workspace views also check for external conversations in local
+provider history. They match unresolved live sessions by provider, current
+profile, session ID and checkout. Archived copies do not query live history.
+These checks can read local history bytes even with content capture off.
+
+- Claude Code checks human-origin fields in the first and last 64 KiB of the
+  matching project transcript. Message fields are skipped.
+- Codex queries thread metadata and the presence of a user item in its local
+  thread history database. Neither query requests the text of a message.
+- Muse Code checks paired input and session records in the last 8 MiB of
+  terminal history. It validates the input record structure without decoding
+  the input string.
+
+The checks compare no prompt wording, store no new history content and send
+nothing to a model. Missing or rotated evidence can leave a real chat under
+Unconfirmed. All activity may include previously filtered retained suggestions.
+Sessions excluded from recording stay private.
+
+The local store upgrade to schema 20 makes a backup before indexing subagent
+events. As Catalyst processes retained history, older links can appear over
+several refreshes. Earlier engines cannot open the upgraded store.
+
+After you trust a project, Catalyst reads a bounded selection of local files
+and Git metadata for change review. It keeps file hashes, eligible earlier
+text and queued drafts in memory. Hidden files, common credential names,
+links and some large or generated files are excluded. These filters can
+miss sensitive content. Git checks may use a temporary directory with a
+commit reference. The review does not automatically send file snapshots
+to the agent. A revision request sends the selected path, line, side,
+review identifier and your comment.
+
+Sending attachments shares their labels and selected content with the
+chosen agent. For recordings, Catalyst sends selected timestamped images.
+The original video and audio stay out of that message. Check previews for
+secrets before sending. Quitting discards the live review and queue. Catalyst
+does not add a restart record to resume recorded conversations.
 
 ## Summary
 
@@ -10,7 +71,7 @@
 flowchart TD
     H["Governed agent action"] --> L["Local checks and history"]
     L --> J["Eligible evidence scored by Jev on device"]
-    L -->|Organization mode| P["Policy and activity records to OpenBox"]
+    L -->|Organization mode| P["Policy and activity records to your organization"]
     M["Extraction, rule compilation and FinOps naming"] -->|Either mode| C["Configured model provider"]
     T["Optional team presence or Team Vault"] --> B["Organization backend"]
 ```
@@ -22,12 +83,30 @@ flowchart TD
 | Model provider | Eligible context for enabled provider-backed work. A reason returned to the coding agent can also enter that agent’s native conversation. |
 | Other services | Configured personal vault APIs, model-price downloads, runtime downloads and optional desktop endpoints. See [machine footprint](footprint.md). |
 
+## Action history
+
+Each session keeps a short list of the types of action that ran, such as "read a
+secret", "downloaded" or "changed something outside the goal". An entry has the type, when the action started and
+finished, and whether the main agent or a sub-agent acted. It has no command,
+path, host, value or digest of one. The list stays on this machine in the
+session state and is not sent to your organization or a model. It holds at most 64
+entries. Entries expire after 24 hours or when the session ends. An allowed
+action that has not finished waits under a digest of the tool call's identifier.
+No setting turns the list off.
+
 ## Rule follow-through records
 
 The local follow-through record stores rule identifiers and revisions,
-receipt flags, evidence outcomes and digests. Checkout measurement for a
+receipt flags, trigger codes, evidence outcomes and digests. Checkout measurement for a
 handoff uses the local worktree observer. The follow-through record does not
 include raw file contents, terminal output or a copy of the rule text.
+Up to 128 earlier violations retain their original references and binding
+metadata when rules are replaced or removed. Sessions excluded from
+recording omit this history.
+Completion Readiness and Decisions resolve instructions locally for matching
+rule definitions. With content capture off or when a title fails the safety
+check, review rows use a label or generic description. This does not remove
+the original instruction from the rule editor or session memory.
 
 When Codex excludes a session from recording, Catalyst keeps its handoff
 review in the same private state used for authored rule decisions. The
@@ -50,9 +129,13 @@ Jev evaluates eligible bounded evidence locally for pre-action security, model r
 alignment. Optional scan model review can send redacted excerpts. Inspect the configured checker
 with `openbox lms status`.
 
+For an uncertain private tool call, Jev can receive the checkpoint, a fixed tool category and rule identifiers. The private body is withheld. For large eligible actions, the local checker can receive bounded windows around matches. If safe windows cannot be formed it can use structural evidence alone.
+
+The local safety directory holds two separate journals. `decisions.jsonl` records policy snapshots, finding classes, value-free Proof observations and decision identifiers. `security-audits.jsonl` records background review outcomes and missed attempts. Each is limited to 4 MiB and pruned to seven days on append. Background review skips private actions and actions with capture disabled. Review metadata is indexed locally and excluded from staged history transfers. Neither journal is part of the Core delivery queue. [Review instructions](operations.md#review-local-security-decisions) explain what a disagreement means.
+
 ## How content is protected
 
-OpenBox normally detects and redacts recognized secrets locally, applies the capture
+Catalyst normally detects and redacts recognized secrets locally, applies the capture
 setting, then limits eligible event bodies to 64 KB. Detection can miss a secret.
 [Gated-call exceptions](#what-an-enforced-call-sends) matter if your team puts credentials in commands.
 
@@ -101,7 +184,7 @@ traffic that follows the system proxy. [Coverage by route](coverage.md#1b-model-
 
 ## Muse Code
 
-Muse normally uses its telemetry export for model calls. OpenBox reads selected
+Muse normally uses its telemetry export for model calls. Catalyst reads selected
 telemetry fields. Muse owns its sign-in. [Provider-specific coverage](coverage.md)
 
 ## Account attribution
@@ -143,6 +226,12 @@ these rule results. [Provider coverage](coverage.md) and [wire mapping](mapping.
 Personal mode keeps governance records off the organization platform. Configured
 provider-backed features, price and runtime downloads, optional relay traffic and
 vault calls can still use the network. Local storage remains plaintext.
+
+Switching a registered tool to Personal mode sends nothing to the organization
+platform. It does not delete the events the platform already received or the
+decisions recorded there. The tool's agent registration stays on the device,
+so signing in again later reuses it. An organization lock on `mode` keeps the
+device in Organization mode.
 
 ## How this is checked
 
@@ -204,7 +293,9 @@ describes the receiving fields.
 
 ## Backups
 
-[Review backup exclusions](local-data-and-privacy.md#backups).
+Scratch trash holds actual files. System backups can keep copies after local
+expiration. [Review the macOS defaults and manual backup choices](local-data-and-privacy.md#backups)
+before setup, especially if you use a custom scratch folder.
 
 ## Uninstall
 

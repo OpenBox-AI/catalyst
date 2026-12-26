@@ -24,6 +24,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/discover"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/lane"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/manager"
+	"github.com/openbox-ai/openbox-shift-left/internal/resources/sysinfo"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/vaultlane"
 )
 
@@ -105,8 +106,8 @@ func resourcesServe(ctx context.Context, args []string, stderr io.Writer, team v
 	go func() { vk.Run(sigCtx); close(vaultDone) }()
 	defer func() { stop(); <-vaultDone }() // ends every grant and revokes what can be
 	mux := &lane.Mux{Default: m, Prefixes: map[string]lane.Handler{vaultlane.Prefix: vk}}
-	// Storage cleanup's trash is purged on the lane's housekeeping tick.
-	go storageHousekeeping(sigCtx, filepath.Dir(dir), logger)
+	stopStorage := startStorageHousekeeping(sigCtx, filepath.Dir(dir), logger)
+	defer stopStorage()
 	var alongsideDone sync.WaitGroup
 	for _, f := range alongside {
 		alongsideDone.Add(1)
@@ -232,3 +233,5 @@ func pressureName(level int) string {
 		return "unknown"
 	}
 }
+
+func storageUnderPressure() bool { return sysinfo.PressureLevel() >= 2 }

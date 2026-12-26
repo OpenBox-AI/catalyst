@@ -18,7 +18,7 @@ import (
 
 // RuntimeExternalVerified is a desktop build running the developer's own
 // install of an agent: signed by the publisher the manifest pins and at least
-// the pinned version. OpenBox's own download, when present, wins.
+// the pinned version.
 const RuntimeExternalVerified = "external-verified"
 
 // Pinned reports whether a desktop build authorized this runtime: its own
@@ -42,8 +42,9 @@ type InstalledCheck struct {
 	Reason     string
 }
 
-// Seams for tests: the signature check and the version read.
+// Seams for tests: the app location, signature check and version read.
 var (
+	chatGPTCodexPath         = providerruntime.ChatGPTCodexPath
 	verifyInstalledSignature = providerruntime.VerifyExecutable
 	readInstalledVersion     = readVerifiedVersion
 )
@@ -102,7 +103,10 @@ func checkInstalled(target, name string, rec providerruntime.Record, path string
 		c.Reason = "its program file could not be found"
 		return c
 	}
-	if !standaloneInstall(path) || !standaloneInstall(real) {
+	// Only the exact ChatGPT CLI may live in an app bundle. Neither a link
+	// into it nor a link out of it inherits the exception.
+	chatGPT := supportsChatGPTCodex(name, target) && path == chatGPTCodexPath && real == path
+	if !allowedInstallPath(path, chatGPT) || !allowedInstallPath(real, chatGPT) {
 		c.Reason = "it belongs to another app"
 		return c
 	}
@@ -232,7 +236,16 @@ func installedCandidates(name, target string, dirs []string) []string {
 			out = append(out, filepath.Join(modules, rel))
 		}
 	}
+	// Finder launches do not inherit the shell PATH. Prefer standalone
+	// installations before trying ChatGPT's signed CLI.
+	if supportsChatGPTCodex(name, target) && !slices.Contains(out, chatGPTCodexPath) {
+		out = append(out, chatGPTCodexPath)
+	}
 	return out
+}
+
+func supportsChatGPTCodex(name, target string) bool {
+	return name == "codex" && (target == "aarch64-apple-darwin" || target == "x86_64-apple-darwin")
 }
 
 func npmPayloads(name, target string) []string {
@@ -277,10 +290,10 @@ func museEntry(dir, exe string) string {
 	return "muse-bin-" + version + exe
 }
 
-// standaloneInstall excludes executables that belong to something else: an
+// allowedInstallPath excludes executables that belong to something else: an
 // app bundle's private copy, OpenBox's own folder, Windows Store and Electron
 // app folders, network shares, and folders anyone can write to.
-func standaloneInstall(path string) bool {
+func allowedInstallPath(path string, chatGPT bool) bool {
 	if runtime.GOOS == "windows" && strings.HasPrefix(path, `\\`) {
 		return false
 	}
@@ -289,7 +302,7 @@ func standaloneInstall(path string) bool {
 	}
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
 		base := strings.ToLower(filepath.Base(dir))
-		if strings.HasSuffix(base, ".app") || base == "windowsapps" {
+		if (!chatGPT && strings.HasSuffix(base, ".app")) || base == "windowsapps" {
 			return false
 		}
 		if runtime.GOOS == "windows" {

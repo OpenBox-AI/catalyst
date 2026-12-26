@@ -668,3 +668,31 @@ func TestTheCSRFTokenIsReadFromTheBodyWhenNoHeaderCarriesIt(t *testing.T) {
 		t.Fatalf("creates = %d, want 1", creates)
 	}
 }
+
+func TestRegistrationRefusesRedirectsWithCustomHTTPClient(t *testing.T) {
+	for _, tc := range []struct{ path, credential string }{
+		{"/auth/csrf", "test-bearer"},
+		{"/agent/create", "obx_key_" + repeat("f", 48)},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			received := 0
+			other := memhttptest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				received++
+				w.WriteHeader(http.StatusForbidden)
+			}))
+			calls := 0
+			srv := memhttptest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if r.Method != http.MethodPost || r.URL.Path != tc.path {
+					t.Errorf("unexpected registration request %s %s", r.Method, r.URL.Path)
+				}
+				http.Redirect(w, r, other.URL+"/other", http.StatusPermanentRedirect)
+			}))
+			c := New(srv.URL, tc.credential, "openbox-cli")
+			c.HTTP = srv.Client()
+			if _, err := c.Create(context.Background(), CreateAgentRequest{AgentName: "dev"}); err == nil || calls != 1 || received != 0 {
+				t.Fatalf("registration err=%v approved=%d alternate=%d", err, calls, received)
+			}
+		})
+	}
+}

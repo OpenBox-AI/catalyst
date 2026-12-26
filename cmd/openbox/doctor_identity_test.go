@@ -136,17 +136,22 @@ func TestDoctorKidMatchesRegisteredThumbprint(t *testing.T) {
 var cacheFixtureToken = "fixture" + "-cached-bearer-" + "token"
 
 // writeTokenCacheFixture writes only the fields doctor's cache reader is
-// documented to touch (expires_at), plus a token value the test can search
+// documented to touch (expiry and binding), plus a token value the test can search
 // for in stdout -- proving the read path never surfaces it.
 func writeTokenCacheFixture(t *testing.T, path string, expiresAt time.Time) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	entry := struct {
-		AccessToken string    `json:"access_token"`
-		ExpiresAt   time.Time `json:"expires_at"`
-	}{AccessToken: cacheFixtureToken, ExpiresAt: expiresAt}
+	creds, err := devconfig.ResolveCredentialsFor("claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kid, err := workloadKeyKid(creds.WorkloadPrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := workloadauth.Entry{AccessToken: cacheFixtureToken, ExpiresAt: expiresAt, KeyThumbprint: kid, Binding: workloadauth.CacheBinding(creds.BaseURL, creds.APIKey, kid)}
 	raw, err := json.Marshal(entry)
 	if err != nil {
 		t.Fatal(err)
@@ -166,6 +171,11 @@ func TestDoctorCacheStates(t *testing.T) {
 		want  string
 	}{
 		{"absent", func(t *testing.T, path string) {}, "token cache: absent"},
+		{"legacy", func(t *testing.T, path string) {
+			if err := (&workloadauth.FileCache{Path: path}).Store(workloadauth.Entry{AccessToken: cacheFixtureToken, ExpiresAt: time.Now().Add(time.Minute)}); err != nil {
+				t.Fatal(err)
+			}
+		}, "token cache: ignored (unbound"},
 		{"valid", func(t *testing.T, path string) {
 			writeTokenCacheFixture(t, path, time.Now().Add(4*time.Minute))
 		}, "token cache: valid for"},
@@ -300,6 +310,28 @@ func TestDoctorWarnsAboutALeftoverControlToken(t *testing.T) {
 			t.Errorf("doctor warned about an organization key that is not there:\n%s", out)
 		}
 	})
+}
+
+func TestDoctorRejectsUnverifiedLogin(t *testing.T) {
+	isolateHomeUnbound(t)
+	old := devconfig.RequireEnrollment
+	devconfig.RequireEnrollment = true
+	t.Cleanup(func() { devconfig.RequireEnrollment = old })
+	p, err := devconfig.OrgEnvFilePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := devconfig.WriteEnvFile(p, map[string]string{devconfig.EnvLoginRefreshToken: "unverified-login-value"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := devconfig.WriteConfig(orgConfigPathForTest(t), devconfig.Update{Organization: testOrgAlias}); err != nil {
+		t.Fatal(err)
+	}
+	a, out, _ := testApp(nil)
+	a.reportLogin()
+	if strings.Contains(out.String(), "unverified-login-value") || strings.Contains(out.String(), "saved for") || !strings.Contains(out.String(), "unavailable") {
+		t.Fatal("unverified login was disclosed or reported as usable")
+	}
 }
 
 // TestDoctorShowsTheLoginWithoutItsValue the saved login is reported by

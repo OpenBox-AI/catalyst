@@ -291,6 +291,10 @@ func TestResolveCredentials_EnvDisablesConfigContentCapture(t *testing.T) {
 	t.Setenv(envAPIKeyDirect, "obx_k")
 	t.Setenv(envWorkloadPrivateKey, "wk_k")
 	t.Setenv(envContentCapture, "false")
+	if _, err := ResolveCredentials(); err == nil {
+		t.Fatal("partial environment identity used the stored agent")
+	}
+	t.Setenv(envAgentID, testAgentID)
 
 	c, err := ResolveCredentials()
 	if err != nil {

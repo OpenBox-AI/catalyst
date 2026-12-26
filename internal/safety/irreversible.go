@@ -112,6 +112,12 @@ const museShellInput = "bash_input"
 // it cannot read: it runs only after a discard rule has already hit, and an
 // unreadable call is not a reason to snapshot.
 func IrreversibilityGoalPath(tool string, input json.RawMessage, cwd, home string, hints HintLookup) (string, bool) {
+	return notShownReversible(tool, input, cwd, home, hints, nil)
+}
+
+// notShownReversible is IrreversibilityGoalPath. With held set it also reads
+// the databases that the call changes, and collects the call's local effects.
+func notShownReversible(tool string, input json.RawMessage, cwd, home string, hints HintLookup, held *LocalEffects) (string, bool) {
 	text, shell := goalShellText(tool, input)
 	if !shell {
 		return IrreversibilityWith(tool, input, cwd, home, hints)
@@ -119,7 +125,7 @@ func IrreversibilityGoalPath(tool string, input json.RawMessage, cwd, home strin
 	if text == nil {
 		return "a shell command that cannot be read", true
 	}
-	j := judge{home: home, tree: cwd, strict: true}
+	j := judge{home: home, tree: cwd, strict: true, held: held}
 	for _, reading := range backslashReadings(*text) {
 		if r := j.calls(shellcmd.Parse(reading, cwd, home), nil); r != "" {
 			return r, true
@@ -176,6 +182,12 @@ func (j judge) call(c shellcmd.Call) string {
 		if w == "sudo" || w == "doas" {
 			return "runs as the administrator"
 		}
+	}
+	if j.held != nil {
+		if r := databaseChange(c); r != "" {
+			return r
+		}
+		j.held.add(c)
 	}
 	if n, ok := shellcmd.NestedCommand(c); ok {
 		if r := j.nested(c, n); r != "" {

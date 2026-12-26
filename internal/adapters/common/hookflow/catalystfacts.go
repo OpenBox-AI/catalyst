@@ -36,14 +36,28 @@ type catalystFact struct {
 	observe  func(context.Context) string
 }
 
+// providerShell reports a provider's own POSIX shell tool. Muse sends bash,
+// and shell in earlier releases.
+func providerShell(provider, tool string) bool {
+	switch provider {
+	case lms.Claude:
+		return tool == "Bash"
+	case lms.Codex:
+		return tool == "Bash" || tool == "exec_command"
+	case lms.Muse:
+		return tool == "bash" || tool == "shell"
+	}
+	return false
+}
+
 func nativeShellCommand(in PerCallInput) string {
 	switch {
-	case in.Scope.Provider == lms.Codex && in.Tool == "exec_command":
+	case !providerShell(in.Scope.Provider, in.Tool):
+		return ""
+	case in.Tool == "exec_command":
 		return inspectionArgument(in, "cmd")
-	case (in.Scope.Provider == lms.Claude || in.Scope.Provider == lms.Codex) && in.Tool == "Bash", in.Scope.Provider == lms.Muse && in.Tool == "shell":
-		return inspectionArgument(in, "command")
 	}
-	return ""
+	return inspectionArgument(in, "command")
 }
 
 // literalCommandWords recognizes only single-line ASCII commands whose words
@@ -149,8 +163,11 @@ func publishOperand(words []string, root, cwd string) string {
 }
 
 func (e *CatalystActionEvaluation) ruleShape(ctx context.Context, f perCallFrame, in PerCallInput, rules []constraints.ActiveRule) (constraints.CallShape, []string) {
+	return e.ruleShapeWithCommand(ctx, f, in, rules, nativeShellCommand(in))
+}
+
+func (e *CatalystActionEvaluation) ruleShapeWithCommand(ctx context.Context, f perCallFrame, in PerCallInput, rules []constraints.ActiveRule, command string) (constraints.CallShape, []string) {
 	shape := f.shape
-	command := nativeShellCommand(in)
 	reads := literalReadPaths(in, f, command)
 	if !slices.ContainsFunc(rules, func(r constraints.ActiveRule) bool { return len(r.Scope) > 0 || len(r.Paths) > 0 }) {
 		return shape, reads
@@ -274,9 +291,8 @@ func addedLineOutsideScope(in PerCallInput, f perCallFrame, inspection, command 
 	return ok
 }
 
-func (e *CatalystActionEvaluation) checkLocalRule(ctx context.Context, in PerCallInput, f perCallFrame, rule constraints.ActiveRule, inspection string, reads []string) bool {
+func (e *CatalystActionEvaluation) checkLocalRule(ctx context.Context, in PerCallInput, f perCallFrame, rule constraints.ActiveRule, inspection, command string, reads []string) bool {
 	text := strings.TrimSpace(rule.Text)
-	command := nativeShellCommand(in)
 	words := literalCommandWords(command)
 	fileChange := nativeFileChange(in, f)
 	readOnly := len(reads) > 0 || (inspection != "" && command != "" && inspectionCommandText.MatchString(command))

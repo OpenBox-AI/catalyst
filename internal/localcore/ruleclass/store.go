@@ -82,7 +82,9 @@ func TextHash(text string) string {
 // Entry is one rule's stored class, with the command prefixes an action
 // rule applies to ("gh pr create"); none means every action.
 type Entry struct {
+	Model    string    `json:"model,omitempty"`
 	Class    string    `json:"class"`
+	Subject  string    `json:"subject,omitempty"`
 	Triggers []string  `json:"triggers,omitempty"`
 	Updated  time.Time `json:"updated"`
 }
@@ -150,6 +152,9 @@ func (s Snapshot) Lookup(k Key) (Entry, bool) {
 	if !valid || (len(triggers) > 0 && e.Class != Action) {
 		return Entry{}, false
 	}
+	if e.Class != Workflow || e.Subject != "ui" {
+		e.Subject = ""
+	}
 	e.Triggers = triggers
 	return e, true
 }
@@ -168,6 +173,9 @@ func Put(ctx context.Context, home string, k Key, e Entry) error {
 	}
 	if e.Class != Action {
 		triggers = nil
+	}
+	if e.Class != Workflow || e.Subject != "ui" {
+		e.Subject = ""
 	}
 	e.Triggers = triggers
 	if e.Updated.IsZero() {

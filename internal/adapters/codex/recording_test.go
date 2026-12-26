@@ -546,3 +546,28 @@ func TestWorktreeSuggestionRecordingLifecycle(t *testing.T) {
 	ev.Cwd = root
 	check(HookUserPromptSubmit, false)
 }
+
+func TestRecordingForkTemplateChangeDoesNotEstablishOrigin(t *testing.T) {
+	start := HookEvent{HookEventName: "SessionStart", Source: "fork", SessionID: "example"}
+	pin := initialRecording(HookSessionStart, &start, false)
+	if pin.ForkStart() == "" {
+		t.Fatal("fork was not deferred")
+	}
+	for _, tc := range []struct {
+		prompt string
+		want   sessionstate.RecordingPin
+	}{
+		{nextMessagePrompt, sessionstate.SuggestionSession},
+		{strings.Replace(nextMessagePrompt, "Use null only when", "Return null if", 1), sessionstate.RecordSession},
+		{"Predict a likely reply for this conversation.", sessionstate.RecordSession},
+	} {
+		ev := HookEvent{SessionID: start.SessionID, HookEventName: "UserPromptSubmit", Prompt: tc.prompt}
+		if got := pendingDecision(pin, HookUserPromptSubmit, &ev); got != tc.want {
+			t.Errorf("recording pin %q, want %q", got, tc.want)
+		}
+		ev.TranscriptPath = "rollout.jsonl"
+		if got := pendingDecision(pin, HookUserPromptSubmit, &ev); got != sessionstate.RecordSession {
+			t.Fatal("ordinary pasted request excluded")
+		}
+	}
+}

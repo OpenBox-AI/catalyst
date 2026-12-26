@@ -994,6 +994,7 @@ func TestUninstallRemovesTokenCacheAndResidue(t *testing.T) {
 	}
 	for _, name := range []string{
 		filepath.Base(cachePath),
+		filepath.Base(cachePath) + devconfig.CICacheSuffix,
 		".workload-token-123.tmp",
 		".openbox-456.tmp",
 		".env-789.tmp",
@@ -1241,5 +1242,27 @@ func TestUninstallSweepsTheRetentionSetting(t *testing.T) {
 	a, _, _ := testApp(nil)
 	if inv := a.uninstallInventory(home); !slices.Contains(inv.posture, path) {
 		t.Fatalf("retention.json is not swept as posture: %v", inv.posture)
+	}
+}
+
+func TestUninstallDoesNotRevokeAReplacementLogin(t *testing.T) {
+	home := isolateHomeUnbound(t)
+	seedStoredLogin(t)
+	a, _, _ := testApp(nil)
+	lf := installLoginFakes(a)
+	inv := a.uninstallInventory(home)
+	if inv.loginBackendURL == "" {
+		t.Fatal("no login inventoried")
+	}
+	p, err := devconfig.OrgEnvFilePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := devconfig.WriteEnvFile(p, map[string]string{devconfig.EnvLoginRefreshToken: "changed"}); err != nil {
+		t.Fatal(err)
+	}
+	a.revokeStoredLogin(inv)
+	if len(lf.revokes) != 0 {
+		t.Fatal("replacement token was sent")
 	}
 }

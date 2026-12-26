@@ -33,7 +33,7 @@ describe("a fresh machine", () => {
     const iso = vi.spyOn(Date.prototype, "toISOString").mockReturnValue(AS_OF);
     renderWith(<ReviewToday onOpen={() => undefined} />, fakeCli({ [`today --as-of ${AS_OF}`]: golden("today__cloud-empty.json.golden") }));
     iso.mockRestore();
-    expect(await screen.findByText("Nothing blocked today")).toBeTruthy();
+    expect(await screen.findByText("No findings")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -47,19 +47,20 @@ describe("a fresh machine", () => {
 
   it("explains an empty session list", async () => {
     renderWith(<EmptySessions />, fakeCli({ status, "session list": noSessions }));
-    expect(await screen.findByText("No sessions")).toBeTruthy();
+    expect(await screen.findByText("No chats yet. Your first chat appears here.")).toBeTruthy();
   });
 
-  it("explains why there are no rules to show", async () => {
+  it("starts from examples before any project is chosen", async () => {
     const standalone = { lines: [doc({ ...fresh, mode: "standalone" })] };
     renderWith(<Rules />, fakeCli({ status: standalone, "session list --all": noSessions }));
-    expect(await screen.findByText("No repository yet")).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "What should your agents never do?" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Never commit .env files" })).toBeTruthy();
   });
 
   it("asks for a repository before showing organization rules", async () => {
     const cli = fakeCli({ status, "session list --all": noSessions });
     renderWith(<Rules />, cli);
-    expect(await screen.findByText("No repository yet")).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "What should your agents never do?" })).toBeTruthy();
     expect(cli.argsOf().some((a) => a.startsWith("rules show"))).toBe(false);
   });
 
@@ -67,7 +68,7 @@ describe("a fresh machine", () => {
     const iso = vi.spyOn(Date.prototype, "toISOString").mockReturnValue(AS_OF);
     renderWith(<ReviewWeek since="7d" />, fakeCli({ [`review --since 7d --as-of ${AS_OF}`]: { lines: [doc({ window: "7 days", rules: [], page: pageInfo(0) })] } }));
     iso.mockRestore();
-    expect(await screen.findByText("No rule activity in the last 7 days")).toBeTruthy();
+    expect(await screen.findByText("No rule activity")).toBeTruthy();
   });
 
   it("keeps unactionable failures informational without hiding their diagnostic", async () => {
@@ -77,12 +78,12 @@ describe("a fresh machine", () => {
     ];
     renderWith(<Health />, fakeCli({ doctor: { lines: [doc({ findings })] } }));
     // Nothing here has a fix, so nothing is counted as one to fix; the failure stays visible.
-    const card = await screen.findByRole("region", { name: "Review Recommended" });
+    const card = await screen.findByRole("region", { name: "Worth a look" });
     expect(card.textContent).toContain("scanner");
     expect(card.textContent).toContain("NOT RUNNING");
     expect(card.textContent).not.toContain("login");
     expect(screen.queryByText(/to Fix/)).toBeNull();
-    fireEvent.click(within(card).getByRole("button", { name: "Show 1 Passed Check" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Show 1 passed check" }));
     expect(within(card).getByText("not logged in")).toBeTruthy();
   });
 

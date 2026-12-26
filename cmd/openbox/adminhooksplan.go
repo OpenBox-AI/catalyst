@@ -44,6 +44,7 @@ var engineSourceCheckFn = verifyDesktopEngineSource
 // reported (engine_signature) before anyone is asked for a password.
 func (a *app) runAdminHooksPlan(args []string) int {
 	fs := a.newFlagSet(adminHooksPlanCommand)
+	enrollment := fs.Bool("enrollment", false, "prepare organization signing before Desktop registration")
 	list := fs.String("providers", "", "comma-separated agents: "+strings.Join(provider.Supported(), "|"))
 	if _, ok := parseFlags(fs, args); !ok || fs.NArg() != 0 {
 		return exitUsage
@@ -51,9 +52,17 @@ func (a *app) runAdminHooksPlan(args []string) int {
 	if code, stop := a.refuseInAgentSession("openbox " + adminHooksPlanCommand); stop {
 		return code
 	}
-	tools, err := parseProviderList(*list)
-	if err != nil {
-		return a.machineError(errCodeBadProviders, exitUsage, err.Error())
+	var tools []string
+	if *enrollment {
+		if a.desktopSetup == nil || len(a.desktopSetup.Selected) == 0 || len(a.desktopSetup.Providers) != 0 || *list != "" {
+			return a.machineError(errCodeBadProviders, exitUsage, "enrollment requires a new Desktop setup before agent initialization")
+		}
+	} else {
+		var err error
+		tools, err = parseProviderList(*list)
+		if err != nil {
+			return a.machineError(errCodeBadProviders, exitUsage, err.Error())
+		}
 	}
 	source, err := engineSourceWithCompanions()
 	if err != nil {

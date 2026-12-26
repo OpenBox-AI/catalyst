@@ -54,6 +54,7 @@ func refreshHandoff(ctx context.Context, s *constraints.State, private bool, cap
 	}
 	next := *s
 	next.FollowThrough.Items = slices.Clone(s.FollowThrough.Items)
+	next.FollowThrough.Retired = slices.Clone(s.FollowThrough.Retired)
 	var digests []string
 	for _, checkout := range roots {
 		next.FollowThrough.Snapshot = ""
@@ -126,7 +127,7 @@ func refreshCheckout(ctx context.Context, s *constraints.State, root string, pri
 	classes := newCatalystClasses(in, *s)
 
 	type key struct{ source, uid string }
-	prior := map[key]bool{}
+	prior := map[key]constraints.Obligation{}
 	digest := constraints.TextHash(root)
 	owns := func(o constraints.Obligation) bool {
 		return o.Owner == digest || root == s.ProjectRoot && o.Owner == constraints.TextHash("") && o.Source == constraints.SourcePersonal
@@ -143,7 +144,7 @@ func refreshCheckout(ctx context.Context, s *constraints.State, root string, pri
 		default:
 			return errors.New("handoff cannot revalidate an external policy")
 		}
-		prior[key{o.Source, o.RuleUID}] = true
+		prior[key{o.Source, o.RuleUID}] = o
 	}
 	shape := constraints.CallShape{Kind: constraints.CallChange, UnknownPath: private || s.Drift.CoverageGap}
 	for _, path := range s.Drift.FilesInSegment {
@@ -155,8 +156,8 @@ func refreshCheckout(ctx context.Context, s *constraints.State, root string, pri
 	// First resolve the complete set. Keep the prior order for unchanged
 	// obligations so a periodic recheck doesn't churn the session envelope.
 	type entry struct {
-		rule                  constraints.ActiveRule
-		mode, ref, text, file string
+		rule                           constraints.ActiveRule
+		mode, ref, text, file, trigger string
 	}
 	var active []entry
 	byRef := map[string]entry{}
@@ -167,7 +168,7 @@ func refreshCheckout(ctx context.Context, s *constraints.State, root string, pri
 		k := key{r.Source, r.UID}
 		// A file list cannot establish an operation. Preserve prior opportunities
 		// and coverage gaps without inventing a transfer from unrelated edits.
-		if r.Selector != nil && !prior[k] && !shape.UnknownPath {
+		if r.Selector != nil && prior[k].Ref == "" && !shape.UnknownPath {
 			continue
 		}
 		mode := "enforced"
@@ -187,28 +188,51 @@ func refreshCheckout(ctx context.Context, s *constraints.State, root string, pri
 		}
 		// An excluded session has no recorded action history. A triggered
 		// duty cannot be declared irrelevant just because its receipt was not saved.
-		relevant := prior[k] || shape.UnknownPath && class.commandTriggered()
+		ref := constraints.ObligationRef(*s, r, root, mode)
+		prev := prior[k]
+		trigger := ""
+		if prev.Ref == ref && !intentOnly(prev) {
+			trigger = prev.Trigger
+			if trigger == "" {
+				trigger = "uncertain"
+			}
+			if prev.Outcome == constraints.ObligationViolation {
+				trigger = "observed"
+			}
+		}
+		if shape.UnknownPath && class.commandTriggered() && trigger == "" {
+			trigger = "uncertain"
+		}
 		change := len(shape.Paths) > 0 || shape.UnknownPath
 		applies, unchecked := constraints.Applicable([]constraints.ActiveRule{r}, shape)
 		inScope := len(r.Scope) == 0 || slices.Contains(r.Scope, "**") || shape.UnknownPath || slices.ContainsFunc(shape.Paths, func(p string) bool {
 			return slices.ContainsFunc(r.Scope, func(glob string) bool { return constraints.Match(glob, p) })
 		})
 		file := requiredHandoffFile(text)
-		content, _, _ := contentDuty(text)
-		if inScope && (file != "" || content != "" || mode == "reminder" && class.moment != "first_change" && taskDuty(s.EffectiveGoal(), text)) {
-			relevant = true
+		if inScope && r.Selector == nil && !class.commandTriggered() && class.moment != "first_change" {
+			due := intentTrigger(*s, text, class.subject)
+			if (mode == "reminder" || due == "completion") && (trigger == "" || trigger == "uncertain") && due != "" {
+				trigger = due
+			}
 		}
+		// A successful protection is quiet. An actual finding already has
+		// evidence from the observer. An unrelated path is never an operation.
 		if change && !class.commandTriggered() && (len(applies) > 0 || len(unchecked) > 0) && handoffActionApplies(r, class, shape, s.EffectiveGoal(), true, false) {
-			relevant = true
+			if shape.UnknownPath || r.Selector != nil {
+				if trigger == "" {
+					trigger = "uncertain"
+				}
+			} else if r.Method != constraints.MethodExact && trigger != "completion" {
+				trigger = "observed"
+			}
 		}
-		if !relevant {
+		if trigger == "" {
 			continue
 		}
-		ref := constraints.ObligationRef(*s, r, root, mode)
 		if _, dup := byRef[ref]; ref == "" || dup {
 			return errors.New("handoff rule identity is ambiguous")
 		}
-		a := entry{r, mode, ref, text, file}
+		a := entry{r, mode, ref, text, file, trigger}
 		byRef[ref] = a
 		active = append(active, a)
 	}
@@ -219,12 +243,21 @@ func refreshCheckout(ctx context.Context, s *constraints.State, root string, pri
 		}
 	}
 	before := len(f.Items)
-	f.Items = slices.DeleteFunc(f.Items, func(o constraints.Obligation) bool { _, keep := byRef[o.Ref]; return owns(o) && !keep })
+	f.Items = slices.DeleteFunc(f.Items, func(o constraints.Obligation) bool {
+		if _, keep := byRef[o.Ref]; keep || !owns(o) {
+			return false
+		}
+		if !private {
+			f.RetireViolation(o)
+		}
+		return true
+	})
 	changed := len(f.Items) != before
 	for _, a := range active {
 		if constraints.TrackObligation(s, a.rule, root, a.mode, a.text) != a.ref {
 			return errors.New("handoff rule inventory exceeds the session bound")
 		}
+		constraints.MarkTrigger(s, a.ref, a.trigger)
 	}
 	if changed {
 		f.Generation = constraints.NewUID()

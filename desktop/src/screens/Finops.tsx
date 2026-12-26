@@ -1,47 +1,37 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Button as ShadButton } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { useApp } from '../app-context';
 import { finopsRange, finopsRequest } from '../cli/finops-client';
 import { WORK_TYPES, type FinopsSummary, type ItemSummary } from '../cli/finops-types';
-import { Button, Field, PopUp, SearchField } from '../ui/controls';
+import { Button, Field, PopUp, SearchField, type SegmentOption } from '../ui/controls';
 import { Icon } from '../ui/icons';
-import { metricRow, Note, Page } from '../ui/layout';
-import { useMenuCommand, useMenuState } from '../ui/menu';
+import { Note, Page } from '../ui/layout';
+import { useMenuCommand } from '../ui/menu';
 import { PAGE_SIZES } from '../ui/Pager';
-import { Badge, Card, Drawer, ErrorNote, Loading, Metric, Modal, PanelError, Spinner, toolName } from '../ui/parts';
+import { Badge, Drawer, ErrorNote, Loading, Modal, PanelError, Spinner, toolName } from '../ui/parts';
 import { Toolbar, Window } from '../ui/window';
-import { EffortBar, GROUP_BY, RankedBars, costGroups, effortParts, type GroupBy } from './FinopsCharts';
+import { EmptyCard, ListCard, Segmented } from './activity-row';
+import { CostBreakdown, GROUP_BY, costGroups, type GroupBy } from './FinopsCharts';
 import FinopsReceipt from './FinopsReceipt';
-import { DEFAULT_COLUMNS, OPTIONAL_COLUMNS, RenameTask, TaskTable, useOutcomes, type TaskColumn } from './FinopsTaskRow';
+import { RenameTask, TaskList, useOutcomes } from './FinopsTaskRow';
 import { count, workCost, workTypeLabel } from './FinopsUsage';
 import { renameTask, setTaskStatus, type TaskStatus } from './finops-status';
 
-const PERIODS = [{ value: 'today', label: 'Today' }, { value: 'week', label: 'This Week' }, { value: 'month', label: 'This Month' }];
+const PERIODS = [{ value: 'today', label: 'Today' }, { value: 'week', label: 'This week' }, { value: 'month', label: 'This month' }];
+/** Group by's four groupings, in the order the switch shows them. */
+const GROUPINGS: SegmentOption<GroupBy>[] = GROUP_BY.filter(g => g.value !== 'activity').map(g => ({ value: g.value, label: g.label }));
+/** The footnote under every Costs figure. */
+export const ESTIMATE_NOTE = 'Estimates use recorded usage and available model rates. Your provider’s bill may differ.';
 /** "All" in a filter pop-up; the CLI reads an empty value as no filter. */
 const ALL = 'all';
-const AGENTS = [{ value: ALL, label: 'All Agents' }, { value: 'claude-code', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }, { value: 'muse', label: 'Muse Code' }];
+const AGENTS = [{ value: ALL, label: 'All agents' }, { value: 'claude-code', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }, { value: 'muse', label: 'Muse Code' }];
 /** Every work type the CLI accepts, each under its own name. */
-const TYPES = [{ value: ALL, label: 'All Types' }, ...WORK_TYPES.map(t => ({ value: t, label: t === 'bugfix' ? 'Bug fix' : t.charAt(0).toUpperCase() + t.slice(1) }))];
+const TYPES = [{ value: ALL, label: 'All types' }, ...WORK_TYPES.map(t => ({ value: t, label: t === 'bugfix' ? 'Bug fix' : t.charAt(0).toUpperCase() + t.slice(1) }))];
 
 type Filters = { agent: string; type: string; project: string; model: string };
 const NO_FILTERS: Filters = { agent: ALL, type: ALL, project: ALL, model: '' };
 const filterValue = (v: string) => (v === ALL ? '' : v);
-
-/** The optional task columns shown, remembered in the session's storage (this Mac's, or a tour's example session's). */
-const COLUMNS_KEY = 'openbox.finops.columns';
-function savedColumns(storage: Storage): TaskColumn[] {
- try {
-  const saved: unknown = JSON.parse(storage.getItem(COLUMNS_KEY) ?? 'null');
-  if (Array.isArray(saved)) return OPTIONAL_COLUMNS.filter(c => saved.includes(c));
- } catch { /* an unreadable choice falls back to the defaults */ }
- return [...DEFAULT_COLUMNS];
-}
-function saveColumns(storage: Storage, columns: TaskColumn[]) {
- try { storage.setItem(COLUMNS_KEY, JSON.stringify(columns)); } catch { /* still shown, only not remembered */ }
-}
-const isColumn = (name: string): name is TaskColumn => (OPTIONAL_COLUMNS as readonly string[]).includes(name);
 
 /** A local calendar day as the date field writes it (YYYY-MM-DD). */
 function isoDay(d: Date) {
@@ -72,13 +62,22 @@ interface Loaded {
 }
 type Groups = FinopsSummary['groups'] | 'failed';
 
+/** One of the period's three figures: the value, and under it what it counts. */
+function Tile({ label, value }: { label: string; value: ReactNode }) {
+ return <div className="flex flex-col gap-1 rounded-xl border bg-card px-4 py-3.5">
+  <b className="font-heading text-2xl font-semibold text-foreground tabular-nums">{value}</b>
+  <span className="text-sm text-muted-foreground">{label}</span>
+ </div>;
+}
+
 /**
- * What AI work cost: the period's estimated cost, tasks and commits, the cost by a chosen grouping and
- * where the effort went, then the tasks. The toolbar holds the period, the filters (agent, work type,
- * project, model), the optional columns and search. A task opens its receipt as a page of its own.
+ * Costs, what AI work cost: the period's estimated cost, commits and tasks, the cost grouped by
+ * project, agent, work type or model, then the tasks. A task's Details opens its panel on the page,
+ * above the list. The toolbar holds the period, the filters (agent, work type, project, model) and
+ * search. Every figure is an estimate, and the page says so under it.
  */
 export default function Finops() {
- const { runCli, storage } = useApp();
+ const { runCli } = useApp();
  const uid = useId();
  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
  const [period, setPeriod] = useState('week');
@@ -89,9 +88,8 @@ export default function Finops() {
  // The model is typed, so it applies once typing pauses, not on every key.
  const [model, setModel] = useState('');
  useEffect(() => { const timer = window.setTimeout(() => setModel(filters.model.trim()), 400); return () => window.clearTimeout(timer); }, [filters.model]);
- const [groupBy, setGroupBy] = useState<GroupBy>('work_type');
+ const [groupBy, setGroupBy] = useState<GroupBy>('project');
  const [query, setQuery] = useState('');
- const [columns, setColumns] = useState<TaskColumn[]>(() => savedColumns(storage));
  const [loaded, setLoaded] = useState<Loaded | null>(null);
  const [groups, setGroups] = useState<{ id: number; by: Partial<Record<GroupBy, Groups>> }>({ id: 0, by: {} });
  const [error, setError] = useState<string | null>(null);
@@ -112,13 +110,6 @@ export default function Finops() {
  const repin = useRef(false);
  const reread = () => { repin.current = true; setPageReads(n => n + 1); };
 
- const toggle = (name: TaskColumn) => setColumns(shown => {
-  const next = OPTIONAL_COLUMNS.filter(c => (c === name ? !shown.includes(c) : shown.includes(c)));
-  saveColumns(storage, next);
-  return next;
- });
- useMenuState({ finopsColumns: OPTIONAL_COLUMNS.map(name => ({ name, checked: columns.includes(name) })) });
- useMenuCommand('finops-column:', name => { if (isColumn(name)) toggle(name); });
  useMenuCommand('finops-filters', () => setFiltering(true));
  // View → Refresh and a failed load's Try Again read the whole period again.
  const refresh = () => setRefreshes(n => n + 1);
@@ -168,22 +159,21 @@ export default function Finops() {
    if (fresh) repin.current = false;
    shown.current = next;
    setLoaded(next);
-  })().catch(e => { if (!stale()) setError(e instanceof Error ? e.message : 'FinOps could not load.'); })
+  })().catch(e => { if (!stale()) setError(e instanceof Error ? e.message : 'Couldn’t load costs.'); })
    .finally(() => { if (!stale()) setBusy(false); });
  }, [runCli, summaryKey, q, page, size, pageReads]);
 
- // The chosen grouping and the period's activities, each read once per summary from its snapshot.
+ // The chosen grouping, read once per summary from its snapshot; by work type it is the summary's own.
  const summaryId = loaded?.summaryId;
  useEffect(() => {
   if (!loaded) return;
   let live = true;
-  for (const by of new Set<GroupBy>([groupBy, 'activity'])) {
-   if (by === 'work_type' || (groups.id === loaded.summaryId && groups.by[by])) continue;
-   finopsRequest(runCli, 'summary', { ...loaded.query, group_by: by }).then(
-    s => s.groups,
-    (): Groups => 'failed',
-   ).then(result => { if (live) setGroups(g => ({ id: loaded.summaryId, by: { ...(g.id === loaded.summaryId ? g.by : {}), [by]: result } })); });
-  }
+  const by = groupBy;
+  if (by === 'work_type' || (groups.id === loaded.summaryId && groups.by[by])) return;
+  finopsRequest(runCli, 'summary', { ...loaded.query, group_by: by }).then(
+   s => s.groups,
+   (): Groups => 'failed',
+  ).then(result => { if (live) setGroups(g => ({ id: loaded.summaryId, by: { ...(g.id === loaded.summaryId ? g.by : {}), [by]: result } })); });
   return () => { live = false; };
  }, [runCli, summaryId, groupBy]);
 
@@ -197,13 +187,8 @@ export default function Finops() {
   finally { reread(); }
  };
 
- if (receiptId && loaded) {
-  return <FinopsReceipt inToolbar workItemId={receiptId} query={{ ...loaded.query, snapshot_sequence: loaded.sequence }}
-   onChanged={() => { changedInReceipt.current = true; }}
-   onBack={() => { setReceiptId(null); if (changedInReceipt.current) { changedInReceipt.current = false; reread(); } }}/>;
- }
-
  const summary = loaded?.summary;
+ const periodName = period === 'custom' ? `${shortDay(range.from)} – ${shortDay(range.to)}` : PERIODS.find(p => p.value === period)?.label ?? '';
  const items = loaded?.items ?? [];
  const cost = summary ? workCost(summary.coding) : '';
  // No read totals a period's commits; the sum is the period's only while all of its tasks are on screen.
@@ -215,7 +200,6 @@ export default function Finops() {
  const activeFilters = [filters.agent, filters.type, filters.project].filter(v => v !== ALL).length + (filters.model.trim() ? 1 : 0);
  const projects = Object.entries(summary?.projects ?? {}).sort((a, b) => a[1].localeCompare(b[1]));
  const grouped: Groups | undefined = groupBy === 'work_type' ? summary?.groups : groups.id === summaryId ? groups.by[groupBy] : undefined;
- const activity = groups.id === summaryId ? groups.by.activity : undefined;
  const groupLabel = GROUP_BY.find(g => g.value === groupBy)!.label;
  /** How many of the period's tasks fall in a group, where a task belongs to groups the list can tell. */
  const tasksIn = (name: string): number | undefined => {
@@ -226,47 +210,53 @@ export default function Finops() {
   return undefined;
  };
 
+ const periodItems: SegmentOption<string>[] = [...PERIODS, { value: 'custom', label: period === 'custom' ? periodName : 'Custom…' }];
+ const choosePeriod = (next: string) => { if (next === 'custom') setPicking(range); else setPeriod(next); };
+ const costLabel = cost.includes('priced so far') ? 'Estimated cost · priced so far' : 'Estimated cost';
+
  return <Window toolbar={
-  <Toolbar title="FinOps" page="finops">
-   <PopUp label="Period" value={period} onChange={setPeriod} other="Custom Range…" onOther={() => setPicking(range)}
-    items={[...PERIODS, ...(period === 'custom' ? [{ value: 'custom', label: `${shortDay(range.from)} – ${shortDay(range.to)}` }] : [])]}/>
+  <Toolbar title="Costs" page="finops">
+   <Segmented label="Period" value={period} onChange={choosePeriod} options={periodItems}/>
    <ShadButton variant="outline" size="sm" onClick={() => setFiltering(true)}><Icon name="sliders" size={16}/>Filters{activeFilters > 0 && <Badge tone="brand">{activeFilters}</Badge>}</ShadButton>
-   <DropdownMenu modal={false}>
-    <DropdownMenuTrigger asChild><ShadButton variant="outline" size="icon-sm" aria-label="Columns" title="Columns"><Icon name="columns" size={16}/></ShadButton></DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="min-w-44">
-     {OPTIONAL_COLUMNS.map(c => <DropdownMenuCheckboxItem key={c} checked={columns.includes(c)} onCheckedChange={() => toggle(c)} onSelect={e => e.preventDefault()}>{c}</DropdownMenuCheckboxItem>)}
-    </DropdownMenuContent>
-   </DropdownMenu>
    <SearchField fold value={query} onChange={setQuery}/>
   </Toolbar>
  }>
   <Page gap="lg" data-finops-private="true" aria-busy={busy}>
    {error ? <PanelError message={error} onRetry={refresh}/> : <ErrorNote message={actionError}/>}
-   {!loaded && !error && <Loading label="Loading FinOps…"/>}
+   {!loaded && !error && <Loading label="Loading costs…"/>}
    {loaded && summary && <>
-    <div className={metricRow(3)} data-tour="finops-metrics">
-     {/* "(partial)" moves to the label, so the figure stays on one line. */}
-     <Metric label={cost.includes('partial') ? 'Estimated cost, partial' : 'Estimated cost'} value={cost.replace(/\s*\(partial\)/, '') || '—'}/>
-     <Metric label="Tasks" value={loaded.tasks.toLocaleString('en-US')}/>
-     <Metric label="Commits" value={!wholePeriod ? '—' : commitsKnown ? commits.toLocaleString('en-US') : <Spinner/>} caption={!wholePeriod ? 'Counted per task' : undefined}/>
+    {/* The period in three figures: what it cost (marked partial while some usage isn't priced), its commits and its tasks. */}
+    <div data-tour="finops-metrics" role="region" aria-label={periodName} className="grid grid-cols-3 gap-3 @max-window-narrow:grid-cols-1">
+     <Tile label={costLabel} value={cost.replace(/\s*priced so far/, '') || '—'}/>
+     <Tile label="Commits" value={!wholePeriod ? '—' : commitsKnown ? commits.toLocaleString('en-US') : <Spinner/>}/>
+     <Tile label="Tasks" value={loaded.tasks.toLocaleString('en-US')}/>
     </div>
-    {summary.partial && summary.earliest_available && <Note>Records start {recordsStart(summary.earliest_available)}.</Note>}
-    {loaded.tasks > 0 && <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-start gap-6 @max-window-medium:grid-cols-1">
-     <RankedBars title={`Cost by ${groupLabel}`} rows={Array.isArray(grouped) ? costGroups({ groups: grouped, projects: summary.projects }, groupBy) : []} count={tasksIn}
-      status={grouped === undefined ? <Loading label="Loading…" lines={4}/> : grouped === 'failed' ? <ErrorNote message={`Cost by ${groupLabel.toLowerCase()} is unavailable.`}/> : undefined}
-      action={<PopUp label="Group by" tour="finops-cost-by" value={groupBy} onChange={v => setGroupBy(v as GroupBy)} items={GROUP_BY}/>}/>
-     {Array.isArray(activity) && effortParts(activity).length > 0 && <EffortBar parts={effortParts(activity)}/>}
-    </div>}
-    <Card>
-     <TaskTable tour="finops-tasks" items={items} outcomes={outcomes} costLabel="Estimated Cost" columns={columns}
+    <div className="flex flex-col gap-1">
+     {cost.includes('priced so far') && <Note>Priced so far · some usage isn’t priced yet.</Note>}
+     <Note>If you pay for a monthly plan with your agent, this isn’t an extra bill.</Note>
+     {!wholePeriod && <Note>Commit totals show when all the period’s tasks fit on one page.</Note>}
+     {summary.partial && summary.earliest_available && <Note>Records start {recordsStart(summary.earliest_available)}.</Note>}
+     {summary.unassigned.units > 0 && <Note>{summary.unassigned.tokens.total == null ? 'Some usage isn’t' : `${count(summary.unassigned.tokens.total)} tokens aren’t`} linked to a task yet. Catalyst groups prompts sent a few minutes apart.</Note>}
+    </div>
+    <ListCard label={`Cost by ${groupLabel.toLowerCase()}`} title={`Cost by ${groupLabel.toLowerCase()}`} tour="finops-cost-by"
+     summary={<Segmented label="Group by" value={groupBy} onChange={setGroupBy} options={GROUPINGS}/>}>
+     <CostBreakdown rows={loaded.tasks > 0 && Array.isArray(grouped) ? costGroups({ groups: grouped, projects: summary.projects }, groupBy) : []} count={tasksIn}
+      empty="No usage recorded yet."
+      status={loaded.tasks === 0 ? undefined : grouped === undefined ? <Loading label="Loading…" lines={3}/> : grouped === 'failed' ? <ErrorNote message={`Cost by ${groupLabel.toLowerCase()} is unavailable.`}/> : undefined}/>
+    </ListCard>
+    {receiptId && <FinopsReceipt key={receiptId} panel workItemId={receiptId} query={{ ...loaded.query, snapshot_sequence: loaded.sequence }}
+     onChanged={() => { changedInReceipt.current = true; }}
+     onBack={() => { setReceiptId(null); if (changedInReceipt.current) { changedInReceipt.current = false; reread(); } }}/>}
+    {items.length > 0 && <ListCard title="Tasks" label="Tasks">
+     <TaskList tour="finops-tasks" items={items} projects={summary.projects}
       page={{ info: { number: page, size, total: loaded.total, pages: Math.max(1, Math.ceil(loaded.total / size)), as_of: '' }, onPage: setPage, onSize: n => { setSize(n); setPage(1); } }}
-      empty={q ? `No tasks match “${query.trim()}”` : 'No tasks in this period'}
       onOpen={setReceiptId} onStatus={(item, s) => void changeStatus(item, s)} onRename={setRenaming}/>
-    </Card>
-    {summary.unassigned.units > 0 && <Note>{summary.unassigned.tokens.total == null ? 'Some usage has' : `${count(summary.unassigned.tokens.total)} tokens have`} no task yet. Recent prompts are grouped within a few minutes.</Note>}
+    </ListCard>}
+    {items.length === 0 && q && <EmptyCard title={`No tasks match “${query.trim()}”`}>Try another word, or clear the search.</EmptyCard>}
+    <Note>{ESTIMATE_NOTE}</Note>
    </>}
   </Page>
-  {picking && <Modal label="Custom Range" title="Custom Range" actions={<>
+  {picking && <Modal label="Custom range" title="Custom range" actions={<>
    <Button variant="secondary" onClick={() => setPicking(null)}>Cancel</Button>
    <Button variant="primary" disabled={rangeProblem(picking) !== null} onClick={() => { setRange(picking); setPeriod('custom'); setPicking(null); }}>Apply</Button>
   </>}>
@@ -283,7 +273,7 @@ export default function Finops() {
    <div className="flex flex-col gap-4">
     <Field label="Agent"><PopUp label="Agent" value={filters.agent} onChange={agent => setFilters(f => ({ ...f, agent }))} items={AGENTS}/></Field>
     <Field label="Work type"><PopUp label="Work type" value={filters.type} onChange={type => setFilters(f => ({ ...f, type }))} items={TYPES}/></Field>
-    <Field label="Project"><PopUp label="Project" value={filters.project} onChange={project => setFilters(f => ({ ...f, project }))} items={[{ value: ALL, label: 'All Projects' }, ...projects.map(([id, name]) => ({ value: id, label: name }))]}/></Field>
+    <Field label="Project"><PopUp label="Project" value={filters.project} onChange={project => setFilters(f => ({ ...f, project }))} items={[{ value: ALL, label: 'All projects' }, ...projects.map(([id, name]) => ({ value: id, label: name }))]}/></Field>
     <Field label="Model" htmlFor={`${uid}-model`}><Input id={`${uid}-model`} value={filters.model} onChange={e => { const value = e.target.value; setFilters(f => ({ ...f, model: value })); }} placeholder="For example: opus"/></Field>
    </div>
   </Drawer>}

@@ -1,0 +1,32 @@
+# Copyright 2026 Cisco Systems, Inc. and its affiliates
+# SPDX-License-Identifier: Apache-2.0
+# Modified by OpenBox AI in 2026: adapted for Catalyst.
+
+# An optional pack. It adds rules and replaces none. An exact reader decides
+# each rule, so the pattern matches nothing.
+version: 1
+category: kubernetes-production
+rules:
+  - id: proof.cmd/impact-kubernetes_namespace_delete
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Deletion of a Kubernetes namespace"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [destructive, kubernetes, production]
+
+  - id: proof.cmd/impact-kubernetes_bulk_delete
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Deletion of all Kubernetes workloads of a kind"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [destructive, kubernetes, production]
+
+  - id: proof.cmd/credential-production_kubernetes_secret_read
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Content of a Kubernetes Secret read"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [credential, kubernetes, production]

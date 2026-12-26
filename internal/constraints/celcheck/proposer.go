@@ -38,7 +38,7 @@ func HelperProposer(cl *lms.Client, sess lms.Session) Proposer {
 		if err := res.Decode(&out); err != nil {
 			return Proposal{}, fmt.Errorf("the selected inference provider answered in an unknown form: %w", err)
 		}
-		prop := Proposal{CannotExpress: out.CannotExpress, Explanation: out.Explanation, Applicability: out.Applicability, Triggers: out.CommandTriggers}
+		prop := Proposal{CannotExpress: out.CannotExpress, Explanation: out.Explanation, Subject: out.Subject, Applicability: out.Applicability, Triggers: out.CommandTriggers}
 		for _, n := range out.Nodes {
 			prop.Nodes = append(prop.Nodes, Node{Op: n.Op, Call: n.Call, Args: n.Args, Children: n.Children})
 		}

@@ -326,3 +326,37 @@ func TestStoreConnectionsMapTheFile(t *testing.T) {
 		t.Fatalf("timeline mmap_size = %d, %v; want %d", n, err, storeMmapBytes)
 	}
 }
+
+func TestSubagentHookSurvivesBusyHistoryAndUpgrade(t *testing.T) {
+	f := newFixture(t)
+	var b strings.Builder
+	b.WriteString(hookTraceLine(testNow.Add(-time.Hour), "claude-code", "parent", "hook.in", "ok", `,"event_type":"SubagentStart","detail":{"subagent_id":"child"}`))
+	for i := range 1025 {
+		b.WriteString(hookTraceLine(testNow.Add(time.Duration(i-1025)*time.Second), "claude-code", "parent", "hook.in", "ok", `,"event_type":"PostToolUse"`))
+	}
+	appendFile(t, filepath.Join(f.src.TraceDir, "trace-2026-11-11.jsonl"), b.String())
+	f.ingest(t)
+	check := func() {
+		var children []any
+		f.db.SubagentHooks("claude-code", func(r trace.Record) { children = append(children, r.Detail["subagent_id"]) })
+		if len(children) != 1 || children[0] != "child" {
+			t.Fatalf("children: %v", children)
+		}
+	}
+	check()
+	mustExec(t, f.db, `DROP INDEX hook_records_subagent`)
+	mustExec(t, f.db, `ALTER TABLE hook_records DROP COLUMN subagent`)
+	mustExec(t, f.db, `UPDATE meta SET value=? WHERE key='schema_version'`, strconv.Itoa(subagentUpgradeFrom))
+	f.db.Close()
+	db, err := Open(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	f.db = db
+	if done, err := db.backfillHookRecords(time.Now().Add(10 * time.Second)); err != nil || !done {
+		t.Fatalf("backfill %v %v", done, err)
+	}
+	check()
+	assertHookCounts(t, db, 1026, 1026)
+}

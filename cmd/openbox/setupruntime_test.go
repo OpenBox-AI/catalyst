@@ -22,12 +22,13 @@ func (runtimeOfflineTransport) RoundTrip(*http.Request) (*http.Response, error) 
 	return nil, errors.New("test connection unavailable")
 }
 
-func TestSetupRuntimeUsesVersionedProgressAndStatus(t *testing.T) {
+func pinDesktopManifest(t *testing.T) {
+	t.Helper()
 	target := providerruntime.Target(runtime.GOOS, runtime.GOARCH)
 	if target == "" {
 		t.Skip("no desktop runtime manifest for this target")
 	}
-	t.Setenv(devconfig.EnvHome, t.TempDir())
+
 	raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "providerruntime", "manifests", target+".json"))
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +37,11 @@ func TestSetupRuntimeUsesVersionedProgressAndStatus(t *testing.T) {
 	pin := devconfig.ProviderRuntimeManifestSHA256
 	devconfig.ProviderRuntimeManifestSHA256 = hex.EncodeToString(hash[:])
 	t.Cleanup(func() { devconfig.ProviderRuntimeManifestSHA256 = pin })
+}
+
+func TestSetupRuntimeUsesVersionedProgressAndStatus(t *testing.T) {
+	pinDesktopManifest(t)
+	t.Setenv(devconfig.EnvHome, t.TempDir())
 	transport := http.DefaultTransport
 	http.DefaultTransport = runtimeOfflineTransport{}
 	t.Cleanup(func() { http.DefaultTransport = transport })
@@ -80,6 +86,17 @@ func TestSetupRuntimeRejectsUnknownRequest(t *testing.T) {
 	} {
 		if _, err := readSetupRuntime(strings.NewReader(input)); err == nil {
 			t.Errorf("accepted %s", input)
+		}
+	}
+}
+
+func TestWorkspaceRuntimeInspectionHasNoExecutableOverride(t *testing.T) {
+	for _, provider := range []string{"codex", "claude-code", "muse"} {
+		if _, err := readSetupRuntime(strings.NewReader(`{"action":"inspect","provider":"` + provider + `"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readSetupRuntime(strings.NewReader(`{"action":"inspect","provider":"` + provider + `","executable":"unsafe"}`)); err == nil {
+			t.Fatal("accepted executable override")
 		}
 	}
 }

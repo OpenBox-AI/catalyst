@@ -86,6 +86,19 @@ func hasProvider(set []string, p provider.Name) bool {
 	return false
 }
 
+// A previous grant can predate the first provider install. Defer just
+// the relay while a VPN is active, keeping hooks and telemetry available.
+func (a *app) installTransportArm(p provider.Name) bool {
+	if !hasTransportArm(p) {
+		return false
+	}
+	if problem := relayEnableProblem(); problem != "" {
+		a.row("relay", "setup skipped. %s", problem)
+		return false
+	}
+	return true
+}
+
 // hasTransportArm reports whether `init` for p installs the relay: any
 // provider the relay serves, where a system PAC can route to it and the
 // developer agreed to the relay.

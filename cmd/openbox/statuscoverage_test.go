@@ -347,7 +347,7 @@ func TestStatusCoverageJSONGoldens(t *testing.T) {
 	previousPAC := systemPACSupportedFn
 	systemPACSupportedFn = func() bool { return true }
 	t.Cleanup(func() { systemPACSupportedFn = previousPAC })
-	healthyStandalone(t)
+	cleanStatusRelayFixture(t, healthyStandalone(t))
 	dir := evidenceTrace(t)
 	path := hookFile("claude-code")
 	changed := statusNow().Add(-time.Hour)

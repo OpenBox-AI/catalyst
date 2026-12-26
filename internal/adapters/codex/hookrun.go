@@ -37,6 +37,12 @@ const sessionStartInlineWindow = time.Duration(hotHookTimeoutSec-1) * time.Secon
 // the NEXT line's remaining budget below the bound and defer it needlessly.
 const sessionStartAttemptTimeout = sessionStartInlineWindow - time.Second
 
+// maxStopReasonBytes bounds the one Stop message. Codex makes a Stop reason the
+// agent's next prompt and shows the agent only the start and the end of one
+// over about 2,500 tokens. This counts three bytes for each token, because
+// paths use more tokens than prose.
+const maxStopReasonBytes = 7500
+
 // sessionEndInlineWindow bounds SessionEnd's own inline delivery attempt.
 // Codex clamps SessionEnd's own hook timeout to 3s and logs that it did
 // ("clamping SessionEnd hook timeout to 3s in <hooks.json>", measured on
@@ -138,7 +144,7 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 		sessionID = ev.SessionID
 	}
 	if recordSession {
-		hookflow.TraceHookIn(provider, string(hook), sessionID, raw, parseErr, activity)
+		hookflow.TraceParsedHookIn(provider, string(hook), sessionID, raw, parseErr, ev, activity)
 		if parseErr != nil {
 			activity.Emit(trace.Record{Stage: "activity.abort", Outcome: "parse_error"})
 			if err == nil && !hook.Gated() {
@@ -269,7 +275,8 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 	}
 
 	ad := New(id, DefaultSpoolDir())
-	ad.Mapper.CaptureContent = recordSession && ResolveContentCapture()
+	ad.Mapper.CaptureContent = recordSession && ResolveContentCapture() &&
+		!(hook == HookUserPromptSubmit && hookflow.ReturnsStopText(goalScope, ev.Prompt))
 	ad.Mapper.RedactContent = hookflow.ContentRedactor(ResolveSecretDetection())
 	ad.Mapper.ThreadID = os.Getenv(obgit.EnvCodexThreadID)
 	pinnedNow := time.Now()
@@ -367,15 +374,24 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 		// the same hold (or, in Personal mode, the same queued advisory).
 		storageStop := recordSession && hook == HookStop
 		var cleanup *hookflow.CleanupAsk
-		if personal {
+		if hook == HookStop && devconfig.GuidedRouting() {
+			if storageStop {
+				cleanup = hookflow.JoinAsks(hookflow.StorageCleanupAsk(logger, provider, ev.SessionID), hookflow.ResourceTurnEnd(logger, resourceEv))
+			}
+			hookflow.StopMessage(hookCtx, logger, stdout, hookflow.StopEvent{Scope: goalScope, Hook: string(hook),
+				StopHookActive: ev.StopHookActive, LastAssistantMessage: ev.LastAssistantMessage, NoNativeAsk: true,
+				CaptureContent: ad.Mapper.CaptureContent && !activity.ContentPrivate && !ad.Mapper.SafetyPrivate, Redact: ad.Mapper.RedactContent, Cleanup: cleanup,
+				Personal: personal, NativeSession: ev.SessionID, Start: hookStart, MaxReasonBytes: maxStopReasonBytes})
+		} else if personal {
 			hookflow.RuleHandoffStop(hookCtx, logger, stdout, hookflow.StopEvent{Scope: goalScope, Hook: string(hook), CaptureContent: ad.Mapper.CaptureContent && !activity.ContentPrivate && !ad.Mapper.SafetyPrivate, StopHookActive: ev.StopHookActive, LastAssistantMessage: ev.LastAssistantMessage})
 			hookflow.QueueReviewAdvisory(logger, goalScope, ev.SessionID)
 			if storageStop {
 				hookflow.QueueStorageAdvisory(logger, provider, ev.SessionID, ev.SessionID)
+				hookflow.QueueRunawayReminder(logger, provider, ev.SessionID, hookflow.ResourceTurnEnd(logger, resourceEv))
 			}
 		} else {
 			if storageStop {
-				cleanup = hookflow.StorageCleanupAsk(logger, provider, ev.SessionID)
+				cleanup = hookflow.JoinAsks(hookflow.StorageCleanupAsk(logger, provider, ev.SessionID), hookflow.ResourceTurnEnd(logger, resourceEv))
 			}
 			hookflow.EndOfRunReview(hookCtx, logger, stdout, hookflow.StopEvent{Scope: goalScope, Hook: string(hook),
 				StopHookActive: ev.StopHookActive, LastAssistantMessage: ev.LastAssistantMessage, NoNativeAsk: true,
@@ -400,6 +416,8 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 	// boolean expression here could drift from what got installed.
 	gated := hook.Gated()
 
+	var afterReply hookflow.AfterReply
+	defer afterReply.Run()
 	warn := func(string) {}
 	if personal || hook == HookPreToolUse {
 		stdout = activity.ObserveDecisionOutput(stdout)
@@ -480,6 +498,7 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 		safetyDenied := func(in hookflow.SafetyInput) bool {
 			in.DeferCatalystVerdict = hook == HookPreToolUse
 			in.Personal, in.Delivery = personal, safetyDelivery
+			in.AfterReply = afterReply.Add
 			r := hookflow.SafetyGate(hookCtx, logger, stdout, in)
 			activity = activity.WithLocalShell(in, r, ad.Mapper.CaptureContent)
 			catalystSecurity = r.CatalystSecurity
@@ -696,7 +715,7 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 	if hook == HookPostToolUse {
 		resultNote = hookflow.EvaluateToolResultSafety(hookCtx, logger, hookflow.ToolResult{Provider: provider,
 			SessionRef: ev.SessionID, Tool: ev.ToolName, ToolUseID: ev.ToolUseID, Input: ev.ToolInput, Response: ev.ToolResponse,
-			Delivery: safetyDelivery, BlockDecision: true})
+			Delivery: safetyDelivery, BlockDecision: true, AfterReply: afterReply.Add})
 	}
 	if hook == HookSessionStart || hook == HookSessionEnd || hook == HookPostToolUse {
 		drainSafety()

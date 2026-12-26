@@ -1,7 +1,8 @@
+import { mixedAgents } from "./mixed-agents";
 // A scripted, stateful stand-in for the `openbox` CLI, so the real screens can be clicked through
 // without touching this Mac. Setup commands change the state the next `status` reads; everything else
 // answers from one sample story (`sample-story.ts`: sessions, decisions, checks, findings and rule
-// activity that agree with the sample rules and FinOps tasks) and CLI goldens. It is the one simulated CLI:
+// activity that agree with the sample rules and Costs tasks) and CLI goldens. It is the one simulated CLI:
 // the web page's `?data=sim`, its offline file, the product tour and the timeline preview all use it,
 // and `pairing.test.ts` fails when an allow-listed command has no answer here.
 import type { AgentDownload, AgentDownloads, Platform, PlatformStrings, SetupState } from "../../platform/types";
@@ -11,14 +12,15 @@ import { toolName } from "../../ui/parts";
 import type { CliTransport } from "../../cli/bridge";
 import { NO_INGEST } from "../../cli/index-freshness";
 import { freshTransport } from "../fresh-history";
+import { sampleWorkspace } from "../sample-workspace";
 import { isTimeline } from "../../cli/timeline-types";
 import { evidenceArchive } from "../../testing/evidence-archive-fixtures";
-import { STORY_AS_OF, attentionGroups, blockedToday, findingsToday, needsYou, onTrack, sessionList, sessionRef, storyLines, waitingByAgent, waitingTotal } from "./sample-story";
+import { STORY_AS_OF, attentionGroups, blockedToday, findingsToday, needsYou, onTrack, sessionList, sessionRef, storyLines } from "./sample-story";
 import finopsOutcome from "../../cli/testdata/finops-outcome.json";
 import finopsSettings from "../../cli/testdata/finops-settings.json";
 import { ruleRecoveryTransport } from "../../testing/rule-recovery-fixtures";
 import { sampleFinops } from "./sample-finops";
-import { SAMPLE_BLOCK_ID, checksWrong, sampleBlockActivity, withMeasuredCheck, withSampleBlock } from "./sample-checks";
+import { SAMPLE_BLOCK_ID, checksWrong, ruleReview, sampleBlockActivity, withMeasuredCheck, withSampleBlock } from "./sample-checks";
 import { sampleRules } from "./sample-rules";
 import { samplePeers } from "./sample-peers";
 import { sampleStorage } from "./sample-storage";
@@ -67,7 +69,7 @@ export interface MockState {
   governed: Provider[];
   relay: "granted" | "declined" | "not_asked";
   analytics: "granted" | "declined" | "not_asked";
-  /** The sample history (sessions, decisions, checks, FinOps tasks, rules) is there. A Mac set up from
+  /** The sample history (sessions, decisions, checks, Costs tasks, rules) is there. A Mac set up from
    *  scratch has none, however many agents setup protects, so its pages show what a fresh install shows. */
   history: boolean;
   /** Agents whose own CLI is signed out; `lms login` signs one in once the simulated browser approves. */
@@ -233,21 +235,49 @@ function scanOf(state: MockState): string {
   return JSON.stringify({ ...report, scanned_at: asOf, providers, findings });
 }
 
-const routesFor = ({ state, reset }: Mac): Record<string, () => string[]> => ({
+/** The sample decisions with this Mac's answers applied: answered ones leave the waiting list for Resolved. */
+function decisionsOf(answered: Mac["answered"]) {
+  // A group's count includes decisions it does not list; answering a listed one takes one off it.
+  const keep = (group: (typeof attentionGroups)[number]) => {
+    const items = group.items.filter((item) => !answered.has(item.question_id));
+    const itemCount = group.item_count - (group.items.length - items.length);
+    return { ...group, items, item_count: itemCount, remaining_items: Math.max(0, itemCount - items.length) };
+  };
+  const waiting = attentionGroups.map(keep).filter((group) => group.item_count > 0);
+  const resolved = attentionGroups.map((group) => ({ ...group, items: group.items.filter((item) => answered.has(item.question_id)).map((item) => {
+    const answer = answered.get(item.question_id)!;
+    // A resolved decision is only opened, so its action is the session, as the CLI reports it.
+    return { ...item, outcome: answer.allow ? "once" : "decline", resolved_at: answer.at, actor: "human" as const,
+      action: { type: "open_session", session_ref: item.session_ref } };
+  }) })).filter((group) => group.items.length).map((group) => ({ ...group, item_count: group.items.length, remaining_items: 0 }));
+  const counts = (groups: { provider: string; item_count: number }[]) => groups.reduce<Record<string, number>>((n, g) => ({ ...n, [g.provider]: (n[g.provider] ?? 0) + g.item_count }), {});
+  const total = (groups: { item_count: number }[]) => groups.reduce((n, g) => n + g.item_count, 0);
+  return { waiting, resolved, counts, total };
+}
+
+const routesFor = ({ state, reset, answered }: Mac): Record<string, () => string[]> => ({
   "status --summary": () => [line(status(state))],
   status: () => [line(status(state))],
   "setup prerequisites": () => [line({ tools: status(state).tools, checker_options: checkerOptions(state), mode: state.mode, recovery_required: false })],
-  attention: () => [line({ as_of: asOf, provider_counts: waitingByAgent, total_groups: attentionGroups.length, total_items: waitingTotal, groups: attentionGroups, page: page(attentionGroups.length, 5) })],
-  "attention --state resolved": () => [line({ as_of: asOf, provider_counts: {}, total_groups: 0, total_items: 0, groups: [], page: page(0, 5) })],
+  attention: () => {
+    const { waiting, counts, total } = decisionsOf(answered);
+    return [line({ as_of: asOf, provider_counts: counts(waiting), total_groups: waiting.length, total_items: total(waiting), groups: waiting, page: page(waiting.length, 5) })];
+  },
+  "attention --state resolved": () => {
+    const { resolved, counts, total } = decisionsOf(answered);
+    return [line({ as_of: asOf, provider_counts: counts(resolved), total_groups: resolved.length, total_items: total(resolved), groups: resolved, page: page(resolved.length, 5) })];
+  },
   "attention notifications": () => [line({ items: [], has_more: false, next_after: "sim-cursor-1" })],
   "session list": () => [line({ sessions, page: page(sessions.length, 10) })],
   "session list --state needs-you": () => [line({ sessions: needsYou, page: page(needsYou.length, 10) })],
   "session list --state on-track": () => [line({ sessions: onTrack, page: page(onTrack.length, 10) })],
   "session list --all": () => [line({ sessions, page: page(sessions.length, 48) })],
   "session peers": () => [line({ ...samplePeers() })],
+  // The sample answer to Hand off this task: the goal goes over and one restriction is added.
   "config schema": () => [line({ keys: configKeys })],
   "config get --checker-options": () => [configGet(state, "claude-code")],
   version: () => [line({ version: "1.4.0", os: "darwin", arch: "arm64", commit: "4836ede9" })],
+  "checks review": () => [ruleReview],
   "safety show": () => [golden(withMeasuredCheck(safetyShow))],
   scan: () => [scanOf(state)],
   doctor: () => [line({ findings: [
@@ -282,7 +312,7 @@ const ACCEPTED = new Set([
 ]);
 const acceptedVerb = (args: string[]) => [3, 2, 1].map((n) => args.slice(0, n).join(" ")).find((verb) => ACCEPTED.has(verb));
 
-/** The FinOps documents the sample set does not cover: the CLI's own testdata (settings, an unknown task's outcome). */
+/** The Costs documents the sample set does not cover: the CLI's own testdata (settings, an unknown task's outcome). */
 function finopsGolden(args: string[]): string | undefined {
   if (args[1] === "settings") return JSON.stringify(finopsSettings);
   if (args[1] !== "outcome") return undefined;
@@ -291,7 +321,7 @@ function finopsGolden(args: string[]): string | undefined {
 }
 
 /** `session show`: the listed session's goal, with the constraints a real session collects. */
-function sessionShow(ref: string): string {
+function sessionShow(ref: string, answered: Mac["answered"]): string {
   const entry = sessions.find((s) => s.session_ref === ref || s.session_id === ref) ?? sessions[0]!;
   return line({
     session_id: entry.session_id,
@@ -305,7 +335,7 @@ function sessionShow(ref: string): string {
       { authority: "accepted", id: "C-2", uid: "u2", text: "Never use production credentials", source: "repo", revision: 1, released: false },
     ],
     // The decisions waiting in it, as Decisions lists them.
-    questions: attentionGroups.find((group) => group.session_ref === entry.session_ref)?.items ?? [],
+    questions: (attentionGroups.find((group) => group.session_ref === entry.session_ref)?.items ?? []).filter((item) => !answered.has(item.question_id)),
     protection: sessionProtection,
   });
 }
@@ -400,7 +430,7 @@ async function init(state: MockState, provider: Provider, onLine: (l: string) =>
 const unrouted = new Set<string>();
 /** Every command a simulated Mac had no answer for since this module loaded, so a test can fail on one. */
 export const unansweredCommands = (): string[] => [...unrouted];
-/** A simulated Mac's own copies of the sample data that commands change: its rules, its FinOps ledger and its trash. */
+/** A simulated Mac's own copies of the sample data that commands change: its rules, its Costs ledger and its trash. */
 interface Samples {
   finops: ReturnType<typeof sampleFinops>;
   rules: ReturnType<typeof sampleRules>;
@@ -415,6 +445,8 @@ interface Mac {
   latencyMs: number;
   state: MockState;
   samples: Samples;
+  /** The sample decisions answered on this Mac, by question id: Allow one retry or Keep blocked, and when. */
+  answered: Map<string, { allow: boolean; at: string }>;
   reset: (next: MockState) => void;
 }
 
@@ -437,6 +469,12 @@ const baseFor = (mac: Mac): CliTransport => ({
     }
     if (args[0] === "init" && args.includes("--provider")) {
       await init(state, args[args.indexOf("--provider") + 1] as Provider, onLine);
+      return { code: 0, stderr: "" };
+    }
+    // Hand off this task: the sample destination gets the goal and one restriction.
+    if (args[0] === "session" && args[1] === "handoff") {
+      const at = (flag: string) => args[args.indexOf(flag) + 1] ?? "";
+      onLine(line({ from: at("--from"), to: at("--to"), goal: "Add rate limiting to the login endpoint", goal_set: true, added: ["C-1 Don't change the database schema"], already: 0 }));
       return { code: 0, stderr: "" };
     }
     if (args[0] === "lms" && args[1] === "login") {
@@ -479,6 +517,10 @@ const baseFor = (mac: Mac): CliTransport => ({
       return { code: saved.code, stderr: "" };
     }
     const finops = args[0] === "finops" ? samples.finops(args, stdin, state.history) ?? finopsGolden(args) : undefined;
+    // Session answer: kept, so the decision moves from Waiting to Resolved as a real one does.
+    if (args[0] === "session" && args[1] === "answer" && ["continue", "stop"].includes(args.at(-1) ?? "")) {
+      mac.answered.set(args.at(-2)!, { allow: args.at(-1) === "continue", at: new Date().toISOString() });
+    }
     const route = routes[key];
     const verb = acceptedVerb(args);
     const lines = (finops ? [finops] : undefined)
@@ -489,7 +531,7 @@ const baseFor = (mac: Mac): CliTransport => ({
       ?? (verb ? ok() : undefined)
       ?? (key.startsWith("config get --provider ") ? [configGet(state, args[3]!)] : undefined)
       ?? (key === "config get" ? [configGet(state, "claude-code")] : undefined)
-      ?? (args[0] === "session" && args[1] === "show" ? [sessionShow(args[3] ?? sessionRef(1))] : undefined)
+      ?? (args[0] === "session" && args[1] === "show" ? [sessionShow(args[3] ?? sessionRef(1), mac.answered)] : undefined)
       // Activity's checks, today's findings and rule activity: the story's (bare reads take the CLI's defaults).
       ?? storyLines(args)
       ?? (args[0] === "attention" && args.includes("resolved") ? routes["attention --state resolved"]!() : undefined)
@@ -511,12 +553,12 @@ const baseFor = (mac: Mac): CliTransport => ({
   },
 });
 
-/** A Mac's own copies of the sample rules and FinOps ledger, as they stand on a Mac with or without history. */
+/** A Mac's own copies of the sample rules and Costs ledger, as they stand on a Mac with or without history. */
 const samplesFor = (history: boolean): Samples => ({ finops: sampleFinops(), rules: sampleRules(history), storage: sampleStorage(history), resources: sampleResources(history), vault: sampleVault() });
 
 /**
  * A simulated Mac of its own, starting as `start`: its CLI (rule recovery first, then the scripted answers
- * above; with no history, every history read answers empty), its own sample rules and FinOps ledger, and a
+ * above; with no history, every history read answers empty), its own sample rules and Costs ledger, and a
  * way to put it in another state, its samples back to pristine. The page's `?data=sim` is one, answering
  * after `latencyMs` as a CLI would; each tour's example data is another, answering at once, so a tour never
  * changes the simulated Mac the page shows, nor one tour the next, and never waits on a pretend CLI.
@@ -526,16 +568,18 @@ export function simulatedMac(start: MockState, { latencyMs = 120 }: { latencyMs?
     latencyMs,
     state: reset({} as MockState, start),
     samples: samplesFor(start.history),
+    answered: new Map(),
     reset: (next) => {
       reset(mac.state, next);
       mac.samples = samplesFor(next.history);
+      mac.answered.clear();
     },
   };
   const answers = ruleRecoveryTransport(baseFor(mac), null);
   // The simulated index is always fresh, so a read's --no-ingest is dropped before any answer is chosen:
   // the story's Activity reads match a read's exact options.
   const transport: CliTransport = freshTransport(
-    { run: (args, stdin, onLine, signal) => answers.run(args.filter((arg) => arg !== NO_INGEST), stdin, onLine, signal) },
+    sampleWorkspace({ run: (args, stdin, onLine, signal) => answers.run(args.filter((arg) => arg !== NO_INGEST), stdin, onLine, signal) }),
     () => !mac.state.history,
   );
   let setupState: SetupState = { phase: "idle", message: "" };
@@ -546,14 +590,14 @@ export function simulatedMac(start: MockState, { latencyMs = 120 }: { latencyMs?
     return next;
   };
   const setup: Pick<Platform, "setupPrerequisites" | "setupStatus" | "finishOnboarding" | "cancelSetup" | "retrySetupRecovery" | "removeSetupAdminHooks" | "onSetupState"> = {
-    setupPrerequisites: async () => ({ tools: status(mac.state).tools, checker_options: checkerOptions(mac.state), mode: mac.state.mode }),
+    setupPrerequisites: async () => ({ tools: mixedAgents(status(mac.state).tools), checker_options: checkerOptions(mac.state), mode: mac.state.mode }),
     setupStatus: async () => setupState,
     onSetupState: async (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     finishOnboarding: async (request) => {
       if (setupState.phase === "running") return setupState;
       // The stages native setup counts (setup.rs, planned_stages), each reported as it starts.
       const stages = [
-        `Checking your ${mac.state.strings.device}`, "Installing OpenBox", "Moving local data",
+        `Checking your ${mac.state.strings.device}`, "Installing Catalyst", "Moving local data",
         ...(request.mode === "org" ? ["Connecting to your organization"] : []),
         ...request.providers.map((p) => `Preparing ${toolName(p)}`),
         ...(request.mode === "org" ? ["Signing in to your organization"] : []),

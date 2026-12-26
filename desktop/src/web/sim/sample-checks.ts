@@ -1,6 +1,10 @@
 // The simulated CLI's earned-enforcement samples: one stopped action in the recorded conversation, with the
 // two interruptions its checks issued (`checks wrong` marks them), and a safety check whose mode the
 // developer's own answers moved. Simulated, so nothing here is recorded or sent anywhere.
+import reviewGolden from "../../cli/__fixtures__/checks__review.json.golden?raw";
+export const ruleReview = reviewGolden.trim();
+const reviewItem = JSON.parse(ruleReview).items[0] as { decision_id: string; rule_id: string };
+
 type Doc = Record<string, unknown>;
 
 /** The stopped write the sample conversation gains, and the interruptions its checks issued for it. */
@@ -63,6 +67,11 @@ export function checksWrong(args: string[]): string[] {
   const id = args.find((a, i) => i > 1 && !a.startsWith("-"));
   const occurrence = OCCURRENCES.find((o) => o.occurrence_id === id);
   const line = (value: Doc) => JSON.stringify({ schema_version: 1, event: "result", ok: true, ...value });
+  if (id === reviewItem.decision_id) {
+    const already = marked.has(id);
+    marked.add(id);
+    return [line({ occurrence_id: id, check: "safety", rule: reviewItem.rule_id, already, text: RECORDED })];
+  }
   if (!occurrence) return [JSON.stringify({ schema_version: 1, event: "error", code: "failed", message: `no interruption ${id ?? ""} in the local record; \`openbox checks report --json\` lists them` })];
   const base = { occurrence_id: occurrence.occurrence_id, check: occurrence.check, rule: occurrence.rule };
   if (marked.has(occurrence.occurrence_id)) return [line({ ...base, already: true, text: "OpenBox: this was already marked wrong; nothing was recorded again." })];

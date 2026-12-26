@@ -20,7 +20,7 @@ const POLL_FOR_MS = 60_000;
 
 /**
  * Protection → Diagnostics: `doctor`, in one card titled with what is left to do ("2 to Fix", or "All
- * Checks Passed"), Check Again in its header. Problems come first, each with the fix the CLI names;
+ * Checks Passed"), Check again in its header. Problems come first, each with the fix the CLI names;
  * then setup still in progress, checks that could not be verified, and information, never ticked.
  * The passed checks sit under a disclosure, a page at a time.
  */
@@ -100,8 +100,8 @@ export default function Health() {
         title={readable(name)}
         actions={account ? account.action : canFix && (
           // Secondary even for an error: several rows can offer a fix at once, and a view has one primary.
-          <Button variant="secondary" size="sm" aria-label={`Fix: ${f.summary}`} onClick={() => void runFix(f)} disabled={fix.busy || admin.busy}>
-            Fix
+          <Button variant="secondary" size="sm" aria-label={`Fix it: ${f.summary}`} onClick={() => void runFix(f)} disabled={fix.busy || admin.busy}>
+            Fix it
           </Button>
         )}
       >
@@ -109,23 +109,23 @@ export default function Health() {
         {detail && <div>{readable(detail)}</div>}
         {command && <TechnicalDetails items={[{ label: "Command", value: command, mono: true }]} />}
         {words && <TechnicalDetails items={[{ label: "Report", value: f.summary }]} />}
-        {/* Sign In… does what a signed-out provider's instruction says, so the instruction is not repeated. */}
+        {/* Sign in… does what a signed-out provider's instruction says, so the instruction is not repeated. */}
         {f.fix?.needs_user && !account && <div className="text-secondary-foreground">{f.fix.needs_user}</div>}
         {account?.panel}
-        {review && <div>Review recommended</div>}
+        {review && <div>Worth a look</div>}
       </ListRow>
     );
   };
 
-  let title = "All Checks Passed";
-  if (attention.length > 0) title = `${attention.length} to Fix`;
-  else if (setup.length > 0) title = "Setup in Progress";
-  else if (verification.length > 0) title = "Verification Unavailable";
-  else if (notes.some(failing)) title = "Review Recommended";
+  let title = "All checks passed";
+  if (attention.length > 0) title = `${attention.length} to fix`;
+  else if (setup.length > 0) title = "Setup in progress";
+  else if (verification.length > 0) title = "Couldn’t finish checking";
+  else if (notes.some(failing)) title = "Worth a look";
 
   return (
     <Page>
-      <ErrorNote title="Couldn't run diagnostics" message={doctor.error} />
+      <ErrorNote title="Couldn’t run diagnostics" message={doctor.error} />
       {!doctor.doc && !doctor.error && <Loading label={`Checking this ${device}…`} />}
       {doctor.doc && (
         <Card
@@ -134,14 +134,14 @@ export default function Health() {
           right={
             <Button variant="secondary" size="sm" disabled={doctor.loading} onClick={doctor.reload}>
               {doctor.loading && <Spinner />}
-              Check Again
+              Check again
             </Button>
           }
         >
           {shown.map(row)}
           {passed.length > 0 && (
             <div className="px-6 py-4">
-              <Disclosure summary={`Show ${passed.length}${shown.length ? " Passed" : ""} ${passed.length === 1 ? "Check" : "Checks"}`}>
+              <Disclosure summary={`Show ${passed.length}${shown.length ? " passed" : ""} ${passed.length === 1 ? "check" : "checks"}`}>
                 <div className="-mx-6 mt-2 border-t">
                   <Paged rows={passed}>{(rows) => rows.map(row)}</Paged>
                 </div>
@@ -167,7 +167,7 @@ function appWordsFor(f: DoctorFinding): [string, string] | null {
   const argv = f.fix?.argv ?? [];
   const provider = argv[argv.indexOf("--provider") + 1];
   const name = argv.includes("--provider") && provider ? toolName(provider) : "An agent";
-  return [`${name}'s hooks are still in your own settings`, MOVE_HOOKS_NOTE];
+  return [`Catalyst is still set up in ${name}’s own settings`, MOVE_HOOKS_NOTE];
 }
 
 /** The CLI's report lines read "name: value"; split them into a title and a detail. */

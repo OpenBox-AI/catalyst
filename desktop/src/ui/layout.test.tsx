@@ -77,7 +77,7 @@ describe("SettingRow", () => {
   });
 
   it("puts an optional icon before the text column", () => {
-    render(<SettingRow data-testid="row" icon={<span data-testid="icon" />} title="Uninstall OpenBox" control={<button>Uninstall…</button>} />);
+    render(<SettingRow data-testid="row" icon={<span data-testid="icon" />} title="Remove Catalyst" control={<button>Uninstall…</button>} />);
     const row = screen.getByTestId("row");
     expect(row.children).toHaveLength(3);
     expect(row.firstElementChild?.contains(screen.getByTestId("icon"))).toBe(true);

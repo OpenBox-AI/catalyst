@@ -41,12 +41,12 @@ func TestCatalystChatAnswerReleasesOneAttempt(t *testing.T) {
 		}}
 	var out bytes.Buffer
 	security := RuntimeATRDecision{Final: "ALLOW"}
-	if r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &security); r != nil || !strings.Contains(out.String(), "dont-change-example-backend") {
+	if r := reviewAfterCorrection(t.Context(), &out, discard(), in, &security); r != nil || !strings.Contains(out.String(), "dont-change-example-backend") {
 		t.Fatalf("hold = %v, %q", r, out.String())
 	}
 	label := askedLabel(t, out.String())
 	out.Reset()
-	if r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &security); r != nil || askedLabel(t, out.String()) != label {
+	if r := reviewAfterCorrection(t.Context(), &out, discard(), in, &security); r != nil || askedLabel(t, out.String()) != label {
 		t.Fatalf("an unanswered retry was not asked under the same label: %v, %q", r, out.String())
 	}
 	if consumed, line := replyInChat(t, f.scope, label+": Allow once"); !consumed || !strings.Contains(line, "recorded the developer's Allow once") {
@@ -55,15 +55,15 @@ func TestCatalystChatAnswerReleasesOneAttempt(t *testing.T) {
 	changed := in
 	changed.Input = f.edit(t, "example-backend/file.txt", "changed")
 	out.Reset()
-	if r := ReviewCatalystAttempt(t.Context(), &out, discard(), changed, &security); r != nil || askedLabel(t, out.String()) == label {
+	if r := reviewAfterCorrection(t.Context(), &out, discard(), changed, &security); r != nil || askedLabel(t, out.String()) == label {
 		t.Fatalf("the answer released a changed action: %v, %q", r, out.String())
 	}
 	out.Reset()
-	r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &security)
+	r := reviewAfterCorrection(t.Context(), &out, discard(), in, &security)
 	if r == nil || out.Len() != 0 || !r.validate(t.Context(), nil) || r.validate(t.Context(), []byte(`{"content":"changed"}`)) {
 		t.Fatalf("release = %v, %q", r, out.String())
 	}
-	if again := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &security); again != nil {
+	if again := reviewAfterCorrection(t.Context(), &out, discard(), in, &security); again != nil {
 		t.Fatal("one answer released a second attempt")
 	}
 	changes = true
@@ -123,7 +123,7 @@ func TestCatalystReviewOrdinaryDenialReturnsToCurrentAgentWithoutIdentity(t *tes
 	}
 	forbidSystemPrompt(t)
 	var out bytes.Buffer
-	if r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &security); r != nil || !strings.Contains(out.String(), "Revise the proposed action") || !strings.Contains(out.String(), "dont-change-example-backend") {
+	if r := reviewAfterCorrection(t.Context(), &out, discard(), in, &security); r != nil || !strings.Contains(out.String(), "Revise the proposed action") || !strings.Contains(out.String(), "dont-change-example-backend") {
 		t.Fatalf("ordinary local denial = %v, %s", r, out.String())
 	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
@@ -131,7 +131,7 @@ func TestCatalystReviewOrdinaryDenialReturnsToCurrentAgentWithoutIdentity(t *tes
 	}
 	out.Reset()
 	in.Input = f.edit(t, "frontend/file.txt", "revised")
-	if r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &security); r == nil || !r.validate(t.Context(), nil) {
+	if r := reviewAfterCorrection(t.Context(), &out, discard(), in, &security); r == nil || !r.validate(t.Context(), nil) {
 		t.Fatalf("revised attempt = %v, %s", r, out.String())
 	}
 }
@@ -149,14 +149,14 @@ func TestCatalystMixedSecurityDenialUsesSelectedReviewer(t *testing.T) {
 	in := PerCallInput{Contract: denyContract{}, Scope: f.scope, Cwd: f.root, Tool: "Write", Input: f.edit(t, "example-backend/file.txt", "private fixture"),
 		AutonomousRules: func() (string, []orgconstraints.Rule, error) { return f.root, []orgconstraints.Rule{backendRule}, nil }}
 	security := RuntimeATRDecision{Baseline: "DENY", Final: "DENY", Reason: "The action would disclose personal information."}
-	if r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &security); r != nil || strings.Contains(out.String(), ": catalyst-review") || !strings.Contains(out.String(), "Revise the proposed action") {
+	if r := reviewAfterCorrection(t.Context(), &out, discard(), in, &security); r != nil || strings.Contains(out.String(), ": catalyst-review") || !strings.Contains(out.String(), "Revise the proposed action") {
 		t.Fatalf("private denial with agent review = %v, %s", r, out.String())
 	}
 	if err := os.WriteFile(cfg, []byte(`{"local_constraints":{"autonomous_judging":false,"enabled":true},"locked":["local_constraints"]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &security); r != nil || strings.Contains(out.String(), "catalyst-review") || strings.Contains(out.String(), "private fixture") {
+	if r := reviewAfterCorrection(t.Context(), &out, discard(), in, &security); r != nil || strings.Contains(out.String(), "catalyst-review") || strings.Contains(out.String(), "private fixture") {
 		t.Fatalf("original attempt = %v, %s", r, out.String())
 	}
 	label := askedLabel(t, out.String())
@@ -164,7 +164,7 @@ func TestCatalystMixedSecurityDenialUsesSelectedReviewer(t *testing.T) {
 		t.Fatalf("answer = %v, %s", consumed, line)
 	}
 	out.Reset()
-	if r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &security); r == nil || !r.validate(t.Context(), nil) || r.validate(t.Context(), []byte(`{"content":"changed"}`)) || r.authorized == nil {
+	if r := reviewAfterCorrection(t.Context(), &out, discard(), in, &security); r == nil || !r.validate(t.Context(), nil) || r.validate(t.Context(), []byte(`{"content":"changed"}`)) || r.authorized == nil {
 		t.Fatalf("the developer's chat answer did not bind the mixed denial to this unchanged action: %s", out.String())
 	}
 	// A protected denial is asked again; only the explicit label, confirmed
@@ -172,7 +172,7 @@ func TestCatalystMixedSecurityDenialUsesSelectedReviewer(t *testing.T) {
 	started := hardBlockConfirmer(t)
 	security.NonOverridable = true
 	out.Reset()
-	if r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &security); r != nil || !strings.Contains(out.String(), "a plain yes does not") {
+	if r := reviewAfterCorrection(t.Context(), &out, discard(), in, &security); r != nil || !strings.Contains(out.String(), "a plain yes does not") {
 		t.Fatalf("protected denial = %v, %s", r, out.String())
 	}
 	label = askedLabel(t, out.String())
@@ -186,13 +186,13 @@ func TestCatalystMixedSecurityDenialUsesSelectedReviewer(t *testing.T) {
 		t.Fatalf("confirmed answer = %q, %v", line, err)
 	}
 	out.Reset()
-	if r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &security); r == nil || !strings.Contains(r.reason, "bypassing") {
+	if r := reviewAfterCorrection(t.Context(), &out, discard(), in, &security); r == nil || !strings.Contains(r.reason, "bypassing") {
 		t.Fatalf("explicit release = %v, %s", r, out.String())
 	}
 	out.Reset()
 	in.Input = f.edit(t, "notes", "redacted")
 	security = RuntimeATRDecision{Baseline: "ALLOW", Final: "ALLOW"}
-	if r := ReviewCatalystAttempt(t.Context(), &out, discard(), in, &security); r == nil || !r.validate(t.Context(), nil) {
+	if r := reviewAfterCorrection(t.Context(), &out, discard(), in, &security); r == nil || !r.validate(t.Context(), nil) {
 		t.Fatalf("revised attempt = %v, %s", r, out.String())
 	}
 }
@@ -243,7 +243,7 @@ func TestCatalystAgentReviewBindsCurrentWorkflowPolicy(t *testing.T) {
 		a.Correlation.ToolCallID, a.Correlation.ThreadID, a.Correlation.TurnID = id, "thread", "turn"
 		input.ToolUseID = id
 		var out bytes.Buffer
-		review := ReviewCatalystAttempt(WithTraceActivity(t.Context(), a), &out, discard(), input, &security)
+		review := reviewAfterCorrection(WithTraceActivity(t.Context(), a), &out, discard(), input, &security)
 		return review, out.String()
 	}
 	hold := func(id string) string {
@@ -306,7 +306,7 @@ func TestCatalystAgentReviewBindsLocalATRFinding(t *testing.T) {
 		a.Correlation.ToolCallID, a.Correlation.ThreadID, a.Correlation.TurnID = id, "thread", "turn"
 		input.ToolUseID = id
 		var out bytes.Buffer
-		r := ReviewCatalystAttempt(WithTraceActivity(t.Context(), a), &out, discard(), input, &security)
+		r := reviewAfterCorrection(WithTraceActivity(t.Context(), a), &out, discard(), input, &security)
 		return r, out.String()
 	}
 	hold := func(id string) string {
@@ -390,11 +390,11 @@ func TestCatalystPrivateWorkflowAsksContentFreeChatQuestion(t *testing.T) {
 	in := PerCallInput{Contract: denyContract{}, Scope: f.scope, Cwd: f.root, Tool: "Write", Input: f.edit(t, "undisclosed.txt", content), Rules: []orgconstraints.Rule{r},
 		Activity: TraceActivity{ContentPrivate: true}}
 	var out bytes.Buffer
-	if ReviewCatalystAttempt(t.Context(), &out, discard(), in, &RuntimeATRDecision{Final: "ALLOW"}) != nil {
+	if reviewAfterCorrection(t.Context(), &out, discard(), in, &RuntimeATRDecision{Final: "ALLOW"}) != nil {
 		t.Fatal("withheld rule proceeded without an answer")
 	}
 	askedLabel(t, out.String())
-	if !strings.Contains(out.String(), "private Write action") {
+	if !strings.Contains(out.String(), "private file change") {
 		t.Fatalf("question missing: %q", out.String())
 	}
 	state, err := constraints.Load(f.scope)
@@ -475,7 +475,7 @@ func (x *catalystReviewFixture) callAs(in PerCallInput, thread, agent, id string
 	var out bytes.Buffer
 	security := RuntimeATRDecision{Final: "ALLOW"}
 	ctx := WithProviderToolIdentity(WithTraceActivity(x.t.Context(), a), thread, agent)
-	r := ReviewCatalystAttempt(ctx, &out, discard(), in, &security)
+	r := reviewAfterCorrection(ctx, &out, discard(), in, &security)
 	return r, out.String()
 }
 

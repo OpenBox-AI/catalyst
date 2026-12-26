@@ -27,6 +27,7 @@ func vaultGoldenStatus() vaultStatusDoc {
 	}
 	ended := at("09:40")
 	used := at("10:12")
+	tokenEnd := at("10:40")
 	return vaultStatusDoc{SchemaVersion: vaultSchemaVersion, StatusResp: vaultlane.StatusResp{
 		Accounts: []*model.VaultAccount{
 			{Name: "github-openbox", Kind: model.VaultGitHub, Note: "the OpenBox org's CI app", AppID: "123456", InstallationID: "7890123",
@@ -38,18 +39,22 @@ func vaultGoldenStatus() vaultStatusDoc {
 		},
 		Grants: []*model.VaultGrant{
 			{ID: "g0a1b2c3d4e5f", VaultAsk: model.VaultAsk{Account: "openai", Kind: model.VaultAPIKey, Scope: "full", Minutes: 30,
-				Purpose: "run the eval suite against gpt-5", Session: "claude:4242", Agent: "claude", Repo: "openbox-shift-left"},
+				Purpose: "run the eval suite against gpt-5", Session: "claude:4242", Agent: "claude", Repo: "example-workspace"},
 				Created: at("10:05"), Expires: at("10:35"), Uses: 14, LastUsed: &used},
 			{ID: "g6f7e8d9c0b1a", VaultAsk: model.VaultAsk{Account: "aws-staging", Kind: model.VaultAWS, Scope: "arn:aws:iam::111122223333:role/deploy-staging",
 				Minutes: 15, Purpose: "deploy the preview stack", Session: "codex:5151", Agent: "codex", Repo: "openbox-infra"},
 				Created: at("09:20"), Expires: at("09:35"), Ended: &ended, EndReason: "expired", Uses: 1,
 				Note: "an STS session cannot be cut short: it works until it expires"},
+			{ID: "g1c2d3e4f5a6b", VaultAsk: model.VaultAsk{Account: "github-openbox", Kind: model.VaultGitHub, Scope: "contents:read", Repos: []string{"example-co/example-workspace"},
+				Minutes: 15, RequestedMinutes: 5, Purpose: "read the release notes", Session: "claude:4242", Agent: "claude", Repo: "example-workspace"},
+				Created: at("09:40"), Expires: at("09:55"), Ended: &ended, EndReason: "revoked", Uses: 2,
+				CredentialExpires: &tokenEnd, Revocation: model.RevocationFailed},
 		},
 		Approvals: []*model.Approval{
 			{ID: "3c4d5e6f7a8b", What: "Claude Code wants github-openbox: contents:write on example-co/example-workspace for 30 min. Why: push the release branch",
 				Created: at("10:20"), Expires: at("10:25"), Path: "/vault/request", From: "Terminal.app", State: "pending",
 				Vault: &model.VaultAsk{Account: "github-openbox", Kind: model.VaultGitHub, Scope: "contents:write", Repos: []string{"example-co/example-workspace"},
-					Minutes: 30, Purpose: "push the release branch", Session: "claude:4242", Agent: "claude", Repo: "openbox-shift-left"}},
+					Minutes: 30, Purpose: "push the release branch", Session: "claude:4242", Agent: "claude", Repo: "example-workspace"}},
 		},
 		ProxyBase: "http://127.0.0.1:53817",
 		ViaApp:    true,

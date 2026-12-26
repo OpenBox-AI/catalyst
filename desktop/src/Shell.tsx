@@ -3,11 +3,11 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { STATUS_SUMMARY_ARGS, useApp, useDocument } from "./app-context";
 import { isAttention, isSessionList, isStatus, type SessionListEntry, type StatusDoc, type TodayEntry } from "./cli/types";
 import { isBetaBuild } from "./beta";
-import { markPageToured, readGettingStarted, updateGettingStarted, useGettingStarted } from "./getting-started";
-import { SessionTourOffer } from "./screens/GettingStarted";
+import { readGettingStarted, updateGettingStarted } from "./getting-started";
 import { readOnboardingProgress, type OnboardingMode, type OnboardingProgress } from "./onboarding-progress";
 import type { MenuState } from "./platform/menu";
 import { AnalyticsBanner } from "./screens/Analytics";
+import { PausedBanner } from "./screens/ProtectionLifecycle";
 import FindingDetail from "./screens/FindingDetail";
 import Attention from "./screens/Attention";
 import type { TimelineSelection } from "./screens/SessionActivityList";
@@ -17,21 +17,19 @@ import Finops from "./screens/Finops";
 import Onboarding, { type Step as OnboardingStep } from "./screens/Onboarding";
 import OnboardingReplay from "./screens/OnboardingReplay";
 import Overview from "./screens/Overview";
-import type { GettingStartedActions } from "./screens/GettingStarted";
 import Protection, { protectionIndicatorOf, type ProtectionTab } from "./screens/Protection";
-import Resources from "./screens/Resources";
+import { isPersonalOnly } from "./screens/EvidencePrivacy";
 import Rules from "./screens/Rules";
-import Storage from "./screens/Storage";
-import Vault from "./screens/Vault";
 import Session from "./screens/Session";
 import Sessions, { DEFAULT_SESSIONS_LIST_STATE, type SessionsListState } from "./screens/Sessions";
 import LiveNow from "./screens/LiveNow";
 import Settings, { BackupSettings } from "./screens/Settings";
 import Uninstall, { UninstallDiagnostics } from "./screens/Uninstall";
-import { useSetupPrerequisites } from "./screens/setup-prerequisites";
+import { hasInstallToRemove, useSetupPrerequisites } from "./screens/setup-prerequisites";
 import { Button } from "./ui/controls";
 import { Page } from "./ui/layout";
 import AboutWindow from "./ui/AboutWindow";
+import FeaturesDirectory from "./screens/FeaturesDirectory";
 import Feedback from "./ui/Feedback";
 import InstallBanner from "./ui/InstallBanner";
 import { ManagedEngineNotice } from "./ui/ManagedEngine";
@@ -41,12 +39,12 @@ import { MenuHubContext, type MenuStatePart, createMenuHub, shortcutCommand } fr
 import { ErrorNote, Spinner } from "./ui/parts";
 import { SECTIONS, agentsNeedingAttention, attentionLine, type Section } from "./ui/sections";
 import { type TourDriveStep, startTour } from "./ui/tour";
-import { AUTO_TOUR_PAGES, HELP_TARGET, firstRunSteps, pageTourSteps, sessionTourSteps, tourTarget } from "./ui/tours";
+import { HELP_TARGET, firstRunSteps, pageTourSteps, sessionTourSteps, tourTarget } from "./ui/tours";
 import { AppSidebar, type LeaveGuard, type SessionTab, ShellContext, type ShellApi, type SidebarMarks, Toolbar, Window, WindowNoticesContext } from "./ui/window";
 import { useTheme } from "./theme";
 
-type View = { section: Section; settingsTab?: string; protectionTab?: ProtectionTab } | { section: "sessions"; session: { ref: string; tab?: SessionTab; entry?: SessionListEntry; activity?: TimelineSelection } };
-type Dialog = "about" | "updates" | "feedback";
+type View = { section: Section; settingsTab?: string; protectionTab?: ProtectionTab } | { section: "sessions"; session: { ref: string; fromHistory?: boolean; tab?: SessionTab; entry?: SessionListEntry; activity?: TimelineSelection } };
+type Dialog = "about" | "updates" | "feedback" | "features";
 
 /** Below this width the sidebar is an icon rail. */
 const NARROW_WINDOW = "(max-width: 900px)";
@@ -57,6 +55,13 @@ function onWidthChange(notify: () => void) {
   return () => query.removeEventListener("change", notify);
 }
 const isNarrowWindow = () => window.matchMedia(NARROW_WINDOW).matches;
+const RAIL_KEY = "catalyst.sidebar.rail";
+function readRailChoice() {
+  try { return window.localStorage.getItem(RAIL_KEY) === "1"; } catch { return false; }
+}
+function writeRailChoice(rail: boolean) {
+  try { window.localStorage.setItem(RAIL_KEY, rail ? "1" : "0"); } catch { /* kept for this window only */ }
+}
 
 /**
  * shadcn's sidebar toggles itself on Cmd/Ctrl+B (a window keydown listener in the bubble phase); this
@@ -70,7 +75,14 @@ function holdSidebarShortcut(event: KeyboardEvent) {
 /** The visible search field ⌘F focuses; the first one when the layout cannot tell. */
 function focusSearch() {
   const fields = [...document.querySelectorAll<HTMLInputElement>("input[data-search]")];
-  (fields.find((field) => field.getClientRects().length > 0) ?? fields[0])?.focus();
+  const visible = fields.find(field => field.getClientRects().length > 0);
+  const browse = document.querySelector<HTMLButtonElement>("button[data-browse-projects]");
+  const collapsed = document.querySelector<HTMLButtonElement>('button[aria-controls="workspace-chat-list"][aria-expanded="false"]');
+  if (!visible && browse?.getClientRects().length) browse.click();
+  else if (!visible && collapsed) {
+    collapsed.click();
+    window.requestAnimationFrame(() => fields[0]?.focus());
+  } else (visible ?? fields[0])?.focus();
 }
 
 /** What a section's page may do to the window it is shown in, and the tabs it shows. */
@@ -85,7 +97,6 @@ interface PageActions {
   sessions: [SessionsListState, Dispatch<SetStateAction<SessionsListState>>];
   protectionTab: [ProtectionTab, (tab: ProtectionTab) => void];
   settings: { key: string; initialTab?: string; showTab?: string };
-  gettingStarted: GettingStartedActions;
 }
 
 /** How a tour runs: choosing the tabs its steps name (`chooseViews`), and what follows when it is
@@ -164,6 +175,17 @@ function ProtectionPage({ tab, onTabChange }: { tab: ProtectionTab; onTabChange:
   return status && <Protection status={status} tab={tab} onTabChange={onTabChange} standalone={status.mode === "standalone"} />;
 }
 
+/**
+ * Whether a team suggestion may show: a Personal Mac in its normal window with nothing waiting or
+ * uncertain. Only from what the window already reads; anything unknown (an unread or failed document,
+ * `waiting` null) keeps them hidden. `busy` is setup, uninstall, a connection, a finding, a window or a tour.
+ */
+export function teamSuggestionsAllowed(w: { status: StatusDoc | null; statusError: string | null; waiting: number | null; reconciling: number; scan: string; busy: boolean }): boolean {
+  return !w.busy && isPersonalOnly(w.status) && w.statusError === null && w.waiting === 0 && w.reconciling === 0
+    && protectionIndicatorOf(w.status) === null && agentsNeedingAttention(w.status).length === 0
+    && w.scan !== "running" && w.scan !== "error";
+}
+
 /** Setup runs until it is finished in this build, and again once no agent is protected any more. */
 export function needsSetup(progress: OnboardingProgress | null, status: Pick<StatusDoc, "tools" | "protection_lifecycle">): boolean {
   return progress === null || (!status.protection_lifecycle && !status.tools.some((tool) => tool.governed));
@@ -181,14 +203,20 @@ export function setupModeOf(status: Pick<StatusDoc, "tools" | "mode">): Onboardi
  * the screenshot pages can capture each one.
  */
 export default function Shell({ quitting = null, setupStep: firstSetupStep = "welcome" }: { quitting?: string | null; setupStep?: OnboardingStep }) {
-  const { uninstallPending, platform, documents, resetSession, setIndexRefreshEnabled } = useApp();
+  const { uninstallPending, platform, documents, resetSession, setIndexRefreshEnabled, scan, attention: reconciliation } = useApp();
   // The window follows the chosen appearance on every screen, and System again once a reset clears the choice.
   useTheme();
   const rail = useSyncExternalStore(onWidthChange, isNarrowWindow);
   const [sidebarHidden, setSidebarHidden] = useState(false);
+  // Collapsed to the icon rail by choice, remembered on this Mac. A narrow window holds the rail anyway.
+  const [railChosen, setRailChosen] = useState(() => readRailChoice());
   const [onboarding, setOnboarding] = useState<OnboardingProgress | null>(readOnboardingProgress);
   const [completedThisWindow, setCompletedThisWindow] = useState(false);
   const [setupUninstall, setSetupUninstall] = useState(false);
+  // Removal ends here, not in setup: the person removed Catalyst and may now quit and delete the app.
+  // Kept in this window's session storage: removal resets the app session, which remounts the shell.
+  const [removed, setRemovedState] = useState(() => readRemoved());
+  const setRemoved = (value: boolean) => { writeRemoved(value); setRemovedState(value); };
   const [setupSettings, setSetupSettings] = useState(false);
   const backup = useBackupStatus(!uninstallPending);
   const [openedRestoredWorkspace, setOpenedRestoredWorkspace] = useState(false);
@@ -227,7 +255,7 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
   const [justOnboarded, setJustOnboarded] = useState(false);
   const [feedbackRequest, setFeedbackRequest] = useState(0);
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  // Whether this build has somewhere to send feedback: the sidebar's Send Feedback row and ? menu item.
+  // Whether this build has somewhere to send feedback (a beta build always offers it): the sidebar's Send feedback row and ? menu item.
   const [feedbackOn, setFeedbackOn] = useState(false);
   useEffect(() => {
     let live = true;
@@ -262,10 +290,6 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
   const heldCommand = useRef<string | null>(null);
   const attention = useDocument(inWindow && !uninstallPending ? ["attention"] : null, isAttention);
   /** The latest session is wanted for the whole onboarding's second half. */
-  const firstSteps = useGettingStarted();
-  // Overview's Recent Sessions read: the first session after setup brings the offer of its tour.
-  // Read only while that offer is still to come, so no other window reads the list once more.
-  const sessionList = useDocument(inWindow && !uninstallPending && firstSteps.started && firstSteps.sessionTour === "not_offered" ? ["session", "list"] : null, isSessionList);
 
   const reloadProtection = status.reload;
   useEffect(() => {
@@ -286,18 +310,7 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
     return () => window.removeEventListener("keydown", holdSidebarShortcut, true);
   }, []);
 
-  useEffect(() => {
-    const resetLiveList = () => {
-      if (document.visibilityState !== "visible") return;
-      setSessionsState((current) => current.page === 1 && current.asOf === null ? current : { ...current, page: 1, asOf: null });
-    };
-    window.addEventListener("focus", resetLiveList);
-    document.addEventListener("visibilitychange", resetLiveList);
-    return () => {
-      window.removeEventListener("focus", resetLiveList);
-      document.removeEventListener("visibilitychange", resetLiveList);
-    };
-  }, []);
+
 
   const screen = !inWindow ? null : "session" in view ? "session" : view.section;
   useEffect(() => {
@@ -333,20 +346,20 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
       if (section === "settings") setView({ section, settingsTab: "uninstall" });
       return;
     }
-    setView({ section, settingsTab });
+    // Resources, Storage and Vault are Settings tabs: their sections open Settings there.
+    if (section === "resources" || section === "storage" || section === "vault") setView({ section: "settings", settingsTab: section });
+    else setView({ section, settingsTab });
     refreshSummary();
   };
   const toggleSidebar = useCallback(() => setSidebarHidden((hidden) => !hidden), []);
 
-  // The tours are short, one place each: the first-run tour over Overview (after setup, and from Show
-  // Onboarding), the first-session tour over a session's page (offered once, and from Help), and each
-  // page's own tour, which shows by itself the first time the person opens that page and again from
-  // Tour This Page. Every tour runs over this Mac's page as it is. A running tour records the page it
-  // expects; the person leaving that page ends it.
-  const [firstRunAsked, setFirstRunAsked] = useState(false);
+  // The tours are short, one place each, and none starts by itself: the first-run tour over Overview
+  // (from Show Onboarding), the first-session tour over a session's page (offered once, and from Help),
+  // and each page's own tour (from Tour This Page). Setup ends on Overview with no tour, and opening a
+  // page never starts one. Every tour runs over this Mac's page as it is. A running tour records the
+  // page it expects; the person leaving that page ends it.
   const [sessionTourAsked, setSessionTourAsked] = useState<TutorialEntry | null>(null);
-  /** Show Onboarding: its opening screens again, then the first-run tour; every page's own tour then shows
-   *  again the next time the person opens it. */
+  /** Show Onboarding: its opening screens again, then the first-run tour. */
   const [replaying, setReplaying] = useState(false);
   const [replayTourAsked, setReplayTourAsked] = useState(false);
   // `place` is the page the tour expects: a section, or null for a session's page.
@@ -421,15 +434,6 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
     (options: { replay?: boolean }) => firstRunSteps(platform.strings.device, options).map((step) => ({ ...step, place: "overview" })),
     [platform],
   );
-  /** The first-session tour, on `entry`'s page: offered once, so asking for it counts as the offer. */
-  const startSessionTour = useCallback((entry: SessionListEntry, source: TutorialEntry = "getting_started") => {
-    updateGettingStarted({ sessionTour: readGettingStarted().sessionTour === "done" ? "done" : "offered" });
-    leave(() => {
-      setView({ section: "sessions", session: { ref: entry.session_ref, tab: "goal", entry } });
-      setSessionTourAsked(source);
-    });
-  }, []);
-
   /** One app-menu command: the window answers its own ids and hands the rest to the screen. */
   const command = (id: string) => {
     if (id === "about" || id === "updates" || id === "feedback") {
@@ -489,10 +493,12 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
         if (uninstallPending) return;
         if ("session" in view) {
           fromHelp.current = returnToHelp;
-          runSessionTour("help");
+          if (!view.session.tab) {
+            setView({ section: "sessions", session: { ...view.session, tab: "goal", fromHistory: true } });
+            setSessionTourAsked("help");
+          } else runSessionTour("help");
         } else if (pageTour !== null) {
           fromHelp.current = returnToHelp;
-          markPageToured(pageTour);
           runTour(pageTourSteps(pageTour, platform.strings), "follows", { chooseViews: true, section: pageTour });
         }
         return;
@@ -506,6 +512,9 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
         });
         return;
       default:
+        if (id.startsWith("session:") && "session" in view && !view.session.tab) {
+          setView({ section: "sessions", session: { ...view.session, tab: "goal", fromHistory: true } });
+        }
         hub.dispatch(id);
     }
   };
@@ -540,7 +549,7 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
         setMenuReady(true);
       },
       (e: unknown) => {
-        console.error("OpenBox could not listen to the app menu", e);
+        console.error("Catalyst could not listen to the app menu", e);
         // The menu still needs its state (checked section, sidebar label) even without commands.
         if (live) setMenuReady(true);
       },
@@ -576,7 +585,7 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
   useEffect(() => {
     const menu = platform.menu;
     if (!menuReady || !menu) return;
-    menu.setState(JSON.parse(menuKey) as MenuState).catch((e: unknown) => console.error("OpenBox could not update the app menu", e));
+    menu.setState(JSON.parse(menuKey) as MenuState).catch((e: unknown) => console.error("Catalyst could not update the app menu", e));
   }, [platform, menuReady, menuKey]);
 
   const askAnalytics = !uninstallPending && !needsConnection && !justOnboarded && s?.analytics?.consent === "not_asked" && !("session" in view) && view.section === "overview";
@@ -591,41 +600,18 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
     runningTour.current = null;
     running.stop();
   }, [pageTour, view.section, inWindow]);
-  // The first-run tour, once setup has finished, over this Mac's own Overview.
-  useEffect(() => {
-    if (!firstRunAsked || pageTour !== "overview") return;
-    setFirstRunAsked(false);
-    runTour(overviewSteps({}), "overview");
-  }, [firstRunAsked, pageTour, runTour, overviewSteps]);
   // The first-session tour, once its session's page shows.
   useEffect(() => {
     if (!sessionTourAsked || !("session" in view)) return;
     setSessionTourAsked(null);
     runSessionTour(sessionTourAsked);
   }, [sessionTourAsked, view, runSessionTour]);
-  // Show Onboarding, past its screens, once the window shows Overview: the first-run tour again. Every
-  // page's own tour shows again the next time the person opens that page.
+  // Show Onboarding, past its screens, once the window shows Overview: the first-run tour.
   useEffect(() => {
     if (!replayTourAsked || pageTour !== "overview") return;
     setReplayTourAsked(false);
-    updateGettingStarted({ toured: [] });
     runTour(overviewSteps({ replay: true }), "overview");
   }, [replayTourAsked, pageTour, runTour, overviewSteps]);
-  // A page's own tour, the first time the person opens that page on a Mac set up with these tours: once
-  // nothing else is up (another tour, a window of the app's, Show Onboarding's screens) and the first-run
-  // tour is not about to start. Shown once, however it ends: finished, skipped, closed or Esc.
-  const autoTour = pageTour !== null && firstSteps.started && AUTO_TOUR_PAGES.includes(pageTour) && !firstSteps.toured.includes(pageTour)
-    && !tourShown && dialog === null && !replaying && !firstRunAsked && !replayTourAsked && sessionTourAsked === null ? pageTour : null;
-  useEffect(() => {
-    if (autoTour === null) return;
-    // After the page has drawn, so its controls are there to point at; a page left meanwhile is not toured.
-    const timer = window.setTimeout(() => {
-      if (runningTour.current !== null) return;
-      markPageToured(autoTour);
-      runTour(pageTourSteps(autoTour, platform.strings), "follows", { chooseViews: true, section: autoTour });
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [autoTour, runTour, platform]);
   useEffect(() => () => runningTour.current?.stop(), []);
   const notices = useMemo(
     () => (
@@ -633,17 +619,20 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
         {(quitting || status.error) && (
           <div className="px-(--page-gutter) pt-3">
             {quitting && <Callout tone="warn" className="mb-0">{quitting}</Callout>}
-            <ErrorNote title="Couldn't refresh protection status" message={status.error} />
+            <ErrorNote title="Couldn’t refresh agent status" message={status.error} />
           </div>
         )}
         {needsConnection && (
           <div className="px-(--page-gutter) pt-3">
-            <Callout tone="warn" title="Protection setup needs attention"
-              action={<Button variant="secondary" size="sm" onClick={() => openConnection()}>Connect Coding Tools…</Button>}>
-              Restored history is available. Sign in and connect coding tools to use protection on this device.
+            <Callout tone="warn" title="Setup needs attention"
+              action={<Button variant="secondary" size="sm" onClick={() => openConnection()}>Connect agents…</Button>}>
+              Your restored history is ready. Set up your agents so Catalyst can check them on this {platform.strings.device}.
             </Callout>
           </div>
         )}
+        <div className="px-(--page-gutter) pt-3 empty:hidden">
+          {!uninstallPending && <PausedBanner bridge={platform.protectionLifecycle} hidden={!("session" in view) && view.section === "overview"} />}
+        </div>
         <div className="px-(--page-gutter) pt-3 empty:hidden">
           <InstallBanner />
         </div>
@@ -658,52 +647,56 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
         )}
       </>
     ),
-    [quitting, status.error, askAnalytics, status.reload, needsConnection, openConnection],
+    [quitting, status.error, askAnalytics, status.reload, needsConnection, openConnection, platform.protectionLifecycle, platform.strings.device, uninstallPending, view],
   );
 
   const dialogs = (
     <>
       {dialog === "about" && <AboutWindow version={s?.cli_version ?? null} onClose={() => setDialog(null)} />}
+      {dialog === "features" && <FeaturesDirectory onOpen={(section) => go(section)} onClose={() => setDialog(null)} />}
       {dialog === "feedback" && <Feedback request={feedbackRequest} mode={s?.mode} onClose={() => setDialog(null)} />}
       <UpdateWindow requested={dialog === "updates"} held={tourShown} onDone={() => setDialog((d) => (d === "updates" ? null : d))} />
     </>
   );
 
-  const openSetupUninstall = <Button variant="tertiary" onClick={() => setSetupUninstall(true)}>Uninstall OpenBox…</Button>;
-  if (setupUninstall) return <div className="h-svh overflow-y-auto bg-background p-6">
+  if (removed) return <Removed onSetUpAgain={() => { setRemoved(false); prerequisites.reload(); }} />;
+
+  const openSetupUninstall = <Button variant="tertiary" onClick={() => setSetupUninstall(true)}>Remove Catalyst…</Button>;
+  if (setupUninstall) return <div className="h-full overflow-y-auto bg-background p-6">
     <div className="mx-auto max-w-xl space-y-6">
-      <h1 className="text-xl font-semibold">Remove OpenBox</h1>
+      <h1 className="text-xl font-semibold">Remove Catalyst</h1>
       <Uninstall onUninstalled={() => {
+        setRemoved(true);
         setSetupUninstall(false);
         setCompletedThisWindow(false);
         setOnboarding(null);
         setView({ section: "overview" });
         prerequisites.reload();
       }} />
-      {!uninstallPending && <Button variant="secondary" onClick={() => setSetupUninstall(false)}>Back to Setup</Button>}
+      {!uninstallPending && <Button variant="secondary" onClick={() => setSetupUninstall(false)}>Back to setup</Button>}
     </div>
   </div>;
 
   if (checkingBackup || openingRestore) {
     const failed = backup.failed || restoreReadFailed;
-    return <div data-capture-root className="grid h-svh place-items-center bg-background p-6">
+    return <div data-capture-root className="grid h-full place-items-center bg-background p-6">
       <div className="flex max-w-sm flex-col items-center gap-4 text-center">
         {failed ? <>
-          <ErrorNote title={openingRestore ? "Couldn’t load the restored workspace" : "Couldn’t check local backup status"}
-            message={openingRestore ? "Your backup is already restored. Try loading the workspace again." : "Try checking your local OpenBox data again."} />
-          <Button variant="secondary" onClick={resetSession}>Retry Loading</Button>
+          <ErrorNote title={openingRestore ? "Couldn’t load your restored data" : "Couldn’t check local backup status"}
+            message={openingRestore ? "Your backup is already restored. Try loading the workspace again." : "Try checking your local Catalyst data again."} />
+          <Button variant="secondary" onClick={resetSession}>Retry loading</Button>
         </> : <p className="flex items-center gap-2 text-sm" role="status"><Spinner />
-          {openingRestore ? "Loading restored workspace…" : "Checking local OpenBox data…"}
+          {openingRestore ? "Loading your restored data…" : "Checking local Catalyst data…"}
         </p>}
       </div>
     </div>;
   }
-  if (!uninstallPending && !inSetup && s === null && status.error === null) return <>{prerequisites.error && <div className="p-6"><ErrorNote message={prerequisites.error} /><Button onClick={prerequisites.reload}>Check Again</Button>{openSetupUninstall}</div>}</>;
+  if (!uninstallPending && !inSetup && s === null && status.error === null) return <>{prerequisites.error && <div className="p-6"><ErrorNote message={prerequisites.error} /><Button onClick={prerequisites.reload}>Check again</Button>{openSetupUninstall}</div>}</>;
 
-  if (inSetup && prerequisites.doc === null && !platform.backupTransfer) return <div className="p-6"><ErrorNote message={prerequisites.error} />{prerequisites.error ? <><Button onClick={prerequisites.reload}>Check Again</Button>{openSetupUninstall}</> : <p>Checking prerequisites…</p>}</div>;
+  if (inSetup && prerequisites.doc === null && !platform.backupTransfer) return <div className="p-6"><ErrorNote message={prerequisites.error} />{prerequisites.error ? <><Button onClick={prerequisites.reload}>Check again</Button>{openSetupUninstall}</> : <p>Checking prerequisites…</p>}</div>;
 
   if (inSetup && (setupSettings || backupRecovery) && !uninstallPending && !setupRecovery) {
-    return <div data-capture-root className="flex h-svh bg-background">
+    return <div data-capture-root className="flex h-full bg-background">
       <Window toolbar={<Toolbar onBack={backupRecovery ? undefined : () => setSetupSettings(false)} title="Settings"
         views={{ label: "Settings", tabs: [["general", "General"]], current: "general", onChange: () => undefined }} />}>
         {quitting && <Callout tone="warn">{quitting}</Callout>}
@@ -730,12 +723,12 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
 
   if (inSetup || connectionMode !== null) {
     return (
-      <div data-capture-root className="flex h-svh bg-background">
+      <div data-capture-root className="flex h-full bg-background">
         {quitting && <Callout tone="warn" className="mb-0">{quitting}</Callout>}
         <MenuHubContext.Provider value={hub}>
           <Onboarding
             discovery={connectionMode === null ? prerequisites : undefined}
-            onUninstall={connectionMode === null ? () => setSetupUninstall(true) : undefined}
+            onUninstall={connectionMode === null && hasInstallToRemove(prerequisites) ? () => setSetupUninstall(true) : undefined}
             onOpenSettings={connectionMode === null && platform.backupTransfer ? () => setSetupSettings(true) : undefined}
             initialStep={connectionMode === null ? firstSetupStep : "agents"}
             initialAnalytics={connectionMode !== null && s?.analytics?.consent === "granted" && s.analytics.disclosure_version === 2}
@@ -751,7 +744,6 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
               setView({ section: section ?? (connecting ? "protection" : "overview") });
               if (!connecting) {
                 updateGettingStarted({ started: true });
-                setFirstRunAsked(section === undefined);
               }
               refreshSummary();
             }}
@@ -766,11 +758,12 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
       setView({ section: "protection", protectionTab });
       refreshSummary();
     });
-  const openSession = (ref: string, tab?: SessionTab, entry?: SessionListEntry) => leave(() => setView({ section: "sessions", session: { ref, tab, entry } }));
+  const openSession = (ref: string, tab?: SessionTab, entry?: SessionListEntry) => leave(() => setView({ section: "sessions", session: { ref, tab, entry, fromHistory: !!tab && "session" in view && !view.session.tab && view.session.ref === ref } }));
   const shell: ShellApi = {
     section: view.section,
     navigate: go,
     openSession,
+    // Settings → Safety checks is the built-in checks' home again.
     openSettings: (pane) => go("settings", pane),
     connectCodingTools: needsConnection ? openConnection : undefined,
     // Rules takes the held command as it mounts, as it takes New Rule sent from another section.
@@ -779,20 +772,27 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
         goNow("rules");
         hub.dispatch(`edit-rule:${label}`);
       }),
+    newRule: () =>
+      leave(() => {
+        goNow("rules");
+        hub.dispatch("new-rule");
+      }),
     sidebarHidden,
     toggleSidebar,
     guardLeave,
+    teamSuggestions: teamSuggestionsAllowed({
+      status: s, statusError: status.error, waiting: attention.error === null ? attention.doc?.total_items ?? null : null,
+      reconciling: reconciliation.pending.size, scan: scan.status,
+      busy: !inWindow || uninstallPending || needsConnection || finding !== null || dialog !== null || tourShown,
+    }),
   };
   const refreshAfterMutation = () => {
     refreshSummary();
-    setSessionsState((current) => ({ ...current, page: 1, asOf: null }));
+    setSessionsState((current) => ({ ...current, focusedSessionRef: null }));
   };
-  const resetSessionsList = () => setSessionsState((current) => ({ ...current, page: 1, asOf: null }));
-  // The first session after setup brings the offer of its tour, once, while no tour or window is up.
-  const firstSession = sessionList.doc?.sessions.find((entry) => !entry.archived);
-  const offerSessionTour = firstSession !== undefined && firstSteps.started && firstSteps.sessionTour === "not_offered" && !tourShown && dialog === null && !sessionTourAsked;
+  const resetSessionsList = () => setSessionsState((current) => ({ ...current, focusedSessionRef: null }));
   const onUninstalled = () => {
-    // The old governed snapshot can remain until reload finishes; setup opens now regardless.
+    setRemoved(true);
     setOnboarding(null);
     setView({ section: "overview" });
   };
@@ -801,7 +801,7 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
   const sectionPage = (section: Section, actions: PageActions) => {
     switch (section) {
       case "overview":
-        return <Overview gettingStarted={actions.gettingStarted} />;
+        return <Overview onOpenFinding={actions.openFinding} />;
       case "attention":
         return <Attention onOpen={(ref, _id, activity) => actions.openDecision(ref, activity)} onReconcile={actions.resetSessionsList} />;
       case "protection":
@@ -811,16 +811,14 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
         return <Activity onOpenFinding={actions.openFinding} />;
       case "finops":
         return <Finops />;
-      case "resources":
-        return <Resources />;
       case "sessions":
-        return <Sessions state={actions.sessions[0]} onStateChange={actions.sessions[1]} aside={<LiveNow />} onOpen={(ref, _id, entry) => actions.openSession(ref, "goal", entry)} />;
+        return <Sessions state={actions.sessions[0]} onStateChange={actions.sessions[1]} aside={<LiveNow />} onOpen={(ref, _id, entry) => actions.openSession(ref, undefined, entry)} />;
       case "rules":
         return <Rules />;
+      // Resources, Storage and Vault open as Settings tabs (goNow); a stray view of one lands there too.
+      case "resources":
       case "storage":
-        return <Storage />;
       case "vault":
-        return <Vault />;
       case "settings":
         return <Settings key={actions.settings.key} initialTab={actions.settings.initialTab} showTab={actions.settings.showTab} onOpenAgents={() => actions.openProtection("agents")} onOpenHealth={() => actions.openProtection("diagnostics")} onUninstalled={actions.onUninstalled} onRestored={actions.onRestored} />;
     }
@@ -828,7 +826,7 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
   const settingsTab = "settingsTab" in view ? view.settingsTab : undefined;
   const realActions: PageActions = {
     openSession,
-    openDecision: (ref, activity) => leave(() => setView({ section: "sessions", session: { ref, tab: activity ? "timeline" : undefined, activity } })),
+    openDecision: (ref, activity) => leave(() => setView({ section: "sessions", session: { ref, tab: activity ? "timeline" : "goal", activity } })),
     openFinding: setFinding,
     openProtection,
     resetSessionsList,
@@ -838,12 +836,15 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
     protectionTab: ["protectionTab" in view ? (view.protectionTab ?? "agents") : "agents", (protectionTab) => setView({ section: "protection", protectionTab })],
     // Opening Settings on a tab opens it afresh there.
     settings: { key: settingsTab ?? "", initialTab: settingsTab },
-    gettingStarted: { onSessionTour: startSessionTour, onScan: () => { updateGettingStarted({ scanned: true }); openProtection("scan"); } },
   };
   let body;
-  if ("session" in view) {
-    const { ref, tab, entry, activity } = view.session;
-    body = <Session key={ref} sessionRef={ref} entry={entry} initialTab={tab} initialActivity={activity} onBack={() => setView({ section: activity ? "attention" : "sessions" })} onChange={refreshAfterMutation} />;
+  if (session && !session.tab && session.entry) {
+    body = <Sessions state={sessionsState} onStateChange={setSessionsState} selected={session.entry}
+      onBack={() => setView({ section: "sessions" })} aside={<LiveNow />}
+      onOpen={(ref, _id, entry) => openSession(ref, undefined, entry)} />;
+  } else if ("session" in view) {
+    const { ref, tab, entry, activity, fromHistory } = view.session;
+    body = <Session key={ref} sessionRef={ref} entry={entry} initialTab={tab} initialActivity={activity} onBack={() => setView(fromHistory ? { section: "sessions", session: { ref, entry } } : { section: activity ? "attention" : "sessions" })} onChange={refreshAfterMutation} />;
   } else body = sectionPage(view.section, realActions);
   const marks = marksOf(s, attention.doc?.total_items);
 
@@ -857,7 +858,7 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
             open
             onOpenChange={() => undefined}
             data-capture-root
-            className="@container h-svh"
+            className="@container h-full"
             // The app's own sidebar width (224px) instead of shadcn's 16rem; the rail is 80px (w-20).
             style={{ "--sidebar-width": "var(--spacing-56)" } as CSSProperties}
           >
@@ -865,12 +866,15 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
               <AppSidebar
                 current={view.section}
                 onNavigate={(section) => go(section)}
-                onHide={toggleSidebar}
-                rail={rail}
+                onRail={rail ? undefined : () => setRailChosen((chosen) => { writeRailChoice(!chosen); return !chosen; })}
+                rail={rail || railChosen}
                 marks={marks}
                 disabled={(key) => uninstallPending && key !== "settings"}
-                help={uninstallPending ? undefined : { tourPage: () => tourFromHelp("tour:page"), fullTour: () => tourFromHelp("tour:product"), ...(feedbackOn && { feedback: () => command("feedback") }) }}
+                help={uninstallPending ? undefined : { features: () => setDialog("features"), tourPage: () => tourFromHelp("tour:page"), fullTour: () => tourFromHelp("tour:product"), ...((feedbackOn || isBetaBuild()) && { feedback: () => command("feedback") }) }}
                 beta={isBetaBuild()}
+                plan={uninstallPending || !status.doc ? undefined : isPersonalOnly(status.doc)
+                  ? { label: "Upgrade to the Team plan", sub: "Shared rules and approvals", onOpen: () => go("settings", "upgrade") }
+                  : { label: "Team plan · Manage", sub: "Manage your organization", onOpen: () => go("settings", "general") }}
               />
             )}
             <SidebarInset className="min-w-0 overflow-hidden bg-page">
@@ -879,11 +883,41 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
               </div>
             </SidebarInset>
             {finding && <FindingDetail findingId={finding.finding_id} entry={finding} onDone={() => setFinding(null)} />}
-            {offerSessionTour && <SessionTourOffer session={firstSession} onShow={() => startSessionTour(firstSession, "offer")} onLater={() => updateGettingStarted({ sessionTour: "offered" })} />}
             {dialogs}
           </SidebarProvider>
         </WindowNoticesContext.Provider>
       </MenuHubContext.Provider>
     </ShellContext.Provider>
+  );
+}
+
+const REMOVED_KEY = "catalyst.removed";
+function readRemoved(): boolean {
+  try { return window.sessionStorage.getItem(REMOVED_KEY) === "1"; } catch { return false; }
+}
+function writeRemoved(value: boolean) {
+  try {
+    if (value) window.sessionStorage.setItem(REMOVED_KEY, "1");
+    else window.sessionStorage.removeItem(REMOVED_KEY);
+  } catch {
+    // Without session storage the screen still shows until the window reloads.
+  }
+}
+
+/** The end of removal: what went, and Quit. Where this build cannot quit, Set up again takes its place. */
+function Removed({ onSetUpAgain }: { onSetUpAgain: () => void }) {
+  const { platform } = useApp();
+  return (
+    <main className="grid h-full place-items-center bg-background p-6">
+      <section aria-labelledby="removed-title" className="flex max-w-md flex-col gap-4 text-center">
+        <h1 id="removed-title" className="font-heading text-xl font-semibold">Catalyst has been removed</h1>
+        <p className="text-sm text-muted-foreground">Catalyst, its checks and its history were removed from this {platform.strings.device}.</p>
+        <p className="text-sm text-muted-foreground">Your network settings are back to how they were.</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          {platform.quit && <Button onClick={() => void platform.quit?.()}>Quit</Button>}
+          {!platform.quit && <Button variant="tertiary" onClick={onSetUpAgain}>Set up again</Button>}
+        </div>
+      </section>
+    </main>
   );
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -46,17 +45,10 @@ func replaySharedWorktreeRules(t *testing.T, bin, tool string) {
 	root := t.TempDir()
 	repo, linked, fresh := filepath.Join(root, "main"), filepath.Join(root, "linked"), filepath.Join(root, "fresh")
 	env, agentID := timelineIntegrationEnv(t, root, true, "http://127.0.0.1:1")
-	// Detached hook housekeeping can finish after the hook process exits.
-	// Wait for its transfer lease before t.TempDir removes the fixture.
+	children := hookChildrenOf(t, env)
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		release, err := lockDesktopTransfer(ctx, filepath.Join(root, "home"), true)
-		if err != nil {
-			t.Errorf("wait for isolated hook transfer lease: %v", err)
-		} else {
-			release()
-		}
+		children.wait(t)
+		var err error
 		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
 			if err = os.RemoveAll(root); err == nil {
 				return
@@ -83,6 +75,7 @@ func replaySharedWorktreeRules(t *testing.T, bin, tool string) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), program, args...)
 		cmd.Dir, cmd.Env, cmd.Stdin = dir, env, strings.NewReader(stdin)
+		trackHookChildren(t, cmd)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
@@ -114,7 +107,7 @@ func replaySharedWorktreeRules(t *testing.T, bin, tool string) {
 		t.Fatal(err)
 	}
 	source := "version: 2\nrules:\n  - id: " + ruleID + "\n    text: " + text +
-		"\n    on_violation: warn\n    scope: {paths: [docs/guide.md]}\n"
+		"\n    on_violation: acknowledge\n    scope: {paths: [docs/guide.md]}\n"
 	writeAcceptanceFixture(t, legacy, source, 0o600)
 	rules, err := rulefile.Parse([]byte(source))
 	if err != nil {
@@ -169,7 +162,7 @@ func replaySharedWorktreeRules(t *testing.T, bin, tool string) {
 
 	// Broaden an existing rule via the CLI. Both the active session and its
 	// own checkout remain in place while the other checkout edits the rule.
-	request := `{"id":"` + ruleID + `","text":"` + text + `","on_violation":"warn","scope":{"paths":["docs/guide.md","docs/other.md"]},"compiled":{"method":"exact","check":{"kind":"path_scope","deny":["docs/**"]}}}`
+	request := `{"id":"` + ruleID + `","text":"` + text + `","on_violation":"acknowledge","scope":{"paths":["docs/guide.md","docs/other.md"]},"compiled":{"method":"exact","check":{"kind":"path_scope","deny":["docs/**"]}}}`
 	// Keep the real hook processes on the same store as the developer edit.
 	// The editor's confirmation belongs to the test process so a packaged
 	// binary never asks the person running the test to approve fixture data.

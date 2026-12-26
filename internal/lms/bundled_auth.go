@@ -32,7 +32,12 @@ func nativeProfileEnv(provider string) []string {
 		"HTTPS_PROXY", "NO_PROXY", "https_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR")
 	switch provider {
 	case Claude:
-		env = append(env, "CLAUDE_CONFIG_DIR="+nativeProfile(Claude),
+		// Claude uses a separate credential namespace for an explicit config
+		// directory, even when it points to the default profile.
+		if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+			env = append(env, "CLAUDE_CONFIG_DIR="+dir)
+		}
+		env = append(env,
 			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1",
 			"DISABLE_AUTOUPDATER=1")
 	case Codex:
@@ -84,6 +89,12 @@ func nativeProfile(provider string) string {
 }
 
 func bundledAccountGeneration(provider string) string {
+	rt, _ := devconfig.BundledProviderRuntimeMetadata(binaryNames[provider])
+	return accountGeneration(provider, rt)
+}
+
+// Workspace can preview a different executable from the one saved for workers.
+func accountGeneration(provider string, rt devconfig.ProviderRuntime) string {
 	profile := nativeProfile(provider)
 	files := []string{}
 	switch provider {
@@ -97,7 +108,6 @@ func bundledAccountGeneration(provider string) string {
 		files = append(files, museConfigFile("auth.json"), museConfigFile("settings.json"))
 	}
 	h := sha256.New()
-	rt, _ := devconfig.BundledProviderRuntimeMetadata(binaryNames[provider])
 	for _, value := range []string{devconfig.ProviderRuntimeManifestSHA256, rt.Path, rt.Version, profile} {
 		h.Write([]byte(value + "\x00"))
 	}
@@ -217,4 +227,25 @@ func bundledAuthStatus(ctx context.Context, provider, exe string) (state, mode, 
 		return SignedOut, AuthUnknown, bundledSignInReason(provider)
 	}
 	return unknown()
+}
+
+// WorkspaceAccount binds a verified runtime to a subscription profile.
+func WorkspaceAccount(ctx context.Context, provider string, rt devconfig.ProviderRuntime) (string, string) {
+	if provider != Claude && provider != Codex && provider != Muse {
+		return AuthUnknown, ""
+	}
+	before := accountGeneration(provider, rt)
+	var state, mode string
+	if provider == Muse {
+		state, mode = museWorkspaceAccount()
+	} else {
+		state, mode, _ = bundledAuthStatus(ctx, provider, rt.Path)
+	}
+	if state == SignedOut {
+		return "signed_out", ""
+	}
+	if state != SignedIn || mode != AuthSubscription || before != accountGeneration(provider, rt) {
+		return AuthUnknown, ""
+	}
+	return mode, before
 }

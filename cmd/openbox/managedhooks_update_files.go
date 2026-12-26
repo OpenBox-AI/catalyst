@@ -204,6 +204,9 @@ func stageDesktopEngineFile(item engineItem, isEngine bool, ap activation.AdminP
 // atomic development-pin write. On interruption the marker leaves Desktop
 // with a recovery action, which revalidates the package before writing again.
 func installDesktopEngineFiles(source string, ap activation.AdminPlan, verify func(string) error, commitPin func() error) (string, string, error) {
+	if err := requireRelayDetached(); err != nil {
+		return "", "", err
+	}
 	marker := desktopEngineUpdateMarker()
 	_, interrupted, err := readManagedFile(marker)
 	if err != nil {

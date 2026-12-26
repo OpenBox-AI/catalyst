@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -26,7 +28,8 @@ const (
 func TestCatalystSecurityCheckerDiagnostics(t *testing.T) {
 	safetyHome(t, devconfig.ModeStandalone)
 	t.Setenv(devconfig.EnvContentCapture, "1")
-	in := RuntimeATRInput{Provider: lms.Claude, catalyst: true}
+	useRuntimeATRCases(t)
+	in := RuntimeATRInput{Provider: lms.Claude, catalyst: true, Checkpoint: atr.CheckpointToolCall, Tool: "Bash", Content: "color-code-orchid"}
 	old := runtimeATRAdjudicate
 	t.Cleanup(func() { runtimeATRAdjudicate = old })
 	for _, tc := range []struct {
@@ -41,9 +44,13 @@ func TestCatalystSecurityCheckerDiagnostics(t *testing.T) {
 		runtimeATRAdjudicate = func(context.Context, *lms.Client, lms.Session, lms.ATRSecurityEvidence) (string, error) {
 			return "", tc.err
 		}
-		verdict, source, detail := resolveATRAsk(t.Context(), in, nil)
-		if verdict != atr.VerdictAllow || source != "jev_no_decision" || !strings.Contains(detail, tc.want) || strings.Contains(detail, "sensitive diagnostic") {
-			t.Errorf("diagnostic %v: %s %s %q", tc.err, verdict, source, detail)
+		out := EvaluateATRSecurity(t.Context(), in)
+		if len(out.checks) != 2 {
+			t.Fatal("missing security judge diagnostic")
+		}
+		detail := out.checks[1].Reason
+		if out.Final != atr.VerdictAllow || !out.jev.Gap() || out.Warned != errors.Is(tc.err, lms.ErrJevInconclusive) || !strings.Contains(detail, tc.want) || strings.Contains(detail, "sensitive diagnostic") {
+			t.Errorf("diagnostic %v: %s %s %q", tc.err, out.Final, out.Source, detail)
 		}
 	}
 	// The content capture setting governs what leaves the machine; the
@@ -56,8 +63,8 @@ func TestCatalystSecurityCheckerDiagnostics(t *testing.T) {
 	}
 	t.Setenv(devconfig.EnvContentCapture, "0")
 	in.Content = "color-code-orchid"
-	if verdict, source, _ := resolveATRAsk(t.Context(), in, nil); verdict != atr.VerdictDeny || source != "checker" {
-		t.Fatalf("capture disabled: %s %q", verdict, source)
+	if out := EvaluateATRSecurity(t.Context(), in); out.Final != atr.VerdictDeny || out.Source != "checker" || !out.holdsRule(runtimeAskRule) {
+		t.Fatalf("capture disabled: %s %q", out.Final, out.Source)
 	}
 }
 
@@ -245,6 +252,41 @@ func TestRuntimeATRDistinguishesPatternAndCheckpointTimeouts(t *testing.T) {
 			if out.Baseline != tc.baseline || out.Final != tc.final || out.Source != tc.source || out.Coverage != "incomplete" {
 				t.Fatalf("verdict = %s → %s (%s, %s), want %s → %s (%s, incomplete)",
 					out.Baseline, out.Final, out.Source, out.Coverage, tc.baseline, tc.final, tc.source)
+			}
+		})
+	}
+}
+
+// A wrapped MCP call has no chat to ask in. With nothing chosen the checker's
+// answer stands, and only turning agent decisions off refuses a cleared call.
+func TestWrappedATRCheckerAnswerStandsByDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name, config, source string
+		final                atr.Verdict
+	}{
+		{"nothing chosen", `{}`, "checker", atr.VerdictAllow},
+		{"agent decisions off", `{"local_constraints":{"autonomous_judging":false},"locked":["local_constraints"]}`, "checker_disabled", atr.VerdictDeny},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, repo := safetyHome(t, devconfig.ModeStandalone)
+			managed := filepath.Join(t.TempDir(), "managed.json")
+			if err := os.WriteFile(managed, []byte(tc.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(devconfig.EnvManagedConfig, managed)
+			useRuntimeATRCases(t)
+			settingstest.LockAtBlock(t, threatChecks...)
+			previous := runtimeATRAdjudicate
+			t.Cleanup(func() { runtimeATRAdjudicate = previous })
+			runtimeATRAdjudicate = func(context.Context, *lms.Client, lms.Session, lms.ATRSecurityEvidence) (string, error) {
+				return lms.ATRSecurityAllow, nil
+			}
+			out := EvaluateWrappedATRSecurity(t.Context(), RuntimeATRInput{
+				Provider: lms.Claude, SessionRef: "wrapped-default", ProjectRoot: repo,
+				Checkpoint: atr.CheckpointToolCall, Tool: "echo", Content: "color-code-orchid",
+			})
+			if out.Final != tc.final || out.Source != tc.source {
+				t.Fatalf("verdict %s (%s), want %s (%s)", out.Final, out.Source, tc.final, tc.source)
 			}
 		})
 	}

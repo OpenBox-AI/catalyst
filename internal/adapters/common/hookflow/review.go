@@ -61,6 +61,7 @@ const (
 	reviewSkipPendingAsk      = "pending_ask"
 	reviewSkipStopHookActive  = "stop_hook_active"
 	reviewSkipStateError      = "state_error"
+	reviewSkipNoTime          = "no_time"
 )
 
 // StopEvent is one Stop or SubagentStop as the review reads it. Content
@@ -86,6 +87,15 @@ type StopEvent struct {
 	// the review when one is sent, or held on its own when the run is clean.
 	// It is never a second hold.
 	Cleanup *CleanupAsk
+	// The rest is for the one Stop message (stop-message.go). Personal is
+	// Personal mode, where the review and the cleanup never hold a Stop, and
+	// NativeSession is the session its advisories are queued for. Start is
+	// when the hook started. MaxReasonBytes is the longest reason that the
+	// provider passes to the agent whole.
+	Personal       bool
+	NativeSession  string
+	Start          time.Time
+	MaxReasonBytes int
 }
 
 // reviewStep is what one Stop comes to.
@@ -173,14 +183,18 @@ func EndOfRunReview(ctx context.Context, logger *log.Logger, stdout io.Writer, e
 		traceReviewActivity(ctx, ev, step, nil)
 		traceReviewDone(ev, step)
 	case "skipped":
-		traceReviewActivity(ctx, ev, step, nil)
-		lmstrace.Timeline(trace.Record{Provider: ev.Scope.Provider, SessionID: ev.Scope.SessionID, Stage: reviewSkippedStage,
-			Outcome: "skipped", Summary: "reason=" + step.reason, Detail: map[string]any{"reason": step.reason, "flagged": len(step.flagged)}})
+		traceReviewSkipped(ctx, ev, step)
 	case "":
 		// Nothing to review in this run: the cleanup request may hold it.
 		return cleanupHold(ctx, logger, stdout, ev, true)
 	}
 	return false
+}
+
+func traceReviewSkipped(ctx context.Context, ev StopEvent, step reviewStep) {
+	traceReviewActivity(ctx, ev, step, nil)
+	lmstrace.Timeline(trace.Record{Provider: ev.Scope.Provider, SessionID: ev.Scope.SessionID, Stage: reviewSkippedStage,
+		Outcome: "skipped", Summary: "reason=" + step.reason, Detail: map[string]any{"reason": step.reason, "flagged": len(step.flagged)}})
 }
 
 func cleanupText(ev StopEvent) string {
@@ -235,11 +249,15 @@ func cleanupHold(ctx context.Context, logger *log.Logger, stdout io.Writer, ev S
 		return false
 	}
 	if err == nil {
-		ev.Cleanup.Sent()
-		lmstrace.Timeline(trace.Record{Provider: ev.Scope.Provider, SessionID: ev.Scope.SessionID, Stage: "storage.cleanup.asked",
-			Outcome: "sent", Summary: "asked the agent to remove the files the session created"})
+		cleanupSent(ev)
 	}
 	return true
+}
+
+func cleanupSent(ev StopEvent) {
+	ev.Cleanup.Sent()
+	lmstrace.Timeline(trace.Record{Provider: ev.Scope.Provider, SessionID: ev.Scope.SessionID, Stage: "storage.cleanup.asked",
+		Outcome: "sent", Summary: "asked the agent to remove the files the session created"})
 }
 
 func traceReviewActivity(ctx context.Context, ev StopEvent, step reviewStep, application *ApplyResult) {

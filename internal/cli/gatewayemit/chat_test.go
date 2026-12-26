@@ -199,3 +199,40 @@ func TestChatEventsSatisfyTheDevEventContract(t *testing.T) {
 		}
 	}
 }
+
+func TestChatGPTUsesCodexIdentityWithoutElectingTheToolLane(t *testing.T) {
+	em, delivery := newChatEmitter(t)
+	em.Providers = map[string]ProviderLane{"codex": {DID: func() string { return "did:codex" }, Elected: func() bool { return false }}}
+	c := chatCaptured(chatConvA, "Mozilla/5.0")
+	c.HTTPURL = "https://chatgpt.com/backend-api/f/conversation"
+	c.RequestBody = `{"action":"next","conversation_id":"` + chatConvA + `","messages":[{"author":{"role":"user"}}]}`
+	em.Emit(context.Background(), c)
+	c.HTTPMethod = "GET"
+	em.Emit(context.Background(), c)
+	c.HTTPMethod = "POST"
+	c.RequestBody = "{}"
+	em.Emit(context.Background(), c)
+	events := delivery.forSession("chat:chatgpt:" + chatConvA)
+	if len(events) != 3 {
+		t.Fatalf("got %d events", len(events))
+	}
+	for i, ev := range events {
+		if ev.EventType != []client.EventType{client.EventSessionStarted, client.EventTurnStarted, client.EventTurnCompleted}[i] || ev.Tool.Name != "chatgpt" || ev.DeveloperDID != "did:codex" || ev.Metadata["provider"] != "codex" || ev.Metadata["chat_client"] != "browser" {
+			t.Errorf("wrong attribution or order for %s", ev.EventType)
+		}
+	}
+}
+
+func TestChatGPTDesktopClientHeaders(t *testing.T) {
+	for _, tc := range []struct{ ua, version, flavor, want string }{
+		{"Codex/1.0", "1.0", "release", "desktop"},
+		{"Codex/1.0", "", "", "browser"},
+		{"Codex/1.0", "1.0", "", "browser"},
+		{chromeUA, "", "", "browser"},
+	} {
+		headers := map[string]string{"User-Agent": tc.ua, "X-Openai-Codex-Desktop-Version": tc.version, "X-Openai-Codex-Desktop-Build-Flavor": tc.flavor}
+		if got := chatClient(headers); got != tc.want {
+			t.Errorf("client for %+v = %q", tc, got)
+		}
+	}
+}

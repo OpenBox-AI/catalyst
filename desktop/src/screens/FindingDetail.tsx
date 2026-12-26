@@ -8,13 +8,14 @@ import { Button, Field } from "../ui/controls";
 import { TechnicalDetails } from "../ui/disclosure";
 import { FormActions, Heading, KeyValue, Note, Row, Stack, type KeyValueItem } from "../ui/layout";
 import { Drawer, ErrorNote, Verdict, humanize, when } from "../ui/parts";
+import { categoryName } from "./scan-guidance";
 
 type Kind = "false-alarm" | "real-attack" | "useful-block";
 
 const KIND_TEXT: Record<Kind, { label: string; title: string; hint: string }> = {
-  "false-alarm": { label: "False alarm", title: "Mark as a False Alarm", hint: "Say why this was fine. It helps tune the rule." },
-  "real-attack": { label: "Real attack", title: "Mark as a Real Attack", hint: "Describe what you saw. This finding is kept as evidence." },
-  "useful-block": { label: USEFUL_BLOCK_LABEL, title: "Describe the Mistake Prevented", hint: "Describe what this block helped you avoid." },
+  "false-alarm": { label: "False alarm", title: "Mark as a false alarm", hint: "Say why this was fine. It helps tune the rule." },
+  "real-attack": { label: "Real problem", title: "Mark as a real attack", hint: "Describe what you saw. This finding is kept as evidence." },
+  "useful-block": { label: USEFUL_BLOCK_LABEL, title: "Describe the mistake it prevented", hint: "Describe what this block helped you avoid." },
 };
 
 const REPORTED: Record<NonNullable<TodayEntry["report"]>, { label: string; message: string }> = {
@@ -37,7 +38,9 @@ export default function FindingDetail(props: { findingId: string; entry?: TodayE
   const e = props.entry;
   const rule = e?.kind === "rule";
   const reported = e?.report ? REPORTED[e.report] : undefined;
-  const canReport = !rule && !reported;
+  // Catalyst's own block has no safety finding behind it to report on.
+  const catalyst = e?.kind === "catalyst";
+  const canReport = !rule && !catalyst && !reported;
   const choices: Kind[] = ["false-alarm", "real-attack"];
   if (e && verdictOf(e) === "BLOCK") choices.push("useful-block");
   const ready = kind !== null && reason.trim() !== "";
@@ -70,11 +73,11 @@ export default function FindingDetail(props: { findingId: string; entry?: TodayE
   const technical: KeyValueItem[] = [
     { label: "Finding ID", value: props.findingId, mono: true },
     ...(e ? [
-      { label: "Rule key", value: e.rule_id, mono: true },
-      ...(!rule ? [{ label: "Category", value: humanize(e.category) }, { label: "Severity", value: humanize(e.severity) }] : []),
-      ...(e.path ? [{ label: "Structural path", value: e.path, mono: true }] : []),
+      { label: "Rule ID", value: e.rule_id, mono: true },
+      ...(!rule && !catalyst ? [{ label: "Category", value: categoryName(e.category, humanize) }, { label: "Severity", value: humanize(e.severity) }] : []),
+      ...(e.path ? [{ label: "Path", value: e.path, mono: true }] : []),
       ...(e.command
-        ? [{ label: "Captured command", value: <pre tabIndex={0} aria-label="Command text" className="font-mono text-xs whitespace-pre-wrap wrap-anywhere">{e.command}</pre> }]
+        ? [{ label: "Command", value: <pre tabIndex={0} aria-label="Command text" className="font-mono text-xs whitespace-pre-wrap wrap-anywhere">{e.command}</pre> }]
         : e.path === "tool_input.command" ? [{ label: "Command", value: "Not saved" }] : []),
     ] : []),
   ];
@@ -97,19 +100,24 @@ export default function FindingDetail(props: { findingId: string; entry?: TodayE
           {e && <KeyValue variant="plain" items={facts} />}
           <TechnicalDetails items={technical} className="border-t pt-2" />
         </div>
-        {e?.outcome === "blocked" && !rule && (
+        {catalyst && (
+          <Callout tone="brand" title="Catalyst stopped this action">
+            Open its chat to see why. The agent was told.
+          </Callout>
+        )}
+        {e?.outcome === "blocked" && !rule && !catalyst && (
           <Callout tone="brand" title="The agent was told why">
-            It can ask you to allow it once or always; reply in the agent's chat.
+            It may ask you to allow it once or always. Reply in the agent’s chat.
           </Callout>
         )}
         {e?.outcome === "held" && (
           <Callout tone="brand" title="The prompt never reached the model">
-            OpenBox held it. Remove what it found and send it again, or reply in the agent's chat to allow it.
+            Catalyst stopped it. Remove what it found and send it again, or reply in the agent’s chat to allow it.
           </Callout>
         )}
         {rule && !e?.answer && (
           <Callout tone="brand" title="Your rule stopped this action">
-            Answer it in its session, on its Goal &amp; Rules tab, or reply in the agent's chat.
+            Answer it in its chat on the Goal &amp; rules tab, or reply in the agent’s chat.
           </Callout>
         )}
         {reported && <Callout title="Already reported">{reported.message}</Callout>}

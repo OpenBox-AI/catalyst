@@ -347,3 +347,39 @@ func TestSpecificWorkflowsStayScopedAfterAnEdit(t *testing.T) {
 		}
 	}
 }
+
+func TestHandoffRetiresViolationAfterRemoval(t *testing.T) {
+	f := handoffRulesFixture(t)
+	s, err := constraints.Load(f.scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	constraints.SetGoal(&s, "Plan a new feature")
+	if err := RefreshHandoff(t.Context(), &s); err != nil {
+		t.Fatal(err)
+	}
+	var ref string
+	for _, o := range s.FollowThrough.Items {
+		if o.Source == constraints.SourceRepo && o.Mode == "reminder" {
+			ref = o.Ref
+			break
+		}
+	}
+	work := constraints.TextHash("measured")
+	if !constraints.ReviseObligationWork(&s, ref, work) || !constraints.ObserveObligation(&s, ref, work, constraints.ObligationViolation) {
+		t.Fatal("record violation")
+	}
+	f.writeRules(t, f.repoFile, "version: 2\nrules:\n  - id: replacement\n    text: Use the design system for UI changes.\n", rulefile.Options{}, map[string]string{"replacement": ruleclass.Workflow})
+	for range 2 {
+		if err := RefreshHandoff(t.Context(), &s); err != nil {
+			t.Fatal(err)
+		}
+		old := constraints.RetiredViolations(s)
+		if len(old) != 1 || old[0].Ref != ref || old[0].Label != "" {
+			t.Fatalf("bad retired history: %+v", old)
+		}
+		if slices.ContainsFunc(constraints.OutstandingObligations(s), func(o constraints.Obligation) bool { return o.Ref == ref }) {
+			t.Fatal("removed rule still gates approval")
+		}
+	}
+}

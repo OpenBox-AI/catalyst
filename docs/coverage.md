@@ -19,7 +19,7 @@ All three adapters handle session start/end, prompts, pre-tool calls, tool resul
 | API error | `StopFailure` | No corresponding event | `StopFailure`, without error text |
 | Turn end | Reply, eligible thinking and usage | Reply, eligible thinking and usage | Reply and eligible thinking. Usage comes from telemetry. |
 | Pre-send model gate | No native hook | No native hook | `PreLLMCall` can refuse the request. `PostLLMCall` supplies finish metadata. |
-| Commit evidence | Git post-commit hook | Same | Same, with session lookup from tool-use ID. Live attribution remains unverified. |
+| Commit evidence | Git post-commit hook | Same | The [Git hook tests](../cmd/openbox/commitmuse_test.go) cover session lookup by tool-use ID. The Muse profile still reports `commit.binding` as unsupported. Live attribution remains unverified. |
 
 Claude's additional lifecycle hooks are [signals](../internal/adapters/claude-code/hookevent.go). `WorktreeCreate` is deliberately excluded because its stdout belongs to the worktree creator. Muse folds a child into the parent's run only when a journal link exists. [Muse fixtures and remaining gaps](../internal/adapters/muse/README.md)
 
@@ -36,6 +36,10 @@ Wire lineage and local memory are separate. A reported clear starts fresh on Cla
 | Claude Code | OTLP and turn records | Content depends on capture and the available local records. The macOS relay sees only traffic following the system PAC. |
 | Codex | OTLP completion records and turn deltas | The relay becomes the elected producer only after an observed call through the committed PAC. A shared-host request needs an unambiguous carrier. |
 | Muse Code | OTLP `model_call` records | Turn hooks do not carry usage. On measured Muse 1.4.15, the tool ignored the system PAC. The pre-send gate is separate from usage. |
+
+Browser Chats on macOS recognizes Claude conversation completions and ChatGPT conversation submissions with a valid conversation or first-message identifier. They use the privacy settings of Claude Code and Codex respectively. A first ChatGPT message remains separate if the server does not supply a usable conversation ID. Browser chats cannot elect the Codex tool relay. Codex Responses calls require their own thread identifier and election evidence.
+
+For Claude’s split requests, Catalyst matches a submitted prompt to a streamed text reply by conversation and assistant message ID. It keeps one pending prompt per conversation in memory for matching for up to ten minutes. An acknowledgment, a history read or an incomplete stream alone cannot establish a completed turn. Clients using other protocols or bypassing the system proxy may be absent. [Check the relay](operations.md#the-relay-is-optional-macos)
 
 One elected lane reports a model call. Hooks, telemetry and relay use distinct activity IDs so one producer cannot silently overwrite another. Capture-off omits bodies. A missing call or body is a coverage gap. [Lane architecture](architecture.md#model-call-lanes) · [Wire mapping](mapping.md#model-turns)
 
@@ -70,9 +74,7 @@ and team presence for the separate boundaries.
 ## Resource lane, vault and storage cleanup coverage
 
 The resource lane, the vault
-and storage cleanup
-run on macOS and Linux only; on
-Windows every hook step below is a no-op and the commands refuse. Every step
+run on macOS and Linux. Scratch storage also has a Windows implementation using the scheduled scanner. Native Windows qualification is pending. Every step
 fails open: a lane that is absent, slow or of another version lets the call go
 on, and none of these steps decides a governance verdict. A memory hold is
 applied only after the safety check and the local and per-call checks have let
@@ -82,33 +84,52 @@ the call through.
 |---|---|---|---|
 | Lease gate before a heavy shell command | `PreToolUse` on `Bash` | `PreToolUse` on its shell tools (`shell`, `exec_command`, `local_shell`) | `PreToolUse` on its shell tool |
 | Renew leases and pass on the lane's questions | `PostToolUse`, `UserPromptSubmit` (as `additionalContext`) | `PostToolUse`, `UserPromptSubmit` | `UserPromptSubmit`, `PreLLMCall` (its `PostToolUse` is async, so it only renews there) |
-| Release leases and hand leftovers to the collector | `SessionEnd` | `SessionEnd` (clamped to 3 s by Codex; the lane is asked first) | `SessionEnd` |
+| Run marker and process limit | `SessionStart`, through `CLAUDE_ENV_FILE` | none: it would have to change the command, and saved permission rules would stop matching | none, for the same reason |
+| Refuse an unchanged retry of a command that ran away | `PreToolUse` | `PreToolUse` | `PreToolUse` |
+| Tell the agent that a command was stopped | `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` | `PostToolUse`, `UserPromptSubmit` | `UserPromptSubmit`, `PreLLMCall` |
+| Remind once of an unfixed runaway | in the `Stop` hold (queued in Personal mode) | same | same |
+| Release resource leases | `SessionEnd` | `SessionEnd` (clamped to 3 s by Codex; the lane is asked first) | `SessionEnd` |
 | Scratch folder told at session start | `SessionStart`, and `TMPDIR` pointed at it through `CLAUDE_ENV_FILE` | `SessionStart`, told only (no session environment file) | `SessionStart`, told only |
 | Record paths a call created | `PreToolUse` / `PostToolUse` on write tools and shell commands | same | same |
 | Ask once to clean up | in the `Stop` hold (queued as an advisory in Personal mode) | in the `Stop` hold | in the `Stop` hold |
-| Move leftovers to the trash | `SessionEnd`, in a detached `openbox storage collect` | same (detached because Codex clamps `SessionEnd` to 3 s) | same (detached because Muse ends the hook as the session exits) |
-| Vault | `openbox vault run`, which any agent's shell can call; approval only in the OpenBox app, Touch ID on macOS | same | same |
+| Record an end for the observed run | `SessionEnd`, in a detached `openbox storage collect` | same (detached because Codex clamps `SessionEnd` to 3 s) | same (detached because Muse ends the hook as the session exits) |
+| Vault | `openbox vault run`, which any agent's shell can call; approval only in the Catalyst app, Touch ID on macOS | same | same |
 
 What these do not cover: a heavy command started outside a shell tool call
 (by the developer, or by a program the agent started earlier) gets no lease
 and is found only by the lane's sweep, then asked about; a path created by a
 glob, a variable or a template is not recorded, since what it becomes is not
-known before the call runs; a session that never sends `SessionEnd` keeps its
-scratch until `openbox storage collect` runs for it.
+known before the call runs; an end event alone cannot authorize a move. Only a managed producer can release verified disposable output automatically. Unclassified files remain available for review.
+
+### Runaway protection coverage
+
+The stop runs in the resource
+lane and is the same for every agent. What was tested so far:
+
+| | macOS arm64 | macOS x64 | Windows arm64 | Windows x64 |
+|---|---|---|---|---|
+| Claude Code | Automated tests only | Not tested | Not supported | Not supported |
+| Codex | Automated tests only, stop only | Not tested | Not supported | Not supported |
+| Muse Code | Automated tests only, stop only | Not tested | Not supported | Not supported |
+
+The automated tests end real, capped groups of processes and drive each agent's
+hook code. A capped replay of the incident behind this feature ended in about
+three seconds on macOS arm64. None of this runs a live agent session. Linux is
+built but not tested.
 
 ## 3. Bounded non-goals
 
 - Codex hosted tools and `write_stdin` can lack a pre-tool hook. Muse post-tool notices cannot stop an action that already ran.
-- A missing hook, model call, tool result or file event does not prove that nothing happened. OpenBox never synthesizes a successful result from silence.
+- A missing hook, model call, tool result or file event does not prove that nothing happened. Catalyst never synthesizes a successful result from silence.
 - Native hooks and model-call lanes cover different surfaces. Compaction signals do not reveal what was discarded. Subagent boundaries do not supply a complete process tree.
 - The macOS relay depends on system proxy participation. A client can bypass it. Filesystem access by other processes running as the developer remains outside this boundary.
-- Muse may fail open on a crashed, timed-out or malformed hook. Oversized events can bypass the hook entirely. Its session-log reconciliation can record this gap after the fact. Recorded fixtures and manual observations do not establish current live parity.
+- Muse’s gated hooks install a deny-only `onFailure` handler for crashes, timeouts and invalid answers. Missing or rejected hooks, a missing failure handler or oversized events can still leave a gap. Its session-log reconciliation can record this gap after the fact. Recorded fixtures and manual observations do not establish current live parity.
 
 ## 4. Enforcement posture
 
 ### Personal mode
 
-Catalyst checks active rules, goal alignment, protected paths and runtime security before dispatch. A first denial holds the action. Depending on the finding and the Autonomous judging setting, the acting agent or developer may authorize a matching retry. Reviewable security findings include an outbound personal-data transfer and a blocking bundled ATR match from a complete scan. The agent cannot release protected-path denials or explicit exact rule blocks. With Autonomous judging off, releasing an exact block requires separate system confirmation. Ordinary Ask rules remain eligible for agent review. Native permissions still apply. [Agent decisions for Catalyst denials](operations.md#agent-decisions-for-catalyst-denials)
+Catalyst checks active rules, goal alignment, protected paths and runtime security before dispatch. A first denial holds the action. For eligible findings Catalyst offers a correction first. Repeating the same action starts the usual review. Claude Code also accepts numbered replies in a background session’s main chat. This exception does not extend to print or SDK runs. Depending on the finding and the **Let my agent decide** setting, the acting agent or developer may authorize a matching retry. Reviewable security findings include an outbound personal-data transfer and a blocking bundled ATR match from a complete scan. The agent cannot release protected-path denials or explicit exact rule blocks. With that setting off, releasing an exact block requires separate system confirmation. Ordinary **Ask Me** rules are eligible for agent review only when it is on. Native permissions still apply. [Agent decisions for Catalyst denials](operations.md#agent-decisions-for-catalyst-denials)
 
 Claude Code and Codex receive the decision context where supported. Muse
 receives an ALLOW reason on its next context-capable hook when the tool event
@@ -134,17 +155,57 @@ Catalyst runs applicable exact rules locally. Jev evaluates eligible semantic ru
 | Judged check | Decisive violation | Jev is inconclusive | Check could not run |
 |---|---|---|---|
 | Repository or personal rule set to `warn` or `allow` | Warn | Recorded only | Warn |
-| Repository or personal asking rule (`acknowledge`, including judged `block` or `approve`) | Hold | Hold | Warn if `on_timeout` is `allow`, otherwise hold |
+| Repository or personal asking rule (`acknowledge`) | Hold | Warn | Warn if `on_timeout` is `allow`, otherwise hold |
+| Repository or personal rule written as `block` or `approve` | Hold | Hold | Warn if `on_timeout` is `allow`, otherwise hold |
 | Session rule | Hold | Recorded only | Warn |
 | Goal conflict | Hold under a blocking alignment policy, otherwise warn | Recorded only | Warn |
 
-A probation rule records what it would have done without holding the action. Workflow reminders supply context. Independent Jev security concerns are advisory. A deterministic protection or organization policy can still deny the same call. [Rule outcomes](../internal/adapters/common/hookflow/catalyst-action.go) · [Review and retry](operations.md#agent-decisions-for-catalyst-denials)
+An exact rule set to `warn` never holds a match: the action proceeds with a warning that names the rule. An exact check that cannot evaluate the action holds it whatever the rule's action, because it cannot rule the action out. An exact `block` or asking rule holds a match.
+
+A probation rule records what it would have done without holding the action. Workflow reminders supply context. A background Jev review is advisory. For a live Catalyst security check, an uncertain ATR or Proof finding can request one synchronous Jev decision. A risk result holds under Enforce and warns under Monitor. A safe result clears only the uncertainty. Off skips that check. A timeout, unavailable worker, full queue or inconclusive score records a gap. With a locked check or Lockdown the gap also holds under Enforce or warns under Monitor. Without either, an outage or timeout adds no notice. An inconclusive score warns the agent and lets the action run, except for a match on MCP shell syntax alone, which stays quiet. The answer window is at most eight seconds. A lane without a review channel retains its native enforcement behavior. A deterministic protection or organization policy can still deny the same call. [Rule outcomes](../internal/adapters/common/hookflow/catalyst-action.go) · [Review and retry](operations.md#agent-decisions-for-catalyst-denials)
+
+### What the Proof readers see
+
+The readers classify one tool call from its own arguments. Claude Code, Codex and Muse calls use the same readers.
+
+| Tool call | What is read |
+|---|---|
+| Native shell, including PowerShell and argument lists | The decoded command line |
+| File and patch tools | The operation and its target path. The text of an edit is never read as a command |
+| MCP tool with a command line | The command line, as for a native shell |
+| MCP tool with separate arguments, such as `kubectl` or a cloud API | The named arguments of the operations the readers know |
+| Message to another agent, a prompt or a result | Not read here. The ATR rules still scan it |
+| Any other tool, or arguments that do not decode | Not evaluated. The ATR rules still scan it |
+
+The home folder comes from the managed runtime. `$HOME` in a POSIX shell command, or a variable set from it, resolves to that folder. The working directory comes from the provider and only resolves relative names. It never makes a target safe. A live check follows links, so a sample folder that links to a credential file is still a credential read. The hosts do not supply an authenticated identity for a database or a cloud account, or a verified list of active agent files. Checks that need them do not run.
+
+Deleting the home folder or one of its main personal folders, such as Documents, is a finding. So is writing a macOS login item. Deleting a folder deeper inside or removing a login item is not. Self-protection denies a change to the Catalyst data folder from a POSIX shell, a file tool or the native PowerShell tool. It also refuses the same `openbox` commands in PowerShell as in a POSIX shell, and changes to a repository rule file under the same conditions. In PowerShell it does not read encoded commands or script files.
+
+A text rule can match a command that does nothing dangerous. For a [short list of closed forms](../internal/safety/proof/assemble/review.go), the readers prove what the whole call does and clear the named matches. Examples are a command that only prints text, a syntax check of a sudo policy and an SSH login. The match stays in the local record. Any other match on the same call still decides, and an organization that blocks the rule keeps its block.
+
+A command that sends a real-format secret to another computer is both a threat and a secret in a tool call. The stricter setting of those two checks applies. `Threat in tool call` must be on. Placeholders, loopback destinations and secrets that stay on the computer are not part of this.
+
+[Optional packs](operations.md#optional-production-packs) add rules for cloud accounts, databases, infrastructure stacks and Kubernetes clusters. No preset turns one on.
 
 ### Connected operations
 
-A tool name alone cannot verify a connected operation. The configured launch, the stored server identity and the stored tool definition must agree. For Muse, OpenBox can resolve an enabled local launch in the user settings. A competing project declaration, a remote launch or a missing tool record leaves the operation unverified. This check does not start a server or establish that the host sent a pre-action event.
+A tool name alone cannot verify a connected operation. The configured launch, the stored server identity and the stored tool definition must agree. For Muse, Catalyst can resolve an enabled local launch in the user settings. A competing project declaration, a remote launch or a missing tool record leaves the operation unverified. This check does not start a server or establish that the host sent a pre-action event.
 
-For a verified `run_command` operation, OpenBox checks a single `command` string using the configured absolute working directory. It keeps the native operation and checks the shell effects, including protected destinations. Extra arguments, missing working directories and unsupported tool contracts cannot establish a safe command. A text rule can still match quoted words even if the file analysis finds no write.
+For a verified `run_command` operation, Catalyst checks a single `command` string using the configured absolute working directory. It keeps the native operation and checks the shell effects, including protected destinations. Extra arguments, missing working directories and unsupported tool contracts cannot establish a safe command. A text rule can still match quoted words even if the file analysis finds no write.
+
+### Linked worktree cleanup
+
+Claude Code, Codex and Muse Code share the same shell checks. For a cleanup
+that copies a backup, changes directory and removes a linked Git worktree,
+Catalyst can resolve simple path assignments and quoted references without
+running the script. The directory change must be guarded by `set -e`.
+
+Catalyst verifies Git's registration, the shared Git directory and, for
+`git branch -d`, the branch checked out in the worktree being removed.
+It checks the backup destination against protected paths and applies the
+worktree's rules. A second clone with the same remote is a separate repository.
+If Catalyst cannot verify the cleanup location or repository, it holds the
+action. Force removal and arbitrary shell programs receive no special allowance.
 
 ### Standalone: the repository rule file
 
@@ -159,7 +220,7 @@ are guarded in both modes by the
 self-acknowledgement guard, which also refuses `openbox safety` except the
 read-only `openbox safety show`. Organization mode uses platform-authored policy.
 
-**Known limit.** File attribution depends on the tool input and the shell operations OpenBox recognizes. Self-protection also checks possible targets in ambiguous commands. The repository rule store is plaintext and shares the developer account's filesystem permissions. Inspect the effective rules with `openbox rules show --local` and check installation health with `openbox doctor`. [Self-protection coverage](../internal/constraints/selfack_test.go)
+**Known limit.** File attribution depends on the tool input and the shell operations Catalyst recognizes. Self-protection also checks possible targets in ambiguous commands. The repository rule store is plaintext and shares the developer account's filesystem permissions. Inspect the effective rules with `openbox rules show --local` and check installation health with `openbox doctor`. [Self-protection coverage](../internal/constraints/selfack_test.go)
 
 ## 5. Evidence: what is proven, and by what
 

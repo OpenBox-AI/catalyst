@@ -7,7 +7,7 @@ const base: TodayEntry = { ts: "2026-11-10T09:00:00Z", finding_id: "f", session_
 describe("findings", () => {
   it("reads a held prompt as blocked, never allowed", () => {
     expect(verdictOf({ ...base, tool: "", outcome: "held" })).toBe("BLOCK");
-    expect(outcomeText("held")).toBe("Held before it was sent");
+    expect(outcomeText("held")).toBe("Stopped before it was sent");
     expect(actionOf({ ...base, tool: "" })).toBe("Prompt");
   });
 

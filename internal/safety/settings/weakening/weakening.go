@@ -632,6 +632,12 @@ func (s Seals) put(scope, key, sig string) {
 // whatever it does: a raise that leaves the earlier confirmed lowering's seal
 // valid is not a raise, so nothing is written and the error says why.
 func (p *Plan) Execute(summary string) (Seals, error) {
+	return p.ExecuteAfterConfirmation(summary, nil)
+}
+
+// ExecuteAfterConfirmation runs prepare once after consent, before revoking
+// earlier generations. A cancelled login must keep the old deployment valid.
+func (p *Plan) ExecuteAfterConfirmation(summary string, prepare func() error) (Seals, error) {
 	out := Seals{}
 	var toAdvance []int
 	sealing := false
@@ -649,6 +655,9 @@ func (p *Plan) Execute(summary string) (Seals, error) {
 		}
 	}
 	if len(toAdvance) == 0 {
+		if prepare != nil {
+			return out, prepare()
+		}
 		return out, nil
 	}
 	s, err := current()
@@ -714,6 +723,11 @@ func (p *Plan) Execute(summary string) (Seals, error) {
 		}
 		for j, i := range confirmIdx {
 			out.put(p.items[i].Scope, p.items[i].Key, sigs[j])
+		}
+	}
+	if prepare != nil {
+		if err := prepare(); err != nil {
+			return nil, err
 		}
 	}
 	want := map[string]uint64{}

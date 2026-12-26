@@ -1,6 +1,6 @@
-# Deploying the Codex requirements via MDM (macOS)
+# Deploying the Codex requirements via fleet management
 
-Codex reads managed configuration from the `com.openai.codex` preference domain
+On macOS, Codex reads managed configuration from the `com.openai.codex` preference domain
 as base64-encoded TOML, which is how Jamf, Fleet and Kandji deliver it.
 
 Generate the payload value:
@@ -16,9 +16,9 @@ workflow.
 On Linux, deploy the file itself to `/etc/codex/requirements.toml`, root-owned
 and mode 0644; readable by the developer, writable only by root. A requirements
 file the developer can edit provides no mandate. On Windows, deploy it to the
-path in [Where OpenBox's hooks go](../README.md#where-openboxs-hooks-go).
+path in [Where Catalyst's hooks go](../README.md#where-catalysts-hooks-go).
 
-`openbox init` reads and writes OpenBox's hooks only in the requirements file
+`openbox init` reads and writes Catalyst's hooks only in the requirements file
 itself (`/etc/codex/requirements.toml` on macOS and Linux), between the
 `# BEGIN OpenBox managed hooks` and `# END OpenBox managed hooks` lines; it
 does not read a payload delivered through the preference domain.

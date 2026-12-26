@@ -148,11 +148,11 @@ func TestLocalGate_DenyRendersQuotedConstraint_Claude(t *testing.T) {
 	t.Setenv(devconfig.EnvContentCapture, "1")
 	const sid = "sess-align-deny"
 	w := seedAlignment(t, sid)
-	decision, reason := denyOf(t, runHookOut(t, "PreToolUse", w.backendEdit(sid, "toolu_1")))
+	decision, reason := denyOf(t, heldHook(t, w.backendEdit(sid, "toolu_1")))
 	if decision != ccDecisionDeny {
 		t.Fatalf("permissionDecision = %q", decision)
 	}
-	for _, want := range []string{"C-2", "do not change example-backend", "C-3", "only work on frontend code", "login-request.dto.ts", "Revise the proposed action"} {
+	for _, want := range []string{"C-2", "do not change example-backend", "C-3", "only work on frontend code", "login-request.dto.ts", "Stop and ask the developer here in chat"} {
 		if !strings.Contains(reason, want) {
 			t.Errorf("deny reason missing %q:\n%s", want, reason)
 		}

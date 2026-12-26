@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/activation"
@@ -46,16 +49,22 @@ func systemPACURL(addr string) string { return "http://" + addr + "/proxy.pac" }
 // as the activation record's Providers: Codex's election reads it.
 func (a *app) runSystemPACActivation(homeDir, addr, caPath string, providers []string) activation.Outcome {
 	pacURL := systemPACURL(addr)
+	if a.managedRelay {
+		if addr != transport.DefaultAddr {
+			return activation.Outcome{Class: activation.Failed, Reason: "invalid relay address"}
+		}
+		caPath = managedRootPEM()
+	}
 	caPEM, err := os.ReadFile(caPath)
-	if err != nil {
+	if err != nil && !(a.managedRelay && os.IsNotExist(err)) {
 		return activation.Outcome{Class: activation.Failed,
 			Reason: fmt.Sprintf("reading the CA certificate at %s: %v", caPath, err)}
 	}
-	if entry, active := systemPACAlreadyActive(homeDir, pacURL, caPEM, providers); active {
+	if entry, active := systemPACAlreadyActive(homeDir, pacURL, caPEM, providers); active && (!a.managedRelay || entry.ManagedRelay) {
 		return activation.Outcome{Class: activation.Activated, Entry: entry}
 	}
 	outcome, err := activateSystemPACFn(context.Background(), systemPACRunner, activation.Plan{
-		HomeDir:   homeDir,
+		ManagedRelay: a.managedRelay, HomeDir: homeDir,
 		PACURL:    pacURL,
 		CAPath:    caPath,
 		CAPEM:     caPEM,
@@ -67,7 +76,32 @@ func (a *app) runSystemPACActivation(homeDir, addr, caPath string, providers []s
 	if err != nil {
 		return activation.Outcome{Class: activation.Failed, Reason: err.Error()}
 	}
+	if a.managedRelay && !a.machine && outcome.Class == activation.NeedsAdmin {
+		if err := a.finishRelayPlan(outcome.AdminPlan); err != nil {
+			return activation.Outcome{Class: activation.Failed, Reason: err.Error()}
+		}
+		entry, err := activation.LoadSystemEntry(homeDir)
+		if err != nil || entry == nil || entry.Pending || !entry.PACActivated {
+			return activation.Outcome{Class: activation.Failed, Reason: "Relay activation not confirmed"}
+		}
+		return activation.Outcome{Class: activation.Activated, Entry: entry}
+	}
 	return outcome
+}
+
+func managedRootPEM() string {
+	return filepath.Join(filepath.Dir(devconfig.AdminEnginePath()), "relay", "root.pem")
+}
+
+func (a *app) finishRelayPlan(path string) error {
+	result, reason := elevateAdminApply(a, path)
+	if result != elevationApplied {
+		return fmt.Errorf("Relay needs administrator approval. Retry from OpenBox. %s", reason)
+	}
+	if a.runAdminFinalize([]string{"--plan", path}) != exitOK {
+		return fmt.Errorf("Relay administrator step not confirmed")
+	}
+	return nil
 }
 
 // systemPACAlreadyActive is the second-invocation skip: a second `init` must
@@ -91,33 +125,41 @@ func (a *app) runSystemPACActivation(homeDir, addr, caPath string, providers []s
 //     store -- a hand-removed trust entry must not read as still active.
 func systemPACAlreadyActive(homeDir, pacURL string, caPEM []byte, providers []string) (*activation.SystemEntry, bool) {
 	entry, err := activation.LoadSystemEntry(homeDir)
-	if err != nil || entry == nil || !entry.PACActivated || entry.PACURL != pacURL {
+	if err != nil || entry == nil || entry.Pending || entry.Failed || entry.Declined || entry.AdminPlan != "" || !entry.PACActivated || entry.PACURL != pacURL {
 		return entry, false
 	}
 	if !sameProviderSet(entry.Providers, providers) {
 		return entry, false
 	}
-	if entry.CATrust == nil || entry.CATrust.SHA1 == "" {
-		return entry, false
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return entry, verifyRelayConfiguration(ctx, entry, caPEM) == ""
+}
+
+func verifyRelayConfiguration(ctx context.Context, entry *activation.SystemEntry, caPEM []byte) string {
 	currentSHA1, err := activation.SHA1Fingerprint(caPEM)
-	if err != nil || currentSHA1 != entry.CATrust.SHA1 {
-		return entry, false
+	if err != nil || entry.CATrust == nil || currentSHA1 != entry.CATrust.SHA1 {
+		return "The relay certificate has changed."
 	}
-	live, err := liveSystemPACFn(context.Background(), systemPACRunner)
+	live, err := liveSystemPACFn(ctx, systemPACRunner)
 	if err != nil || len(live) == 0 {
-		return entry, false
+		return "Cannot verify the macOS proxy settings."
 	}
 	for _, scope := range live {
-		if !scope.URLPresent || scope.URL != pacURL {
-			return entry, false
+		if !scope.Enabled || !scope.URLPresent || scope.URL != entry.PACURL {
+			return "The macOS proxy is disabled or points elsewhere."
 		}
 	}
-	present, err := activation.CATrustVerified(context.Background(), systemPACRunner, *entry.CATrust)
+	present, err := activation.CATrustVerified(ctx, systemPACRunner, *entry.CATrust)
 	if err != nil || !present {
-		return entry, false
+		return "Cannot verify relay certificate trust."
 	}
-	return entry, true
+	if entry.ManagedRelay {
+		if err := verifyRelayTLS(ctx, transport.DefaultAddr, caPEM, entry.Providers, true); err != nil {
+			return "Cannot verify the protected Relay TLS connection."
+		}
+	}
+	return ""
 }
 
 // retireCodexProxyArm commits Codex's removal from the system-PAC record, the
@@ -161,28 +203,42 @@ func sameProviderSet(a, b []string) bool {
 // work. A machine that never activated system PAC (LoadSystemEntry returns
 // nil) never calls the Runner seam at all.
 //
-// A declined or failed deactivate leaves the OS-side trust/PAC settings as
-// they are; the CA key is still deleted right after this returns (by
-// purgeLaneData), because a trusted cert with no matching key cannot mint
-// anything new, even though the System keychain may still list a now-
-// dangling trust entry -- the printed manual command (with its SHA-1) is how
-// a developer clears that entry by hand.
-//
 // It reports whether the system record must be KEPT: true when the proxy
 // settings or the CA trust were not restored, so the record is still the
 // only description of what is left on the machine. doctor reads it, and a
 // second `openbox uninstall` retries from it.
 func (a *app) deactivateSystemPAC(home string) (keepRecord bool) {
+	a.relayCleanupErr = nil
 	entry, err := activation.LoadSystemEntry(home)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "warning: could not read the system PAC record: %v\n", err)
+		a.relayCleanupErr = fmt.Errorf("Could not read the system proxy record: %w", err)
 		return true
+	}
+	if a.managedRelay && (entry == nil || len(entry.Scopes) == 0 && (entry.CATrust == nil || entry.CATrust.SHA1 == "")) {
+		entry, err = orphanRelayEntry(home)
+		if err != nil {
+			fmt.Fprintf(a.stderr, "Relay cleanup pending: %v\n", err)
+			a.relayCleanupErr = err
+			return true
+		}
 	}
 	if entry == nil {
 		return false
 	}
 	if a.machine {
 		return a.planSystemPACDeactivation(home, entry)
+	}
+	if a.managedRelay {
+		plan, err := activation.PlanSystemPACDeactivation(home, *entry)
+		if err == nil {
+			err = a.finishRelayPlan(plan.AdminPlan)
+		}
+		if err != nil {
+			a.printSystemPACDeactivateFailed(entry, err.Error(), nil)
+			return true
+		}
+		return false
 	}
 	report, runErr := deactivateSystemPACFn(context.Background(), systemPACRunner, *entry)
 	switch {
@@ -210,6 +266,15 @@ func (a *app) deactivateSystemPAC(home string) (keepRecord bool) {
 	}
 }
 
+// relayCleanupMessage names what stopped the Relay cleanup, so the developer
+// can act on it: a leftover certificate needs a different fix from a proxy.
+func (a *app) relayCleanupMessage(action string) string {
+	if a.relayCleanupErr == nil {
+		return fmt.Sprintf("Relay cleanup pending. Retry %s.", action)
+	}
+	return fmt.Sprintf("Relay cleanup pending. %s. Then retry %s.", strings.TrimRight(a.relayCleanupErr.Error(), "."), action)
+}
+
 // printSystemPACDeactivateFailed is the exact-manual-commands-with-SHA-1
 // report line uninstall prints when deactivation cannot finish. manual is
 // the library's own command list when it has one (declined/failed at the authorize stage);
@@ -223,6 +288,10 @@ func (a *app) deactivateSystemPAC(home string) (keepRecord bool) {
 // fingerprint alone and needs no file.
 func (a *app) printSystemPACDeactivateFailed(entry *activation.SystemEntry, reason string, manual []string) {
 	a.adminPending = true
+	if a.managedRelay {
+		a.row("system PAC", "Relay cleanup pending (%s). Retry openbox relay disable and verify proxy and trust settings.", reason)
+		return
+	}
 	a.nextRowStep = &rowStepOverride{status: "needs_admin", fields: map[string]any{"manual": manualOrFingerprint(entry, manual)}}
 	a.row("system PAC", "NOT restored (%s); the OS-side proxy settings and/or CA trust are left", reason)
 	a.row("", "as they are. Its CA key is deleted below regardless, so a leaked trust entry")
@@ -244,6 +313,9 @@ func (a *app) printSystemPACDeactivateFailed(entry *activation.SystemEntry, reas
 // (transport.ReissueIfNeeded), and reports exactly once, only when it
 // actually reissued something.
 func (a *app) reissueLegacyCAIfNeeded() error {
+	if a.managedRelay {
+		return nil
+	}
 	openboxHome, err := devconfig.Home()
 	if err != nil {
 		return err
@@ -307,13 +379,12 @@ func (a *app) printSystemPACActive(o activation.Outcome) {
 	}
 	a.row("system PAC", "ACTIVE; %s", url)
 	a.note(
-		"Desktop apps and browser sessions on this machine's governed hosts now pass",
-		"through a local relay that decrypts them with an OpenBox-held key.",
+		"Apps and browsers that follow the system proxy send traffic for governed",
+		"hosts through a local relay that decrypts it with an OpenBox-held key.",
 		"A claude.ai chat (browser or the Claude app) is RECORDED as its own session,",
 		"one per conversation, prompt and reply included under content_capture.",
-		"The CA is unconstrained: a leaked ~/.openbox key could mint a certificate for",
-		"any site this Mac trusts it for. File mode 0600 is the protection;",
-		"`openbox uninstall` removes it.",
+		"The protected signing key is local to this Mac. Relay only issues certificates",
+		"for approved hosts. Use openbox relay disable to remove its trust.",
 		"`; DIRECT` in the PAC means a stopped relay lets that traffic through",
 		"uninspected -- this is not egress control.",
 		"You were asked for your sudo password once; macOS may have asked once more",
@@ -328,10 +399,11 @@ func (a *app) printSystemPACActive(o activation.Outcome) {
 	)
 	if o.Entry != nil && slices.Contains(o.Entry.Providers, "codex") {
 		a.note(
-			"Codex is routed through the relay too, and its rows also cover chatgpt.com in the",
-			"browser: that traffic is decrypted, skipped (no session carrier) and kept raw in",
-			fmt.Sprintf("the local trace for %d days. Codex's model calls stay with its telemetry lane until", devconfig.RetentionDays()),
-			"the relay has seen one.",
+			"The relay decrypts chatgpt.com traffic from browsers and the ChatGPT app.",
+			fmt.Sprintf("That traffic is kept raw in the local trace for %d days.", devconfig.RetentionDays()),
+			"Supported chats with a valid conversation or first-message ID are recorded",
+			"under Codex privacy settings. Other requests do not create chat sessions.",
+			"Codex model calls stay on telemetry until the relay sees a Codex call.",
 		)
 	}
 }
@@ -352,7 +424,7 @@ func (a *app) printSystemPACNotActive(o activation.Outcome, stays string) {
 		a.adminStep(fields, o.AdminPlan)
 	}
 	a.nextRowStep = &rowStepOverride{status: "needs_admin", fields: fields}
-	a.row("system PAC", "NOT activated (%s); %s; run these to finish:", reason, stays)
+	a.row("system PAC", "NOT activated (%s); %s", reason, stays)
 	for _, cmd := range o.Manual {
 		a.row("", "  %s", cmd)
 	}
@@ -362,12 +434,8 @@ func (a *app) printSystemPACNotActive(o activation.Outcome, stays string) {
 	a.note(
 		"Once activated, desktop apps and browser sessions on this machine's governed",
 		"hosts would pass through a local relay that decrypts them with an",
-		"OpenBox-held key. The CA is unconstrained: a leaked ~/.openbox key could mint",
-		"a certificate for any site this Mac trusts it for. File mode 0600 is the",
-		"protection; `openbox uninstall` removes it. `; DIRECT` in the PAC means a",
-		"stopped relay lets that traffic through uninspected -- this is not egress",
-		"control. You will be asked for your sudo password once; macOS may ask once",
-		"more to confirm the trust change.",
+		"OpenBox-held key. A protected key and administrator approval are required.",
+		"If Relay is unavailable, verify that normal network settings were restored.",
 	)
 }
 
@@ -417,7 +485,7 @@ func (a *app) reportSystemPAC() {
 	for _, scope := range live {
 		state := "off"
 		switch {
-		case scope.URLPresent && entry.PACURL != "" && scope.URL == entry.PACURL:
+		case scope.Enabled && scope.URLPresent && entry.PACURL != "" && scope.URL == entry.PACURL:
 			state = "ours"
 		case scope.URLPresent && scope.Enabled:
 			state = "not ours"
@@ -462,12 +530,21 @@ func adminCommand(plan string) []string {
 	return []string{"openbox", "admin-apply", "--plan", plan}
 }
 
-// adminStep adds the admin plan to a needs_admin step's fields and to the
-// run's follow-ups.
-func (a *app) adminStep(fields map[string]any, plan string) {
+// Desktop runs the first named step, verifies it, then retries uninstall to
+// inventory what remains. Only that step may proceed under the lifecycle lock.
+func (a *app) adminPlanFields(fields map[string]any, plan string) {
+	if s := a.protection; s != nil && s.Phase == "uninstalling" && s.AdminPlan == "" {
+		s.AdminPlan = plan
+	}
 	fields["plan"] = plan
 	fields["command"] = adminCommand(plan)
 	fields["finalize"] = []string{"openbox", "admin-finalize", "--plan", plan}
+}
+
+// adminStep adds the admin plan to a needs_admin step's fields and to the
+// run's follow-ups.
+func (a *app) adminStep(fields map[string]any, plan string) {
+	a.adminPlanFields(fields, plan)
 	a.followUp("admin", "approve the system proxy and CA trust change as an administrator", map[string]any{
 		"plan": plan, "command": adminCommand(plan),
 	})
@@ -479,6 +556,12 @@ func (a *app) adminStep(fields map[string]any, plan string) {
 func (a *app) planSystemPACDeactivation(home string, entry *activation.SystemEntry) bool {
 	report, err := activation.PlanSystemPACDeactivation(home, *entry)
 	if err != nil {
+		if a.managedRelay {
+			// No plan was written, so there is no administrator step to wait for.
+			fmt.Fprintf(a.stderr, "Relay cleanup pending: %v\n", err)
+			a.relayCleanupErr = err
+			return true
+		}
 		a.printSystemPACDeactivateFailed(entry, err.Error(), nil)
 		return true
 	}

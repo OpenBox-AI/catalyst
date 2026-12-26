@@ -25,9 +25,16 @@ type Record struct {
 	// Command is the blocked action's command with secrets removed, kept in
 	// the local journal only while content capture is on, so the developer's
 	// review can name it. It is never delivered: delivery sends Safety alone.
-	Command   string `json:"command,omitempty"`
-	DisplayID string `json:"-"`
-	Reason    string `json:"-"`
+	Command string `json:"command,omitempty"`
+	// Proofs contains only bounded observation digests. Like Command these
+	// remain local and are excluded from the delivered Safety map.
+	Proofs []string `json:"proofs,omitempty"`
+	// InvocationID is the hook run that recorded the finding, so a local count
+	// can tell that a refusal in the trace and this finding are one block. It
+	// stays in the local journal.
+	InvocationID string `json:"invocation_id,omitempty"`
+	DisplayID    string `json:"-"`
+	Reason       string `json:"-"`
 }
 
 // RecordVersion is the finding_record version.
@@ -35,6 +42,9 @@ const RecordVersion = 1
 
 // MaxCommandBytes bounds Record.Command.
 const MaxCommandBytes = 1024
+
+// MaxProofs bounds the local contribution to less than 4 KiB.
+const MaxProofs = 48
 
 // safetyKeys are openbox_safety's keys and whether each is required.
 var safetyKeys = map[string]bool{
@@ -83,12 +93,21 @@ func (r Record) Validate() error {
 		return fmt.Errorf("store: invalid delivery origin")
 	case r.RunGeneration < 0 || len(r.RunID) > 128:
 		return fmt.Errorf("store: invalid delivery run")
+	case len(r.Proofs) > MaxProofs:
+		return fmt.Errorf("store: too many proof digests")
 	case len(r.Command) > MaxCommandBytes:
 		return fmt.Errorf("store: command is longer than %d bytes", MaxCommandBytes)
+	case len(r.InvocationID) > 128:
+		return fmt.Errorf("store: invocation_id is longer than 128 bytes")
 	case !hex16.MatchString(r.RequestID):
 		return fmt.Errorf("store: request_id %q", r.RequestID)
 	case !hex64.MatchString(r.DedupeKey):
 		return fmt.Errorf("store: dedupe_key %q", r.DedupeKey)
+	}
+	for _, ref := range r.Proofs {
+		if !hex64.MatchString(ref) {
+			return fmt.Errorf("store: invalid proof digest")
+		}
 	}
 	for k := range r.Safety {
 		if _, ok := safetyKeys[k]; !ok {

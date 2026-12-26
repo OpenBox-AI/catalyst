@@ -17,9 +17,13 @@ import (
 
 	"github.com/gofrs/flock"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig"
 	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig/approvalsigtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/activation"
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/backend"
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/devicelogin"
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/devinit"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/earned"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/settings/weakening"
 )
@@ -712,5 +716,114 @@ func TestDoctorNamesAPlantedNextItemWithoutCallingTheStoreUnusable(t *testing.T)
 	}
 	if strings.Contains(got, "UNUSABLE") || strings.Contains(got, "genPrefix") || strings.Count(got, "BLOCKED") != 1 {
 		t.Fatalf("doctor reports more than the one blocked key:\n%s", got)
+	}
+}
+
+func TestKeychainEnrollment(t *testing.T) {
+	exerciseEnrollment(t, keychainGenerations{kc: newMemKeychain()})
+}
+
+func TestEnrollmentBeforeBrowserLogin(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		admin   elevation
+		consent error
+		want    int
+	}{
+		{"admin refused", elevationDeclined, nil, 0},
+		{"deployment refused", elevationApplied, errNotConfirmed, 0},
+		{"approved", elevationApplied, nil, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateStandaloneHome(t)
+			if tc.admin != elevationApplied {
+				withElevation(t, tc.admin)
+			}
+			t.Cleanup(approvalsig.SetSigner(platformApprovalSigner()))
+			t.Cleanup(weakening.SetStore(keychainGenerations{kc: newMemKeychain()}))
+			old := devconfig.RequireEnrollment
+			devconfig.RequireEnrollment = true
+			t.Cleanup(func() { devconfig.RequireEnrollment = old })
+			prompts := fakeConfirm(t, tc.consent)
+			a, _, stderr := standaloneTestApp(t)
+			lf := installLoginFakes(a)
+			scriptedAuth(t, a, "https://api.example", "https://core.example/path", "alpha")
+			code := a.run([]string{"auth"})
+			if len(lf.logins) != tc.want || (code == exitOK) != (tc.want == 1) {
+				t.Fatalf("login calls %d, exit %d: %s", len(lf.logins), code, stderr)
+			}
+			if tc.want == 1 {
+				if len(*prompts) != 1 || !strings.Contains((*prompts)[0], "https://core.example/path") || !strings.Contains((*prompts)[0], "https://api.example") {
+					t.Fatal("missing destination consent")
+				}
+				if _, token, err := devconfig.LoginFor("https://api.example", "alpha"); err != nil || token == "" {
+					t.Fatal("saved login unverified", err)
+				}
+				lf.login = func() (*devicelogin.Result, error) { return nil, errors.New("cancelled") }
+				scriptedAuth(t, a, "https://changed.example", "https://changed.example", "beta")
+				if a.run([]string{"auth"}) == exitOK {
+					t.Fatal("cancelled change succeeded")
+				}
+				if _, token, err := devconfig.LoginFor("https://api.example", "alpha"); err != nil || token == "" {
+					t.Fatal("cancelled change displaced working enrollment", err)
+				}
+				if _, _, _, code := a.requireStoredLogin(t.Context(), "https://changed.example"); code == exitOK || len(lf.refreshes) != 0 {
+					t.Fatal("refresh reached unapproved backend")
+				}
+				if _, _, _, code := a.requireStoredLogin(t.Context(), "https://api.example"); code != exitOK || len(lf.refreshes) != 1 {
+					t.Fatal("approved refresh failed", stderr.String())
+				}
+				if _, token, err := devconfig.LoginFor("https://api.example", "alpha"); err != nil || token != testRefresh2 {
+					t.Fatal("rotation lost the approved deployment", err)
+				}
+
+			}
+		})
+	}
+}
+
+func TestEnrollmentUpgradeAndOfflineReuse(t *testing.T) {
+	isolateStandaloneHome(t)
+	t.Cleanup(approvalsig.SetSigner(platformApprovalSigner()))
+	t.Cleanup(weakening.SetStore(keychainGenerations{kc: newMemKeychain()}))
+	old := devconfig.RequireEnrollment
+	devconfig.RequireEnrollment = true
+	t.Cleanup(func() { devconfig.RequireEnrollment = old })
+	fakeConfirm(t, nil)
+	a, _, stderr := testApp(nil)
+	installLoginFakes(a)
+	scriptedAuth(t, a, "https://api.example", "https://core.example/path", "alpha")
+	if a.run([]string{"auth"}) != exitOK {
+		t.Fatal(stderr.String())
+	}
+	for _, tool := range []string{"claude-code", "codex", "muse"} {
+		t.Run(tool, func(t *testing.T) {
+			seedCredentials(t, tool)
+			if _, err := devconfig.ResolveCredentialsFor(tool); err == nil {
+				t.Fatal("unverified credentials used")
+			}
+			withMuseRunner(t, museVersion("1.4.0"))
+			reg := &fakeReg{reg: &backend.Registration{AgentID: testAgentIDFor(t, tool), AgentName: "dev", APIKey: mintedKeyPrefix + "test", Identity: backend.WorkloadIdentityInfo{Method: devconfig.IdentityMethodKeycloakWorkload}}}
+			b, _, out := testApp(nil)
+			b.newRegistrar = func(url, _, _ string) devinit.Registrar {
+				if url != "https://api.example" {
+					t.Fatal("registration moved")
+				}
+				return reg
+			}
+			b.newPrompt = declineAdopt(t)
+			if b.run([]string{"init", "--provider", tool}) != exitOK || reg.create != 1 {
+				t.Fatal("fresh registration failed", out.String())
+			}
+			c, err := devconfig.ResolveCredentialsFor(tool)
+			if err != nil || c.BaseURL != "https://core.example/path" {
+				t.Fatal("registration was not verified", err)
+			}
+			b.newRefresh = panicRefresh
+			b.newPrompt = panicPrompt(t)
+			if b.run([]string{"init", "--provider", tool}) != exitOK || reg.create != 1 {
+				t.Fatal("verified reuse failed", out.String())
+			}
+		})
 	}
 }

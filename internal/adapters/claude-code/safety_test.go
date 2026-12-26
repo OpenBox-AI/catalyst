@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig/devconfigtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 	"github.com/openbox-ai/openbox-shift-left/internal/client"
 	"github.com/openbox-ai/openbox-shift-left/internal/client/fakecore"
@@ -83,8 +84,15 @@ func spooledRaw(t *testing.T, spool string) [][]byte {
 // content capture on, so the inbox holds every event the session produced.
 func deliverSpool(t *testing.T, srv *fakecore.Server, spool string) {
 	t.Helper()
-	cl, err := client.New(client.Config{BaseURL: srv.URL(), APIKey: fakecore.APIKey(),
-		WorkloadPrivateKey: fakecore.WorkloadPrivateKey(), ContentCapture: client.FixedContentCapture(true)})
+	creds, err := hookflow.ResolveCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if creds.BaseURL != srv.URL() {
+		t.Fatal("test spool destination changed")
+	}
+	creds.ContentCaptureEnabled = true
+	cl, err := creds.NewClient(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +179,7 @@ func TestClaudeSafetyPromptHeldWithoutContent(t *testing.T) {
 	srv, spool := alignEnv(t)
 	settingstest.LockAtBlock(t, settingstest.PreviousDefaultBlocks...)
 	t.Setenv(devconfig.EnvContentCapture, "1")
-	t.Setenv(devconfig.EnvSecretDetection, "0")
+	devconfigtest.ConfirmSecretDetectionOff(t)
 	marker := "ghp_" + strings.Repeat("aB3d", 9)
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "sess-safety-prompt",
 		"cwd": t.TempDir(), "prompt": atrTestPrompt + " Test fixture: " + marker})
@@ -209,7 +217,7 @@ func TestClaudeSafetySecretToolInputNeverUsesVerbatimShell(t *testing.T) {
 	srv, spool := alignEnv(t)
 	settingstest.LockAtBlock(t, settingstest.PreviousDefaultBlocks...)
 	t.Setenv(devconfig.EnvContentCapture, "1")
-	t.Setenv(devconfig.EnvSecretDetection, "0")
+	devconfigtest.ConfirmSecretDetectionOff(t)
 	marker := "ghp_" + strings.Repeat("aB3d", 9)
 	cwd := t.TempDir()
 	target := filepath.Join(cwd, "notes", "deploy.txt")

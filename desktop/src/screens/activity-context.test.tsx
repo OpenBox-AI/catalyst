@@ -20,9 +20,10 @@ const activity = (items: ActivityGroup[], number = 1, total = 7) => ({ lines: [d
 const emptyToday = { lines: [doc({ date: "2026-11-09", since: "2026-11-09T00:00:00Z", blocked: [], allowed: [], watched: [], acknowledged: [], scanner: "ready", model_service: "ready", blocked_page: pageInfo(0), allowed_page: pageInfo(0) })] };
 const emptyRules = { lines: [doc({ window: "7d", since: "2026-11-02T00:00:00Z", rules: [], settings_file: "", page: pageInfo(0) })] };
 const toolbar = () => document.querySelector('[data-slot="toolbar"]') as HTMLElement;
+const filter = (label: string) => within(toolbar()).getByRole("radiogroup", { name: label });
+const chosen = (label: string) => within(filter(label)).getAllByRole("radio").find((radio) => radio.getAttribute("aria-checked") === "true")?.textContent;
 function choose(label: string, option: string) {
-  fireEvent.pointerDown(within(toolbar()).getByRole("combobox", { name: label }), { button: 0, ctrlKey: false, pointerType: "mouse" });
-  fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: option }));
+  fireEvent.click(within(filter(label)).getByRole("radio", { name: option }));
 }
 
 describe("Activity review context", () => {
@@ -38,7 +39,7 @@ describe("Activity review context", () => {
     });
     renderWith(<Activity onOpenFinding={() => undefined} />, cli);
     await screen.findByText("Review task 1");
-    choose("Period", "Last 7 Days");
+    choose("Period", "Last 7 days");
     choose("Agent", "Codex");
     await screen.findByText("Review task 1");
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -49,19 +50,19 @@ describe("Activity review context", () => {
     expect(cli.calls.length).toBe(reads);
 
     fireEvent.click(screen.getByRole("tab", { name: "Findings" }));
-    await screen.findByText("Nothing blocked today");
+    await screen.findByText("No findings");
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("tab", { name: "Rule Activity" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Rule activity" }));
     await waitFor(() => expect(cli.argsOf()).toContain(`review --since 7d --as-of ${AS_OF}`));
-    choose("Period", "Last 30 Days");
+    choose("Period", "Last 30 days");
     await waitFor(() => expect(cli.argsOf()).toContain(`review --since 30d --as-of ${AS_OF}`));
-    fireEvent.click(screen.getByRole("tab", { name: "Goal Checks" }));
-    expect(within(toolbar()).getByRole("combobox", { name: "Period" }).textContent).toBe("Last 7 Days");
-    expect(within(toolbar()).getByRole("combobox", { name: "Agent" }).textContent).toBe("Codex");
+    fireEvent.click(screen.getByRole("tab", { name: "Goal checks" }));
+    expect(chosen("Period")).toBe("Last 7 days");
+    expect(chosen("Agent")).toBe("Codex");
     expect(within(screen.getByRole("tabpanel")).getByText("Review task 7")).toBeTruthy();
     expect(within(screen.getByRole("tabpanel")).getByRole("button", { name: "2" }).getAttribute("aria-current")).toBe("page");
     // Back on Rule Activity, its own period is kept too.
-    fireEvent.click(screen.getByRole("tab", { name: "Rule Activity" }));
-    expect(within(toolbar()).getByRole("combobox", { name: "Period" }).textContent).toBe("Last 30 Days");
+    fireEvent.click(screen.getByRole("tab", { name: "Rule activity" }));
+    expect(chosen("Period")).toBe("Last 30 days");
   });
 });

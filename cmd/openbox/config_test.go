@@ -95,6 +95,17 @@ func TestConfigGetSourcesAndReadOnly(t *testing.T) {
 	if v := configValueOf(t, requireMachineLines(t, out)[0], "", "safety.preset"); v["value"] != "lockdown" || v["read_only"] != true || v["source"] != "managed" {
 		t.Fatalf("safety.preset under a managed lock = %v", v)
 	}
+
+	// managed mode lock: the locked mode is reported over dev.json's, as managed
+	modeLock := filepath.Join(t.TempDir(), "managed-mode.json")
+	if err := os.WriteFile(modeLock, []byte(`{"mode":"cloud","locked":["mode"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(devconfig.EnvManagedConfig, modeLock)
+	_, out, _ = configRun(t, "", "get", "--json", "--provider", "claude-code")
+	if v := configValueOf(t, requireMachineLines(t, out)[0], "claude-code", "mode"); v["value"] != "cloud" || v["read_only"] != true || v["source"] != "managed" || v["reason"] != modeLock {
+		t.Fatalf("mode under a managed lock = %v", v)
+	}
 }
 
 // A standalone dev.json as init writes it (mode, agent id, telemetry on, no
@@ -182,6 +193,32 @@ func TestConfigSetChangesOnlyWhatItNames(t *testing.T) {
 	cfg, err := devconfig.Load(mustDevPath(t, "claude-code"))
 	if err != nil || cfg.ContentCapture == nil || *cfg.ContentCapture || cfg.Findings == nil || !*cfg.Findings {
 		t.Fatalf("cfg = %+v (%v)", cfg, err)
+	}
+}
+
+func TestConfigSetMultiplayerForCodex(t *testing.T) {
+	runStandaloneInit(t, "codex")
+	t.Setenv(devconfig.EnvMultiplayer, "")
+	os.Unsetenv(devconfig.EnvMultiplayer)
+	for _, tc := range []struct {
+		request string
+		want    bool
+	}{
+		{`{"provider":"codex","changes":{"multiplayer":false}}`, false},
+		{`{"provider":"codex","changes":{"multiplayer":true}}`, true},
+	} {
+		code, out, errb := configRun(t, tc.request, "set", "--json")
+		if code != exitOK || terminalEvent(t, requireMachineLines(t, out))["ok"] != true {
+			t.Fatalf("set multiplayer to %t: exit=%d stderr=%s", tc.want, code, errb)
+		}
+		code, out, errb = configRun(t, "", "get", "--json")
+		if code != exitOK {
+			t.Fatalf("get: exit=%d stderr=%s", code, errb)
+		}
+		v := configValueOf(t, requireMachineLines(t, out)[0], "codex", "multiplayer")
+		if v["value"] != tc.want || v["source"] != "user" {
+			t.Fatalf("multiplayer = %v, want explicit %t", v, tc.want)
+		}
 	}
 }
 
@@ -303,7 +340,7 @@ func TestConfigSetUnifiedAutonomousJudging(t *testing.T) {
 			t.Fatalf("setting = %v, want value %t from %s", v, want, source)
 		}
 	}
-	expect(true, "default")
+	expect(false, "default")
 	if code, _, errb := configRun(t, `{"changes":{"local_constraints.autonomous_judging":true}}`, "set", "--json"); code != exitOK {
 		t.Fatalf("enable: exit=%d stderr=%s", code, errb)
 	}
@@ -509,5 +546,106 @@ echo '{"type":"turn.completed"}'`)
 	}
 	if bytes.Equal(before, toolDevJSON(t, "codex")) {
 		t.Fatal("successful retry did not apply the other setting")
+	}
+}
+
+func TestConfigReportsEffectiveDeployment(t *testing.T) {
+	home := isolateStandaloneHome(t)
+	t.Setenv(devconfig.EnvBaseURL, "https://ci.example/core")
+	t.Setenv(devconfig.EnvBackendURL, "https://ci.example/backend")
+	t.Setenv(devconfig.EnvAgentID, "")
+	if err := devconfig.WriteConfig(filepath.Join(home, "codex", "dev.json"), devconfig.Update{
+		AgentID: testAgentIDFor(t, "codex"), BaseURL: "https://stored.example/core/", BackendURL: "https://stored.example/backend/",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, _, _ := testApp(nil)
+	check := func(host, source string) {
+		t.Helper()
+		values, err := a.toolValues("codex")
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := 0
+		for _, v := range values {
+			if v.Key != "core_url" && v.Key != "backend_url" {
+				continue
+			}
+			seen++
+			want := "https://" + host + ".example/" + strings.TrimSuffix(v.Key, "_url")
+			if v.Value != want || v.Source != source || !v.ReadOnly {
+				t.Errorf("got %+v, want %s from %s", v, want, source)
+			}
+		}
+		if seen != 2 {
+			t.Fatalf("got %d endpoint values", seen)
+		}
+	}
+	check("stored", "user")
+	t.Setenv(devconfig.EnvAPIKeyDirect, "test-key")
+	t.Setenv(devconfig.EnvWorkloadPrivateKey, "test-workload-key")
+	t.Setenv(devconfig.EnvAgentID, testAgentIDFor(t, "codex"))
+	check("ci", "env")
+}
+
+// The organization the saved login is for: unset before `auth`, the saved alias after it, the
+// environment's when that overrides it, and invalid (never used) when it breaks the alias rule.
+func TestConfigGetOrganization(t *testing.T) {
+	for _, c := range []struct {
+		name, saved, env string
+		want             any
+		source, reason   string
+	}{
+		{name: "not signed in", want: nil, source: "unset"},
+		{name: "saved by auth", saved: "acme.dev", want: "acme.dev", source: "user"},
+		{name: "environment", saved: "acme.dev", env: "Other", want: "other", source: "env", reason: devconfig.EnvOrganization},
+		{name: "invalid", saved: "-bad alias", want: nil, source: "invalid"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			isolateStandaloneHome(t)
+			t.Setenv(devconfig.EnvOrganization, c.env)
+			if c.env == "" {
+				os.Unsetenv(devconfig.EnvOrganization)
+			}
+			tool, err := devconfig.DevConfigPathFor("claude-code")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(tool), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(tool, []byte(`{"mode":"cloud"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if c.saved != "" {
+				org, err := devconfig.DevConfigPathFor("")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Dir(org), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(org, []byte(`{"organization":"`+c.saved+`"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			code, out, errb := configRun(t, "", "get", "--json", "--provider", "claude-code")
+			if code != exitOK {
+				t.Fatalf("exit = %d; stderr=%s", code, errb)
+			}
+			v := configValueOf(t, requireMachineLines(t, out)[0], "claude-code", "organization")
+			if v["value"] != c.want || v["source"] != c.source || v["read_only"] != true {
+				t.Fatalf("organization = %v, want %v from %s, read-only", v, c.want, c.source)
+			}
+			if c.reason != "" && v["reason"] != c.reason {
+				t.Fatalf("reason = %v, want %s", v["reason"], c.reason)
+			}
+		})
+	}
+	// It is the login's, not a setting: config set refuses it.
+	isolateStandaloneHome(t)
+	code, _, _ := configRun(t, `{"provider":"claude-code","changes":{"organization":"acme.dev"}}`, "set", "--json")
+	if code == exitOK {
+		t.Fatal("config set organization succeeded; want it refused as read-only")
 	}
 }

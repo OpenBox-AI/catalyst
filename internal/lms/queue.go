@@ -29,6 +29,7 @@ type queueEntry struct {
 	Expires            time.Time
 	ClassificationWait time.Time `json:",omitzero"`
 	FirstPreemption    time.Time `json:",omitzero"`
+	Audit              bool      `json:",omitempty"`
 	Running            bool      `json:",omitempty"`
 	Preempt            bool      `json:",omitempty"`
 	Child              int       `json:",omitempty"`
@@ -110,13 +111,13 @@ func (l lane) change(ctx context.Context, fn func(*[]queueEntry) error) error {
 
 func winner(entries []queueEntry, now time.Time) int {
 	for _, e := range entries {
-		if e.Running {
+		if e.Running && !(e.Audit && e.Preempt) {
 			return -1
 		}
 	}
 	pick := -1
 	for i, e := range entries {
-		if !e.Expires.After(now) {
+		if e.Audit && len(entries) > 1 || !e.Expires.After(now) {
 			continue
 		}
 		if (!e.ClassificationWait.IsZero() && now.Sub(e.ClassificationWait) >= starvation) ||
@@ -147,6 +148,8 @@ func schedule(ctx context.Context, s Session, op *Operation, run dispatch) (Resu
 	expiry, _ := ctx.Deadline()
 	e := queueEntry{ID: l.id, Priority: 2, Expires: expiry}
 	switch op.Name {
+	case OpSecurityAudit:
+		e.Priority, e.Audit = 2, true
 	case "criterion", "component", "batch", FamilyAdjudication, OpATRSecurity:
 		e.Priority = 0
 	case "drift", OpDriftReply:
@@ -164,6 +167,9 @@ func schedule(ctx context.Context, s Session, op *Operation, run dispatch) (Resu
 	pressure := &Error{Code: CodeQueuePressure, Message: "expired before dispatch"}
 	if err = l.change(ctx, func(entries *[]queueEntry) error {
 		q := *entries
+		if e.Audit && len(q) != 0 {
+			return &Error{Code: CodeQueuePressure, Message: "live work has priority"}
+		}
 		if e.Session != "" {
 			for _, p := range q {
 				if p.Session == e.Session && p.Revision > e.Revision {
@@ -174,6 +180,14 @@ func schedule(ctx context.Context, s Session, op *Operation, run dispatch) (Resu
 		}
 		pending := len(q)
 		for i := range q {
+			// An audit owns a disposable spare stream. Live jobs can
+			// proceed before its cancellation cleanup completes.
+			if q[i].Audit {
+				q[i].Preempt = true
+				if !q[i].Running {
+					pending--
+				}
+			}
 			if q[i].Running {
 				pending--
 				if e.Priority == 0 && q[i].Priority == 2 && (q[i].FirstPreemption.IsZero() || time.Since(q[i].FirstPreemption) < starvation) {
@@ -209,6 +223,9 @@ func schedule(ctx context.Context, s Session, op *Operation, run dispatch) (Resu
 			for i := range *q {
 				p := &(*q)[i]
 				if p.ID == l.id {
+					if p.Audit && p.Preempt {
+						return &Error{Code: CodeQueuePressure}
+					}
 					if i == pick {
 						p.Running = true
 						started = true
@@ -259,7 +276,7 @@ func schedule(ctx context.Context, s Session, op *Operation, run dispatch) (Resu
 					if ctx.Err() != nil {
 						return nil, &Error{Code: CodeTimeout}
 					}
-					if !preempted || v.err == nil {
+					if e.Audit || !preempted || v.err == nil {
 						return v.res, v.err
 					}
 					// Let the compilation owner retry with a fresh request deadline.

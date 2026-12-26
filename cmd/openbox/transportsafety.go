@@ -13,7 +13,6 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/sessionkey"
 	"github.com/openbox-ai/openbox-shift-left/internal/client"
 	"github.com/openbox-ai/openbox-shift-left/internal/gateway"
-	"github.com/openbox-ai/openbox-shift-left/internal/provider"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proxy"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/scanner"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/secrets"
@@ -199,12 +198,15 @@ func (ts *transportSafety) submit(c gateway.Captured, id string, body []byte) {
 	}
 	providerName, sessionID := "other", ""
 	shape := string(gatewayemit.RequestShape(u.Host, u.Path))
-	if chatSession, chat := sessionkey.ResolveChat(u.Host, u.Path); chat {
-		providerName = string(provider.ClaudeCode)
+	if chatSession, chat := sessionkey.BrowserKey(u.Host, u.Path, c.RequestBody, c.ConversationKey); chat {
+		providerName = string(sessionkey.ChatProvider(chatSession))
 		if !toolStandalone(providerName) {
 			return
 		}
 		shape, sessionID = relayChatPromptShape, chatSession
+		if sessionkey.IsClaudeRPC(u.Host, u.Path) {
+			shape = relayClaudeActionShape
+		}
 	} else {
 		if !gatewayemit.IsModelCompletion(c.HTTPURL) {
 			return

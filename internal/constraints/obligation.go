@@ -25,6 +25,8 @@ const (
 // Only rule identifiers, hashes and fixed outcomes are retained. Rule text,
 // commands, stdout and file contents aren't part of the ledger.
 type Obligation struct {
+	Proposal      string    `json:"proposal_digest,omitempty"`
+	Trigger       string    `json:"trigger,omitempty"`
 	Hint          string    `json:"-"`
 	RequiredFile  bool      `json:"-"`
 	Label         string    `json:"-"` // Resolved for the current local review only.
@@ -51,7 +53,15 @@ type HandoffDismissal struct {
 	At      time.Time `json:"at"`
 }
 
+// A retired violation stays bound to its original task and definition.
+// It is never an input to a new handoff, exception or rule receipt.
+type retiredViolation struct {
+	Task string `json:"task"`
+	Obligation
+}
+
 type FollowThroughState struct {
+	Retired       []retiredViolation `json:"retired,omitempty"`
 	Dismissals    []HandoffDismissal `json:"dismissals,omitempty"`
 	Snapshot      string             `json:"snapshot,omitempty"`
 	Task          string             `json:"task,omitempty"`
@@ -121,7 +131,7 @@ func TrackObligation(s *State, r ActiveRule, owner, mode string, authoredText ..
 	f := &s.FollowThrough
 	task := obligationTask(*s)
 	if f.Task != task {
-		*f = FollowThroughState{Task: task, Generation: NewUID(), Dismissals: f.Dismissals}
+		*f = FollowThroughState{Task: task, Generation: NewUID(), Retired: f.Retired, Dismissals: f.Dismissals}
 	}
 	ref := ObligationRef(*s, r, owner, mode)
 	if ref == "" {
@@ -152,6 +162,9 @@ func TrackObligation(s *State, r ActiveRule, owner, mode string, authoredText ..
 			return ref
 		}
 		if o.RuleUID == r.UID && o.Source == r.Source && o.Owner == item.Owner {
+			f.RetireViolation(o)
+			f.Grant = nil
+			f.Generation = NewUID()
 			f.Items[i] = item
 			return ref
 		}
@@ -261,10 +274,14 @@ func ObserveObligation(s *State, ref, work, outcome string) bool {
 	return true
 }
 
-func (o Obligation) proven(now time.Time) bool {
+// HasRecentObservation is for historical display only. It cannot authorize a handoff.
+func (o Obligation) HasRecentObservation() bool { return o.recent(nowFn()) }
+func (o Obligation) recent(now time.Time) bool {
 	return (o.Outcome == ObligationSatisfied || o.Outcome == ObligationNotApplicable) && validDigest(o.Work) &&
-		!o.CheckedAt.IsZero() && !now.Before(o.CheckedAt) && now.Sub(o.CheckedAt) < observationLife &&
-		o.measured != "" && o.measured == o.measurementDigest()
+		!o.CheckedAt.IsZero() && !now.Before(o.CheckedAt) && now.Sub(o.CheckedAt) < observationLife
+}
+func (o Obligation) proven(now time.Time) bool {
+	return o.recent(now) && o.measured != "" && o.measured == o.measurementDigest()
 }
 
 func OutstandingObligations(s State) []Obligation {
@@ -275,7 +292,7 @@ func OutstandingObligations(s State) []Obligation {
 	}
 	now := nowFn()
 	for _, o := range f.Items {
-		if o.Ref != o.boundRef(f.Task) {
+		if !validTrigger(o.Trigger) || o.Proposal != "" && !validDigest(o.Proposal) || o.Ref != o.boundRef(f.Task) {
 			gaps = append(gaps, Obligation{Ref: "tracking-gap", RuleUID: "tracking-gap", Outcome: ObligationUnverified})
 			continue
 		}
@@ -289,4 +306,101 @@ func OutstandingObligations(s State) []Obligation {
 	}
 	slices.SortFunc(gaps, func(a, b Obligation) int { return strings.Compare(a.Ref, b.Ref) })
 	return gaps
+}
+
+func validTrigger(t string) bool {
+	switch t {
+	case "", "intent", "ui_intent", "completion", "proposed", "observed", "command", "uncertain":
+		return true
+	}
+	return false
+}
+
+// MarkTrigger changes provenance without changing the stable rule reference.
+// An actual operation cannot be downgraded by a later reminder.
+func MarkTrigger(s *State, ref, trigger string) {
+	o := obligation(s, ref)
+	if o == nil || !validTrigger(trigger) || trigger == "" || o.Trigger == trigger || o.Trigger == "observed" || o.Outcome == ObligationViolation && trigger != "observed" {
+		return
+	}
+	if (o.Trigger == "command" || o.Trigger == "proposed") && trigger != "observed" && trigger != "command" {
+		return
+	}
+	o.Trigger = trigger
+	o.Proposal = ""
+	s.FollowThrough.Grant = nil
+	s.FollowThrough.Generation = NewUID()
+}
+
+// advanceObligations is called only by an authenticated goal transition.
+// Rebind incurred duties to the new segment. A receipt, positive result or
+// approval for the preceding task cannot establish anything about this one.
+func advanceObligations(s *State, oldTask string) {
+	f := &s.FollowThrough
+	if len(f.Items) == 0 && !f.Overflow {
+		return
+	}
+	next := FollowThroughState{Task: obligationTask(*s), Generation: NewUID(), Retired: f.Retired, Dismissals: f.Dismissals, Overflow: f.Overflow}
+	if f.Task != oldTask || f.Generation == "" || len(f.Items) > maxObligations {
+		next.Overflow = true
+	}
+	for _, o := range f.Items {
+		if o.Ref != o.boundRef(oldTask) || !validTrigger(o.Trigger) || o.Proposal != "" && !validDigest(o.Proposal) || len(next.Items) >= maxObligations {
+			next.Overflow = true
+			continue
+		}
+		if o.Outcome != ObligationViolation {
+			switch o.Trigger {
+			case "intent", "ui_intent", "completion":
+				continue
+			case "":
+				o.Trigger = "uncertain"
+			}
+			o.Outcome = ObligationUnverified
+			o.CheckedAt = time.Time{}
+			o.SuiteObserved = false
+			o.Work = ""
+		}
+		o.measured = ""
+		o.Delivered = false
+		o.Acknowledged = false
+		o.Ref = o.boundRef(next.Task)
+		next.Items = append(next.Items, o)
+	}
+	*f = next
+}
+
+// RetireViolation keeps only the most recent finding per original reference.
+// Repeated scans and receipt changes do not create additional history.
+func (f *FollowThroughState) RetireViolation(o Obligation) {
+	if o.Outcome != ObligationViolation || o.Ref != o.boundRef(f.Task) || !validDigest(f.Task) {
+		return
+	}
+	o.Trigger = "retired"
+	o.Label, o.Hint, o.Proposal, o.measured = "", "", "", ""
+	o.Delivered, o.Acknowledged, o.SuiteObserved, o.RequiredFile = false, false, false, false
+	f.Retired = slices.DeleteFunc(f.Retired, func(v retiredViolation) bool { return v.Ref == o.Ref })
+	if len(f.Retired) >= maxObligations {
+		f.Retired = slices.Clone(f.Retired[len(f.Retired)-maxObligations+1:])
+	}
+	f.Retired = append(f.Retired, retiredViolation{Task: f.Task, Obligation: o})
+}
+
+// RetiredViolations returns display-only history. Exclude unbound records
+// and any definition restored to the current inventory.
+func RetiredViolations(s State) []Obligation {
+	f := s.FollowThrough
+	if len(f.Retired) > maxObligations {
+		return nil
+	}
+	var out []Obligation
+	for _, v := range f.Retired {
+		if v.Trigger != "retired" || v.Outcome != ObligationViolation || !validDigest(v.Task) || v.Ref != v.boundRef(v.Task) || !validDigest(v.Owner) || !validDigest(v.Definition) || v.Work != "" && !validDigest(v.Work) || !boundedRuleID(v.RuleUID) || !boundedRuleID(v.Revision) || !boundedRuleID(v.Mode) || !boundedRuleID(v.Source) {
+			continue
+		}
+		if !slices.ContainsFunc(f.Items, func(o Obligation) bool { return o.Ref == v.Ref }) {
+			out = append(out, v.Obligation)
+		}
+	}
+	return out
 }

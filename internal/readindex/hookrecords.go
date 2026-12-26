@@ -39,13 +39,15 @@ var hookStages = map[string]bool{
 // Only what a lookup selects on is kept; the one row a lookup returns is read
 // from the trace.
 var hookRecordTables = []string{
-	`CREATE TABLE IF NOT EXISTS hook_records(trace_rowid INTEGER PRIMARY KEY, provider TEXT NOT NULL, stage TEXT NOT NULL, ts_ns INTEGER NOT NULL, observed INTEGER NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS hook_records(trace_rowid INTEGER PRIMARY KEY, provider TEXT NOT NULL, stage TEXT NOT NULL, ts_ns INTEGER NOT NULL, observed INTEGER NOT NULL, subagent INTEGER NOT NULL DEFAULT 0)`,
+	`CREATE INDEX IF NOT EXISTS hook_records_subagent ON hook_records(provider, trace_rowid) WHERE subagent=1`,
 	`CREATE INDEX IF NOT EXISTS hook_records_observed ON hook_records(provider, ts_ns) WHERE observed=1`,
 	`CREATE INDEX IF NOT EXISTS hook_records_ran ON hook_records(provider, stage, ts_ns)`,
 	`CREATE TRIGGER IF NOT EXISTS hook_records_unlink AFTER DELETE ON trace BEGIN DELETE FROM hook_records WHERE trace_rowid=old.rowid; END`,
 }
 
-const insertHookRecord = `INSERT OR IGNORE INTO hook_records(trace_rowid, provider, stage, ts_ns, observed) VALUES(?, ?, ?, ?, ?)`
+const insertHookRecord = `INSERT INTO hook_records(trace_rowid, provider, stage, ts_ns, observed, subagent) VALUES(?, ?, ?, ?, ?, ?)
+ ON CONFLICT(trace_rowid) DO UPDATE SET subagent=excluded.subagent WHERE hook_records.subagent<>excluded.subagent`
 
 // hookBackfillBatch is how many trace rows one backfill transaction reads; a
 // variable so a test can make passes small.
@@ -125,7 +127,7 @@ func (w *traceWriter) indexHookRecord(rowid int64, provider string, rec trace.Re
 	if provider == "" || !hookStages[rec.Stage] {
 		return nil
 	}
-	_, err := w.hook.Exec(rowid, provider, rec.Stage, tsKey(rec.TS), HookObserved(rec.Stage, rec.Outcome, rec.Err, rec.TS))
+	_, err := w.hook.Exec(rowid, provider, rec.Stage, tsKey(rec.TS), HookObserved(rec.Stage, rec.Outcome, rec.Err, rec.TS), subagentInput(rec.Stage, rec.EventType))
 	return err
 }
 
@@ -209,7 +211,7 @@ func (d *DB) backfillHookBatch() (done bool, err error) {
 		if !ok {
 			continue
 		}
-		if _, err := insert.Exec(s.rowid, s.provider, h.Stage, tsKey(h.TS), HookObserved(h.Stage, h.Outcome, h.Err, h.TS)); err != nil {
+		if _, err := insert.Exec(s.rowid, s.provider, h.Stage, tsKey(h.TS), HookObserved(h.Stage, h.Outcome, h.Err, h.TS), subagentInput(h.Stage, h.EventType)); err != nil {
 			return false, wrap(err)
 		}
 	}
@@ -227,6 +229,7 @@ func (d *DB) backfillHookBatch() (done bool, err error) {
 
 // hookFields are the fields the hook index keeps or decides on.
 type hookFields struct {
+	EventType  string    `json:"event_type"`
 	TS         time.Time `json:"ts"`
 	SessionID  string    `json:"session_id"`
 	SessionRef string    `json:"session_ref"`
@@ -269,4 +272,42 @@ func storedHookRecord(q rowQuerier, blob []byte) (hookFields, bool) {
 func (d *DB) continueHookBackfill() error {
 	_, err := d.backfillHookRecords(time.Now().Add(hookBackfillBudget))
 	return err
+}
+
+func subagentInput(stage, event string) bool {
+	return stage == trace.StageHookIn && (event == "SubagentStart" || event == "SubagentStop")
+}
+
+// SubagentHooks reads only lifecycle records, in bounded batches. The hook
+// index is maintained by ingest and removed with its underlying trace.
+func (d *DB) SubagentHooks(provider string, visit func(trace.Record)) {
+	var last int64
+	for {
+		var blobs [][]byte
+		err := scanRows(d.sql, `SELECT t.rowid,t.line FROM hook_records h JOIN trace t ON t.rowid=h.trace_rowid
+ WHERE h.provider=? AND h.subagent=1 AND h.trace_rowid>? ORDER BY h.trace_rowid LIMIT ?`, func(rows *sql.Rows) error {
+			var b []byte
+			if err := rows.Scan(&last, &b); err != nil {
+				return err
+			}
+			blobs = append(blobs, b)
+			return nil
+		}, provider, last, traceScanBatch)
+		if err != nil {
+			return
+		}
+		for _, b := range blobs {
+			var r trace.Record
+			if json.Unmarshal(d.traceLine(b, true), &r) != nil || !subagentInput(r.Stage, r.EventType) {
+				continue
+			}
+			if hasBodies(b) && r.Detail["subagent_id"] == nil && r.Detail["background_observer"] == nil && json.Unmarshal(d.traceLine(b, false), &r) != nil {
+				continue
+			}
+			visit(r)
+		}
+		if len(blobs) < traceScanBatch {
+			return
+		}
+	}
 }

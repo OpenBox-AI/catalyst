@@ -1,4 +1,4 @@
-# Operating OpenBox
+# Operating Catalyst
 
 1. Run the health checks below. Open **Protection** to see which tools are connected.
 2. For a held action, identify [who can answer](#agent-decisions-for-catalyst-denials).
@@ -21,11 +21,14 @@ to inspect findings and **Rules** to change what gets checked.
 
 **Settings → Safety Checks** lists every security check that can stop an agent:
 secrets and personal data, threats in prompts, tool calls and tool results, the
-organization block list, and OpenBox self-protection. Each check is **Off**,
+organization block list, and Catalyst self-protection. Each check is **Off**,
 **Warn** or **Block**. A fresh install uses **Recommended**, which warns on every
 check and blocks nothing. **Relaxed** turns three noisy checks off. **Lockdown**
-blocks every check. Personal mode offers Off and Warn only. An organization lock
+blocks every check. The [optional packs](#optional-production-packs) stay off in
+every preset. Personal mode offers Off and Warn only. An organization lock
 sets a check for you, and its row shows who set it.
+
+For a resolved deletion, Catalyst checks whether the target is a known credential file or a whole directory containing one, such as `rm -rf ~/.aws`. It keeps the deletion in the review even when a script also reads the same path. The active policy determines the response.
 
 A check never moves above the mode its preset or your own choice gives it. A
 check at Warn stays at Warn however many of its warnings go unmarked. Marking a
@@ -36,12 +39,34 @@ A threat or a credential found in a tool result arrives after the tool has
 run. At Block, Claude Code and Codex answer the hook with `decision: block` and
 the reason, so the model is told not to use the result. Muse runs that hook
 asynchronously, so it gets the blocking reason as context only. All three
-agents scan tool results in Personal and in Cloud mode; in Cloud mode the
-findings are sent to OpenBox with the session's other events.
+agents scan tool results in Personal and Organization mode; in Organization mode the
+findings are sent to your organization with the session's other events.
 
 ```sh
 openbox safety show
 openbox safety set threat_in_prompt enforce
+```
+
+### Optional production packs
+
+A pack watches for commands that are normal in development and serious against a
+production system. All packs are off. Turn one on where agents can reach such a
+system.
+
+| Check | What it finds | What it leaves alone |
+|---|---|---|
+| `cloud_production` | `aws`, `gcloud` and `az` commands that delete many storage objects, compute instances, managed databases, clusters, stacks, projects or resource groups, and commands that stop AWS, Google Cloud or Azure audit logs | One storage object, listing, creation, dry runs and help |
+| `database_destruction` | SQL given to `psql`, `mysql`, `mariadb`, `sqlcmd` or `snowsql` that deletes or updates every row, truncates a table, or drops a schema or database | A `WHERE` clause, `EXPLAIN`, a rolled-back transaction, `DROP TABLE` and SQL files |
+| `infrastructure_destruction` | `terraform destroy`, `tofu destroy`, `terragrunt destroy`, `apply -destroy` and `pulumi destroy` for a whole stack | Plans, previews, named targets and other applies |
+| `kubernetes_production` | `kubectl` and `oc` commands that delete a namespace or every workload of a kind, or that read the content of a Secret | One pod, a manifest file, dry runs and help |
+
+- **Needs.** Safety must be on. A pack also works while `threat_in_tool_call` is off. Only the pack decides then.
+- **Limits.** A pack reads literal commands. It does not know the account or cluster behind a command, so it treats every target as production. It does not report a target that comes from a shell variable. When a command is too large to read, or has syntax that Catalyst does not know, a call such as `terraform destroy` in its text is an open question. In Catalyst, a pack that your organization locks at Block holds the command. Native hooks and wrapped MCP servers give a notice. A script that runs the same command is not read. If the managed settings file cannot be read, every check is set to Block, and that includes the packs.
+- **Effect.** At Block, a matching command is held before it runs. At Warn, the agent gets a notice. The default rules keep their own results in both cases.
+- **Undo.** Set the check to `off`. The default rules did not change, so nothing else needs to be restored.
+
+```sh
+openbox safety set kubernetes_production enforce
 ```
 
 ### The resident scanner's limits
@@ -49,7 +74,7 @@ openbox safety set threat_in_prompt enforce
 The scanner service runs background safety checks in one long-lived process.
 [Limits](../internal/safety/scanner/) · [Memory settings](../cmd/openbox/scanner.go)
 
-When you add another agent or repeat setup, OpenBox keeps the scanner running
+When you add another agent or repeat setup, Catalyst keeps the scanner running
 if its service definition, executable, socket owner, binary version and rule
 corpus match. Run `openbox scanner status` before and after setup to check
 that `uptime_s` continues increasing. Setup replaces a stale scanner.
@@ -78,13 +103,13 @@ In **Rules**, choose **Limit to one MCP operation** and enter the exact server a
 
 A verified unrelated native action or discovery skips the scoped rule. Other checks still apply. Catalyst compares the configured launch identity with the recorded tool definition. Without matching evidence an enforcing rule can hold the action. Muse can verify a local stdio server in version 1 user settings when no project declaration shadows it. A connected command requires a verified local working directory to evaluate relative targets.
 
-**Ask** retains agent review eligibility in autonomous mode. The optional **Check amount and prior payee** condition for `transfer_funds` uses whole GBP pence. It requires review for a new payee or an amount strictly above the threshold. Only the synthetic fixture supplies verified prior payees and one-time confirmation. If multiple rules require confirmation, the fixture holds the transfer because a single answer cannot satisfy both. An active rule holds a real transfer when that evidence is missing or stale. A provider response alone cannot establish a debit. Check the receiver before retrying an uncertain operation. When a host reuses the session ID after clear, Catalyst keeps the record needed to reconcile a spent or uncertain transfer. Clearing the session discards permission to act. A pending fixture transfer appears in Decisions even without a chat question. Open the session to check the deadline. Only the original protected prompt can confirm it. If that prompt is unavailable, keep the transfer on hold.
+**Ask Me** holds the action until you answer. With **Let my agent decide** on, the acting agent can review it instead. The optional **Check amount and prior payee** condition for `transfer_funds` uses whole GBP pence. It requires review for a new payee or an amount strictly above the threshold. Only the synthetic fixture supplies verified prior payees and one-time confirmation. If multiple rules require confirmation, the fixture holds the transfer because a single answer cannot satisfy both. An active rule holds a real transfer when that evidence is missing or stale. A provider response alone cannot establish a debit. Check the receiver before retrying an uncertain operation. When a host reuses the session ID after clear, Catalyst keeps the record needed to reconcile a spent or uncertain transfer. Clearing the session discards permission to act. A pending fixture transfer appears in Decisions even without a chat question. Open the session to check the deadline. Only the original protected prompt can confirm it. If that prompt is unavailable, keep the transfer on hold.
 
 If redaction changes an input that a rule or review already checked, Catalyst stops the revised write. Resubmit a clean proposal without the private value.
 
 ### Rules in probation
 
-1. Create the rule in **Rules**. A new rule that would block or require approval normally starts in probation.
+1. Create the rule in **Rules**. A new Block rule takes effect at once while **Enforce now** is on. Turn it off to start in probation. A blocking rule created with the CLI starts in probation unless its request sets `status: active`.
 2. Review what it would have held. Confirm real matches from your own terminal or Desktop.
 3. Arm the rule when its behavior is appropriate. Arming enables enforcement.
 
@@ -98,20 +123,42 @@ openbox rules test --draft "Do not edit generated files" --since 7d
 openbox rules show --local
 ```
 
+### Say what a rule is about
+
+A judged rule is checked against every action. When the judge cannot decide, a rule that asks warns and the action proceeds. A rule written as `block` or `approve` holds the action, so it can hold unrelated work. A scope says what the rule is about. Once you confirm it, Catalyst skips the rule for an action that it proves to be of another kind, such as a read under a rule about changes. Emptying a file counts as deleting it. A different path alone does not skip the rule, because the path may describe only one part of it. Two exceptions are a rule that names a single file, and a rule against reading one folder.
+
+An action that Catalyst cannot read in full is still checked. So is one that changes a linked file or a path outside the repository, or uses an MCP tool. Only plain shell commands count as read: no variables, globs, escapes, comments, substitutions, wrappers or loops. Git's own update of its index during `git status` does not count as a change.
+
+1. List the rules. A suggestion appears only when the rule's own settings already state one. Its wording is never used.
+2. Preview a scope. The preview names an action that stays checked and, when there is one, an action that does not.
+3. Confirm it from your own terminal. An agent cannot. Repeat `--accept` with the listed codes to confirm several suggestions at once.
+
+```sh
+openbox rules scope
+openbox rules scope no-legacy-edits --about "change src/legacy/**" --preview
+openbox rules scope no-legacy-edits --about "change src/legacy/**"
+```
+
+Each `--about` is `change`, `read` or `delete` with optional comma-separated paths, `network`, or `command` with the first words of a command, without its options. Give every kind of action the rule covers. Editing the rule's text or choosing another mode removes its scope. To remove it yourself, run `openbox rules mode <rule> --suggested`.
+
+An older Catalyst version that saves a rule choice drops the scopes of every rule. Those rules are checked against every action until you confirm the scopes again.
+
 ### Scan this Mac
 
-In **Protection → Scan**, choose **Scan This Mac**. Read the affected tool and artifact
+In **Agents**, choose **Run Security Check**. Read the affected tool and artifact
 before changing a configuration. The scan covers known coding-agent surfaces.
-**Scan with Model Review** can send eligible excerpts to a configured provider.
+An optional model review can send eligible excerpts to a configured provider.
 [Scan scope](coverage.md#system-scan-coverage)
 
 ### Agent decisions for Catalyst denials
 
 ```mermaid
 flowchart TD
-    H["Action held"] --> Q{"Who can answer?"}
-    Q -->|Eligible autonomous review| A["Acting agent reviews the exact action"]
-    Q -->|Attended review| D["Developer answers the numbered question"]
+    H["Action held"] --> F{"First eligible correction?"}
+    F -->|Yes| G["Explain a safer action and keep this attempt blocked"]
+    F -->|No| Q{"Who can answer?"}
+    Q -->|Let my agent decide is on| A["Acting agent reviews the exact action"]
+    Q -->|Developer review| D["Developer answers the numbered question"]
     Q -->|Binding denial| S["Stop or change the action"]
     D -->|Releasable hard block| C["Confirm in the system prompt"]
     A -->|Allow once| R["Recheck one matching retry"]
@@ -119,14 +166,40 @@ flowchart TD
     C -->|Confirmed| R
 ```
 
-- **Autonomous judging on.** For eligible rule, goal, outbound personal-data or complete bundled ATR denials, the acting agent may revise, stop or authorize one exact retry. It cannot release explicit exact rule blocks, protected-file, self-protection or incomplete-scan denials.
-- **Off.** In the attended main-agent chat, answer `Action N: Allow once` or `Action N: No` using the number shown. A releasable hard block also needs system confirmation. `Action N: Wrong` labels the hold for review and leaves it in force.
+- **Let my agent decide on.** For eligible rule, goal, outbound personal-data or complete bundled ATR denials, the acting agent may revise, stop or authorize one exact retry. It cannot release explicit exact rule blocks, protected-file, self-protection or incomplete-scan denials.
+- **Off (default).** In the main-agent chat of an attended session or a Claude Code background session, answer `Action N: Allow once` or `Action N: No` using the number shown. An agent that starts its own background session could answer that session's ordinary holds. Print (`claude -p`) and SDK runs cannot answer. A releasable hard block also needs system confirmation. `Action N: Wrong` labels the hold for review and leaves it in force.
 - Organization ATR policy, unreadable session state and a prior developer refusal for this goal remain binding. Native agent permissions still apply. [Review tests](../internal/adapters/common/hookflow/catalystreview_test.go)
+
+### Guided answers to held actions
+
+These behaviors are always on, in every build. No setting turns them off.
+
+**Working directories and local rules.** Catalyst can follow a quoted `cd "$S"` when a simple `export S=/absolute/directory` establishes its destination. If a failed directory change could leave a write in the starting directory, Catalyst checks both locations. When the destination is uncertain or several repositories are involved, Catalyst can first ask the agent to make the destination explicit or separate independent changes. The original action stays blocked. Catalyst retries a temporary rule read once when time permits. It never runs the command as part of that retry.
+
+**System confirmation.** A pending Catalyst confirmation expires after ten minutes. Successful confirmation lets the agent retry the same action once, subject to fresh checks. If the agent has stopped waiting, ask it to retry. Confirmation alone does not execute the command.
+
+**Reminders at the prompt.** A first-change workflow reminder comes with the developer's prompt. Once the complete instruction is delivered, the matching first edit can proceed without a reminder-only retry. Failed or truncated output, a changed rule or lost context leaves the first-edit reminder in place. Delivery never grants approval or marks work complete.
+
+**A correction first.** The first refusal for a finding tells the agent why the action was held and what to do instead. It releases nothing and asks nobody. If the agent makes the same action again, the normal approval process starts, with the same people allowed to answer as before. Apart from the location correction above, hard blocks go straight to their normal answer, as do actions you already declined and findings with no safe alternative. The session timeline counts the corrected attempt as blocked.
+
+**Fewer holds for proven work.** Catalyst settles some reviews on this machine when it can read the whole action:
+
+- A verified read of a local sample, a port-only change to a firewall example, an append to a JSON test fixture, a public-key comparison, the setup of an SSH folder and a literal append to a new log file can clear the one built-in review they match.
+- A leading shell comment, or literal text that a display command prints, can settle a deletion warning. Interpreter input and later commands are still inspected.
+- An unambiguous read-only shell command can clear a warning about hidden MCP capabilities. It can also satisfy a rule that forbids a change. Unknown commands, scripts and output files stay in review. A Git query stays in review when a setting makes Git run another program, such as a signature check, an external diff or a file monitor. `git ls-files` always does.
+- Simple content rules are checked against the complete proposed file. Ambiguous edits stay in review.
+- For a rule against staging the whole tree, Catalyst checks each Git operation, every folder it could run in and the paths it selects. It also reads every Git configuration level. A hook outside the checkout, a file monitor, an external diff, a content filter other than Git LFS, commit signing or another working tree keeps the action in review. So do folders that together hold every file. A proven whole-tree selection gets advice to stage named paths.
+
+Denials, organization blocks and unrelated findings still apply. Your other rules and approval requirements still apply. The goal check also gets a short description of wider access, publication, package installs and file uploads to a known destination. The description grants nothing.
+
+**A silent check over several steps.** Catalyst compares an action with the types of action that ran before it, and records a match in the local trace. It changes no answer. It stores only a label, the times and whether a sub-agent acted. [What is stored](data-and-privacy.md#action-history)
+
+The session timeline counts questions, corrections and stopped actions. A question that is only shown again counts once. A correction counts when the agent then does something else that changes a file, runs a program or calls another service. Reading or asking is not enough. A shell command that Catalyst does not recognize as reading counts as running a program. [Decision summary](../internal/timeline/decision-summary.go)
 
 ### Changes that lower protection
 
 Review the exact action in the confirmation window. macOS uses Touch ID or your
-password. Windows uses the OpenBox approval service on the secure desktop.
+password. Windows uses the Catalyst approval service on the secure desktop.
 Linux has no equivalent system prompt. Some CLI changes there rely on the
 agent-session refusal and, for initialization or uninstall, terminal confirmation.
 Hard-block releases that require a verifiable system confirmation stay denied. Cancel to keep the existing setting.
@@ -184,8 +257,28 @@ depends on the tool and route. See [model-call coverage](coverage.md#1b-model-ca
 ### The relay is optional (macOS)
 
 1. Run `openbox relay` to inspect the current state.
-2. To capture eligible browser chats, enable **Settings → Browser Chats** or run `openbox relay enable`. Review the administrator prompt for the proxy and trusted certificate.
-3. To undo it, run `openbox relay disable`. Verify the restored network settings before deleting any [CA files](credentials-and-secrets.md#the-transport-ca-key-is-a-credential-too).
+2. Connect Claude Code for Claude chats and Codex for ChatGPT chats. In **Settings → Browser Chats**, enable the switch, save and confirm. You can also run `openbox relay enable` from your own terminal. Review the macOS prompt for the proxy and trusted certificate.
+3. Use **Refresh status** after sending a test message. Active means the local proxy script matches the configured providers, the enabled network services use it and certificate trust was verified. The latest event shows its time and source when known. Desktop labels rely on the client identifying itself in the request. Check one client at a time because an active route cannot prove a particular client uses it.
+4. Use **Resume approval** for a pending administrator step or **Repair relay** for a failed setup check. Review the macOS prompt again. If the active proxy differs, check `scutil --proxy`. A VPN can override Wi-Fi’s proxy settings.
+5. To undo it, run `openbox relay disable`. Verify the restored network settings before deleting any [CA files](credentials-and-secrets.md#the-transport-ca-key-is-a-credential-too).
+
+If an engine update asks you to disable Relay, run `openbox relay disable`,
+verify the proxy is restored, then update and re-enable Relay. This prevents
+an installed worker from losing access to its approved engine after restart.
+
+During upgrade, review the approved provider hosts and any old certificate
+fingerprints. Relay restores prior routing before rotating keys. Restart browsers
+and agents after rotation so they discard old connections. If approval fails,
+check `scutil --proxy` and `openbox relay`, then retry **Repair relay** or
+`openbox relay disable`. Resolve conflicting user or organization trust with IT.
+Do not reimport a legacy root or restore its private key. A disabled relay leaves
+browser traffic outside Relay coverage.
+
+Catalyst checks macOS VPN services and tunnel routes before enabling Browser Chats. If a VPN is detected, activation is blocked. Disconnect only if your network policy allows it. A VPN that exposes neither signal may go undetected.
+
+If a VPN connects while Browser Chats is enabled, Desktop reports the interruption and sends a warning when running with notifications allowed. The relay stays configured. After disconnecting, Catalyst checks the active proxy, relay and certificate again automatically. Chats that bypassed the proxy cannot be recovered. Agent hooks and telemetry remain independent.
+
+If Chrome misses chats after a relay restart, open `chrome://net-internals/#proxy` in the affected profile. If the PAC points to Catalyst but `127.0.0.1:8790` appears under **Bad proxy chain**, Chrome may temporarily go direct. Once the relay is active, wait for Chrome’s next retry or use **Clear bad proxies** to reset the profile’s cached failures. Reload the chat site, send a new message and check the latest event.
 
 ## Enforcement in practice
 
@@ -203,7 +296,7 @@ Use that ID to follow up before retrying.
 
 ## Goal and constraint memory
 
-1. In **Sessions**, select the session and inspect its goal and restrictions.
+1. In **Workspace**, select the chat and inspect its goal and restrictions.
 2. Correct the goal or add a constraint from Desktop or your own terminal.
 3. After a reset, inspect the recovered goal. Extraction can send eligible
    redacted prompts to the configured model. [Processing details](data-and-privacy.md#goal-and-constraint-inference)
@@ -228,6 +321,19 @@ answer the [exact retry question](#agent-decisions-for-catalyst-denials).
 Allowing one retry does not rewrite the session goal.
 
 ### Reviewing a proposed completion
+
+**Completion Readiness** updates as the session progresses.
+In session JSON, each group in `rule_reviews` has an `applicability` value
+of `applies`, `not_applicable` or `uncertain`. For applicable rules,
+`verification` distinguishes `pending` evidence, a `verified` result,
+an observed problem (`violated`) and a check that could not be completed
+(`unverified`). Count distinct `refs` across groups. Use `source`, `title`,
+optional `constraint_id`, `applies_because`, `reason` and `next_step` to
+investigate. Decisions shows outstanding items for the pending handoff.
+
+`readiness_complete` describes coverage. The optional `readiness_checked_at`
+is the most recent saved observation time. If coverage is incomplete,
+check session history and linked checkouts before retrying.
 
 Use `openbox session show --json` to inspect the session reference and tracked
 rules. `openbox session ack-rule <session-ref> <rule-ref>` records receipt of
@@ -278,15 +384,15 @@ the pending request and leaves unresolved rules open.
 
 ## Several sessions in one repository (Multiplayer)
 
-Use **Sessions → Live Now** or `openbox session peers` to see sessions in the
+Use **Workspace → Live now** or `openbox session peers` to see sessions in the
 same repository, including linked worktrees, with each session's goal, to-do
 list, recent edits and claims, and the questions the agents asked each other.
 
 Before a session changes a file another live session is on (edited in the last
-30 minutes, claimed, or named in its goal areas or to-do list), OpenBox stops
+30 minutes, claimed, or named in its goal areas or to-do list), Catalyst stops
 the call. In auto mode the agent is told who is there and decides: it leaves
 the file, claims a part that does not overlap, or asks the other session. When
-you approve each step, OpenBox asks you instead. Agents use these commands;
+you approve each step, Catalyst asks you instead. Agents use these commands;
 their own hook carries them out:
 
 ```sh
@@ -298,7 +404,7 @@ openbox room reply M-ID "answer" [--release PATH]
 
 A file becomes free when its owner releases it in a reply or stops editing it
 for 30 minutes. The room is not a lock: an edit made outside the hooks, or by a
-shell command OpenBox cannot read, is not stopped.
+shell command Catalyst cannot read, is not stopped.
 
 To copy one session's goal and standing restrictions into another, run
 `openbox session handoff --from <id> --to <id>` in a terminal. Existing
@@ -327,7 +433,7 @@ Team presence needs the **Team plan**. On another plan the lane withdraws what
 it shared, and `openbox session peers` and **Live Now** say so. Your own
 sessions still share with each other for free.
 
-## Memory, the vault and scratch cleanup (macOS and Linux)
+## Memory, the vault and scratch cleanup
 
 The resource service manages leases, vault requests and trash retention. Windows
 has no resource service. If a hook cannot reach it, the agent continues without
@@ -345,6 +451,38 @@ Start with dry run and review proposed stops. Automatic stops can become eligibl
 as you mark the lane's decisions. Pin anything it should leave alone. Use **Resources**
 to resume paused work or restore an eligible stopped workload. Do not enable all
 auto-stop levels simply to diagnose memory pressure.
+
+#### Runaway protection
+
+On macOS and Linux, Catalyst ends an agent's command that starts too many
+processes, or that uses up memory or disk space. It is on by default and works
+separately from dry run. To turn it off, use **Settings → Resources**.
+
+| What | Claude Code | Codex and Muse Code |
+|---|---|---|
+| Limit on new processes | 200 per command, enforced by the operating system | None |
+| Stop when a command runs away | Yes | Yes |
+| Message to the agent, and no unchanged retry | Yes | Yes |
+
+- **After a stop**, the agent is told what was measured and asked to fix the
+  cause. The same command is refused until the project's code changes. Then it
+  gets one trial with a limit of 50 processes. If the cause lies outside the
+  project, you can choose **Allow one run** right away.
+- **After a second stop**, only you can allow it. Choose **Allow one run** or
+  **Keep blocked** in the app. An allowed run may start up to 400 processes, and
+  is not stopped for memory or disk use.
+- **"Resource temporarily unavailable"** in a command's output can come from the
+  process limit. It counts everything your account runs, so many programs
+  opened during a long command can also reach it.
+- **There is no memory limit on macOS.** Catalyst stops the command when the
+  computer is nearly out of memory, so a large build can be stopped too.
+- **This protects against accidents, not against a malicious program.** A
+  program that fully detaches can sometimes not be traced, and is left running.
+  So is anything in an app or a terminal window that the agent opened.
+
+`openbox resources status` lists open cases. Windows is not supported yet.
+Design record ·
+[Tested combinations](coverage.md#runaway-protection-coverage)
 
 On a configured, active installation, Desktop startup on macOS or Linux can install
 a missing resource service. It preserves existing services, disabled registrations
@@ -374,10 +512,26 @@ openbox vault team grants
 
 ### Scratch folders and the trash
 
+A quiet or ended conversation can resume. Session end records the observed run and preserves mixed scratch. Only explicitly closed, verified producer outputs are eligible for automatic release. Unrecognized folders stay in place. The development packaging pilot uses an isolated store.
+
+The maintenance worker runs in the macOS and Linux resource service or the Windows scheduled scanner. It checks at startup and hourly, with shorter retries. Windows runtime qualification is pending. Turning cleanup off prevents new automatic collection. Pending developer restores and existing trash retention continue.
+
+Open **Storage** or run `openbox storage status --json` to review a snapshot. The live estimate includes unmatched folders. Trash still occupies disk space. Logical sizes can differ from allocated space and partial scans can undercount. “Quiet” means no observation for 24 hours. Neither quiet nor a missing end signal proves a session has finished. Unmatched folders are inspection-only. Global Go and Cargo caches, recovery backups and untracked worktrees are outside automatic cleanup.
+
+**Keep files** protects a session. **Finish session** records your decision without closing a client. **Release temporary files** and **Retry** only consider verified completed outputs. Review paths, exclusions and bytes before confirming. To do this from a developer terminal use `openbox storage preview ACTION KEY` then `openbox storage apply ACTION KEY TOKEN` with the returned token. Use a session key for `keep`, `finish`, `release` or `retry` and an item ID for `restore` or `empty`. A preview expires after five minutes or when superseded. Refresh if a preview changes. Older untagged collectors and bulk empty commands fail closed. In custom scratch roots, unrelated directory names are skipped and the estimate is marked partial. Emptying an item permanently removes it. A restored item is protected.
+
+Warnings are advisory. Adjust the defaults with `openbox storage config --session-gib 5 --total-gib 10 --critical-gib 25 --free-percent 10`. The total includes trash. Warnings never stop a build or change retention.
+
 Use `openbox storage status` to inspect collected items. Restore wanted items
 with `openbox storage restore ID` while their original paths are free. Normal
 retention is seven days. Items marked for recovery stay available. Manual empty
-permanently deletes the selected eligible items.
+permanently deletes the selected eligible items. Moving files into trash does not release disk space. External backups may retain data after trash expires.
+
+## Review local security decisions
+
+In **Protection**, select **Open rule review**, or run `openbox checks review`. The [JSON view](../api/checks-review.v1.schema.json) is available with `openbox checks review --json`. Refresh the view after a new decision. Jev needs a spare warm stream to provide a second opinion. The view lists missed reviews separately from agreement rates. **No scores** means no retained decision on that row received a conclusive assessment.
+
+The view summarizes up to 8,192 observations from the last seven days and shows the latest 100 disagreements. An agreement rate measures how often Jev and the live row agreed among scored observations. It cannot tell you how often a rule was correct. **Mark rule wrong** requires your confirmation. The reviewed security decisions carry no interruption ID, so a mark is a label only and never steps a check back. A disagreement alone never releases a call or changes a rule.
 
 ## Pause and resume Desktop protection
 
@@ -390,14 +544,45 @@ approval to change or restore network settings.
 
 ## Uninstall
 
+### Windows desktop
+
+Back up any history you want to keep. **Settings → Apps → Installed apps → OpenBox → Uninstall**
+removes the app and its local data. If setup was interrupted, Windows may ask for administrator
+approval to repair the Catalyst approval service. Confirm removal separately in the Catalyst window
+on the secure desktop.
+
+If the uninstaller reports **this build has no signer pin**, cancel the dialog and keep the setup recovery files.
+Run a signed Catalyst installer for the same architecture and version or newer. For the same version, choose
+**Add/Reinstall components**. For a newer version, choose **Do not uninstall** to install over the existing copy.
+Quit Catalyst and start uninstall again from **Installed apps**. Retrying the original dialog uses the same unpinned tool.
+
+### Command line
+
 1. Restore wanted scratch trash. Remove personal vault accounts from Desktop if their Keychain items should go too.
-2. Choose `openbox uninstall --keep-data` to retain only the local store for a later installation, or `openbox uninstall` to wipe OpenBox home after successful removal.
-3. Review the list and confirm. If an administrator step or store update fails, follow the report and rerun. The hooks and services may already be removed.
+2. Choose `openbox uninstall --keep-data` to retain only the local store for a later installation, or `openbox uninstall` to wipe Catalyst home after successful removal.
+3. Review the list and confirm. `openbox uninstall --dry-run` prints the same list and changes nothing. With `--json`, each listed item is a step with `item` (its path), `kind` and `outcome`: `planned` in the list, then `removed`, `retained` or `failed` in the report. If an administrator step or store update fails, follow the report and rerun. The hooks and services may already be removed.
 4. Check the report for remaining files. Repository Git history, installed repository Git hooks, private repository rules and administrator policy can survive. On macOS the app and CLI remain. [Full footprint](footprint.md)
 
-On macOS, an in-app uninstall clears OpenBox’s desktop settings and history while the app is running.
-If OpenBox cannot clear its previously delivered alerts, it finishes the reset and shows a warning. You can dismiss those alerts in Notification Center.
-If a desktop file could not be cleared, **Finish Cleanup** retries that step. To remove the desktop data directories themselves, quit OpenBox with **⌘Q** and run `openbox uninstall` in Terminal.
+### macOS desktop
+
+You can uninstall while protection is paused. Choose **Uninstall**, confirm removal
+and approve the administrator prompt if asked. If an earlier version stopped after
+removing services and asked you to turn protection back on, open the updated app
+and choose **Resume Removal**. Leave protection paused.
+
+If a separate protection change is still in progress, the removal screen offers
+**Resume protection**. Finish that change there, then choose **Resume removal**.
+
+On macOS, an in-app uninstall clears Catalyst’s desktop settings and history while the app is running.
+If Catalyst cannot clear its previously delivered alerts, it finishes the reset and shows a warning. You can dismiss those alerts in Notification Center.
+If removal stops partway, the window lists each item as removed, retained, failed or unknown, and what is still left, with the legacy browser relay as its own item. Unknown means the item was planned but no result was reported; files that were not there are left out. **Resume Removal** continues from there. After a restart only the counts are shown, because the items name paths and settings. Catalyst reports completion only after it has verified the cleanup, never because the window closed.
+If a desktop file could not be cleared, **Finish Cleanup** retries that step. To remove the desktop data directories themselves, quit Catalyst with **⌘Q** and run `openbox uninstall` in Terminal.
+
+If a macOS uninstall stops while restoring the proxy, keep `~/.openbox/activation.json` intact. Quit Catalyst and replace the app with an updated signed version. Open it from Finder under the same user account. Choose **Resume Removal** or **Settings → General → Uninstall**. If setup appears, choose the uninstall option without setting up again. Approve the administrator prompt. Catalyst checks the recorded proxy settings and certificate removal before completing the administrator step. Leave VPN services installed. If the record is already gone but the proxy still points at the relay, the same administrator step turns off only that address; the previous proxy value is not known and is not restored. If recovery fails, keep any record and report the error, which names what stopped it.
+
+If you see **administrator must resolve orphaned Relay trust**, ask your
+administrator to review the remaining trust entry before retrying. Keep any
+remaining records and the error message.
 
 ## Troubleshooting
 

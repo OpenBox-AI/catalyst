@@ -7,7 +7,7 @@ import { SECTIONS } from "./sections";
 // and hands every other id to the screen that subscribed to it with useMenuCommand.
 
 /** What a screen tells the native menu: whether a session page is open (the Session menu) and
- *  released (Release… disabled), and the FinOps columns (View → Columns). */
+ *  released (Release… disabled), and the Costs columns (View → Columns). */
 export type MenuStatePart = Partial<Pick<MenuState, "sessionOpen" | "sessionReleased" | "finopsColumns">>;
 export type { MenuColumn };
 
@@ -95,7 +95,7 @@ export function useMenuCommand(id: string, handler: (arg: string) => void) {
 
 /**
  * Tells the native menu what this screen shows, for as long as it is shown: a session page publishes
- * `{ sessionOpen: true, sessionReleased }`, FinOps its `finopsColumns`. Publishes again only when a
+ * `{ sessionOpen: true, sessionReleased }`, Costs its `finopsColumns`. Publishes again only when a
  * value changes, and takes its part back when the screen goes.
  */
 export function useMenuState(part: MenuStatePart) {

@@ -25,6 +25,10 @@ var errChanged = errors.New("no longer the file the session created")
 // still want (same object, owned by this account) and to does not
 // exist. Nothing is ever replaced and no link is followed.
 func moveExact(from string, want *ident, dst, to string) error {
+	return moveWithRename(from, want, dst, to, renameNoReplace)
+}
+
+func moveWithRename(from string, want *ident, dst, to string, rename func(int, string, int, string) error) error {
 	dir, name := filepath.Split(from)
 	sfd, err := unix.Open(filepath.Clean(dir), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -43,7 +47,7 @@ func moveExact(from string, want *ident, dst, to string) error {
 		return err
 	}
 	defer unix.Close(dfd)
-	if err := renameNoReplace(sfd, name, dfd, to); err != nil {
+	if err := rename(sfd, name, dfd, to); err != nil {
 		if errors.Is(err, unix.EXDEV) {
 			return errOtherVolume
 		}

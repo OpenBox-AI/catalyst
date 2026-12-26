@@ -188,3 +188,60 @@ func TestDevJSONSealsAHandWrittenValueOnlyWhenSet(t *testing.T) {
 		t.Fatal("setting the hand-written value through config set did not seal it")
 	}
 }
+
+func TestSecretDetectionEnvironmentCanOnlyTighten(t *testing.T) {
+	for _, tc := range []struct {
+		name, managed, user, override string
+		want                          bool
+		source                        Source
+	}{
+		{"zero", "", "", "0", true, SourceDefault},
+		{"false", "", "unsealed", "false", true, SourceDefault},
+		{"empty", "", "", "", true, SourceDefault},
+		{"invalid", "", "", "invalid", true, SourceDefault},
+		{"confirmed", "", "sealed", "0", false, SourceUser},
+		{"tightened", "", "sealed", "1", true, SourceEnv},
+		{"locked off", `{"secret_detection":false,"locked":["secret_detection"]}`, "", "1", false, SourceManaged},
+		{"locked on", `{"secret_detection":true,"locked":["secret_detection"]}`, "unsealed", "0", true, SourceManaged},
+		{"broken", "{", "", "0", true, SourceManaged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := sealTestLayers(t, tc.managed)
+			switch tc.user {
+			case "sealed":
+				sealedWrite(t, path, Update{SecretDetection: new(bool)})
+			case "unsealed":
+				writeJSON(t, path, `{"secret_detection":false}`)
+			}
+			t.Setenv(EnvSecretDetection, tc.override)
+			p := EffectivePosture()
+			at := resolveBoolAt(KeySecretDetection, func(c DevConfig) *bool { return c.SecretDetection }, true, EnvSecretDetection, path)
+			v, src, ok := ResolveBoolAtWithSource(path, KeySecretDetection)
+			if !ok || ResolveSecretDetection() != tc.want || at != tc.want || v != tc.want || src != tc.source || p.SecretDetection != tc.want || p.ConfigSource[KeySecretDetection] != string(tc.source) {
+				t.Fatalf("runtime %v, path %v, settings %v/%s, posture %v/%s, want %v/%s", ResolveSecretDetection(), at, v, src, p.SecretDetection, p.ConfigSource[KeySecretDetection], tc.want, tc.source)
+			}
+			if !IsTruthy(tc.override) && !strings.Contains(strings.Join(LooseningSources(), "\n"), EnvSecretDetection) {
+				t.Fatal("doctor omitted ignored environment setting")
+			}
+		})
+	}
+}
+
+func TestSecretDetectionOptOutDoesNotFollowCopiedConfig(t *testing.T) {
+	path := sealTestLayers(t, "")
+	sealedWrite(t, path, Update{SecretDetection: new(bool)})
+	if ResolveSecretDetection() {
+		t.Fatal("original opt-out was not active")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyPath := filepath.Join(t.TempDir(), "dev.json")
+	writeJSON(t, copyPath, string(raw))
+	t.Setenv(EnvConfigPath, copyPath)
+	t.Setenv(EnvSecretDetection, "0")
+	if v, src, ok := ResolveBoolAtWithSource(copyPath, KeySecretDetection); !ok || !v || src != SourceDefault || !ResolveSecretDetection() {
+		t.Fatal("copied opt-out or environment weakened detection at a new path")
+	}
+}

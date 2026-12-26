@@ -303,6 +303,7 @@ func TestIndexParity(t *testing.T) {
 				// A fresh home per clock: sealing a day is permanent, so one store
 				// must never see the clock go backwards.
 				home := todayHome(t)
+				cleanStatusRelayFixture(t, home)
 				t.Setenv(trace.EnvDir, t.TempDir())
 				pinClocks(t, c)
 				// The golden models three installed providers and an extra CLI
@@ -316,9 +317,12 @@ func TestIndexParity(t *testing.T) {
 				t.Setenv("CLAUDE_BIN", filepath.Join(bin, "claude"))
 				t.Setenv("CODEX_BIN", filepath.Join(bin, "codex"))
 				t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-				previousPAC := systemPACSupportedFn
+				previousPAC, previousVPN := systemPACSupportedFn, relayVPNState
 				systemPACSupportedFn = func() bool { return true }
-				t.Cleanup(func() { systemPACSupportedFn = previousPAC })
+				relayVPNState = func() *bool { return nil }
+				t.Cleanup(func() {
+					systemPACSupportedFn, relayVPNState = previousPAC, previousVPN
+				})
 				fx.seed(t, home)
 				golden := map[string]string{}
 				if !*updateStoreParity {

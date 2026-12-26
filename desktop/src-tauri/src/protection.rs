@@ -46,15 +46,16 @@ impl Default for Status {
 impl Status {
     pub fn menu_action(&self) -> (&'static str, bool) {
         match self.phase.as_str() {
-            "active" => ("Pause OpenBox…", self.eligible && !self.busy),
-            "paused" => ("Resume OpenBox", !self.busy),
+            "active" => ("Pause Catalyst…", self.eligible && !self.busy),
+            "paused" => ("Resume Catalyst", !self.busy),
+            "uninstalling" => ("Removal in Progress", false),
             "pausing" | "preparing" if self.pending_admin || self.phase == "preparing" => {
                 ("Retry Pause…", !self.busy)
             }
             "pausing" => ("Retry Pause", !self.busy),
-            "resuming" if self.pending_admin => ("Retry Resume…", !self.busy),
+            "resuming" if self.pending_admin => ("Try Resuming Again…", !self.busy),
             "resuming" | "recovery_required" => ("Retry Resume", !self.busy),
-            _ => ("Pause OpenBox…", false),
+            _ => ("Pause Catalyst…", false),
         }
     }
 
@@ -128,9 +129,9 @@ impl Lifecycle {
         let operation = self
             .operation
             .try_lock()
-            .map_err(|_| "Another OpenBox protection operation is in progress.")?;
+            .map_err(|_| "Catalyst is busy. Try again in a moment.")?;
         if self.closing.load(Ordering::SeqCst) {
-            return Err("OpenBox is quitting.".into());
+            return Err("Catalyst is quitting.".into());
         }
         Ok(operation)
     }
@@ -159,7 +160,7 @@ fn publish(app: &AppHandle, status: Status) -> Status {
     status
 }
 
-const PAUSE_CANCELLED: &str = "Pause OpenBox was cancelled.";
+const PAUSE_CANCELLED: &str = "Pause Catalyst was cancelled.";
 
 async fn invoke(
     app: &AppHandle,
@@ -195,7 +196,7 @@ async fn invoke(
         .await
         .map_err(|e| e.to_string())?;
     if code.code != Some(0) || response["ok"] != true || response["schema_version"] != 1 {
-        return Err(problem.unwrap_or_else(|| "OpenBox could not verify the operation.".into()));
+        return Err(problem.unwrap_or_else(|| "Catalyst could not verify the operation.".into()));
     }
     Ok(response)
 }
@@ -212,12 +213,11 @@ async fn command(app: &AppHandle, action: &str, input: Option<String>) -> Result
 
 fn decode(doc: Value) -> Result<Status, String> {
     let status: Status =
-        serde_json::from_value(doc).map_err(|_| "OpenBox returned an invalid protection state.")?;
+        serde_json::from_value(doc).map_err(|_| "Something went wrong. Update Catalyst and try again.")?;
     match status.phase.as_str() {
-        "active" | "preparing" | "pausing" | "paused" | "resuming" | "recovery_required" => {
-            Ok(status)
-        }
-        _ => Err("OpenBox returned an unknown protection state.".into()),
+        "active" | "preparing" | "pausing" | "paused" | "resuming" | "uninstalling"
+        | "recovery_required" => Ok(status),
+        _ => Err("Catalyst returned an unknown protection state.".into()),
     }
 }
 
@@ -259,7 +259,7 @@ fn administrator_plan(doc: &Value) -> Result<Option<&str>, String> {
         .as_str()
         .filter(|path| !path.is_empty())
         .map(Some)
-        .ok_or_else(|| "OpenBox could not prepare administrator approval.".into())
+        .ok_or_else(|| "Catalyst could not prepare administrator approval.".into())
 }
 
 fn is_pause(action: &str) -> bool {
@@ -281,11 +281,11 @@ async fn confirm_windows_pause(app: &AppHandle) -> Result<String, String> {
 
     let mut dialog = app
         .dialog()
-        .message("Pause monitoring and protection so coding agents can run directly. Your settings, rules, and history are kept.")
-        .title("Pause OpenBox?")
+        .message("Your agents will run without checks. Your settings, rules and history are kept.")
+        .title("Pause Catalyst?")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "Pause OpenBox".into(),
+            "Pause Catalyst".into(),
             "Cancel".into(),
         ));
     if let Some(window) = app
@@ -303,10 +303,10 @@ async fn confirm_windows_pause(app: &AppHandle) -> Result<String, String> {
     windows_pause_input(receive.await.unwrap_or(false))
 }
 
-const STILL_NEEDS_ADMIN: &str = "OpenBox still needs administrator approval. Retry to finish.";
-const PAUSE_ROLLED_BACK: &str = "Pause did not finish; protection is on.";
+const STILL_NEEDS_ADMIN: &str = "Catalyst still needs administrator approval. Retry to finish.";
+const PAUSE_ROLLED_BACK: &str = "Catalyst couldn’t pause, so checks are still on.";
 const PAUSE_NOT_ROLLED_BACK: &str =
-    "Pause did not finish, and OpenBox could not turn protection back on. Choose Resume OpenBox to finish.";
+    "Catalyst couldn’t pause, and couldn’t turn checks back on. Choose Resume Catalyst to fix it.";
 
 /// Finishes a change after its administrator step (`step`: the approval and
 /// `admin-finalize`) by running the change again (`rerun`). A pause whose step
@@ -359,9 +359,9 @@ async fn change(
     let previous = status.clone();
     status.busy = true;
     status.message = if is_pause(action) {
-        "Pausing OpenBox…".into()
+        "Pausing Catalyst…".into()
     } else {
-        "Resuming OpenBox…".into()
+        "Resuming Catalyst…".into()
     };
     publish(app, status);
 
@@ -387,7 +387,7 @@ async fn change(
     let _exclusive = match operation.and_then(|guard| {
         crate::setup::ensure_transfer_ready(app)?;
         if !crate::setup::ready(app) {
-            return Err("Finish OpenBox setup first.".into());
+            return Err("Finish Catalyst setup first.".into());
         }
         Ok(guard)
     }) {
@@ -421,16 +421,16 @@ async fn change(
         }
         status.busy = true;
         let input = if cfg!(windows) && needs_windows_confirmation(action, &status) {
-            status.message = "Confirm Pause OpenBox in the Windows dialog…".into();
+            status.message = "Confirm Pause Catalyst in the Windows dialog…".into();
             publish(app, status.clone());
             Some(confirm_windows_pause(app).await?)
         } else {
             None
         };
         status.message = if is_pause(action) {
-            "Pausing OpenBox…"
+            "Pausing Catalyst…"
         } else {
-            "Resuming OpenBox…"
+            "Resuming Catalyst…"
         }
         .into();
         publish(app, status);
@@ -490,7 +490,7 @@ async fn reconcile_approval(app: &AppHandle) {
 #[tauri::command]
 pub async fn change_protection_lifecycle(app: AppHandle, action: String) -> Result<Status, String> {
     if !supported() || !["pause", "resume"].contains(&action.as_str()) {
-        return Err("Unsupported OpenBox protection action.".into());
+        return Err("Something went wrong. Update Catalyst and try again.".into());
     }
     // Closing the window can drop the IPC reply while an administrator step is running.
     tauri::async_runtime::spawn(async move {
@@ -545,7 +545,7 @@ async fn inspect(
     reread: bool,
     deadline: Option<tokio::time::Instant>,
 ) -> Result<(), String> {
-    const INTERRUPTED: &str = "OpenBox could not finish checking protection. Try again.";
+    const INTERRUPTED: &str = "Catalyst could not finish checking protection. Try again.";
     if !supported() || !crate::setup::ready(app) {
         return Ok(());
     }
@@ -789,6 +789,17 @@ mod tests {
     }
 
     #[test]
+    fn removal_never_offers_or_automatically_runs_resume() {
+        let state = decode(serde_json::json!({
+            "phase": "uninstalling", "eligible": false, "resume_on_launch": true
+        }))
+        .unwrap();
+        assert!(!state.menu_action().1);
+        assert!(!state.resumes_on_launch());
+        assert!(!state.interrupted_local_pause());
+    }
+
+    #[test]
     fn startup_recovery_requires_a_verified_pause() {
         assert!(status("paused").is_verified_pause());
         for phase in [
@@ -817,9 +828,9 @@ mod tests {
         );
         let mut pending = decode(response).unwrap();
         assert!(pending.pending_admin);
-        assert_eq!(pending.menu_action(), ("Retry Resume…", true));
+        assert_eq!(pending.menu_action(), ("Try Resuming Again…", true));
         pending.busy = true;
-        assert_eq!(pending.menu_action(), ("Retry Resume…", false));
+        assert_eq!(pending.menu_action(), ("Try Resuming Again…", false));
         assert!(!pending.is_verified_pause());
     }
 
@@ -896,7 +907,7 @@ mod tests {
             (Err(PAUSE_ROLLED_BACK.into()), true)
         );
         // Resume that cannot finish leaves the record paused and says so.
-        let left_paused = "Pause did not finish, and OpenBox could not turn protection back on. Choose Resume OpenBox to finish.";
+        let left_paused = "Pause did not finish, and Catalyst could not turn protection back on. Choose Resume Catalyst to finish.";
         assert_eq!(
             finish(true, cancelled.clone(), active(), Err(left_paused.into())).await,
             (Err(left_paused.into()), true)
@@ -915,7 +926,7 @@ mod tests {
             (Ok(()), false)
         );
         // A rerun that failed has rolled itself back in the CLI.
-        let rolled_back = "Pause did not finish; protection is on (could not detach OpenBox hooks or provider routing).";
+        let rolled_back = "Pause did not finish; protection is on (could not detach Catalyst hooks or provider routing).";
         assert_eq!(
             finish(true, Ok(()), Err(rolled_back.into()), active()).await,
             (Err(rolled_back.into()), false)

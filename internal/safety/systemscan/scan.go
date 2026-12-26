@@ -120,6 +120,7 @@ func (d *discovery) evaluate(ctx context.Context, engine scanEngine, budget *atr
 	matches, truncated, reason := evaluateSystemArtifact(ctx, engine, a, d.result.Scope.Limits)
 	if truncated {
 		d.result.Summary.Truncated++
+		d.eachProvider(a.locations, func(p *ProviderState) { p.Truncated++ })
 	}
 	if reason != "" {
 		d.unavailable(a.locations, reason)

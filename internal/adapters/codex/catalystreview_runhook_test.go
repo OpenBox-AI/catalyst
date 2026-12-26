@@ -64,6 +64,7 @@ type codexReviewSession struct {
 func newCodexReviewSession(t *testing.T, sid string) codexReviewSession {
 	t.Helper()
 	core, _ := alignEnv(t)
+	agentDecides(t)
 	return codexReviewSession{t: t, sid: sid, w: seedAlignment(t, sid), core: core}
 }
 
@@ -87,7 +88,7 @@ func (s codexReviewSession) backendPatch(agent, id, field string) string {
 
 func (s codexReviewSession) hold(payload string) string {
 	s.t.Helper()
-	out, _ := runHook(s.t, "PreToolUse", payload)
+	out := heldHook(s.t, payload)
 	decision, reason, _ := parsePreToolUse(s.t, []byte(out))
 	m := catalystReviewRef.FindStringSubmatch(reason)
 	if decision != codexDecisionDeny || len(m) != 2 {
@@ -150,10 +151,22 @@ func TestCatalystAgentReviewReachability_Codex(t *testing.T) {
 	})
 	t.Run("no tool call id", func(t *testing.T) {
 		s := newCodexReviewSession(t, "thr-review-no-id")
-		out, _ := runHook(t, "PreToolUse", s.backendPatch("", "", "organization"))
+		out := heldHook(t, s.backendPatch("", "", "organization"))
 		decision, reason, _ := parsePreToolUse(t, []byte(out))
 		if decision != codexDecisionDeny || strings.Contains(reason, ": catalyst-review") || !strings.Contains(reason, "Revise the proposed action") {
 			t.Fatalf("an unidentified call must be revised, not reviewed: %q", out)
 		}
 	})
+}
+
+// heldHook makes a tool call that OpenBox holds. The first hold for a finding
+// only gives a correction, so the agent makes the same call again after one,
+// and the answer is the one that names who decides.
+func heldHook(t *testing.T, payload string) string {
+	t.Helper()
+	out, _ := runHook(t, "PreToolUse", payload)
+	if strings.Contains(out, hookflowtest.OnlyCorrected) {
+		out, _ = runHook(t, "PreToolUse", payload)
+	}
+	return out
 }

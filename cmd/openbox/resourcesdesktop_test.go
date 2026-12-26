@@ -11,6 +11,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/api"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/model"
+	"github.com/openbox-ai/openbox-shift-left/internal/resources/runaway"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/sysinfo"
 )
 
@@ -35,6 +36,7 @@ func sampleResourcesStatus() api.Status {
 		Waiters: []*model.Waiter{{Session: "codex-4412", Kind: "simulator", NeedMB: 3072, Since: sampleMinutesAgo(2),
 			LastSeen: sampleMinutesAgo(0), Agent: "codex", Purpose: "UI tests on the iPhone simulator"}},
 		Config: model.Config{HeadroomGB: 4, GraceMinutes: 20, PauseMinutes: 30, IdleMinutes: 45, DryRun: true,
+			RunawayStop: true, RunProcesses: 200, TrialProcesses: 50,
 			AutoStop: map[string]bool{"owner_gone": true}},
 		Leases: map[string]*model.Lease{
 			"a1b2c3d4": {ID: "a1b2c3d4", Session: "7f3e2a10-claude", Agent: "claude", Kind: "compose", MemGB: 6,
@@ -95,6 +97,20 @@ func sampleResourcesStatus() api.Status {
 		},
 		Leaks: []*model.Leak{{ID: "lk42", PID: 51007, ProcStart: sampleMinutesAgo(400), Name: "node", Cmd: "node server.js",
 			Since: sampleMinutesAgo(180), StartMB: 600, NowMB: 2900, RateMBh: 766, Flagged: sampleMinutesAgo(30), Action: "stop"}},
+		Incidents: []*runaway.Incident{
+			{ID: "ra05", Project: "/Users/you/src/web", Agent: "claude", Session: "9c41d2e0-claude", Command: "npm run images",
+				Runs: []string{"5c1e"}, Code: "a7", State: runaway.Resolved, Times: 1, Peak: 12, PeakMB: 14200, Created: sampleMinutesAgo(600), Updated: sampleMinutesAgo(560),
+				Finding: runaway.Finding{Why: runaway.Memory, Program: "node", Count: 12, Copies: 11, Line: 1, Took: 40 * time.Second, MemMB: 14200, GrewMB: 3100},
+				Told:    []string{"9c41d2e0-claude"}},
+			{ID: "ra06", Project: "/Users/you/src/mobile", Agent: "codex", Session: "codex-4412", Command: "make fixtures",
+				Runs: []string{"77b0"}, Code: "b2", State: runaway.Waiting, Times: 1, Peak: 4, PeakMB: 300, Created: sampleMinutesAgo(50), Updated: sampleMinutesAgo(50),
+				Finding: runaway.Finding{Why: runaway.Disk, Program: "genfix", Count: 4, Copies: 1, Line: 1, Took: 5 * time.Minute, MemMB: 280, WroteB: 42 << 30, FreeB: 900 << 20},
+				Told:    []string{"codex-4412"}, Reminded: true, Unresolved: true},
+			{ID: "ra07", Project: "/Users/you/src/billing", Agent: "claude", Session: "7f3e2a10-claude", Command: "bash shard.sh",
+				Runs: []string{"3bd9"}, Code: "c4", State: runaway.NeedsYou, Times: 2, Peak: 163, PeakMB: 9800, Created: sampleMinutesAgo(30), Updated: sampleMinutesAgo(9),
+				Finding: runaway.Finding{Why: runaway.Processes, Program: "cmd_openbox.bin", Count: 163, Copies: 151, Line: 40, Took: 2 * time.Second, MemMB: 9800},
+				Told:    []string{"7f3e2a10-claude"}},
+		},
 	}
 }
 
@@ -161,6 +177,8 @@ func TestResourcesVerbsJSONCarriesTheSchemaVersion(t *testing.T) {
 		{"config", "--json", "--dry-run=false"},
 		{"approve", "--json", "0badc0de"},
 		{"leak", "dismiss", "--json", "lk42"},
+		{"config", "--json", "--runaway-stop=false"},
+		{"incident", "--json", "ra07", "allow"},
 	} {
 		// The desktop's order: verb path, --json, flags, positionals.
 		var argv []string

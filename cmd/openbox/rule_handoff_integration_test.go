@@ -454,7 +454,7 @@ func TestNativeRuleHandoff(t *testing.T) {
 					continue
 				}
 				if found || item.QuestionID != pending || item.Action.QuestionID != pending ||
-					!strings.Contains(item.Reason, "scout") || ruleRef.MatchString(item.Reason) ||
+					!strings.Contains(strings.ToLower(item.Reason), "scout") || ruleRef.MatchString(item.Reason) ||
 					strings.Contains(item.Reason, pending) || len(item.RuleReviews) == 0 {
 					t.Fatalf("invalid handoff decision: %+v", item)
 				}
@@ -465,7 +465,7 @@ func TestNativeRuleHandoff(t *testing.T) {
 			}
 			show := exec.CommandContext(t.Context(), bin, "session", "show", "--session-ref", session.token())
 			show.Dir, show.Env = f.repo, f.env
-			if out, err := show.CombinedOutput(); err != nil || !bytes.Contains(out, []byte("scout")) ||
+			if out, err := show.CombinedOutput(); err != nil || !bytes.Contains(bytes.ToLower(out), []byte("scout")) ||
 				ruleRef.Match(out) || bytes.Contains(out, []byte(pending)) {
 				t.Fatalf("unreadable session review: %s (%v)", out, err)
 			}

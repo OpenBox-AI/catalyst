@@ -10,7 +10,9 @@
 //! Tauri's updater JSON) only names the release. The feed is the
 //! `latest.json` of the newest release on GitHub
 //! (`…/releases/latest/download/latest.json`), which names the update archive
-//! attached to that same release (`scripts/update-feed.mjs` writes it). With
+//! attached to that same release (`scripts/update-feed.mjs` writes it).
+//! RC builds select a published tag first because GitHub's latest link
+//! excludes prereleases. They prefer any newer stable to a newer RC. With
 //! no key, or no feed, the app makes no update check at all.
 //! `OPENBOX_UPDATE_FEED` overrides the feed at run time (a tester's local
 //! feed); the key cannot be overridden, so an override can only point at
@@ -24,6 +26,8 @@ use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
+
+mod releases;
 
 pub const UPDATE_EVENT: &str = "openbox://update";
 /// The "Check for Updates…" item in the app menu and the menu bar extra; the
@@ -186,7 +190,7 @@ impl Updater {
         let mut generation = lock(&self.generation);
         if matches!(*lock(&self.phase), Phase::Installing { .. }) {
             return Err(std::io::Error::other(
-                "An app update is installing; finish it before resetting desktop data",
+                "An update is installing. Wait for it to finish, then try again.",
             ));
         }
         let mut state = lock(&self.state);
@@ -242,12 +246,33 @@ async fn find(
     // marker and launches the new app itself.
     #[cfg(windows)]
     let builder = builder.installer_arg(crate::AUTOMATED_RELAUNCH_FLAG);
-    match feed {
-        Some(url) => builder.endpoints(vec![url]).and_then(|b| b.build()),
-        None => builder.build(),
-    }?
-    .check()
-    .await
+    if let Some(url) = feed {
+        return builder.endpoints(vec![url])?.build()?.check().await;
+    }
+    let current = &app.package_info().version;
+    let config = app.config().plugins.0.get("updater");
+    if !releases::discover(current, config) {
+        return builder
+            .version_comparator(|installed, release| {
+                release.version.pre.is_empty() && release.version.cmp_precedence(&installed).is_gt()
+            })
+            .build()?
+            .check()
+            .await;
+    }
+    let Some(version) = releases::latest(current).await? else {
+        return Ok(None);
+    };
+    let url = releases::manifest(&version)?;
+    let update = builder.endpoints(vec![url])?.build()?.check().await?;
+    // A missing or mismatched feed for a newer tag is a publication error.
+    if update
+        .as_ref()
+        .is_none_or(|u| u.version != version.to_string())
+    {
+        return Err(tauri_plugin_updater::Error::ReleaseNotFound);
+    }
+    Ok(update)
 }
 
 /// What "Check for Updates…" says when the check fails. The release site
@@ -256,9 +281,9 @@ async fn find(
 fn check_failed_message(e: &tauri_plugin_updater::Error) -> &'static str {
     match e {
         tauri_plugin_updater::Error::ReleaseNotFound => {
-            "OpenBox couldn't find update information for the latest release. Try again later."
+            "Catalyst couldn’t find update information for the latest release. Try again later."
         }
-        _ => "OpenBox couldn't check for updates. Check your internet connection and try again later.",
+        _ => "Catalyst couldn’t check for updates. Check your internet connection and try again later.",
     }
 }
 
@@ -366,8 +391,8 @@ fn offer(app: &AppHandle, update: Update, asked: bool) {
         let shown = app
             .notification()
             .builder()
-            .title(format!("OpenBox {version} is available"))
-            .body("Open OpenBox to install it.")
+            .title(format!("Catalyst {version} is available"))
+            .body("Open Catalyst to install it.")
             .show();
         if let Err(e) = shown {
             eprintln!("openbox-desktop: notification failed: {e}");
@@ -484,12 +509,15 @@ fn start_download(app: &AppHandle, generation: u64) -> Result<(), String> {
                 *lock(&updater.bytes) = Some(bytes);
                 set_phase(&handle, Phase::Ready { version });
             }
-            Err(e) => set_phase(
-                &handle,
-                Phase::Failed {
-                    message: format!("The update could not be downloaded: {e}"),
-                },
-            ),
+            Err(e) => {
+                eprintln!("openbox-desktop: update download failed: {e}");
+                set_phase(
+                    &handle,
+                    Phase::Failed {
+                        message: "Couldn’t download the update. Try again later.".into(),
+                    },
+                )
+            }
         }
     });
     *lock(&updater.download) = Some(task);
@@ -550,6 +578,8 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         return Err("Finish setup before installing updates".into());
     }
     let updater = app.try_state::<Updater>().ok_or("updates are off")?;
+    let workspace = app.state::<crate::workspace::Host>();
+    let admission = workspace.before_install()?;
     let (update, bytes) = {
         let _generation = lock(&updater.generation);
         let Phase::Ready { version } = lock(&updater.phase).clone() else {
@@ -564,6 +594,10 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r.map_err(|e| e.to_string()));
+    if installed.is_ok() {
+        workspace.installed();
+    }
+    drop(admission);
     match installed {
         Ok(()) => {
             #[cfg(target_os = "macos")]
@@ -576,7 +610,8 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
             app.restart()
         }
         Err(e) => {
-            let message = format!("The update could not be installed: {e}");
+            eprintln!("openbox-desktop: update install failed: {e}");
+            let message = "Couldn’t install the update. Try again later.".to_string();
             set_phase(
                 &app,
                 Phase::Failed {
@@ -688,7 +723,7 @@ mod tests {
         use tauri_plugin_updater::Error;
         assert_eq!(
             check_failed_message(&Error::ReleaseNotFound),
-            "OpenBox couldn't find update information for the latest release. Try again later."
+            "Catalyst couldn’t find update information for the latest release. Try again later."
         );
         assert!(check_failed_message(&Error::EmptyEndpoints).contains("internet connection"));
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hooksStateOf, type SessionListEntry, type StatusDoc } from "../cli/types";
-import { MOVE_HOOKS_NOTE, SECTIONS, agentsNeedingAttention, attentionLine, firstLine, hooksFact, hooksMoveArgs, hooksNote, projectName, protectedProviders, sessionState, toolState } from "./sections";
+import { MOVE_HOOKS_NOTE, NAV_GROUPS, SECTIONS, placeOf, agentsNeedingAttention, attentionLine, firstLine, hooksFact, hooksMoveArgs, hooksNote, projectName, protectedProviders, sessionState, toolState } from "./sections";
 
 const session = (over: Partial<SessionListEntry> = {}): SessionListEntry => ({
   session_id: "s1",
@@ -16,19 +16,29 @@ const session = (over: Partial<SessionListEntry> = {}): SessionListEntry => ({
 });
 
 describe("SECTIONS", () => {
-  it("lists the sidebar's places in order, grouped Home, Work, Policy and Machine", () => {
+  it("keeps every section in shortcut order, each in one of the sidebar's groups or under Settings", () => {
     expect(SECTIONS.map((s) => [s.group, s.label, s.key])).toEqual([
       ["Home", "Overview", "overview"],
       ["Home", "Decisions", "attention"],
-      ["Work", "Sessions", "sessions"],
+      ["Work", "Workspace", "sessions"],
       ["Work", "Activity", "activity"],
-      ["Work", "FinOps", "finops"],
+      ["Work", "Costs", "finops"],
       ["Policy", "Rules", "rules"],
-      ["Policy", "Protection", "protection"],
-      ["Machine", "Resources", "resources"],
-      ["Machine", "Storage", "storage"],
-      ["Machine", "Vault", "vault"],
+      ["Policy", "Agents", "protection"],
+      ["Settings", "Resources", "resources"],
+      ["Settings", "Storage", "storage"],
+      ["Settings", "Vault", "vault"],
     ]);
+  });
+
+  it("lists the sidebar as Home, Work and Policy, with Resources, Storage and Vault left to Settings", () => {
+    expect(NAV_GROUPS.map((g) => [g.name, g.items.map((s) => s.label)])).toEqual([
+      ["Home", ["Overview", "Decisions"]],
+      ["Work", ["Workspace", "Activity", "Costs"]],
+      ["Policy", ["Rules", "Agents"]],
+    ]);
+    expect(placeOf("vault")).toBe("Settings");
+    expect(placeOf("settings")).toBe("Settings");
   });
 });
 
@@ -43,11 +53,11 @@ describe("the words for states", () => {
     }
   });
 
-  it("names an agent's protection Protected, Needs Attention while its hooks wait to move, or Off", () => {
+  it("names an agent On, Needs attention while its hooks wait to move, or Off, never Protected", () => {
     expect(toolState({ governed: false })).toEqual({ tone: "gray", label: "Off" });
-    expect(toolState({ governed: true, hooks_state: "needs_migration" })).toEqual({ tone: "warn", label: "Needs Attention" });
+    expect(toolState({ governed: true, hooks_state: "needs_migration" })).toEqual({ tone: "warn", label: "Needs attention" });
     for (const hooks_state of ["managed", "user_level", undefined, "unknown"]) {
-      expect(toolState({ governed: true, hooks_state })).toEqual({ tone: "ok", label: "Protected" });
+      expect(toolState({ governed: true, hooks_state })).toEqual({ tone: "ok", label: "On" });
     }
   });
 
@@ -60,10 +70,10 @@ describe("the words for states", () => {
     }
     expect(toolState({ governed: false }, "paused")).toEqual({ tone: "gray", label: "Off" });
     // A record that needs recovery suspends no hook: they check, so the agent stays Protected.
-    expect(toolState({ governed: true, hooks_state: "managed" }, "recovery_required")).toEqual({ tone: "ok", label: "Protected" });
+    expect(toolState({ governed: true, hooks_state: "managed" }, "recovery_required")).toEqual({ tone: "ok", label: "On" });
   });
 
-  it("lists the agents protected now, none while OpenBox is paused or changing", () => {
+  it("lists the agents protected now, none while Catalyst is paused or changing", () => {
     const tools = [
       { provider: "claude-code", installed: true, selected: true, governed: true, hooks_state: "managed" },
       { provider: "codex", installed: true, selected: true, governed: true, hooks_state: "needs_migration" },
@@ -75,10 +85,11 @@ describe("the words for states", () => {
   });
 
   it("says where a protected agent's hooks are, in a fact and in a sentence", () => {
-    expect(hooksFact({ governed: true, hooks_state: "managed" })).toBe("Administrator-owned");
-    expect(hooksFact({ governed: true, hooks_state: "user_level" })).toBe("In your own settings");
+    expect(hooksFact({ governed: true, hooks_state: "managed" })).toBe("Locked");
+    expect(hooksFact({ governed: true, hooks_state: "user_level" })).toBe("Not locked");
+    expect(hooksFact({ governed: true, hooks_state: "needs_migration" })).toBe("Not locked");
     expect(hooksFact({ governed: true })).toBeNull();
-    expect(hooksNote({ provider: "codex", governed: true, hooks_state: "managed" }, "Mac")).toBe("Its hooks are in settings only an administrator can change.");
+    expect(hooksNote({ provider: "codex", governed: true, hooks_state: "managed" }, "Mac")).toBe("Catalyst’s checks are locked, so agents can’t turn them off.");
     expect(hooksNote({ provider: "codex", governed: true, hooks_state: "needs_migration" }, "Mac")).toBe(MOVE_HOOKS_NOTE);
     expect(hooksNote({ provider: "muse", governed: true, hooks_state: "user_level" }, "Mac"))
       .toBe("Muse Code has no administrator-owned settings on this Mac, so its hooks are in your own settings.");
@@ -94,8 +105,8 @@ describe("the words for states", () => {
   });
 
   it("says which agents need attention in one line", () => {
-    expect(attentionLine(["Codex"])).toBe("Codex Needs Attention");
-    expect(attentionLine(["Codex", "Claude Code"])).toBe("2 Agents Need Attention");
+    expect(attentionLine(["Codex"])).toBe("Codex needs attention");
+    expect(attentionLine(["Codex", "Claude Code"])).toBe("2 agents need attention");
   });
 
   it("finds the protected agents whose hooks still have to move, by name", () => {
@@ -110,9 +121,9 @@ describe("the words for states", () => {
 
   it("badges a session only when its state is not the default", () => {
     expect(sessionState(session())).toBeNull();
-    expect(sessionState(session({ pending_question: true, drifted: true }))).toEqual({ tone: "warn", label: "Waiting on You" });
-    expect(sessionState(session({ drifted: true }))).toEqual({ tone: "warn", label: "Off Goal" });
-    expect(sessionState(session({ goal: { text: "x", status: "released", revision: 1 } }))).toEqual({ tone: "gray", label: "Released" });
+    expect(sessionState(session({ pending_question: true, drifted: true }))).toEqual({ tone: "warn", label: "Waiting for you" });
+    expect(sessionState(session({ drifted: true }))).toEqual({ tone: "warn", label: "Off goal" });
+    expect(sessionState(session({ goal: { text: "x", status: "released", revision: 1 } }))).toEqual({ tone: "gray", label: "Not checking goal" });
     expect(sessionState(session({ goal: { text: "x", status: "complete", revision: 1 } }))).toEqual({ tone: "gray", label: "Done" });
   });
 

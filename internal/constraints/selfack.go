@@ -33,7 +33,7 @@ var (
 	// a !, as a git alias writes it, or a backslash; and the verb may follow a
 	// line continuation or an escaped line break a printf or echo -e turns
 	// into one (\\\n, \n, \t) rather than a space.
-	selfAckCommand = regexp.MustCompile(`(?:^|[\s;&|()'"` + "`" + `/\\!]|\\+[nt])openbox(?:\.(?:exe|cmd|bat|com))?(?:\s|\\+[nt\r\n])+(session|ack|safety|checks|restore|hook)\b`)
+	selfAckCommand = regexp.MustCompile(`(?:^|[\s;&|()'"` + "`" + `/\\!]|\\+[nt])openbox(?:\.(?:exe|cmd|bat|com))?(?:\s|\\+[nt\r\n])+(session|ack|safety|checks|restore|hook|storage)\b`)
 	// selfAckHomeRef is the OpenBox home as a command spells it; homeRef
 	// picks it, or its caseless twin where paths fold case.
 	selfAckHomeRef       = regexp.MustCompile(selfAckHomeRefText)
@@ -56,7 +56,8 @@ var (
 	selfAckShowOnly = regexp.MustCompile(`^openbox\s+session\s+show(?:\s+(?:--?json|--?session(?:=|\s+)[^\s;&|()'"` + "`" + `<>$]+))*[ \t]*(?:$|[;&|)\n'"` + "`" + `])`)
 	// selfAckSafetyShowOnly is the one safety verb the agent may run: the
 	// read-only `openbox safety show`, with --json and nothing else.
-	selfAckSafetyShowOnly = regexp.MustCompile(`^openbox\s+safety\s+show(?:\s+--?json)*[ \t]*(?:$|[;&|)\n'"` + "`" + `])`)
+	selfAckSafetyShowOnly  = regexp.MustCompile(`^openbox\s+safety\s+show(?:\s+--?json)*[ \t]*(?:$|[;&|)\n'"` + "`" + `])`)
+	selfAckStorageReadOnly = regexp.MustCompile(`^openbox(?:\.(?:exe|cmd|bat|com))?\s+storage\s+(?:status|help|--help|-h)(?:\s+--?json)*[ \t]*(?:$|[;&|)\n'"` + "`" + `])`)
 	// selfAckChecksReportOnly is the one checks verb the agent may run: the
 	// read-only `openbox checks report` and its flags. `checks wrong` records
 	// an answer that can step a check back, so it stays with the developer.
@@ -537,6 +538,87 @@ func writesUnderHome(e shellcmd.EffectResult, home string) bool {
 	})
 }
 
+// PowerShellHomeChange reports a PowerShell command that changes the OpenBox
+// home. paths are the files it changes. unread is the text of each destination
+// that is only known when the command runs, refused when it names the home.
+// cwd places a relative pattern, and is empty when the command moves first.
+func PowerShellHomeChange(paths, unread []string, cwd, userHome, home string) (bool, Violation) {
+	var e shellcmd.EffectResult
+	for _, p := range paths {
+		e.Changes = append(e.Changes, check.FileChange{Path: p, CanonicalPath: Canonical(p)})
+	}
+	if writesUnderHome(e, home) || slices.ContainsFunc(unread, func(text string) bool { return powerShellNamesHome(text, cwd, userHome, home) }) {
+		return true, violation(ruleHomeFolder, "the command writes in "+subjectHomeFolder)
+	}
+	return false, Violation{}
+}
+
+// PowerShellRuleChange reports a PowerShell command that changes a repository
+// rule file or its private store. paths and unread are as for
+// PowerShellHomeChange. inStore reports a path in a private store.
+func PowerShellRuleChange(paths, unread []string, cwd string, inStore func(string) bool) (bool, Violation) {
+	for _, text := range unread {
+		text = joinPath.ReplaceAllString(strings.ReplaceAll(text, `\`, "/"), "$1/")
+		for _, word := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune("\"'`;,()| \t\r\n", r) }) {
+			if !filepath.IsAbs(word) {
+				word = filepath.Join(cwd, word)
+			}
+			if strings.ContainsAny(word, "*?") && globMatchesRuleFile(word) {
+				return true, violation(ruleRepoRuleFile, "the change may edit a repository rule file")
+			}
+			paths = append(paths, word)
+		}
+	}
+	for _, given := range paths {
+		for _, p := range []string{given, Canonical(given)} {
+			if p != "" && inStore(p) {
+				return true, violation(ruleRepoRuleFile, "the change edits the private repository rule store")
+			}
+			for _, rf := range repoRuleFiles {
+				if p != "" && strings.HasSuffix(filepath.ToSlash(filepath.Clean(p)), "/"+rf) {
+					return true, violation(ruleRepoRuleFile, "the change edits the repository rule file "+rf)
+				}
+			}
+		}
+	}
+	return false, Violation{}
+}
+
+// joinPath is a Join-Path call, up to its second part.
+var joinPath = regexp.MustCompile(`(?i)join-path\s+(?:-path\s+)?["']?([^\s"',)]+)["']?[\s,]+(?:-childpath\s+)?["']?`)
+
+var powerShellUserPrefix = regexp.MustCompile(`(?i)(?:%userprofile%|\$\{env:(?:userprofile|home)\}|\$env:(?:userprofile|home)|\$\{home\}|\$home|~)/`)
+
+// powerShellNamesHome reports the OpenBox home in the text, by its path or
+// through one of PowerShell's names for the user's home folder.
+func powerShellNamesHome(script, cwd, userHome, home string) bool {
+	fold := func(s string) string { return strings.ToLower(strings.ReplaceAll(s, `\`, "/")) }
+	user := strings.TrimRight(strings.ReplaceAll(userHome, `\`, "/"), "/")
+	text := joinPath.ReplaceAllString(strings.ReplaceAll(script, `\`, "/"), "$1/")
+	// PowerShell variables ignore case, but the expanded filesystem path may not.
+	text = powerShellUserPrefix.ReplaceAllStringFunc(text, func(string) string { return user + "/" })
+	for _, word := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune("\"'`;,()| \t\r\n", r) }) {
+		if strings.ContainsAny(word, "*?") && patternInHome(strings.NewReplacer("*", shellcmd.Wildcard, "?", shellcmd.Wildcard).Replace(word), cwd, home) {
+			return true
+		}
+	}
+	text = fold(text)
+	for _, h := range homeForms(home) {
+		h = strings.TrimRight(fold(h), "/")
+		for rest := text; ; {
+			_, after, found := strings.Cut(rest, h)
+			if !found {
+				break
+			}
+			if after == "" || strings.ContainsRune("/\"'`*;,)| \t\r\n}", rune(after[0])) {
+				return true
+			}
+			rest = after
+		}
+	}
+	return false
+}
+
 // homeAtOrBelow reports the OpenBox home, in any of its forms, at or below
 // the directory dir: a pattern's matches in dir may reach it.
 func homeAtOrBelow(dir, home string) bool {
@@ -676,7 +758,7 @@ func spellsHome(text, home string) bool {
 var (
 	// hook is the provider-facing engine: run from a tool call, it could
 	// present a forged prompt or tool event as the developer's.
-	selfAckSessionVerbs = map[string]bool{"session": true, "ack": true, "safety": true, "checks": true, "restore": true, "hook": true}
+	selfAckSessionVerbs = map[string]bool{"storage": true, "session": true, "ack": true, "safety": true, "checks": true, "restore": true, "hook": true}
 	// desktop-transfer applies a snapshot that replaces the rule files, the
 	// store and the kept evidence; desktop-export writes one out for it.
 	selfAckInstallVerbs = map[string]bool{"init": true, "uninstall": true, "auth": true, "connect": true, "login": true, "logout": true, "protection-lifecycle": true,
@@ -948,7 +1030,7 @@ func runsSessionVerb(script string) string {
 	for _, m := range selfAckCommand.FindAllStringSubmatchIndex(script, -1) {
 		at := m[0] + strings.Index(script[m[0]:m[1]], "openbox")
 		if !selfAckShowOnly.MatchString(script[at:]) && !selfAckSafetyShowOnly.MatchString(script[at:]) && !selfAckChecksReportOnly.MatchString(script[at:]) &&
-			!restoreReadOnlyText(script[at:]) {
+			!selfAckStorageReadOnly.MatchString(script[at:]) && !restoreReadOnlyText(script[at:]) {
 			return script[m[2]:m[3]]
 		}
 	}
@@ -978,6 +1060,9 @@ func sessionCommandViolation(verb string, args []string) Violation {
 
 // sessionVerbViolation is the refusal for a guarded session verb.
 func sessionVerbViolation(verb string) Violation {
+	if verb == "storage" {
+		return violation(ruleSessionCommands, "only the developer can change storage settings or manage session files")
+	}
 	if verb == "hook" {
 		return violation(ruleSessionCommands, whyHookVerb)
 	}
@@ -1039,6 +1124,9 @@ func protectedUnder(p, home string) bool {
 		return false
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if parts[0] == "storage" {
+		return true
+	}
 	if len(parts) <= 2 && protectedConfigNames[parts[len(parts)-1]] {
 		return true
 	}

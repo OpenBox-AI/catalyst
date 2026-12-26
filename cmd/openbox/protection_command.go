@@ -122,6 +122,16 @@ func (a *app) runProtectionLifecycle(args []string) int {
 		a.setResult("phase", "recovery_required")
 		return a.errorf("OpenBox could not read the protection operation. Its recovery files were kept.")
 	}
+	if s != nil && s.Phase == "uninstalling" {
+		const reason = "Finish removing OpenBox before changing protection."
+		a.setResult("phase", s.Phase)
+		a.setResult("eligible", false)
+		a.setResult("reason", reason)
+		if op != "status" {
+			return a.errorf("%s", reason)
+		}
+		return exitOK
+	}
 	if s != nil {
 		a.setResult("phase", s.Phase)
 		a.setResult("pending_admin", s.AdminPlan != "")
@@ -356,7 +366,7 @@ func protectionInventory(userHome, home string) ([]protectionService, *activatio
 	if err != nil || (relay != nil && (runtime.GOOS != "darwin" || !relay.PACActivated || relay.Pending || relay.AdminPlan != "" || relay.CATrust == nil)) {
 		return nil, nil, "Finish the pending system proxy change before pausing."
 	}
-	if relay != nil && !hasProtectionRelay(services, relay.PACURL) {
+	if relay != nil && !protectionRelayKnown(services, relay) {
 		return nil, nil, "The configured Browser Chats relay could not be verified. Repair it before pausing."
 	}
 	if runtime.GOOS == "darwin" && relay == nil && protectionRelayAddress(services) != "" {
@@ -382,6 +392,11 @@ func (a *app) pauseProtectionRelay(home, userHome string, s *protectionRecord) (
 		}
 		s.AdminPlan = ""
 		s.RelayDetached = true
+		// Managed finalization already removed the old user LaunchAgent.
+		// Keep its saved routing but never try to suspend the deleted unit.
+		if a.managedRelay || s.Relay.ManagedRelay {
+			s.Services = slices.DeleteFunc(s.Services, isProtectionRelayService)
+		}
 		if err := s.save(home); err != nil {
 			return false, errors.New("could not record the completed administrator step")
 		}
@@ -389,7 +404,7 @@ func (a *app) pauseProtectionRelay(home, userHome string, s *protectionRecord) (
 		a.setResult("plan", "")
 		return false, nil
 	}
-	if entry.PACURL != s.Relay.PACURL {
+	if entry.PACURL != s.Relay.PACURL || entry.ManagedRelay != s.Relay.ManagedRelay || !sameProviderSet(entry.Providers, s.Relay.Providers) {
 		return false, errors.New("the system proxy changed during the operation")
 	}
 	if entry.AdminPlan != "" {
@@ -439,7 +454,7 @@ func (a *app) resumeProtection(home, userHome string, s *protectionRecord) int {
 		a.setResult("phase", "active")
 		return exitOK
 	}
-	if s.Relay != nil && !hasProtectionRelay(s.Services, s.Relay.PACURL) {
+	if s.Relay != nil && !(a.managedRelay && s.RelayDetached && !s.Relay.ManagedRelay) && !protectionRelayKnown(s.Services, s.Relay) {
 		return a.errorf("OpenBox could not verify which relay to restart.")
 	}
 	// A pause that stopped and could not roll back is left paused; before its
@@ -454,9 +469,18 @@ func (a *app) resumeProtection(home, userHome string, s *protectionRecord) int {
 			if s.Relay.CATrust == nil {
 				return a.errorf("Could not verify the relay certificate needed to recover.")
 			}
-			pem, err := os.ReadFile(s.Relay.CATrust.CAPath)
-			_, unchanged := systemPACAlreadyActive(userHome, s.Relay.PACURL, pem, s.Relay.Providers)
-			if err != nil || !unchanged {
+			path := s.Relay.CATrust.CAPath
+			if s.Relay.ManagedRelay {
+				path = managedRootPEM()
+			}
+			pem, err := os.ReadFile(path)
+			// The pending deactivation itself disqualifies systemPACAlreadyActive.
+			// Verify the saved active configuration before cancelling it.
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if err != nil || entry.ManagedRelay != s.Relay.ManagedRelay || entry.PACURL != s.Relay.PACURL ||
+				!sameProviderSet(entry.Providers, s.Relay.Providers) || entry.CATrust == nil || *entry.CATrust != *s.Relay.CATrust ||
+				verifyRelayConfiguration(ctx, s.Relay, pem) != "" {
 				return a.errorf("Finish the pending system proxy restoration before resuming.")
 			}
 			if err := activation.CancelPendingPACDeactivation(userHome, entry.AdminPlan); err != nil {
@@ -487,37 +511,12 @@ func (a *app) resumeProtection(home, userHome string, s *protectionRecord) int {
 		return a.errorf("OpenBox kept settings that changed during Pause. Resolve the conflict and retry Resume.")
 	}
 	if s.Relay != nil {
-		ctx := context.Background()
-		openboxCA, _ := transport.CAPaths(home)
-		if pem, err := os.ReadFile(openboxCA); err != nil {
-			return a.errorf("The relay certificate needed to resume is unavailable.")
-		} else if entry, ready := systemPACAlreadyActive(userHome, s.Relay.PACURL, pem, s.Relay.Providers); !ready {
-			if fingerprint, err := activation.SHA1Fingerprint(pem); err != nil || s.Relay.CATrust == nil || fingerprint != s.Relay.CATrust.SHA1 {
-				return a.errorf("The relay certificate changed while OpenBox was paused.")
-			}
-			if entry != nil && entry.AdminPlan != "" {
-				if !entry.Pending || entry.PACURL != s.Relay.PACURL || entry.CATrust == nil ||
-					entry.CATrust.SHA1 != s.Relay.CATrust.SHA1 || !sameProviderSet(entry.Providers, s.Relay.Providers) {
-					return a.errorf("The pending system proxy operation changed.")
-				}
-				plan, err := activation.PendingSystemPACPlan(userHome, *entry, activation.AdminPurposeActivate, time.Now())
-				if err != nil || plan == "" {
-					return a.errorf("Could not renew administrator approval to resume the relay.")
-				}
-				return a.protectionAdminStep(home, s, plan)
-			}
-			live, err := liveSystemPACFn(ctx, systemPACRunner)
-			if err != nil || !protectionPACMatchesPrior(live, s.Relay.Scopes) {
-				return a.errorf("The system proxy changed while OpenBox was paused. Restore its previous settings before resuming the relay.")
-			}
-			out, err := activateSystemPACFn(ctx, systemPACRunner, activation.Plan{
-				HomeDir: userHome, PACURL: s.Relay.PACURL, CAPath: openboxCA,
-				CAPEM: pem, Providers: s.Relay.Providers, DeferAdmin: true,
-			})
-			if err != nil || out.Class != activation.NeedsAdmin || out.AdminPlan == "" {
-				return a.errorf("Could not prepare administrator approval to resume the relay.")
-			}
-			return a.protectionAdminStep(home, s, out.AdminPlan)
+		plan, err := a.resumeProtectionRelay(home, userHome, s.Relay)
+		if err != nil {
+			return a.errorf("%v", err)
+		}
+		if plan != "" {
+			return a.protectionAdminStep(home, s, plan)
 		}
 	}
 	if err := s.resumeServices(a, userHome, true); err != nil {
@@ -543,6 +542,56 @@ func (a *app) resumeProtection(home, userHome string, s *protectionRecord) int {
 	a.setResult("pending_admin", false)
 	a.setResult("plan", "")
 	return exitOK
+}
+
+// A managed pause retires its CA. Only admin-apply may provision the next
+// identity and start its system daemon, including for a pre-upgrade pause.
+func (a *app) resumeProtectionRelay(home, userHome string, saved *activation.SystemEntry) (string, error) {
+	managed := a.managedRelay || saved.ManagedRelay
+	path, _ := transport.CAPaths(home)
+	if managed {
+		if saved.PACURL != systemPACURL(transport.DefaultAddr) || len(saved.Providers) == 0 {
+			return "", errors.New("The saved Relay configuration is invalid.")
+		}
+		path = managedRootPEM()
+	}
+	pem, err := os.ReadFile(path)
+	if err != nil && !(managed && os.IsNotExist(err)) {
+		return "", errors.New("The relay certificate needed to resume is unavailable.")
+	}
+	entry, ready := systemPACAlreadyActive(userHome, saved.PACURL, pem, saved.Providers)
+	if ready && entry.ManagedRelay == managed {
+		return "", nil
+	}
+	if !managed {
+		if fingerprint, err := activation.SHA1Fingerprint(pem); err != nil || saved.CATrust == nil || fingerprint != saved.CATrust.SHA1 {
+			return "", errors.New("The relay certificate changed while OpenBox was paused.")
+		}
+	}
+	if entry != nil {
+		if entry.AdminPlan == "" || !entry.Pending || entry.ManagedRelay != managed || entry.PACURL != saved.PACURL ||
+			(!managed && (entry.CATrust == nil || entry.CATrust.SHA1 != saved.CATrust.SHA1)) ||
+			!sameProviderSet(entry.Providers, saved.Providers) || !slices.Equal(entry.Scopes, saved.Scopes) {
+			return "", errors.New("The pending system proxy operation changed.")
+		}
+		plan, err := activation.PendingSystemPACPlan(userHome, *entry, activation.AdminPurposeActivate, time.Now())
+		if err != nil || plan == "" {
+			return "", errors.New("Could not renew administrator approval to resume the relay.")
+		}
+		return plan, nil
+	}
+	ctx := context.Background()
+	live, err := liveSystemPACFn(ctx, systemPACRunner)
+	if err != nil || !protectionPACMatchesPrior(live, saved.Scopes) {
+		return "", errors.New("The system proxy changed while OpenBox was paused. Restore its previous settings before resuming the relay.")
+	}
+	out, err := activateSystemPACFn(ctx, systemPACRunner, activation.Plan{
+		HomeDir: userHome, PACURL: saved.PACURL, CAPath: path, CAPEM: pem, Providers: saved.Providers, DeferAdmin: true, ManagedRelay: managed,
+	})
+	if err != nil || out.Class != activation.NeedsAdmin || out.AdminPlan == "" {
+		return "", errors.New("Could not prepare administrator approval to resume the relay.")
+	}
+	return out.AdminPlan, nil
 }
 
 func protectionPACMatchesPrior(live []activation.ScopeState, prior []activation.ProxyScope) bool {
@@ -572,13 +621,27 @@ func (a *app) runWithProtectionLock(home string, args []string) int {
 		unlock = a.trackUninstallLock(args, filepath.Join(home, ".protection.lock"), unlock)
 		defer unlock()
 		s, readErr := readProtection(home)
+		// Check the actual parsed plan in runAdminFinalize. A matching word
+		// elsewhere in argv need not be the plan the command will finalize.
 		allowed := readErr == nil && (s == nil ||
-			(args[0] == "uninstall" && s.Phase == "paused") ||
-			(args[0] == "admin-finalize" && s.AdminPlan != "" && slices.Contains(args, s.AdminPlan)))
+			(args[0] == "uninstall" && s.canUninstall(a.homeDir())) ||
+			(args[0] == "admin-finalize" && s.AdminPlan != ""))
 		if allowed {
+			a.protection = s
+			defer func() { a.protection = nil }()
 			return a.run(args)
 		}
-		err = errors.New("Finish the OpenBox protection operation or resume OpenBox in Settings → General first.")
+		switch {
+		case readErr != nil:
+			err = errors.New("OpenBox could not read the protection operation. Its recovery files were kept.")
+		case s.Phase == "uninstalling":
+			err = errors.New("Finish removing OpenBox before changing protection.")
+		case args[0] == "uninstall":
+			err = &machineInputError{code: "uninstall_protection_pending", exit: exitError,
+				message: "A protection change is unfinished. Resume protection before retrying removal."}
+		default:
+			err = errors.New("Finish the OpenBox protection operation or resume OpenBox in Settings → General first.")
+		}
 	}
 	if _, machine := machineArgs(args); machine {
 		a.enterMachineMode()

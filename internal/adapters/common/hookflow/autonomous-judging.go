@@ -54,7 +54,7 @@ func autonomousLocalGate(ctx context.Context, stdout io.Writer, logger *log.Logg
 	effect := classifyCall(scope, cwd, tool, input)
 	protected := effect.ProtectionChanges()
 	home, _ := devconfig.Home()
-	if bad, violation := constraints.SelfAckViolation(tool, input, cwd, home); bad {
+	if bad, violation := selfProtectionViolation(tool, input, cwd, home); bad {
 		return deny(selfProtectionText(tool, violation))
 	}
 	if bad, violation := constraints.ProtectedChange(protected, home); bad {
@@ -121,10 +121,11 @@ func autonomousPerCallGate(ctx context.Context, stdout io.Writer, logger *log.Lo
 	}()
 	// A provider without a pre-action contract never reaches this gate.
 	in.Rules = nil
+	var reads ruleReadBudget
 	if in.AutonomousRules != nil {
 		var err error
-		if in.ruleCheckout, in.Rules, err = in.AutonomousRules(); err != nil {
-			return deny("OpenBox denied the action because its local rule files could not be evaluated.")
+		if in.ruleCheckout, in.Rules, err = reads.load(ctx, in.AutonomousRules); err != nil {
+			return deny(lookupCause(err).reason())
 		}
 	}
 	if in.AlignmentPolicy != "off" && !in.Scope.RuleDecisionsOnly {
@@ -191,7 +192,7 @@ func autonomousPerCallGate(ctx context.Context, stdout io.Writer, logger *log.Lo
 			return false
 		}
 		if in.AutonomousRules != nil {
-			checkout, reloaded, err := in.AutonomousRules()
+			checkout, reloaded, err := reads.load(ctx, in.AutonomousRules)
 			if err != nil || checkout != in.ruleCheckout || ruleSnapshot(reloaded) != rules {
 				return false
 			}

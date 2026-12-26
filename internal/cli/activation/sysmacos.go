@@ -72,7 +72,7 @@ func activateSystemPACDarwin(ctx context.Context, run Runner, plan Plan) (Outcom
 	if err := validateActivatePlan(plan); err != nil {
 		return Outcome{}, err
 	}
-	if plan.DeferAdmin {
+	if plan.DeferAdmin || plan.ManagedRelay {
 		return planSystemPACActivationDarwin(ctx, run, plan)
 	}
 
@@ -138,23 +138,23 @@ func activateSystemPACDarwin(ctx context.Context, run Runner, plan Plan) (Outcom
 	if existing != nil && existing.CATrust != nil {
 		priorCASHA1 = existing.CATrust.SHA1
 	}
-	if _, err := runWrite(ctx, run, "security", "add-trusted-cert", "-d", "-r", "trustRoot",
+	if _, err := runWrite(ctx, run, "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-p", "ssl",
 		"-k", systemKeychainPath, plan.CAPath); err != nil {
 		traceActivationStep("ca-trust", err, priorCASHA1, map[string]any{"sha1": sha1})
 		return finalizeFailedDarwin(plan, entry, fmt.Sprintf("trusting the CA: %v", err))
 	}
 	traceActivationStep("ca-trust", nil, priorCASHA1, map[string]any{"sha1": sha1})
 
-	out, err := run(ctx, "security", "find-certificate", "-a", "-Z", "-c", caCommonName, systemKeychainPath)
-	if err != nil || !findCertificateHasSHA1(out, sha1) {
+	verified, err := sslTrustVerifiedDarwin(ctx, run, sha1)
+	if err != nil || !verified {
 		verifyErr := err
 		if verifyErr == nil {
-			verifyErr = fmt.Errorf("trust did not verify: SHA-1 %s not found in the System keychain", sha1)
+			verifyErr = fmt.Errorf("trust did not verify: expected SSL-only administrator trust for %s", sha1)
 		}
 		traceActivationStep("ca-trust-readback", verifyErr, nil, map[string]any{"sha1": sha1})
 		_, _ = runWrite(ctx, run, "security", "remove-trusted-cert", "-d", plan.CAPath)
 		return finalizeFailedDarwin(plan, entry,
-			"trust did not verify: the System keychain's SHA-1 does not match the CA just trusted")
+			verifyErr.Error())
 	}
 	traceActivationStep("ca-trust-readback", nil, nil, map[string]any{"sha1": sha1})
 
@@ -305,31 +305,7 @@ func caTrustVerifiedDarwin(ctx context.Context, run Runner, ca CATrustState) (bo
 	if err != nil || sha1 != ca.SHA1 {
 		return false, err
 	}
-	present, err := catTrustPresentDarwin(ctx, run, sha1)
-	if err != nil || !present {
-		return false, err
-	}
-	trusted, err := adminTrustVerifiedDarwin(ctx, run, sha1)
-	if err != nil || !trusted {
-		return false, err
-	}
-	// Verify the bytes we fingerprinted, not a path that could change between
-	// the identity check and the child opening it. This contains only the public CA.
-	f, err := os.CreateTemp("", "openbox-ca-verify-*.pem")
-	if err != nil {
-		return false, err
-	}
-	defer os.Remove(f.Name())
-	_, writeErr := f.Write(raw)
-	closeErr := f.Close()
-	if writeErr != nil {
-		return false, writeErr
-	}
-	if closeErr != nil {
-		return false, closeErr
-	}
-	_, err = run(ctx, "security", "verify-cert", "-c", f.Name(), "-p", "basic", "-L", "-l", "-q")
-	return err == nil, nil
+	return sslTrustVerifiedDarwin(ctx, run, sha1)
 }
 
 func liveSystemPACDarwin(ctx context.Context, run Runner) ([]ScopeState, error) {
@@ -396,7 +372,7 @@ func recordPreflightOutcome(plan Plan, class OutcomeClass, reason string) (Outco
 		return Outcome{}, err
 	}
 	if existing != nil && (len(existing.Scopes) > 0 || existing.CATrust != nil) {
-		return Outcome{Class: class, Reason: reason, Manual: manualCommandsDarwin(plan), Entry: existing}, nil
+		return Outcome{Class: class, Reason: reason, Manual: manualCommandsDarwin(), Entry: existing}, nil
 	}
 	entry := minimalEntry(plan)
 	entry.Declined = class == Declined
@@ -405,7 +381,7 @@ func recordPreflightOutcome(plan Plan, class OutcomeClass, reason string) (Outco
 	if err := persistSystemEntry(plan.HomeDir, entry); err != nil {
 		return Outcome{}, err
 	}
-	return Outcome{Class: class, Reason: reason, Manual: manualCommandsDarwin(plan), Entry: entry}, nil
+	return Outcome{Class: class, Reason: reason, Manual: manualCommandsDarwin(), Entry: entry}, nil
 }
 
 // finalizeFailedDarwin records a Failed outcome past the preflight stage
@@ -422,7 +398,7 @@ func finalizeFailedDarwin(plan Plan, entry *SystemEntry, reason string) (Outcome
 	if err := persistSystemEntry(plan.HomeDir, entry); err != nil {
 		return Outcome{}, err
 	}
-	return Outcome{Class: Failed, Reason: reason, Manual: manualCommandsDarwin(plan), Entry: entry}, nil
+	return Outcome{Class: Failed, Reason: reason, Manual: manualCommandsDarwin(), Entry: entry}, nil
 }
 
 func minimalEntry(plan Plan) *SystemEntry {
@@ -443,6 +419,12 @@ func validateActivatePlan(plan Plan) error {
 	}
 	if plan.CAPath == "" {
 		return fmt.Errorf("activation: Plan.CAPath is empty")
+	}
+	if plan.ManagedRelay {
+		if plan.CAPath != managedRelayCAPath() {
+			return fmt.Errorf("activation: managed relay requires the protected public CA path")
+		}
+		return ValidateLoopbackPACURL(plan.PACURL)
 	}
 	if len(plan.CAPEM) == 0 {
 		return fmt.Errorf("activation: Plan.CAPEM is empty")
@@ -674,14 +656,8 @@ func findCertificateHasSHA1(raw []byte, want string) bool {
 	return false
 }
 
-func manualCommandsDarwin(plan Plan) []string {
-	return []string{
-		fmt.Sprintf("sudo security add-trusted-cert -d -r trustRoot -k %s %s", systemKeychainPath, plan.CAPath),
-		"networksetup -listallnetworkservices   # then, for each line NOT prefixed '*':",
-		fmt.Sprintf("sudo networksetup -setautoproxyurl <service> %s", plan.PACURL),
-		"sudo networksetup -setautoproxystate <service> on",
-	}
-}
+// A retry must go through the same trust and rollback checks.
+func manualCommandsDarwin() []string { return []string{"openbox relay enable"} }
 
 // manualDeactivateCommandsDarwin is printed for a developer to run BY HAND,
 // after this run returns -- and, on the uninstall path, after the caller has
@@ -697,7 +673,7 @@ func manualDeactivateCommandsDarwin(entry SystemEntry) []string {
 			// transaction is deliberately not serialized as a pasteable shell
 			// recipe. A retry goes through the same checked restore path as the
 			// original deactivation (or its desktop administrator plan).
-			return []string{"openbox uninstall   # rerun in a terminal; administrator approval is required for the exact proxy restore"}
+			return []string{"openbox uninstall"}
 		}
 	}
 	var lines []string

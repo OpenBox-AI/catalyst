@@ -91,3 +91,57 @@ func TestPinnedRuntimeDoesNotFallBackToPath(t *testing.T) {
 		t.Fatal("a missing bundled runtime fell back to PATH")
 	}
 }
+
+func TestWorkersPreferSavedInstallAndVerifyDownloadOnFallback(t *testing.T) {
+	for _, target := range installTargets {
+		m, _ := manifestFor(t, target)
+		for _, name := range []string{"claude", "codex", "muse"} {
+			t.Run(target+"/"+name, func(t *testing.T) {
+				home := isolateInstallSearch(t)
+				root := os.Getenv(EnvHome)
+				f := newFakeSigner(t)
+				rec := m.Providers[name]
+				download := f.file(filepath.Join(root, providerruntime.Directory, target, name, rec.Version, rec.Entrypoint), false, false, "")
+				data, err := os.ReadFile(download)
+				if err != nil {
+					t.Fatal(err)
+				}
+				hash := sha256.Sum256(data)
+				rec.Files = map[string]string{rec.Entrypoint: hex.EncodeToString(hash[:])}
+				bin := filepath.Join(home, "tools")
+				t.Setenv("PATH", bin)
+				real := f.file(filepath.Join(bin, name+filepath.Ext(rec.Entrypoint)), true, true, rec.Version)
+				check := func(path, source string) {
+					t.Helper()
+					got, err := savedOrDownloadedRuntime(root, target, name, rec, true)
+					if err != nil || got != (ProviderRuntime{Path: path, Source: source, Version: rec.Version}) {
+						t.Fatalf("runtime = %+v, %v, want %s at %s", got, err, source, path)
+					}
+				}
+				check(download, RuntimeBundled)
+				if len(f.checked) != 0 {
+					t.Fatal("worker searched PATH")
+				}
+				if err := saveInstall(name, real); err != nil {
+					t.Fatal(err)
+				}
+				check(real, RuntimeExternalVerified)
+				if err := os.Remove(real); err != nil {
+					t.Fatal(err)
+				}
+				check(download, RuntimeBundled)
+				bad := f.file(filepath.Join(home, "unsigned", filepath.Base(real)), true, false, "")
+				if err := saveInstall(name, bad); err != nil {
+					t.Fatal(err)
+				}
+				check(download, RuntimeBundled)
+				if err := os.WriteFile(download, []byte("damaged"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := savedOrDownloadedRuntime(root, target, name, rec, true); err == nil {
+					t.Fatal("worker accepted a damaged download after rejecting an unsigned install")
+				}
+			})
+		}
+	}
+}

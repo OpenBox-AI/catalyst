@@ -71,7 +71,7 @@ describe("captured timeline renderer integration", () => {
     const dialog = await screen.findByRole("dialog", { name: label });
     await within(dialog).findByRole("heading", { name: "Input and output" });
     // The detail keeps one evidence control, Keep this evidence, and still no raw evidence inspector.
-    expect(await within(dialog).findByRole("button", { name: "Preserve evidence" })).toBeTruthy();
+    expect(await within(dialog).findByRole("button", { name: "Save copy" })).toBeTruthy();
     for (const text of ["Inspect evidence", "Model and timing", "Delivery"]) expect(dialog.textContent, text).not.toContain(text);
     expect(cli.argsOf()).toEqual([`${base} --from-end`, activityKey, "evidence list"]);
   });

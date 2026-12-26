@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/api"
+	"github.com/openbox-ai/openbox-shift-left/internal/resources/discover"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/model"
 )
 
@@ -130,5 +131,61 @@ func TestPruneDropsWhatIsGone(t *testing.T) {
 	}
 	if !m.wouldDecided["pause:srv:9094:"+since] {
 		t.Fatal("dropped the marker of a live resource (minutes :20 in the time)")
+	}
+}
+
+// An agent is never told something will be paused or stopped when nothing will be.
+func TestNobodyIsAskedWhenNothingWillBeStopped(t *testing.T) {
+	for _, tc := range []struct {
+		name, startedBy string
+		dryRun, asked   bool
+	}{
+		{name: "dry run", dryRun: true},
+		{name: "started by the person", startedBy: "you"},
+		{name: "automatic stops on", asked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, c := newTest(t, 8)
+			m.cfg.DryRun = tc.dryRun
+			r := addRes(m, "srv:1", model.RKServer, 500, "")
+			r.Source, r.StartedBy = "procs", tc.startedBy
+			m.checkOrphans(c.Now())
+			out, _, err := m.inbox(agent("s1"), api.Req{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(out.(*api.InboxResp).Questions) > 0; got != tc.asked {
+				t.Fatalf("asked = %v, want %v: %v", got, tc.asked, out)
+			}
+		})
+	}
+}
+
+// What was first seen in dry run is asked about, and given its whole grace period, once automatic
+// stops are turned on: it is never paused on a clock nobody was told about.
+func TestTurningDryRunOffAsksBeforePausing(t *testing.T) {
+	m, c := newTest(t, 8)
+	r := addRes(m, "srv:1", model.RKServer, 500, "")
+	r.Source = "procs"
+	m.checkOrphans(c.Now())
+	c.t = c.t.Add(24 * time.Hour)
+	// A sweep rebuilds each resource from what it found, so the mark must survive it.
+	again := *r
+	again.OrphanSince, again.Unasked = nil, false
+	m.merge(discover.Result{Resources: []*model.Resource{&again}}, nil, nil, c.Now())
+	r = m.st.Resources[r.ID]
+	if !r.Unasked || r.OrphanSince == nil {
+		t.Fatalf("a sweep lost the unclaimed spell: %+v", r)
+	}
+	m.cfg.DryRun = false
+	if effs := m.checkOrphans(c.Now()); len(effs) != 0 {
+		t.Fatalf("acted with nobody asked: %+v", effs)
+	}
+	if m.st.Questions[r.ID] == nil || !r.OrphanSince.Equal(c.Now()) {
+		t.Fatalf("question = %v, unclaimed since %v", m.st.Questions[r.ID], r.OrphanSince)
+	}
+	c.t = c.t.Add(minutes(m.cfg.GraceMinutes) + time.Minute)
+	if effs := m.checkOrphans(c.Now()); len(effs) != 1 {
+		t.Fatalf("not acted on after the grace period: %+v", effs)
 	}
 }

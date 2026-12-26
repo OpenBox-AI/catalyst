@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import Shell, { needsSetup, pageLoading, setupModeOf } from "./Shell";
+import Shell, { needsSetup, pageLoading, setupModeOf, teamSuggestionsAllowed } from "./Shell";
 import type { StatusDoc } from "./cli/types";
 import { hasPendingUninstall, markUninstallPending } from "./desktop-reset";
 import { clearOnboardingProgress, markOnboardingComplete, readOnboardingProgress } from "./onboarding-progress";
@@ -14,6 +14,13 @@ import type { BackupTransfer, Platform, SetupPrerequisites, UpdatePhase } from "
 import { STATUS, STALE_INDEX, doc, ev, fail, fakeCli, fakePlatform, ok, pageInfo, renderWith, sessionList, type FakeCli } from "./testing/harness";
 import type { TourCloseReason, TourOptions } from "./ui/tour";
 import { GETTING_STARTED_TARGET, HELP_TARGET, sidebarTarget } from "./ui/tours";
+
+/** Presses a sidebar entry by name: every page is listed in the sidebar's three groups or at its foot. */
+function pressSidebar(nav: HTMLElement, name: string) {
+  fireEvent.click(within(nav).getByRole("button", { name }));
+}
+/** The sidebar's entries, in order: the three groups, then the foot. */
+const SIDEBAR = ["Overview", "Decisions", "Workspace", "Activity", "Costs", "Rules", "Agents", "Upgrade to the Team plan", "Help", "Settings"];
 
 // The tour engine is driver.js (covered in ui/tour.test.ts); here each start is recorded instead, with
 // the steps it was given, its onClose and the stop it returned.
@@ -74,31 +81,22 @@ function setupPlatform(cli: FakeCli): Platform {
   });
   return platform;
 }
-/** From Welcome to the protection settings: the administrator step for Claude Code, Just Me, then its agents. */
+/** Setup's first screen, Choose agents. */
+const SETUP = "Choose your agents";
+/** Setup's first screen with Claude Code chosen (agents ready to use are ticked by default) and Turn on Catalyst ready. */
 async function walkToProtection() {
-  fireEvent.click(setupButton("Get Started"));
-  await screen.findByRole("heading", { name: "Choose the agents to protect" });
-  fireEvent.click(await screen.findByRole("checkbox", { name: "Protect Claude Code" }));
-  await waitFor(() => expect(setupButton("Continue").disabled).toBe(false));
-  fireEvent.click(setupButton("Continue"));
-  expect((await screen.findByRole("radio", { name: /Just Me/ })).getAttribute("aria-checked")).toBe("true");
-  fireEvent.click(setupButton("Continue"));
-  await screen.findByRole("heading", { name: "Connect your agents" });
-  await waitFor(() => expect(setupButton("Continue").disabled).toBe(false));
+  await screen.findByRole("heading", { name: SETUP });
+  expect((await screen.findByRole("checkbox", { name: "Use with Claude Code" })).getAttribute("aria-checked")).toBe("true");
   expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
-  fireEvent.click(setupButton("Continue"));
-  expect(await screen.findByRole("heading", { name: "Turn on protection" })).toBeTruthy();
+  await waitFor(() => expect(setupButton("Turn on Catalyst").disabled).toBe(false));
 }
-/** A first run past protection: the scan, the Vault and Multiplayer skipped, then Open OpenBox. */
+/** Past Turn on Catalyst: Allow background checks, Continue, Catalyst is activated, then Go to Overview. */
 async function finishFirstRun() {
-  await screen.findByText("Step 5 of 8");
+  await screen.findByRole("heading", { name: "Allow background checks?" });
   await waitFor(() => expect(setupButton("Continue").disabled).toBe(false));
   fireEvent.click(setupButton("Continue"));
-  await screen.findByRole("heading", { name: "Keep keys out of your agents’ reach" });
-  fireEvent.click(setupButton("Continue"));
-  await screen.findByRole("heading", { name: "Run agents side by side" });
-  fireEvent.click(setupButton("Continue"));
-  fireEvent.click(await within(screen.getByRole("contentinfo")).findByRole("button", { name: "Open OpenBox" }));
+  await screen.findByRole("heading", { name: "Catalyst is activated" });
+  fireEvent.click(setupButton("Go to Overview"));
 }
 function renderSetupDone(cli: FakeCli) { return renderWith(<Shell setupStep="done" />, cli, setupPlatform(cli)); }
 
@@ -141,18 +139,19 @@ function backupTransfer(overrides: Partial<BackupTransfer> = {}): BackupTransfer
 }
 
 async function restoreFromGeneral() {
-  fireEvent.click(await screen.findByRole("button", { name: "Restore Backup" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Restore backup" }));
   const dialog = within(screen.getByRole("dialog"));
-  fireEvent.click(dialog.getByRole("button", { name: "Choose Backup…" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Choose backup…" }));
   fireEvent.change(await dialog.findByLabelText("Backup passphrase"), { target: { value: "backup fixture" } });
-  fireEvent.click(dialog.getByRole("button", { name: "Review Backup" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Review backup" }));
   fireEvent.click(await dialog.findByRole("checkbox", { name: /restoring replaces/ }));
-  fireEvent.click(dialog.getByRole("button", { name: "Restore Data" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Restore data" }));
 }
 
 describe("Shell", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.sessionStorage.clear();
     markOnboardingComplete("standalone");
   });
 
@@ -160,7 +159,7 @@ describe("Shell", () => {
     clearOnboardingProgress();
     const fresh = { ...STATUS, tools: STATUS.tools.map((t) => ({ ...t, selected: false, governed: false })) };
     renderWith(<Shell />, fakeCli({ status: { lines: [doc(fresh)] }, "status --summary": { lines: [doc(fresh)] }, ...overviewRoutes }));
-    expect(await screen.findByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: SETUP })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
   });
 
@@ -174,7 +173,7 @@ describe("Shell", () => {
       }),
     }));
     expect(await screen.findByRole("navigation", { name: "Sections" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: SETUP })).toBeNull();
   });
 
   it.each([false, true])("opens General Settings from the native menu before setup (prerequisite failure: %s)", async (failed) => {
@@ -192,24 +191,21 @@ describe("Shell", () => {
       },
     });
     renderWith(<Shell />, cli, platform);
-    expect(await screen.findByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Restore Backup" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Export Backup" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: SETUP })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restore backup" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Export backup" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Settings…" })).toBeNull();
-    expect(setupButton("Get Started")).toBeTruthy();
+    expect(setupButton("Turn on Catalyst")).toBeTruthy();
     if (failed) await screen.findByText("Tool discovery failed");
     await waitFor(() => expect(menu.states.length).toBeGreaterThan(0));
     menu.send("settings");
     expect(await screen.findByRole("tab", { name: "General" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Restore Backup" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Export Backup" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Restore backup" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Export backup" })).toBeTruthy();
     expect(screen.queryByText(/SQLite snapshot/i)).toBeNull();
     expect(cli.calls).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Get Started" }));
-    expect(await screen.findByRole("heading", { name: "Choose the agents to protect" })).toBeTruthy();
-    menu.send("settings");
-    expect(screen.queryByRole("tab", { name: "General" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: SETUP })).toBeTruthy();
   });
 
   it.each([false, true])("opens Overview automatically after restore (configured: %s)", async (configured) => {
@@ -232,22 +228,22 @@ describe("Shell", () => {
       }),
     }));
     if (configured) await screen.findByText("Fix login");
-    else await screen.findByRole("heading", { name: "Set up OpenBox Catalyst" });
+    else await screen.findByRole("heading", { name: SETUP });
     await waitFor(() => expect(menu.states.length).toBeGreaterThan(0));
     menu.send("settings");
     expect(await screen.findByRole("tab", { name: "General" })).toBeTruthy();
     const release = cli.hold("session list");
     await restoreFromGeneral();
-    expect(await screen.findByText("Loading restored workspace…")).toBeTruthy();
+    expect(await screen.findByText("Loading your restored data…")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Overview" })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     await act(async () => release());
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
     expect(await screen.findByText("Restored fixture")).toBeTruthy();
     expect(screen.queryByText("Fix login")).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: SETUP })).toBeNull();
     expect(apply).toHaveBeenCalledOnce();
-    expect(!!screen.queryByRole("button", { name: "Connect Coding Tools…" })).toBe(!configured);
+    expect(!!screen.queryByRole("button", { name: "Connect agents…" })).toBe(!configured);
   });
 
   it("reloads an already restored workspace and only reads local data before connection", async () => {
@@ -267,19 +263,19 @@ describe("Shell", () => {
       backupTransfer: transfer,
       setupPrerequisites: vi.fn().mockResolvedValue({ tools: device.tools, checker_options: [], setup_complete: false }),
     }));
-    expect(await screen.findByText("Couldn’t load the restored workspace")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Retry Loading" }));
+    expect(await screen.findByText("Couldn’t load your restored data")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry loading" }));
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
     expect(await screen.findByText("Restored fixture")).toBeTruthy();
-    const connect = screen.getByRole("button", { name: "Connect Coding Tools…" });
+    const connect = screen.getByRole("button", { name: "Connect agents…" });
     fireEvent.click(connect);
-    expect(await screen.findByRole("heading", { name: "Which agents should OpenBox protect?" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: SETUP })).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Back" }));
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
     const sections = within(screen.getByRole("navigation", { name: "Sections" }));
-    fireEvent.click(sections.getByRole("button", { name: "Rules" }));
+    pressSidebar(screen.getByRole("navigation", { name: "Sections" }), "Rules");
     await waitFor(() => expect(cli.argsOf()).toContain("rules show --local --repo /r/api"));
-    expect(screen.queryByRole("button", { name: "Add Rule" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add rule" })).toBeNull();
     expect(cli.argsOf().filter((args) => args.startsWith("rules show"))).toEqual(["rules show --local --repo /r/api"]);
     fireEvent.click(sections.getByRole("button", { name: "Settings" }));
     await waitFor(() => expect(cli.argsOf()).toContain("config get"));
@@ -291,7 +287,7 @@ describe("Shell", () => {
     expect(readOnboardingProgress()).toBeNull();
   });
 
-  it("keeps consent in setup and defaults a fresh restored device to Personal", async () => {
+  it("keeps consent out of setup and sets a fresh restored device up in Personal, asking nothing about an organization", async () => {
     clearOnboardingProgress();
     const device = { ...STATUS, mode: "cloud", analytics: { consent: "not_asked" }, tools: [] };
     const cli = fakeCli({ ...overviewRoutes, status: { lines: [doc(device)] }, "session list": sessionList([restoredSession]) });
@@ -300,12 +296,12 @@ describe("Shell", () => {
       setupPrerequisites: vi.fn().mockResolvedValue({ tools: [], checker_options: [], mode: "cloud", setup_complete: false }),
     }));
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
-    expect(screen.queryByText("Share app analytics with OpenBox?")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Connect Coding Tools…" }));
-    expect((await screen.findByRole("radio", { name: "Just Me" })).getAttribute("aria-checked")).toBe("true");
-    const organization = screen.getByRole("radio", { name: "My Organization" });
-    fireEvent.click(organization);
-    expect(organization.getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByText("Share app analytics to help improve Catalyst?")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Connect agents…" }));
+    expect(await screen.findByRole("heading", { name: SETUP })).toBeTruthy();
+    // Personal, with no question about an organization: teams connect from Settings.
+    expect(screen.queryByRole("radio", { name: /Organization|Just Me/ })).toBeNull();
+    expect(screen.queryByLabelText("Organization ID")).toBeNull();
   });
 
   it("shows interrupted backup recovery before entering the workspace", async () => {
@@ -319,8 +315,8 @@ describe("Shell", () => {
       backupTransfer: transfer,
       setupPrerequisites: vi.fn().mockResolvedValue({ tools: [], checker_options: [], setup_complete: false }),
     }));
-    fireEvent.click(await screen.findByRole("button", { name: "Retry Recovery" }));
-    expect(await screen.findByText(/couldn’t finish recovery/i)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Retry recovery" }));
+    expect(await screen.findByText(/couldn’t finish recovering/i)).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
     expect(transfer.recover).toHaveBeenCalledOnce();
   });
@@ -333,7 +329,7 @@ describe("Shell", () => {
       setupPrerequisites: vi.fn().mockResolvedValue({ tools: STATUS.tools, checker_options: [], setup_complete: true }),
     }));
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Retry Loading" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry loading" })).toBeNull();
   });
 
   it("resumes a verified native completion receipt without rewriting onboarding choices", async () => {
@@ -346,7 +342,7 @@ describe("Shell", () => {
     expect(platform.finishOnboarding).not.toHaveBeenCalled();
   });
 
-  it("starts setup over at Welcome after a relaunch part way through, and stays finished once Done", async () => {
+  it("starts setup over at Choose agents after a relaunch part way through, and stays finished once Done", async () => {
     clearOnboardingProgress();
     const fresh = {
       ...STATUS,
@@ -364,7 +360,7 @@ describe("Shell", () => {
       "init --provider claude-code --standalone": ok(),
     });
     const firstRender = renderWith(<Shell />, first, setupPlatform(first));
-    expect(await screen.findByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: SETUP })).toBeTruthy();
     await walkToProtection();
     expect(readOnboardingProgress()).toBeNull();
     firstRender.unmount();
@@ -378,11 +374,9 @@ describe("Shell", () => {
       doctor: { lines: [doc({ findings: [] })] },
     };
     const secondRender = renderSetupDone(fakeCli(mainRoutes));
-    expect(await screen.findByRole("heading", { name: "Ready to protect your agents" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Allow background checks?" })).toBeTruthy();
     // Setup has no appearance switch: Appearance is in Settings.
     expect(screen.queryByRole("button", { name: /Switch to (dark|light) mode/ })).toBeNull();
-    await waitFor(() => expect(setupButton("Protect My Agents").disabled).toBe(false));
-    fireEvent.click(setupButton("Protect My Agents"));
     await finishFirstRun();
     expect(await screen.findByRole("navigation", { name: "Sections" })).toBeTruthy();
     expect(readOnboardingProgress()).toEqual({ schema_version: 2, complete: true, mode: "standalone" });
@@ -393,12 +387,12 @@ describe("Shell", () => {
     expect(screen.queryByText(/Step \d of \d/)).toBeNull();
   });
 
-  it("sends a Mac set up by an earlier build through setup again from Welcome", async () => {
+  it("sends a Mac set up by an earlier build through setup again from Choose agents", async () => {
     window.localStorage.clear();
     window.localStorage.setItem("openbox.onboarding.v1", JSON.stringify({ schema_version: 1, step: "complete", mode: "standalone" }));
     renderWith(<Shell />, fakeCli({ status: { lines: [doc(STATUS)] }, "status --summary": { lines: [doc(STATUS)] }, ...overviewRoutes }));
-    expect(await screen.findByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: SETUP })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: SETUP })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
   });
 
@@ -417,7 +411,7 @@ describe("Shell", () => {
     expect(setupModeOf(STATUS)).toBe("standalone");
   });
 
-  it("registers agents with the organization when a Mac in Organization mode goes through setup again", async () => {
+  it("asks for the organization’s details when a Mac in Organization mode goes through setup again", async () => {
     clearOnboardingProgress();
     const cloud = { ...STATUS, mode: "cloud" };
     const cli = fakeCli({
@@ -428,8 +422,9 @@ describe("Shell", () => {
       "auth --login": ok(),
     });
     renderWith(<Shell setupStep="agents" />, cli);
-    expect((await screen.findByRole("radio", { name: /Organization/ })).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText("Your company's rules, approvals and dashboard.")).toBeTruthy();
+    expect(await screen.findByLabelText("Organization ID")).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Self-hosted" })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: /Just me/ })).toBeNull();
   });
 
   it("performs only dedicated prerequisites before Done, including first launch and focus", async () => {
@@ -437,9 +432,9 @@ describe("Shell", () => {
     const cli = fakeCli({});
     const platform = fakePlatform(cli, { setupPrerequisites: vi.fn(async () => ({ tools: [], checker_options: [] })) });
     renderWith(<Shell />, cli, platform);
-    await screen.findByRole("heading", { name: "Set up OpenBox Catalyst" });
+    await screen.findByRole("heading", { name: SETUP });
     fireEvent.focus(window);
-    expect(screen.queryByRole("button", { name: "Scan This Mac" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Check this Mac" })).toBeNull();
     expect(cli.calls).toEqual([]);
     expect(platform.track).not.toHaveBeenCalled();
     expect(platform.useBundledCli).not.toHaveBeenCalled();
@@ -454,17 +449,17 @@ describe("Shell", () => {
       return { tools: STATUS.tools, checker_options: [] };
     }) });
     renderWith(<Shell />, cli, platform);
-    fireEvent.click(await screen.findByRole("button", { name: "Uninstall OpenBox…" }));
-    expect(await screen.findByRole("heading", { name: "Remove OpenBox" })).toBeTruthy();
-    expect(cli.calls).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "Uninstall…" }));
-    expect(await screen.findByRole("alertdialog", { name: "Uninstall OpenBox?" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Catalyst…" }));
+    expect(await screen.findByRole("heading", { name: "Remove Catalyst" })).toBeTruthy();
     expect(cli.calls).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
+    expect(await screen.findByRole("alertdialog", { name: "Uninstall Catalyst?" })).toBeTruthy();
+    expect(cli.calls).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findByText("Cleanup needs attention")).toBeTruthy();
     expect(cli.calls).toEqual([{ args: ["uninstall", "--purge-home"], stdin: JSON.stringify({ confirm: true }) }]);
-    expect(screen.getByRole("button", { name: "Retry Uninstall" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Back to Setup" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Resume removal" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back to setup" })).toBeNull();
     expect(platform.track).not.toHaveBeenCalled();
   });
 
@@ -479,10 +474,10 @@ describe("Shell", () => {
     });
     renderWith(<Shell />, cli);
     // A banner on Overview, not a dialog in the way.
-    const banner = await screen.findByRole("region", { name: "Share app analytics with OpenBox?" });
+    const banner = await screen.findByRole("region", { name: "Share app analytics to help improve Catalyst?" });
     expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.click(within(banner).getByRole("button", { name: "Not Now" }));
-    await vi.waitFor(() => expect(screen.queryByRole("region", { name: "Share app analytics with OpenBox?" })).toBeNull());
+    fireEvent.click(within(banner).getByRole("button", { name: "Not now" }));
+    await vi.waitFor(() => expect(screen.queryByRole("region", { name: "Share app analytics to help improve Catalyst?" })).toBeNull());
     expect(cli.argsOf()).toContain("analytics disable");
   });
 
@@ -491,7 +486,7 @@ describe("Shell", () => {
       const cli = fakeCli({ status: { lines: [doc(status)] }, "session list --all": waiting, today: golden("today__busy.json.golden"), doctor: { lines: [doc({ findings: [] })] } });
       const { unmount } = renderWith(<Shell />, cli);
       await screen.findByRole("navigation", { name: "Sections" });
-      expect(screen.queryByRole("region", { name: "Share app analytics with OpenBox?" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Share app analytics to help improve Catalyst?" })).toBeNull();
       unmount();
     }
   });
@@ -501,27 +496,38 @@ describe("Shell", () => {
     const platform = fakePlatform(cli, { feedbackEnabled: vi.fn(async () => true) });
     renderWith(<Shell />, cli, platform);
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    const row = await within(nav).findByRole("button", { name: "Send Feedback" });
+    const row = await within(nav).findByRole("button", { name: "Send feedback" });
     expect(row.textContent).toContain("⇧⌘F");
     fireEvent.click(row);
-    expect(await screen.findByRole("dialog", { name: "Send Feedback" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Send feedback" })).toBeTruthy();
   });
 
   it("shows only the registered shortcuts in the Windows sidebar and Help menu", async () => {
     const cli = fakeCli({ status: { lines: [doc(STATUS)] }, "session list --all": waiting, today: golden("today__busy.json.golden"), doctor: { lines: [doc({ findings: [] })] } });
     renderWith(<Shell />, cli, fakePlatform(cli, { strings: windowsStrings, feedbackEnabled: async () => true }));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    expect((await within(nav).findByRole("button", { name: "Send Feedback" })).textContent).toContain("Ctrl+Shift+F");
-    const hide = screen.getByRole("button", { name: "Hide Sidebar" });
-    expect(hide.title).toBe("Hide Sidebar");
-    fireEvent.click(hide);
-    const show = screen.getByRole("button", { name: "Show Sidebar" });
-    expect(show.title).toBe("Show Sidebar");
-    fireEvent.click(show);
+    expect((await within(nav).findByRole("button", { name: "Send feedback" })).textContent).toContain("Ctrl+Shift+F");
+    expect(screen.getByRole("button", { name: "Collapse sidebar" }).title).toBe("Collapse sidebar");
     fireEvent.pointerDown(screen.getByRole("button", { name: "Help" }), { button: 0, ctrlKey: false, pointerType: "mouse" });
-    const item = await screen.findByRole("menuitem", { name: /Send Feedback/ });
+    const item = await screen.findByRole("menuitem", { name: /Send feedback/ });
     expect(item.textContent).toContain("Ctrl+Shift+F");
     expect(document.body.textContent).not.toContain("⌘");
+  });
+
+  it("offers Upgrade to Team Plan above Settings in Personal mode, and the organization once connected", async () => {
+    const routes = { "session list --all": waiting, today: golden("today__busy.json.golden"), doctor: { lines: [doc({ findings: [] })] } };
+    const personal = { ...STATUS, mode: "standalone", tools: STATUS.tools.map((tool) => ({ ...tool, mode: "standalone" })) };
+    const cli = fakeCli({ status: { lines: [doc(personal)] }, "status --summary": { lines: [doc(personal)] }, ...routes });
+    const { unmount } = renderWith(<Shell />, cli, fakePlatform(cli));
+    const nav = await screen.findByRole("navigation", { name: "Sections" });
+    expect(await within(nav).findByRole("button", { name: "Upgrade to the Team plan" })).toBeTruthy();
+    unmount();
+    const org = { ...STATUS, mode: "cloud" };
+    const cloud = fakeCli({ status: { lines: [doc(org)] }, "status --summary": { lines: [doc(org)] }, ...routes });
+    renderWith(<Shell />, cloud, fakePlatform(cloud));
+    const nav2 = await screen.findByRole("navigation", { name: "Sections" });
+    expect(await within(nav2).findByRole("button", { name: "Team plan · Manage" })).toBeTruthy();
+    expect(within(nav2).queryByRole("button", { name: "Upgrade to the Team plan" })).toBeNull();
   });
 
   it("leaves Send Feedback out of the sidebar where this build has nowhere to send it", async () => {
@@ -529,7 +535,7 @@ describe("Shell", () => {
     renderWith(<Shell />, cli, fakePlatform(cli));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-    expect(within(nav).queryByRole("button", { name: "Send Feedback" })).toBeNull();
+    expect(within(nav).queryByRole("button", { name: "Send feedback" })).toBeNull();
   });
 
   it("reports each section shown for usage analytics, never the content on it", async () => {
@@ -538,7 +544,7 @@ describe("Shell", () => {
     renderWith(<Shell />, cli, platform);
     const nav = await screen.findByRole("navigation", { name: "Sections" });
     await vi.waitFor(() => expect(platform.track).toHaveBeenCalledWith("screen_viewed", { screen: "overview" }));
-    fireEvent.click(within(nav).getByRole("button", { name: /Rules/ }));
+    pressSidebar(nav, "Rules");
     await vi.waitFor(() => expect(platform.track).toHaveBeenCalledWith("screen_viewed", { screen: "rules" }));
     expect(platform.track).toHaveBeenCalledWith("app_opened");
     for (const [name, props] of vi.mocked(platform.track).mock.calls) {
@@ -546,23 +552,23 @@ describe("Shell", () => {
     }
   });
 
-  it("opens on Overview with every place in the sidebar, grouped, and Settings at its foot", async () => {
+  it("opens on Overview with Home, Work and Policy, and Upgrade, Help and Settings at its foot", async () => {
     localStorage.setItem("openbox.theme", "light");
     const cli = fakeCli({ status: { lines: [doc(STATUS)] }, "status --summary": { lines: [doc(STATUS)] }, ...overviewRoutes, "session list --state needs-you": waiting, doctor: { lines: [doc({ findings: [] })] } });
     renderWith(<Shell />, cli);
     const nav = await screen.findByRole("navigation", { name: "Sections" });
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
     const buttons = within(nav).getAllByRole("button");
-    expect(buttons.map((button) => button.querySelector("span")?.textContent)).toEqual(["Overview", "Decisions", "Sessions", "Activity", "FinOps", "Rules", "Protection", "Resources", "Storage", "Vault", "Settings", undefined]);
-    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual(["Overview", "Decisions", "Sessions", "Activity", "FinOps", "Rules", "Protection", "Resources", "Storage", "Vault", "Settings", "Help"]);
-    expect([...nav.querySelectorAll('[data-slot="sidebar-group-label"]')].map((label) => label.textContent)).toEqual(["Home", "Work", "Policy", "Machine"]);
-    // The foot: Settings, and beside it the ? button, an icon with its name for assistive tech.
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual(SIDEBAR);
+    expect([...nav.querySelectorAll('[data-slot="sidebar-group-label"]')].map((label) => label.textContent)).toEqual(["Home", "Work", "Policy"]);
+    // The foot: the plan card, Help and Settings.
     const foot = nav.querySelector<HTMLElement>('[data-slot="sidebar-footer"]')!;
-    expect(foot.textContent).toBe("Settings");
-    expect(within(foot).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Settings", "Help"]);
+    expect(within(foot).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Upgrade to the Team plan", "Help", "Settings"]);
+    expect(foot.textContent).toContain("Shared rules and approvals");
     // No appearance switch, wordmark or mode footer: those live in Settings and About.
     expect(screen.queryByRole("button", { name: /Switch to (dark|light) mode/ })).toBeNull();
-    expect(screen.queryByRole("img", { name: "OpenBox" })).toBeNull();
+    // The Catalyst wordmark sits under the window's buttons, above the pages.
+    expect(screen.getByRole("img", { name: "Catalyst" })).toBeTruthy();
     expect(within(nav).queryByText("Personal")).toBeNull();
     expect(within(nav).getByRole("button", { name: "Overview" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).queryByRole("button", { name: /Review/ })).toBeNull();
@@ -572,13 +578,15 @@ describe("Shell", () => {
     expect(await screen.findByRole("heading", { name: "Activity" })).toBeTruthy();
     expect(cli.argsOf()).toContain("activity --since today");
     const previousCalls = [...cli.argsOf()];
-    const protection = within(nav).getByRole("button", { name: "Protection" });
+    const protection = within(nav).getByRole("button", { name: "Agents" });
     fireEvent.click(protection);
-    expect(await screen.findByRole("heading", { name: "Protection" })).toBeTruthy();
+    expect((await screen.findAllByRole("heading", { name: "Agents" })).length).toBeGreaterThan(0);
     expect(protection.getAttribute("aria-current")).toBe("page");
+    // The sidebar is the same on every page: no sub-pages open under a place.
+    expect(within(nav).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(SIDEBAR);
     await waitFor(() => expect(cli.argsOf().slice(previousCalls.length)).toEqual(["status --summary"]));
-    fireEvent.click(screen.getByRole("tab", { name: "Diagnostics" }));
-    expect(await screen.findByText("All Checks Passed")).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("region", { name: "Diagnostics" })).getByRole("button", { name: "Open diagnostics" }));
+    expect(await screen.findByText("All checks passed")).toBeTruthy();
     expect(protection.getAttribute("aria-current")).toBe("page");
   });
 
@@ -593,20 +601,19 @@ describe("Shell", () => {
       status: { lines: [doc(degraded)] },
       "status --summary": { lines: [doc(degraded)] },
       ...overviewRoutes,
-      "session list": sessionList([]),
-      "finops summary --query-stdin": fail("finops_disabled", "FinOps is off"),
+      "session list": sessionList([entry]),
+      "finops summary --query-stdin": fail("finops_disabled", "Costs is off"),
       doctor: { lines: [doc({ findings: [] })] },
     });
     renderWith(<Shell />, cli);
-    const card = (await screen.findByRole("heading", { name: "Protection" })).closest('[data-slot="card"]') as HTMLElement;
-    fireEvent.click(await within(card).findByRole("button", { name: /Codex/ }));
-    expect(await screen.findByRole("tab", { name: "Agents" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Agents" }).getAttribute("aria-selected")).toBe("true");
-    const attention = screen.getByRole("region", { name: "Needs Attention" });
+    const card = (await screen.findByRole("heading", { name: "Agents" })).closest('[data-slot="card"]') as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: "Show all" }));
+    expect(await screen.findByRole("region", { name: "Agents" })).toBeTruthy();
+    const attention = screen.getByRole("region", { name: "Needs attention" });
     expect(within(attention).getByText("Finish relay setup")).toBeTruthy();
-    fireEvent.click(within(attention).getByRole("button", { name: "Open Diagnostics" }));
-    expect(screen.getByRole("tab", { name: "Diagnostics" }).getAttribute("aria-selected")).toBe("true");
-    expect(await screen.findByText("All Checks Passed")).toBeTruthy();
+    fireEvent.click(within(attention).getByRole("button", { name: "Open diagnostics" }));
+    expect(within(screen.getByRole("banner")).getByRole("heading", { name: "Diagnostics" })).toBeTruthy();
+    expect(await screen.findByText("All checks passed")).toBeTruthy();
   });
 
   it("asks before the sidebar leaves Settings with unsaved changes: Cancel stays, Discard leaves", async () => {
@@ -626,16 +633,16 @@ describe("Shell", () => {
     expect(await screen.findByRole("region", { name: "Unsaved changes" })).toBeTruthy();
 
     fireEvent.click(within(nav).getByRole("button", { name: "Overview" }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Save your changes?" })).getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Appearance" }).textContent).toBe("Dark");
 
     fireEvent.click(within(nav).getByRole("button", { name: "Overview" }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Save Your Changes?" })).getByRole("button", { name: "Discard" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Save your changes?" })).getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull());
     expect(window.localStorage.getItem("openbox.theme")).toBeNull();
     // Nothing is held once Settings has closed.
-    fireEvent.click(within(nav).getByRole("button", { name: "Rules" }));
+    pressSidebar(nav, "Rules");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -649,14 +656,14 @@ describe("Shell", () => {
       "config get --provider codex": { lines: [doc({ provider: "codex", values: [] })] },
     });
     renderWith(<Shell />, cli);
-    fireEvent.click(within(await screen.findByRole("navigation", { name: "Sections" })).getByRole("button", { name: "Protection" }));
-    const codex = within(screen.getByRole("region", { name: "Protected" })).getByText("Codex").closest('[data-slot="setting-row"]') as HTMLElement;
+    fireEvent.click(within(await screen.findByRole("navigation", { name: "Sections" })).getByRole("button", { name: "Agents" }));
+    const codex = within(screen.getByRole("region", { name: "Agents" })).getByText("Codex").closest('[data-slot="setting-row"]') as HTMLElement;
     fireEvent.click(within(codex).getByRole("button", { name: "Settings" }));
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
     await waitFor(() => expect(screen.getByRole("tab", { name: "Codex" }).getAttribute("aria-selected")).toBe("true"));
   });
 
-  it("opens a goal check's session on its Timeline tab, and a rule's activity in that rule's Edit Rule", async () => {
+  it("opens a goal check's session on its Timeline tab, and a rule's activity in that rule's Edit rule", async () => {
     const check = {
       session_ref: SESSION_REF, session_id: "s1", provider: "codex", project: "api", project_root: "/r/api", cause: "drift", goal_revision: 1,
       goal_context: "Goal revision 1", goal_text: "Fix login", count: 1, outcome_counts: { blocked: 1, warned: 0, resolved: 0, retried: 0 },
@@ -693,10 +700,10 @@ describe("Shell", () => {
       expect(screen.getByRole("tab", { name: "Timeline" }).getAttribute("aria-selected")).toBe("true");
 
       fireEvent.click(within(nav).getByRole("button", { name: "Activity" }));
-      fireEvent.click(await screen.findByRole("tab", { name: "Rule Activity" }));
+      fireEvent.click(await screen.findByRole("tab", { name: "Rule activity" }));
       fireEvent.click(await screen.findByText("No backend edits"));
-      const editor = await screen.findByRole("dialog", { name: "Edit Rule" });
-      expect((within(editor).getByLabelText("Rule") as HTMLTextAreaElement).value).toBe("No backend edits");
+      const editor = await screen.findByRole("dialog", { name: "Edit rule" });
+      expect((within(editor).getByLabelText("What should your agents never do?") as HTMLTextAreaElement).value).toBe("No backend edits");
       expect(within(nav).getByRole("button", { name: "Rules", hidden: true }).getAttribute("aria-current")).toBe("page");
     } finally {
       iso.mockRestore();
@@ -714,18 +721,18 @@ describe("Shell", () => {
     const release = cli.hold("scan");
     renderWith(<Shell />, cli);
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    const protection = within(nav).getByRole("button", { name: "Protection" });
+    const protection = within(nav).getByRole("button", { name: "Agents" });
     fireEvent.click(protection);
-    fireEvent.click(screen.getByRole("tab", { name: "Scan" }));
-    fireEvent.click(screen.getByRole("button", { name: "Scan This Mac" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Run Security Check" }));
     fireEvent.click(within(nav).getByRole("button", { name: "Overview" }));
     fireEvent.click(protection);
-    fireEvent.click(screen.getByRole("tab", { name: "Scan" }));
-    expect(screen.getByText("Scanning this Mac")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Scan This Mac" }));
+    const checking = await screen.findByRole<HTMLButtonElement>("button", { name: "Checking…" });
+    expect(checking.disabled).toBe(true);
+    fireEvent.click(checking);
     expect(cli.argsOf().filter((arg) => arg === "scan")).toEqual(["scan"]);
     await act(async () => release());
-    expect(await screen.findByText("No Findings")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Retry Security Check" })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Security Check" })).getAllByText("Checked")).toHaveLength(3);
     expect(cli.argsOf().filter((arg) => arg === "scan")).toEqual(["scan"]);
   });
 
@@ -754,9 +761,12 @@ describe("Shell", () => {
       const { unmount } = renderWith(<Shell />, cli);
       await act(async () => {});
       const nav = within(screen.getByRole("navigation", { name: "Sections" }));
-      await act(async () => { fireEvent.click(nav.getByRole("button", { name: /^Sessions/ })); });
-      await act(async () => { fireEvent.click(within(screen.getByRole("main")).getByText("Fix login")); });
-      expect(screen.getByRole("region", { name: "Off-Goal Questions" })).toBeTruthy();
+      await act(async () => { fireEvent.click(nav.getByRole("button", { name: /^Workspace/ })); });
+      await act(async () => { fireEvent.click(within(screen.getByRole("navigation", { name: "Projects" })).getByText("Fix login")); });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "What Catalyst checked" })); });
+      await act(async () => {});
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open the full goal and rules" })); });
+      expect(screen.getByRole("region", { name: "Off-goal questions" })).toBeTruthy();
       expect(screen.getByText("Include desktop?")).toBeTruthy();
       const before = tracked();
       const refreshed = ([statusCount, listCount, detailCount]: [number, number, number]): [number, number, number] => [statusCount + 1, listCount, detailCount + 1];
@@ -764,7 +774,7 @@ describe("Shell", () => {
       await act(async () => { window.dispatchEvent(new Event("focus")); window.dispatchEvent(new Event("focus")); });
       expect(tracked()).toEqual(refreshed(before));
       expect(screen.queryByText("Include desktop?")).toBeNull();
-      expect(screen.queryByRole("region", { name: "Off-Goal Questions" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Off-goal questions" })).toBeNull();
       expect(nav.queryByRole("button", { name: /Review/ })).toBeNull();
 
       const focused = tracked();
@@ -790,6 +800,30 @@ describe("Shell", () => {
     }
   });
 
+  it("ends a finished removal on Catalyst has been removed, with Quit, never on setup", async () => {
+    let purged = false;
+    const clean = { ...STATUS, analytics: { consent: "not_asked" }, tools: [], lanes: [], relay: { consent: "not_asked", available: true, active: false, providers: [] } };
+    const cli = fakeCli({
+      status: () => ({ lines: [doc(purged ? clean : STATUS)] }),
+      ...overviewRoutes,
+      "config schema": { lines: [doc({ keys: [] })] },
+      "safety show": { lines: [doc({ enabled: true, preset: "recommended", checks: [] })] },
+      "uninstall --purge-home": () => { purged = true; return ok(); },
+    });
+    const quit = vi.fn(async () => undefined);
+    renderWith(<Shell />, cli, fakePlatform(cli, { quit }));
+    fireEvent.click(within(await screen.findByRole("navigation", { name: "Sections" })).getByRole("button", { name: /^Settings/ }));
+    await screen.findByRole("tab", { name: "General" });
+    fireEvent.click(await screen.findByRole("button", { name: "Uninstall" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("heading", { name: "Catalyst has been removed" })).toBeTruthy();
+    expect(screen.getByText("Catalyst, its checks and its history were removed from this Mac.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: SETUP })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Quit" }));
+    expect(quit).toHaveBeenCalled();
+    sessionStorage.clear();
+  });
+
   it("keeps unfinished cleanup visible when a foreground status refresh sees no governed tools", async () => {
     let purged = false;
     const clean = { ...STATUS, analytics: { consent: "not_asked" }, tools: [], lanes: [], relay: { consent: "not_asked", available: true, active: false, providers: [] } };
@@ -803,16 +837,17 @@ describe("Shell", () => {
     const platform = fakePlatform(cli, { uninstall: { clearDesktopState: vi.fn(async () => { throw new Error("desktop state locked"); }) } });
     renderWith(<Shell />, cli, platform);
     fireEvent.click(within(await screen.findByRole("navigation", { name: "Sections" })).getByRole("button", { name: /^Settings/ }));
-    await screen.findByRole("button", { name: "Uninstall…" });
-    fireEvent.click(screen.getByRole("button", { name: "Uninstall…" }));
+    await screen.findByRole("tab", { name: "General" });
+    await screen.findByRole("button", { name: "Uninstall" });
     fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
-    await screen.findByRole("button", { name: "Finish Cleanup" });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("button", { name: "Finish cleanup" });
     const before = cli.calls.length;
     fireEvent(window, new Event("focus"));
     await waitFor(() => expect(cli.calls.length).toBeGreaterThan(before));
     await act(async () => { await Promise.resolve(); });
-    expect(screen.queryByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Finish Cleanup" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: SETUP })).toBeNull();
+    expect(screen.getByRole("button", { name: "Finish cleanup" })).toBeTruthy();
   });
 
   it("keeps the administrator step mounted after hooks disappear and finishes the remaining purge", async () => {
@@ -836,15 +871,18 @@ describe("Shell", () => {
     });
     renderWith(<Shell />, cli);
     fireEvent.click(within(await screen.findByRole("navigation", { name: "Sections" })).getByRole("button", { name: "Settings" }));
-    await screen.findByRole("button", { name: "Uninstall…" });
-    fireEvent.click(screen.getByRole("button", { name: "Uninstall…" }));
+    await screen.findByRole("tab", { name: "General" });
+    await screen.findByRole("button", { name: "Uninstall" });
     fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await screen.findByRole("button", { name: "Continue" });
     fireEvent(window, new Event("focus"));
     await act(async () => { await Promise.resolve(); });
-    expect(screen.queryByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: SETUP })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(await screen.findByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Catalyst has been removed" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Set up again" }));
+    expect(await screen.findByRole("heading", { name: SETUP })).toBeTruthy();
     expect(purges).toBe(2);
   });
 
@@ -860,17 +898,18 @@ describe("Shell", () => {
       "uninstall --purge-home": ok(),
     });
     renderWith(<Shell />, cli);
-    expect(await screen.findByRole("button", { name: "Retry Uninstall" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Resume removal" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: SETUP })).toBeNull();
     expect(cli.calls).toEqual([]);
     expect(screen.queryByText("Couldn't load settings")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open Diagnostics" }));
-    await screen.findByRole("heading", { name: "Protection" });
+    fireEvent.click(screen.getByRole("button", { name: "Open diagnostics" }));
     expect(await screen.findByText("No setup recovery is pending.")).toBeTruthy();
     expect(cli.calls).toEqual([]);
     fireEvent.click(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Retry Uninstall" }));
-    expect(await screen.findByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Resume removal" }));
+    expect(await screen.findByRole("heading", { name: "Catalyst has been removed" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Set up again" }));
+    expect(await screen.findByRole("heading", { name: SETUP })).toBeTruthy();
     expect(localStorage.getItem("openbox.uninstall-pending")).toBeNull();
   });
 
@@ -903,11 +942,14 @@ describe("Shell", () => {
 
     const nav = await screen.findByRole("navigation", { name: "Sections" });
     fireEvent.click(within(nav).getByRole("button", { name: /^Settings/ }));
-    await screen.findByRole("button", { name: "Uninstall…" });
-    fireEvent.click(screen.getByRole("button", { name: "Uninstall…" }));
+    await screen.findByRole("tab", { name: "General" });
+    await screen.findByRole("button", { name: "Uninstall" });
     fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
-    expect(await screen.findByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Catalyst has been removed" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Set up again" }));
+    expect(await screen.findByRole("heading", { name: SETUP })).toBeTruthy();
     expect(readOnboardingProgress()).toBeNull();
     expect(localStorage.getItem("openbox.theme")).toBeNull();
     expect(document.documentElement.dataset.theme).toBe("light");
@@ -922,7 +964,7 @@ describe("Shell", () => {
     try {
       const fresh = { ...STATUS, tools: STATUS.tools.map((t) => ({ ...t, selected: false, governed: false })) };
       renderWith(<Shell />, fakeCli({ status: { lines: [doc(fresh)] }, "status --summary": { lines: [doc(fresh)] }, ...overviewRoutes }));
-      expect(await screen.findByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeTruthy();
+      expect(await screen.findByRole("heading", { name: SETUP })).toBeTruthy();
     } finally {
       read.mockRestore();
     }
@@ -940,7 +982,7 @@ describe("Shell", () => {
       },
     });
     renderWith(<Shell />, cli, setupPlatform(cli));
-    await screen.findByRole("heading", { name: "Set up OpenBox Catalyst" });
+    await screen.findByRole("heading", { name: SETUP });
     expect(readOnboardingProgress()?.complete).toBe(true);
     expect(cli.calls).toEqual([]);
     await walkToProtection();
@@ -984,22 +1026,34 @@ describe("Shell", () => {
       return { phase: "complete", message: "Verified", mode: request.mode };
     });
     renderWith(<Shell />, cli, platform);
-    fireEvent.click(await screen.findByRole("button", { name: "Retry Uninstall" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Resume removal" }));
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
-    await screen.findByRole("heading", { name: "Set up OpenBox Catalyst" });
+    expect(await screen.findByRole("heading", { name: "Catalyst has been removed" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Set up again" }));
+    await screen.findByRole("heading", { name: SETUP });
     expect(hasPendingUninstall()).toBe(false);
     expect(platform.uninstall.clearDesktopState).toHaveBeenCalledOnce();
     await walkToProtection();
     fireEvent.pointerDown(await screen.findByRole("combobox", { name: "Default model" }), { button: 0, ctrlKey: false, pointerType: "mouse" });
-    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Claude Opus 5.5 · Claude Code" }));
-    fireEvent.click(screen.getByRole("switch", { name: "Notifications" }));
-    await waitFor(() => expect(setupButton("Protect My Agents").disabled).toBe(false));
-    fireEvent.click(setupButton("Protect My Agents"));
+    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Claude Opus 5.5 · Claude Code (recommended)" }));
+    await waitFor(() => expect(setupButton("Turn on Catalyst").disabled).toBe(false));
+    fireEvent.click(setupButton("Turn on Catalyst"));
     await finishFirstRun();
     expect(await screen.findByRole("navigation", { name: "Sections" })).toBeTruthy();
     expect(current.relay?.active).toBe(false);
     expect(current.analytics?.consent).toBe("declined");
     expect(cli.argsOf().filter((args) => args === "uninstall --purge-home")).toHaveLength(2);
+  });
+
+  it("offers no removal during setup on a computer with nothing of Catalyst's on it", async () => {
+    clearOnboardingProgress();
+    const cli = fakeCli({});
+    const clean = STATUS.tools.map((tool) => ({ ...tool, governed: false, hooks_state: "missing" }));
+    const platform = fakePlatform(cli, { setupPrerequisites: vi.fn(async () => ({ tools: clean, checker_options: [] })) });
+    renderWith(<Shell />, cli, platform);
+    await screen.findByRole("heading", { name: SETUP });
+    await waitFor(() => expect(platform.setupPrerequisites).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Remove Catalyst…" })).toBeNull();
   });
 
   it.each(["partial", "unavailable"])("opens the Windows uninstaller during %s setup without an early CLI read", async (scenario) => {
@@ -1010,10 +1064,10 @@ describe("Shell", () => {
       return { tools: STATUS.tools, checker_options: [] };
     }) });
     renderWith(<Shell />, cli, platform);
-    fireEvent.click(await screen.findByRole("button", { name: "Uninstall OpenBox…" }));
-    expect(await screen.findByRole("heading", { name: "Remove OpenBox" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Catalyst…" }));
+    expect(await screen.findByRole("heading", { name: "Remove Catalyst" })).toBeTruthy();
     expect(cli.calls).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "Uninstall…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
     await waitFor(() => expect(platform.uninstall.launch).toHaveBeenCalledOnce());
     expect(cli.calls).toEqual([]);
     expect(platform.track).not.toHaveBeenCalled();
@@ -1024,9 +1078,10 @@ describe("Shell", () => {
     const platform = fakePlatform(cli, { uninstall: { launch: vi.fn(async () => undefined) } });
     renderWith(<Shell />, cli, platform);
     fireEvent.click(within(await screen.findByRole("navigation", { name: "Sections" })).getByRole("button", { name: "Settings" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Uninstall…" }));
+    await screen.findByRole("tab", { name: "General" });
+    fireEvent.click(await screen.findByRole("button", { name: "Uninstall" }));
     await waitFor(() => expect(platform.uninstall.launch).toHaveBeenCalledOnce());
-    expect(screen.queryByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: SETUP })).toBeNull();
     expect(cli.argsOf().some((verb) => verb.startsWith("uninstall"))).toBe(false);
   });
 
@@ -1035,7 +1090,7 @@ describe("Shell", () => {
     const cli = fakeCli({});
     const platform = fakePlatform(cli, { uninstall: { launch: vi.fn(async () => undefined) } });
     renderWith(<Shell />, cli, platform);
-    fireEvent.click(await screen.findByRole("button", { name: "Retry Uninstall" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Resume removal" }));
     await waitFor(() => expect(platform.uninstall.launch).toHaveBeenCalledOnce());
     expect(cli.calls).toEqual([]);
   });
@@ -1043,7 +1098,7 @@ describe("Shell", () => {
 
 describe("Shell sidebar", () => {
   const routes = { status: { lines: [doc(STATUS)] }, "status --summary": { lines: [doc(STATUS)] }, ...overviewRoutes, doctor: { lines: [doc({ findings: [] })] } };
-  const SECTIONS = ["Overview", "Decisions", "Sessions", "Activity", "FinOps", "Resources", "Rules", "Protection", "Settings"];
+  const SECTIONS = ["Overview", "Decisions", "Workspace", "Activity", "Costs", "Rules", "Agents", "Settings"];
   const sidebarOf = (nav: HTMLElement) => nav.closest<HTMLElement>('[data-slot="sidebar"]');
   /** Answers the shell's narrow-window query; every other media query (shadcn's mobile one included) stays false. */
   const windowWidth = (narrow: boolean) =>
@@ -1068,32 +1123,44 @@ describe("Shell sidebar", () => {
     renderWith(<Shell />, fakeCli(routes));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
     for (const name of SECTIONS) expect(within(nav).getByRole("button", { name })).toBeTruthy();
+    fireEvent.click(within(nav).getByRole("button", { name: "Overview" }));
     const current = () => within(nav).getAllByRole("button").filter((b) => b.getAttribute("aria-current") === "page").map((b) => b.getAttribute("aria-label"));
     expect(current()).toEqual(["Overview"]);
-    fireEvent.click(within(nav).getByRole("button", { name: "Rules" }));
+    pressSidebar(nav, "Rules");
     await waitFor(() => expect(current()).toEqual(["Rules"]));
   });
 
-  it.each([false, true])("keeps upcoming Windows sections visible and inert, including shortcuts (rail %s)", async (rail) => {
+  it.each([false, true])("keeps upcoming Windows Settings tabs visible and inert, including shortcuts (rail %s)", async (rail) => {
     windowWidth(rail);
-    const cli = fakeCli(routes);
+    const cli = fakeCli({ ...routes, "config schema": { lines: [doc({ keys: [] })] }, "config get": { lines: [doc({ values: [] })] }, "safety show": { lines: [doc({ enabled: true, preset: "recommended", checks: [] })] } });
     const upcoming = new Set(["resources", "storage", "vault"]);
     renderWith(<Shell />, cli, fakePlatform(cli, { strings: windowsStrings, upcoming }));
     const nav = within(await screen.findByRole("navigation", { name: "Sections" }));
+    // Resources, Storage and Vault are Settings tabs, never sidebar entries.
+    for (const name of ["Resources", "Storage", "Vault"]) expect(nav.queryByRole("button", { name })).toBeNull();
+    fireEvent.click(nav.getByRole("button", { name: "Settings" }));
+    expect(await screen.findByRole("tab", { name: "General" })).toBeTruthy();
     for (const [name, key] of [["Resources", "8"], ["Storage", "9"], ["Vault", "0"]] as const) {
-      const button = nav.getByRole<HTMLButtonElement>("button", { name });
-      expect(button.disabled).toBe(true);
-      fireEvent.click(button);
+      const tab = screen.getByRole<HTMLButtonElement>("tab", { name });
+      expect(tab.disabled).toBe(true);
+      fireEvent.click(tab);
       fireEvent.keyDown(window, { key, metaKey: true });
-      expect(nav.getByRole("button", { name: "Overview" }).getAttribute("aria-current")).toBe("page");
+      expect(screen.getByRole("tab", { name: "General" }).getAttribute("aria-selected")).toBe("true");
     }
     expect(cli.calls.some(({ args }) => upcoming.has(args[0]!))).toBe(false);
-    const trigger = nav.getByRole("group", { name: "Resources" });
-    if (rail) fireEvent.focus(trigger);
-    else fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+    const trigger = screen.getByRole("group", { name: "Resources" });
+    fireEvent.pointerMove(trigger, { pointerType: "mouse" });
     expect((await screen.findByRole("tooltip")).textContent).toBe("Upcoming");
-    fireEvent.click(nav.getByRole("button", { name: "Protection" }));
-    expect(await screen.findByRole("tab", { name: "Scan" })).toBeTruthy();
+  });
+
+  it("opens Resources, Storage and Vault as Settings tabs, with Settings current in the sidebar", async () => {
+    const cli = fakeCli({ ...routes, "config schema": { lines: [doc({ keys: [] })] }, "config get": { lines: [doc({ values: [] })] }, "safety show": { lines: [doc({ enabled: true, preset: "recommended", checks: [] })] } });
+    renderWith(<Shell />, cli);
+    const nav = within(await screen.findByRole("navigation", { name: "Sections" }));
+    fireEvent.keyDown(window, { key: "0", metaKey: true });
+    expect(await screen.findByRole("heading", { name: "Settings", level: 1 })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Vault" }).getAttribute("aria-selected")).toBe("true"));
+    expect(nav.getByRole("button", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("keeps only Settings reachable while an uninstall is unfinished", async () => {
@@ -1104,10 +1171,16 @@ describe("Shell sidebar", () => {
       "config get": { lines: [doc({ values: [] })] },
       "safety show": { lines: [doc({ enabled: true, preset: "recommended", checks: [] })] },
     });
-    renderWith(<Shell />, cli);
+    const paused = { phase: "paused", eligible: true, busy: false, reason: "", message: "" } as const;
+    const protectionLifecycle = { status: vi.fn(async () => paused), subscribe: vi.fn(async () => () => undefined), change: vi.fn() };
+    renderWith(<Shell />, cli, fakePlatform(cli, { protectionLifecycle }));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    const disabled = SECTIONS.filter((name) => within(nav).getByRole<HTMLButtonElement>("button", { name }).disabled);
-    expect(disabled).toEqual(SECTIONS.filter((name) => name !== "Settings"));
+    expect(await screen.findByRole("button", { name: "Resume removal" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+    expect(protectionLifecycle.change).not.toHaveBeenCalled();
+    const listed = within(nav).getAllByRole<HTMLButtonElement>("button").filter((button) => button.getAttribute("aria-label") !== "Help");
+    expect(listed.filter((button) => !button.disabled).map((button) => button.getAttribute("aria-label"))).toEqual(["Settings"]);
+    expect(listed.length).toBeGreaterThan(4);
     expect(within(nav).getByRole("button", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
   });
 
@@ -1116,8 +1189,8 @@ describe("Shell sidebar", () => {
     const status = { ...STATUS, health_reasons: [reason] };
     renderWith(<Shell />, fakeCli({ ...routes, status: { lines: [doc(status)] }, "status --summary": { lines: [doc(status)] } }));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    await waitFor(() => expect(within(nav).getByText("Protection needs attention: Finish relay setup")).toBeTruthy());
-    expect(within(nav).getByRole("button", { name: "Protection", description: "Protection needs attention: Finish relay setup" })).toBeTruthy();
+    await waitFor(() => expect(within(nav).getByText("Needs attention: Finish relay setup")).toBeTruthy());
+    expect(within(nav).getByRole("button", { name: "Agents", description: "Needs attention: Finish relay setup" })).toBeTruthy();
   });
 
   it("counts the decisions waiting beside Decisions, and dots Protection while an agent's hooks still have to move", async () => {
@@ -1125,16 +1198,16 @@ describe("Shell sidebar", () => {
     const waitingDecisions = { ...attention, total_groups: 1, total_items: 3 };
     renderWith(<Shell />, fakeCli({ ...routes, status: { lines: [doc(review)] }, "status --summary": { lines: [doc(review)] }, attention: { lines: [doc(waitingDecisions)] } }));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    const decisions = within(nav).getByRole("button", { name: "Decisions" }).closest("li")!;
-    await waitFor(() => expect(decisions.querySelector('[data-slot="sidebar-menu-badge"]')?.textContent).toBe("3"));
-    expect(within(nav).getByRole("button", { name: "Protection", description: "Codex Needs Attention" })).toBeTruthy();
+    const decisions = await within(nav).findByRole("button", { name: "Decisions, 3" });
+    expect(decisions.closest("li")!.textContent).toBe("Decisions3");
+    expect(within(nav).getByRole("button", { name: "Agents", description: "Codex needs attention" })).toBeTruthy();
   });
 
-  it("dots Protection with the warn indicator while OpenBox is paused, ahead of agents whose hooks still have to move", async () => {
+  it("dots Protection with the warn indicator while Catalyst is paused, ahead of agents whose hooks still have to move", async () => {
     const paused = { ...STATUS, protection_lifecycle: "paused", health: "paused", tools: [{ provider: "codex", installed: true, selected: true, governed: true, hooks_state: "needs_migration" }] };
     renderWith(<Shell />, fakeCli({ ...routes, status: { lines: [doc(paused)] }, "status --summary": { lines: [doc(paused)] } }));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    const protection = await within(nav).findByRole("button", { name: "Protection", description: "OpenBox is paused. Resume it in Settings." });
+    const protection = await within(nav).findByRole("button", { name: "Agents", description: "Catalyst is paused. Resume it in Settings." });
     const dot = protection.closest("li")!.querySelector('[data-slot="sidebar-menu-badge"] [aria-hidden="true"]');
     expect(dot?.className).toContain("bg-dot-warning");
   });
@@ -1144,7 +1217,7 @@ describe("Shell sidebar", () => {
     const wide = renderWith(<Shell />, fakeCli(routes));
     const wideNav = await screen.findByRole("navigation", { name: "Sections" });
     expect(sidebarOf(wideNav)?.hasAttribute("data-rail")).toBe(false);
-    expect(screen.getByRole("button", { name: "Hide Sidebar" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeTruthy();
     wide.unmount();
 
     windowWidth(true);
@@ -1152,21 +1225,41 @@ describe("Shell sidebar", () => {
     const nav = await screen.findByRole("navigation", { name: "Sections" });
     expect(sidebarOf(nav)?.hasAttribute("data-rail")).toBe(true);
     expect(sidebarOf(nav)?.getAttribute("class")?.split(/\s+/)).toContain("w-20");
-    // Labels, group labels and Hide Sidebar go; every place keeps its name and a tooltip.
+    // Labels and group labels go, and so do Collapse and Expand: the narrow window holds the rail.
+    // Every page keeps its name and a tooltip.
     expect(nav.querySelectorAll('[data-slot="sidebar-group-label"]')).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: "Hide Sidebar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Collapse sidebar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Expand sidebar" })).toBeNull();
     for (const name of SECTIONS) expect(within(nav).getByRole("button", { name })).toBeTruthy();
+    fireEvent.click(within(nav).getByRole("button", { name: "Overview" }));
     fireEvent.focus(within(nav).getByRole("button", { name: "Rules" }));
     expect((await screen.findByRole("tooltip")).textContent).toBe("Rules");
   });
 
-  it("hides and shows the sidebar with its own button, Show Sidebar and ⌃⌘S", async () => {
+  it("collapses the sidebar to its rail and expands it again, and remembers the choice", async () => {
+    windowWidth(false);
+    window.localStorage.removeItem("catalyst.sidebar.rail");
+    const first = renderWith(<Shell />, fakeCli(routes));
+    const nav = await screen.findByRole("navigation", { name: "Sections" });
+    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    expect(sidebarOf(nav)?.hasAttribute("data-rail")).toBe(true);
+    first.unmount();
+    renderWith(<Shell />, fakeCli(routes));
+    const again = await screen.findByRole("navigation", { name: "Sections" });
+    expect(sidebarOf(again)?.hasAttribute("data-rail")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
+    expect(sidebarOf(again)?.hasAttribute("data-rail")).toBe(false);
+    window.localStorage.removeItem("catalyst.sidebar.rail");
+  });
+
+  it("hides and shows the sidebar with Show Sidebar and ⌃⌘S", async () => {
     windowWidth(false);
     renderWith(<Shell />, fakeCli(routes));
     await screen.findByRole("navigation", { name: "Sections" });
-    fireEvent.click(screen.getByRole("button", { name: "Hide Sidebar" }));
+    fireEvent.keyDown(window, { key: "s", metaKey: true, ctrlKey: true });
     expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show Sidebar" }));
+    expect(screen.getByRole("button", { name: "Show sidebar" }).title).toContain("Show sidebar");
+    fireEvent.click(screen.getByRole("button", { name: "Show sidebar" }));
     expect(screen.getByRole("navigation", { name: "Sections" })).toBeTruthy();
     fireEvent.keyDown(window, { key: "s", metaKey: true, ctrlKey: true });
     expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
@@ -1245,23 +1338,23 @@ describe("Shell menu", () => {
     expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
   });
 
-  it("opens About OpenBox with the version, Software Update without starting a check, and Send Feedback", async () => {
+  it("opens About Catalyst with the version, Software Update without starting a check, and Send Feedback", async () => {
     const { send, platform } = await open();
     send("about");
-    const about = await screen.findByRole("dialog", { name: "About OpenBox" });
+    const about = await screen.findByRole("dialog", { name: "About Catalyst" });
     expect(within(about).getByText("Version 1.0.0")).toBeTruthy();
     fireEvent.click(within(about).getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "About OpenBox" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "About Catalyst" })).toBeNull());
 
     send("updates");
-    const update = await screen.findByRole("dialog", { name: "Software Update" });
+    const update = await screen.findByRole("dialog", { name: "Software update" });
     expect(within(update).getByRole("heading", { name: "Checking for updates…" })).toBeTruthy();
     expect(platform.updateChoose).not.toHaveBeenCalled();
     fireEvent.click(within(update).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Software Update" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Software update" })).toBeNull());
 
     send("feedback");
-    expect(await screen.findByRole("dialog", { name: "Send Feedback" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Send feedback" })).toBeTruthy();
   });
 
   it("attaches a new shortcut capture to an already open draft", async () => {
@@ -1287,7 +1380,7 @@ describe("Shell menu", () => {
   it("re-reads the current screen on Refresh", async () => {
     const { send, cli } = await open();
     await screen.findByRole("heading", { name: "Overview" });
-    const reads = () => cli.argsOf().filter((args) => args === "session list --state needs-you").length;
+    const reads = () => cli.argsOf().filter((args) => args === "session list").length;
     await waitFor(() => expect(reads()).toBeGreaterThan(0));
     const before = reads();
     send("refresh");
@@ -1304,8 +1397,8 @@ describe("Shell menu", () => {
       "config get --provider codex": { lines: [doc({ provider: "codex", env_visibility: "app_only", checker_options: [], values: [value("content_capture", false), value("findings", true), value("telemetry", true)] })] },
     });
     send("settings");
-    fireEvent.click(await screen.findByRole("tab", { name: "Codex" }));
-    fireEvent.click(await screen.findByRole("switch", { name: "Capture prompts and command text" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Privacy" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Save chat content" }));
     const saveBar = () => screen.queryByRole("region", { name: "Unsaved changes" });
     expect(within(saveBar()!).getByText("1 unsaved change")).toBeTruthy();
     const reads = () => cli.argsOf().filter((args) => args === "config get --provider codex").length;
@@ -1313,10 +1406,10 @@ describe("Shell menu", () => {
     send("refresh");
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
     expect(within(saveBar()!).getByText("1 unsaved change")).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "Capture prompts and command text" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("switch", { name: "Save chat content" }).getAttribute("aria-checked")).toBe("true");
   });
 
-  it("keeps an open Add Rule and its text on Refresh while it reads the rules again", async () => {
+  it("keeps an open Add rule and its text on Refresh while it reads the rules again", async () => {
     const repo = "/r/api";
     const { send, cli } = await open({
       "session list --all": sessionList([{ ...entry, project_root: repo }]),
@@ -1325,14 +1418,14 @@ describe("Shell menu", () => {
       [`git-hooks status --repo ${repo}`]: { lines: [doc({ repository: repo, hooks_dir: `${repo}/.git/hooks`, ready: false, can_install: true, hooks: [] })] },
     });
     send("new-rule");
-    const dialog = await screen.findByRole("dialog", { name: "Add Rule" });
-    fireEvent.change(within(dialog).getByLabelText("Rule"), { target: { value: "Never touch the billing tables" } });
+    const form = await screen.findByRole("form", { name: "Add rule" });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Rule" }), { target: { value: "Never touch the billing tables" } });
     const reads = () => cli.argsOf().filter((args) => args === `rules show --local --repo ${repo}`).length;
     const before = reads();
     send("refresh");
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
-    expect(screen.getByRole("dialog", { name: "Add Rule" })).toBe(dialog);
-    expect((within(dialog).getByLabelText("Rule") as HTMLTextAreaElement).value).toBe("Never touch the billing tables");
+    expect(screen.getByRole("form", { name: "Add rule" })).toBe(form);
+    expect((within(form).getByRole("textbox", { name: "Rule" }) as HTMLInputElement).value).toBe("Never touch the billing tables");
   });
 
   it("acts once on a menu id that arrives while the window is still reading its status", async () => {
@@ -1373,8 +1466,8 @@ describe("Shell menu", () => {
       [`session show --session-ref ${SESSION}`]: { lines: [doc({ ...row, prompt_revision: 1, constraints: [], drift: { status: "active", segment: 1, files_in_segment: 1, confirmations: 0, questions: [] } })] },
       "config get --provider codex": { lines: [doc({ provider: "codex", values: [] })] },
     });
-    fireEvent.click(within(nav).getByRole("button", { name: "Sessions" }));
-    fireEvent.click(await within(screen.getByRole("main")).findByText("Fix login"));
+    fireEvent.click(within(nav).getByRole("button", { name: "Workspace" }));
+    fireEvent.click(await within(screen.getByRole("navigation", { name: "Projects" })).findByText("Fix login"));
     await waitFor(() => expect(states.at(-1)).toEqual(expect.objectContaining({ section: "sessions", sessionOpen: true })));
   });
 });
@@ -1412,7 +1505,7 @@ describe("Shell tours", () => {
   const OVERVIEW_PAGE = ["page-overview", "overview-metrics", GETTING_STARTED_TARGET, sidebarTarget("sessions"), HELP_TARGET];
   /** Lets every pending read and effect settle, so "nothing started" is not just "not started yet". */
   const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-  const go = (nav: HTMLElement, name: string) => fireEvent.click(within(nav).getByRole("button", { name }));
+  const go = pressSidebar;
   const currentPage = (nav: HTMLElement) => within(nav).getAllByRole("button").find((b) => b.getAttribute("aria-current") === "page")?.getAttribute("aria-label");
   /** Opens the sidebar's ? menu and returns its items' names. */
   const helpItems = async (nav: HTMLElement) => {
@@ -1435,45 +1528,57 @@ describe("Shell tours", () => {
     renderWith(<Shell />, fakeCli(sessionRoutes));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
     await settle();
-    go(nav, "Sessions");
-    expect(await screen.findByText("Fix login")).toBeTruthy();
+    go(nav, "Workspace");
+    expect(await within(screen.getByRole("navigation", { name: "Projects" })).findByText("Fix login")).toBeTruthy();
     await settle();
     expect(tours.started).toHaveLength(0);
   });
 
-  it("finishes setup into Overview, Getting Started and the short first-run tour over this Mac's own page", async () => {
+  it("finishes setup into Overview, with no Getting Started checklist and no tour", async () => {
     clearOnboardingProgress();
     renderSetupDone(fakeCli(routes));
-    expect(await screen.findByRole("heading", { name: "Ready to protect your agents" })).toBeTruthy();
-    await waitFor(() => expect(setupButton("Protect My Agents").disabled).toBe(false));
+    expect(await screen.findByRole("heading", { name: "Allow background checks?" })).toBeTruthy();
+    await waitFor(() => expect(setupButton("Continue").disabled).toBe(false));
     // The footer is the way back and the way on, nothing else.
-    expect(within(screen.getByRole("contentinfo")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Back", "Protect My Agents"]);
-    fireEvent.click(setupButton("Protect My Agents"));
+    expect(within(screen.getByRole("contentinfo")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Decline", "Continue"]);
     await finishFirstRun();
     const nav = await screen.findByRole("navigation", { name: "Sections" });
     expect(currentPage(nav)).toBe("Overview");
-    expect(await screen.findByRole("region", { name: "Getting Started" })).toBeTruthy();
-    await waitFor(() => expect(tours.started).toHaveLength(1));
-    expect(tours.started[0]!.targets).toEqual(OVERVIEW);
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Getting started" })).toBeNull();
     await settle();
-    expect(tours.started).toHaveLength(1);
-    act(() => tours.started[0]!.onClose("close"));
+    expect(tours.started).toHaveLength(0);
+    // Every page opens without a tour of its own, too.
+    go(nav, "Rules");
+    await waitFor(() => expect(currentPage(nav)).toBe("Rules"));
+    await settle();
+    expect(tours.started).toHaveLength(0);
   });
 
-  it("offers Tour This Page and Show Onboarding on every page", async () => {
+  it("offers Explore features, Tour This Page and Show Onboarding on every page", async () => {
     renderWith(<Shell />, fakeCli(sessionRoutes));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    expect(await helpItems(nav)).toEqual(["Tour This Page", "Show Onboarding"]);
+    expect(await helpItems(nav)).toEqual(["Explore features", "Tour this page", "Show the welcome tour"]);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     go(nav, "Rules");
     await waitFor(() => expect(currentPage(nav)).toBe("Rules"));
-    expect(await helpItems(nav)).toEqual(["Tour This Page", "Show Onboarding"]);
+    expect(await helpItems(nav)).toEqual(["Explore features", "Tour this page", "Show the welcome tour"]);
+  });
+
+  it("Explore features opens the features directory, and Open goes where the feature lives", async () => {
+    renderWith(<Shell />, fakeCli(sessionRoutes));
+    const nav = await screen.findByRole("navigation", { name: "Sections" });
+    await fromHelp(nav, "Explore features");
+    const directory = await screen.findByRole("dialog", { name: "Explore features" });
+    fireEvent.click(within(within(directory).getByRole("listitem", { name: "Rules" })).getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Explore features" })).toBeNull());
+    await waitFor(() => expect(currentPage(nav)).toBe("Rules"));
   });
 
   it("Tour This Page on Overview runs Overview's own tour, over this Mac's page", async () => {
     renderWith(<Shell />, fakeCli(routes));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    await fromHelp(nav, "Tour This Page");
+    await fromHelp(nav, "Tour this page");
     await waitFor(() => expect(tours.started).toHaveLength(1));
     expect(tours.started[0]!.targets).toEqual(OVERVIEW_PAGE);
     // Over this Mac's own page: it never opens another.
@@ -1484,17 +1589,18 @@ describe("Shell tours", () => {
   it("Tour This Page on a session's page runs the first-session tour there, choosing its tabs, and marks it done when finished", async () => {
     const { platform } = renderWith(<Shell />, fakeCli(sessionRoutes));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    go(nav, "Sessions");
-    fireEvent.click(await screen.findByText("Fix login"));
-    expect(await screen.findByRole("tab", { name: "Goal & Rules" })).toBeTruthy();
-    await fromHelp(nav, "Tour This Page");
+    go(nav, "Workspace");
+    fireEvent.click(await within(screen.getByRole("navigation", { name: "Projects" })).findByText("Fix login"));
+    expect(await screen.findByRole("button", { name: "What Catalyst checked" })).toBeTruthy();
+    await fromHelp(nav, "Tour this page");
+    expect(await screen.findByRole("tab", { name: "Goal & rules" })).toBeTruthy();
     await waitFor(() => expect(tours.started).toHaveLength(1));
     expect(tours.started[0]!.targets).toEqual(SESSION);
     expect(tours.started[0]!.showView).toBeTypeOf("function");
     act(() => tours.started[0]!.onClose("done"));
     expect(readGettingStarted().sessionTour).toBe("done");
     expect(platform.track).toHaveBeenCalledWith("tutorial_complete", { entry_point: "help", run: "first" });
-    await fromHelp(nav, "Tour This Page");
+    await fromHelp(nav, "Tour this page");
     await waitFor(() => expect(tours.started).toHaveLength(2));
     // The real tour moves focus into its popover and restores it to Help after Escape.
     const help = within(nav).getByRole("button", { name: "Help" });
@@ -1502,7 +1608,7 @@ describe("Shell tours", () => {
     act(() => tours.started[1]!.onClose("escape"));
     await waitFor(() => expect(document.activeElement).toBe(help));
     expect(platform.track).not.toHaveBeenCalledWith("tutorial_complete", { entry_point: "help", run: "replay" });
-    await fromHelp(nav, "Tour This Page");
+    await fromHelp(nav, "Tour this page");
     await waitFor(() => expect(tours.started).toHaveLength(3));
     act(() => tours.started[2]!.onClose("done"));
     expect(platform.track).toHaveBeenCalledWith("tutorial_complete", { entry_point: "help", run: "replay" });
@@ -1512,17 +1618,17 @@ describe("Shell tours", () => {
 
   /** Past Show Onboarding's opening screens, into its tours; the window and its sidebar come back. */
   const showMeAround = async () => {
-    fireEvent.click(await screen.findByRole("button", { name: "Show Me Around" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show me around" }));
     return screen.findByRole("navigation", { name: "Sections" });
   };
 
   it("Show Onboarding opens its Welcome screen again, with nothing to install, and Close goes back with ? focused", async () => {
     renderWith(<Shell />, fakeCli(sessionRoutes));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    await fromHelp(nav, "Show Onboarding");
-    expect(await screen.findByRole("heading", { name: "Welcome to OpenBox" })).toBeTruthy();
+    await fromHelp(nav, "Show the welcome tour");
+    expect(await screen.findByRole("heading", { name: "Welcome to Catalyst" })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Protect My Agents" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Turn on Catalyst" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Get Started" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     const back = await screen.findByRole("navigation", { name: "Sections" });
@@ -1534,110 +1640,82 @@ describe("Shell tours", () => {
   it("Escape closes Show Onboarding's screens without a tour", async () => {
     renderWith(<Shell />, fakeCli(routes));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    await fromHelp(nav, "Show Onboarding");
-    await screen.findByRole("heading", { name: "Welcome to OpenBox" });
+    await fromHelp(nav, "Show the welcome tour");
+    await screen.findByRole("heading", { name: "Welcome to Catalyst" });
     fireEvent.keyDown(window, { key: "Escape" });
     expect(await screen.findByRole("navigation", { name: "Sections" })).toBeTruthy();
     await settle();
     expect(tours.started).toHaveLength(0);
   });
 
-  it("Show Onboarding replays the onboarding: Welcome, then the short first-run tour over Overview, and every page's own tour shows again", async () => {
-    updateGettingStarted({ started: true, toured: ["rules", "vault"] });
+  it("Show Onboarding replays the onboarding: Welcome, then the short first-run tour over Overview, and no page's tour then shows by itself", async () => {
+    updateGettingStarted({ started: true });
     renderWith(<Shell />, fakeCli(sessionRoutes));
     let nav = await screen.findByRole("navigation", { name: "Sections" });
-    await fromHelp(nav, "Show Onboarding");
+    await fromHelp(nav, "Show the welcome tour");
     nav = await showMeAround();
     await waitFor(() => expect(tours.started).toHaveLength(1));
     expect(currentPage(nav)).toBe("Overview");
     expect(tours.started[0]!.targets).toEqual(OVERVIEW);
-    expect(readGettingStarted().toured).toEqual([]);
     act(() => tours.started[0]!.onClose("done"));
-    // Rules' own tour shows again, the next time the person opens it.
-    go(nav, "Rules");
-    await waitFor(() => expect(tours.started).toHaveLength(2));
-    expect(tours.started[1]!.targets[0]).toBe("page-rules");
-  });
-
-  it("shows a page's own tour by itself the first time the person opens it, once, however it ends", async () => {
-    updateGettingStarted({ started: true, sessionTour: "offered" });
-    renderWith(<Shell />, fakeCli(sessionRoutes));
-    const nav = await screen.findByRole("navigation", { name: "Sections" });
-    await settle();
-    // Not on Overview, whose first visit has the first-run tour after setup.
-    expect(tours.started).toHaveLength(0);
-    go(nav, "Rules");
-    await waitFor(() => expect(tours.started).toHaveLength(1));
-    expect(tours.started[0]!.targets[0]).toBe("page-rules");
-    expect(tours.started[0]!.showView).toBeTypeOf("function");
-    expect(readGettingStarted().toured).toEqual(["rules"]);
-    act(() => tours.started[0]!.onClose("close"));
-    go(nav, "Vault");
-    await waitFor(() => expect(tours.started).toHaveLength(2));
-    expect(tours.started[1]!.targets[0]).toBe("page-vault");
-    act(() => tours.started[1]!.onClose("escape"));
-    // Back on a page already toured: no tour.
     go(nav, "Rules");
     await waitFor(() => expect(currentPage(nav)).toBe("Rules"));
     await settle();
-    expect(tours.started).toHaveLength(2);
-    // Tour This Page still takes it again.
-    await fromHelp(nav, "Tour This Page");
-    await waitFor(() => expect(tours.started).toHaveLength(3));
-    expect(tours.started[2]!.targets[0]).toBe("page-rules");
+    expect(tours.started).toHaveLength(1);
   });
 
-  it("ends a page's own tour when the person opens another page, which then shows its own", async () => {
+  it("starts no page's tour by itself, on any page or any visit; Tour This Page runs it", async () => {
+    updateGettingStarted({ started: true, sessionTour: "offered" });
+    renderWith(<Shell />, fakeCli(sessionRoutes));
+    const nav = await screen.findByRole("navigation", { name: "Sections" });
+    for (const page of ["Rules", "Settings", "Overview"]) {
+      go(nav, page);
+      await waitFor(() => expect(currentPage(nav)).toBe(page));
+      await settle();
+    }
+    expect(tours.started).toHaveLength(0);
+    go(nav, "Rules");
+    await waitFor(() => expect(currentPage(nav)).toBe("Rules"));
+    await fromHelp(nav, "Tour this page");
+    await waitFor(() => expect(tours.started).toHaveLength(1));
+    expect(tours.started[0]!.targets[0]).toBe("page-rules");
+    expect(tours.started[0]!.showView).toBeTypeOf("function");
+  });
+
+  it("ends a page's tour when the person opens another page, which starts none of its own", async () => {
     updateGettingStarted({ started: true, sessionTour: "offered" });
     renderWith(<Shell />, fakeCli(sessionRoutes));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
     go(nav, "Settings");
+    await waitFor(() => expect(currentPage(nav)).toBe("Settings"));
+    await fromHelp(nav, "Tour this page");
     await waitFor(() => expect(tours.started).toHaveLength(1));
-    go(nav, "Protection");
+    go(nav, "Agents");
     await waitFor(() => expect(tours.started[0]!.stop).toHaveBeenCalledOnce());
-    await waitFor(() => expect(tours.started).toHaveLength(2));
-    expect(tours.started[1]!.targets[0]).toBe("page-protection");
-    expect(readGettingStarted().toured).toEqual(["settings", "protection"]);
-  });
-
-  it("follows the person's clicks within a page's own tour, into what they open there", async () => {
-    updateGettingStarted({ started: true, sessionTour: "offered" });
-    renderWith(<Shell />, fakeCli(sessionRoutes));
-    const nav = await screen.findByRole("navigation", { name: "Sections" });
-    go(nav, "Sessions");
-    await waitFor(() => expect(tours.started).toHaveLength(1));
-    fireEvent.click(await screen.findByText("Fix login"));
-    expect(await screen.findByRole("tab", { name: "Goal & Rules" })).toBeTruthy();
     await settle();
-    expect(tours.started[0]!.stop).not.toHaveBeenCalled();
     expect(tours.started).toHaveLength(1);
   });
 
-  it("holds a page's own tour while a window of the app's is open", async () => {
+  it("follows the person's clicks within a page's tour, into what they open there", async () => {
     updateGettingStarted({ started: true, sessionTour: "offered" });
-    const menu = { states: [] as MenuState[], deliver: (_id: string) => undefined as void };
-    const bridge: MenuBridge = {
-      listen: vi.fn(async (onCommand: (id: string) => void) => { menu.deliver = onCommand; return () => undefined; }),
-      setState: vi.fn(async (state: MenuState) => { menu.states.push(state); }),
-    };
-    const cli = fakeCli(sessionRoutes);
-    renderWith(<Shell />, cli, fakePlatform(cli, { menu: bridge }));
+    renderWith(<Shell />, fakeCli(sessionRoutes));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
-    await waitFor(() => expect(menu.states.length).toBeGreaterThan(0));
-    act(() => menu.deliver("about"));
-    await screen.findByRole("dialog", { name: /About OpenBox/ });
-    act(() => menu.deliver("section:rules"));
-    await waitFor(() => expect(menu.states.at(-1)?.section).toBe("rules"));
+    go(nav, "Workspace");
+    await waitFor(() => expect(currentPage(nav)).toBe("Workspace"));
+    await fromHelp(nav, "Tour this page");
+    await waitFor(() => expect(tours.started).toHaveLength(1));
+    fireEvent.click(await within(screen.getByRole("navigation", { name: "Projects" })).findByText("Fix login"));
+    expect(await screen.findByRole("button", { name: "What Catalyst checked" })).toBeTruthy();
     await settle();
-    expect(tours.started).toHaveLength(0);
-    expect(nav).toBeTruthy();
+    expect(tours.started[0]!.stop).not.toHaveBeenCalled();
+    expect(tours.started).toHaveLength(1);
   });
 
   it.each(["escape", "close", "overlay"] as const)("gives focus back to ? when a tour started from it ends with %s", async (reason) => {
     renderWith(<Shell />, fakeCli(routes));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
     const help = within(nav).getByRole("button", { name: "Help" });
-    await fromHelp(nav, "Tour This Page");
+    await fromHelp(nav, "Tour this page");
     await waitFor(() => expect(tours.started).toHaveLength(1));
     (document.activeElement as HTMLElement | null)?.blur();
     act(() => tours.started[0]!.onClose(reason));
@@ -1648,13 +1726,14 @@ describe("Shell tours", () => {
     renderWith(<Shell />, fakeCli(sessionRoutes));
     const nav = await screen.findByRole("navigation", { name: "Sections" });
     const help = within(nav).getByRole("button", { name: "Help" });
-    go(nav, "Sessions");
-    fireEvent.click(await screen.findByText("Fix login"));
-    expect(await screen.findByRole("tab", { name: "Goal & Rules" })).toBeTruthy();
-    await fromHelp(nav, "Tour This Page");
+    go(nav, "Workspace");
+    fireEvent.click(await within(screen.getByRole("navigation", { name: "Projects" })).findByText("Fix login"));
+    expect(await screen.findByRole("button", { name: "What Catalyst checked" })).toBeTruthy();
+    await fromHelp(nav, "Tour this page");
+    expect(await screen.findByRole("tab", { name: "Goal & rules" })).toBeTruthy();
     await waitFor(() => expect(tours.started).toHaveLength(1));
     (document.activeElement as HTMLElement | null)?.blur();
-    go(nav, "Protection");
+    go(nav, "Agents");
     await waitFor(() => expect(tours.started[0]!.stop).toHaveBeenCalledOnce());
     await settle();
     expect(document.activeElement).not.toBe(help);
@@ -1677,7 +1756,7 @@ describe("Shell tours", () => {
     const platform = setupPlatform(cli);
     platform.setupStatus = vi.fn<Platform["setupStatus"]>(async () => ({ phase: "recovery_required", message: "Restoration is incomplete." }));
     renderWith(<Shell setupStep="done" />, cli, platform);
-    expect(await screen.findByRole("heading", { name: "Setup needs recovery" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Setup was interrupted" })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
     expect(readOnboardingProgress()).toBeNull();
     expect(tours.started).toHaveLength(0);
@@ -1726,20 +1805,20 @@ describe("Shell tours", () => {
       await screen.findByRole("navigation", { name: "Sections" });
       await waitFor(() => expect(menu.states.length).toBeGreaterThan(0));
       await menu.send("tour:product");
-      fireEvent.click(await screen.findByRole("button", { name: "Show Me Around" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Show me around" }));
       await waitFor(() => expect(tours.started).toHaveLength(1));
       act(() => offer({ phase: "available", current: "1.0.0", version: "1.1.0" }));
       await settle();
-      expect(screen.queryByText("A new version of OpenBox is available!")).toBeNull();
+      expect(screen.queryByText("A new version of Catalyst is available")).toBeNull();
       expect(tours.started[0]!.stop).not.toHaveBeenCalled();
       act(() => tours.started[0]!.onClose("close"));
-      expect(await screen.findByText("A new version of OpenBox is available!")).toBeTruthy();
+      expect(await screen.findByText("A new version of Catalyst is available")).toBeTruthy();
     });
 
-    it.each([["about", "About OpenBox"], ["feedback", "Send Feedback"]] as const)("ends a running tour before opening %s chosen from the app menu, then opens it", async (id, name) => {
+    it.each([["about", "About Catalyst"], ["feedback", "Send feedback"]] as const)("ends a running tour before opening %s chosen from the app menu, then opens it", async (id, name) => {
       const { send } = await open();
       await send("tour:product");
-      fireEvent.click(await screen.findByRole("button", { name: "Show Me Around" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Show me around" }));
       await waitFor(() => expect(tours.started).toHaveLength(1));
       await send(id);
       await waitFor(() => expect(tours.started[0]!.stop).toHaveBeenCalledOnce());
@@ -1761,7 +1840,7 @@ describe("Shell tours", () => {
       await send("toggle-sidebar");
       expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
       await send("tour:product");
-      fireEvent.click(await screen.findByRole("button", { name: "Show Me Around" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Show me around" }));
       expect(await screen.findByRole("navigation", { name: "Sections" })).toBeTruthy();
       await waitFor(() => expect(tours.started).toHaveLength(1));
     });
@@ -1769,12 +1848,12 @@ describe("Shell tours", () => {
     it("drops both tour ids while setup shows", async () => {
       clearOnboardingProgress();
       const fresh = { ...STATUS, tools: STATUS.tools.map((t) => ({ ...t, selected: false, governed: false })) };
-      const { send } = await open({ status: { lines: [doc(fresh)] }, "status --summary": { lines: [doc(fresh)] } }, () => screen.findByRole("heading", { name: "Set up OpenBox Catalyst" }));
+      const { send } = await open({ status: { lines: [doc(fresh)] }, "status --summary": { lines: [doc(fresh)] } }, () => screen.findByRole("heading", { name: SETUP }));
       await send("tour:product");
       await send("tour:page");
       await settle();
       expect(tours.started).toHaveLength(0);
-      expect(screen.getByRole("heading", { name: "Set up OpenBox Catalyst" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: SETUP })).toBeTruthy();
     });
   });
 });
@@ -1789,7 +1868,6 @@ describe("Shell first five minutes", () => {
     [`session show --session-ref ${SESSION_REF}`]: sessionShow,
     doctor: { lines: [doc({ findings: [] })] },
   };
-  const offer = () => screen.findByRole("region", { name: "Your first session" });
 
   beforeEach(() => {
     window.localStorage.clear();
@@ -1797,69 +1875,22 @@ describe("Shell first five minutes", () => {
     tours.started.length = 0;
   });
 
-  it("offers the first-session tour once a session shows up after setup, and Show Me tours that session over its own page", async () => {
+  it("offers no tour when the first session shows up: the person is already in it", async () => {
     updateGettingStarted({ started: true });
     const { platform } = renderWith(<Shell />, fakeCli(routes));
-    const card = await offer();
-    expect(vi.mocked(platform.track).mock.calls.filter(([name]) => name === "tutorial_offered")).toEqual([["tutorial_offered"]]);
-    expect(within(card).getByText("Fix login")).toBeTruthy();
-    fireEvent.click(within(card).getByRole("button", { name: "Show Me" }));
-    await waitFor(() => expect(tours.started).toHaveLength(1));
-    expect(tours.started[0]!.targets).toEqual(["session-goal", "session-tabs-timeline", "session-timeline", undefined, HELP_TARGET]);
-    // Over the person's own session: the tour chooses its tabs itself and opens no other page.
-    expect(tours.started[0]!.showView).toBeTypeOf("function");
-    expect(screen.queryByText("Example Data")).toBeNull();
-    // Asked to open its place (its first control not drawn yet), it stays on the session's page.
-    act(() => tours.started[0]!.navigate?.("session"));
-    expect(await screen.findByRole("tab", { name: "Goal & Rules" })).toBeTruthy();
+    await screen.findByRole("navigation", { name: "Sections" });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
     expect(screen.queryByRole("region", { name: "Your first session" })).toBeNull();
-    expect(readGettingStarted().sessionTour).toBe("offered");
-    expect(platform.track).toHaveBeenCalledWith("tutorial_begin", { entry_point: "offer" });
-    expect(platform.track).not.toHaveBeenCalledWith("tutorial_complete", expect.anything());
-    act(() => tours.started[0]!.onClose("done"));
-    expect(readGettingStarted().sessionTour).toBe("done");
-    expect(platform.track).toHaveBeenCalledWith("tutorial_complete", { entry_point: "offer", run: "first" });
-  });
-
-  it("keeps the tour for later from Getting Started once the offer is put off, and never offers it again", async () => {
-    updateGettingStarted({ started: true });
-    const { unmount } = renderWith(<Shell />, fakeCli(routes));
-    fireEvent.click(within(await offer()).getByRole("button", { name: "Later" }));
-    expect(screen.queryByRole("region", { name: "Your first session" })).toBeNull();
-    expect(readGettingStarted().sessionTour).toBe("offered");
-    const card = await screen.findByRole("region", { name: "Getting Started" });
-    expect(within(card).getByText("2 of 4")).toBeTruthy();
-    unmount();
-    renderWith(<Shell />, fakeCli(routes));
-    const again = await screen.findByRole("region", { name: "Getting Started" });
-    expect(screen.queryByRole("region", { name: "Your first session" })).toBeNull();
-    // Closed before its end, the tour stays to do.
-    fireEvent.click(within(again).getByRole("button", { name: "Show Me" }));
-    await waitFor(() => expect(tours.started).toHaveLength(1));
-    act(() => tours.started[0]!.onClose("close"));
-    expect(readGettingStarted().sessionTour).toBe("offered");
+    expect(tours.started).toHaveLength(0);
+    expect(platform.track).not.toHaveBeenCalledWith("tutorial_offered");
   });
 
   it("shows neither Getting Started nor the offer on a Mac set up before them", async () => {
     renderWith(<Shell />, fakeCli(routes));
     await screen.findByRole("navigation", { name: "Sections" });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-    expect(screen.queryByRole("region", { name: "Getting Started" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Getting started" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Your first session" })).toBeNull();
-  });
-
-  it("hides Getting Started for good with Hide, and opens Protection's scan from it", async () => {
-    updateGettingStarted({ started: true, sessionTour: "offered" });
-    renderWith(<Shell />, fakeCli(routes));
-    const card = await screen.findByRole("region", { name: "Getting Started" });
-    fireEvent.click(within(card).getByRole("button", { name: "Scan" }));
-    expect(readGettingStarted().scanned).toBe(true);
-    const nav = await screen.findByRole("navigation", { name: "Sections" });
-    await waitFor(() => expect(within(nav).getAllByRole("button").find((b) => b.getAttribute("aria-current") === "page")?.getAttribute("aria-label")).toBe("Protection"));
-    fireEvent.click(within(nav).getByRole("button", { name: "Overview" }));
-    fireEvent.click(within(await screen.findByRole("region", { name: "Getting Started" })).getByRole("button", { name: "Hide" }));
-    expect(screen.queryByRole("region", { name: "Getting Started" })).toBeNull();
-    expect(readGettingStarted().dismissed).toBe(true);
   });
 
   it("shows a BETA badge in the sidebar of a private beta build only", async () => {
@@ -1871,5 +1902,28 @@ describe("Shell first five minutes", () => {
     onTestFinished(() => { vi.unstubAllEnvs(); });
     renderWith(<Shell />, fakeCli(routes));
     expect(await screen.findByText("BETA")).toBeTruthy();
+  });
+});
+
+describe("team suggestions", () => {
+  const calm = { status: STATUS as unknown as StatusDoc, statusError: null, waiting: 0, reconciling: 0, scan: "idle", busy: false };
+
+  it("are allowed on a calm Personal window", () => {
+    expect(teamSuggestionsAllowed(calm)).toBe(true);
+  });
+
+  it.each([
+    ["Organization mode", { status: { ...calm.status, mode: "cloud" } as StatusDoc }],
+    ["a pending decision", { waiting: 1 }],
+    ["decisions not read", { waiting: null }],
+    ["a decision being reconciled", { reconciling: 1 }],
+    ["a lost connection", { statusError: "lane down" }],
+    ["no status", { status: null }],
+    ["uncertain protection", { status: { ...calm.status, protection_lifecycle: "paused" } as StatusDoc }],
+    ["a running check", { scan: "running" }],
+    ["a failed check", { scan: "error" }],
+    ["setup, sign-in, a finding, a window or a tour", { busy: true }],
+  ])("are withheld for %s", (_, over) => {
+    expect(teamSuggestionsAllowed({ ...calm, ...over })).toBe(false);
   });
 });

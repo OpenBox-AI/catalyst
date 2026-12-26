@@ -124,3 +124,25 @@ func TestTelemetryDeliveryKeepsStandaloneRecordsHere(t *testing.T) {
 		t.Errorf("a standalone tool's lane DID = %q, want the local identity %q", did, localDID())
 	}
 }
+
+func TestPersonalChatGPTOnlyInspectsTheLatestUserText(t *testing.T) {
+	isolateHomeOnly(t)
+	t.Setenv("OPENBOX_MODE", "standalone")
+	var seen []string
+	check := func(_ context.Context, p, ref, prompt string) bool {
+		if p != "codex" || ref != "chat-chatgpt-"+testChatConv {
+			t.Fatalf("incorrect owner or scope: %s %s", p, ref)
+		}
+		seen = append(seen, prompt)
+		return false
+	}
+	for _, body := range []string{
+		`{"messages":[{"author":{"role":"assistant"},"content":{"parts":["prior"]}},{"author":{"role":"user"},"content":{"parts":["hello",{"asset":"ignored"},"there"]}}]}`,
+		`{"prompt":"other surface","messages":[{"author":{"role":"assistant"},"content":{"parts":["prior"]}}]}`,
+	} {
+		inspectRelayedChatPrompt(context.Background(), proxy.Request{Shape: relayChatPromptShape, Provider: "codex", SessionID: "chat:chatgpt:" + testChatConv, Body: []byte(body)}, check)
+	}
+	if len(seen) != 1 || seen[0] != "hello\nthere" {
+		t.Fatalf("unexpected inspected text: %q", seen)
+	}
+}

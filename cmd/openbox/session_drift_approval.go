@@ -48,7 +48,8 @@ func (a *app) runSessionDriftAllowOnce(args []string) int {
 	questionID := fs.Arg(0)
 	pending, ok := currentDriftQuestion(r.state, questionID, wantRevision)
 	if !ok {
-		return a.errorf("this paused action is no longer open for goal revision %d", wantRevision)
+		return a.errorf("%v", &machineInputError{code: "already_resolved", exit: exitError, fields: map[string]any{"id": questionID},
+			message: fmt.Sprintf("this paused action is no longer open for goal revision %d", wantRevision)})
 	}
 	reason := driftApprovalReason(r.state, pending)
 	if lmsGOOS == "windows" {
@@ -83,7 +84,8 @@ func (a *app) runSessionDriftAllowOnce(args []string) int {
 	})
 	if err != nil {
 		if errors.Is(err, errDriftApprovalChanged) {
-			return a.errorf("this paused action changed while you were confirming it; review the current question before trying again")
+			return a.errorf("%v", &machineInputError{code: "question_changed", exit: exitError, fields: map[string]any{"id": questionID},
+				message: "this paused action changed while you were confirming it; review the current question before trying again"})
 		}
 		return a.errorf("%v", err)
 	}

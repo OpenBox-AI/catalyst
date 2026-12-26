@@ -29,7 +29,7 @@ func workflowReminders(scope constraints.Scope) ([]constraints.RuleReminder, err
 	return loadWorkflowReminders(scope, nil)
 }
 
-func loadWorkflowReminders(scope constraints.Scope, visit func(constraints.ActiveRule, string, string) string) ([]constraints.RuleReminder, error) {
+func loadWorkflowReminders(scope constraints.Scope, visit func(constraints.ActiveRule, string, catalystClass) string) ([]constraints.RuleReminder, error) {
 	home, err := devconfig.Home()
 	if err != nil {
 		return nil, err
@@ -65,7 +65,7 @@ func loadWorkflowReminders(scope constraints.Scope, visit func(constraints.Activ
 		}
 		ref := ""
 		if visit != nil {
-			ref = visit(active, root, class.moment)
+			ref = visit(active, root, class)
 		}
 		out = append(out, constraints.RuleReminder{Ref: ref, UID: active.UID, Moment: class.moment, Label: label, Text: strings.Join(strings.Fields(rules[i].Instruction), " "),
 			Paths: active.Scope, Personal: active.Source == constraints.SourcePersonal})
@@ -130,7 +130,7 @@ func LocalRuleSetting(home, ruleFile string, rule orgconstraints.Rule) RuleSetti
 		return unclassified
 	}
 	s := rulechoice.ProposalFromClass(c.class, c.triggers)
-	s.Moment, s.Scope = c.moment, c.scope
+	s.Moment, s.Scope, s.Subject = c.moment, c.scope, c.about
 	return RuleSetting{Proposal: c.proposal, Class: c.class, Effective: rulechoice.Effective{Setting: s, From: c.from, Reconfirm: c.reconfirm}}
 }
 

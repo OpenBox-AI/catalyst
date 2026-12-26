@@ -144,6 +144,7 @@ func (e *WorktreeEffect) record(logger *log.Logger, scope constraints.Scope, act
 				return nil
 			}
 			e.evaluated = true
+			reconcileProposals(s, t, *e, rules)
 			recordSuiteObservation(s, t, *e, rules)
 			observeReminderFiles(s, *e, rules)
 			if !e.pathGap {

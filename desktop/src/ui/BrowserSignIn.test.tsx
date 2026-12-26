@@ -31,7 +31,7 @@ describe("BrowserSignIn", () => {
     expect(screen.getByText("ABCD-1234")).toBeTruthy();
     expect(screen.getByText("Waiting for you to approve in the browser…")).toBeTruthy();
     expect(screen.queryByText("Sign-in form")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open Browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
     await waitFor(() => expect(platform.openUrl).toHaveBeenCalledWith("https://id.example/device"));
   });
 
@@ -42,7 +42,7 @@ describe("BrowserSignIn", () => {
     renderWith(<BrowserSignIn cli={cliWith({ setError, error: "approval timed out", events: [event("open_url", { url: "https://id.example/login" })] })} />, fake, platform);
     expect(screen.getByRole("heading", { name: "Confirm your sign-in in your browser" })).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("approval timed out");
-    fireEvent.click(screen.getByRole("button", { name: "Continue in Browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
     await waitFor(() => expect(setError).toHaveBeenCalledWith("Error: no browser"));
   });
 });

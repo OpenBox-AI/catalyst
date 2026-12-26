@@ -32,7 +32,7 @@ func TestTransferReviewOnce(t *testing.T) {
 	c := approvalsigtest.Confirmed(t, false)
 	review := func(i PerCallInput) *CatalystReview {
 		var out bytes.Buffer
-		r := ReviewCatalystAttempt(t.Context(), &out, discard(), i, &RuntimeATRDecision{Final: "ALLOW"})
+		r := reviewAfterCorrection(t.Context(), &out, discard(), i, &RuntimeATRDecision{Final: "ALLOW"})
 		if strings.Contains(out.String(), "invoice") || strings.Contains(out.String(), "12345678") {
 			t.Fatal("private details escaped")
 		}
@@ -70,7 +70,7 @@ func TestTransferReviewRefusesChanges(t *testing.T) {
 				in.transferRequest = nil
 			}
 			review := func() *CatalystReview {
-				return ReviewCatalystAttempt(t.Context(), new(bytes.Buffer), discard(), in, &RuntimeATRDecision{Final: "ALLOW"})
+				return reviewAfterCorrection(t.Context(), new(bytes.Buffer), discard(), in, &RuntimeATRDecision{Final: "ALLOW"})
 			}
 			if review() != nil {
 				t.Fatal("original dispatched")
@@ -151,7 +151,7 @@ func TestTransferReviewNeedsMatchingReceiverEvidence(t *testing.T) {
 func checkTransferReconciliation(t *testing.T, in PerCallInput, clearSession bool) {
 	approvalsigtest.Confirmed(t, false)
 	review := func() *CatalystReview {
-		return ReviewCatalystAttempt(t.Context(), new(bytes.Buffer), discard(), in, &RuntimeATRDecision{Final: "ALLOW"})
+		return reviewAfterCorrection(t.Context(), new(bytes.Buffer), discard(), in, &RuntimeATRDecision{Final: "ALLOW"})
 	}
 	if review() != nil {
 		t.Fatal("original dispatched")
@@ -218,7 +218,7 @@ func TestTransferRequiresSeparateApprovals(t *testing.T) {
 		t.Fatalf("expected two holds, got %d", n)
 	}
 	run := func() *CatalystReview {
-		return ReviewCatalystAttempt(t.Context(), new(bytes.Buffer), discard(), in, &RuntimeATRDecision{Final: "ALLOW"})
+		return reviewAfterCorrection(t.Context(), new(bytes.Buffer), discard(), in, &RuntimeATRDecision{Final: "ALLOW"})
 	}
 	if run() != nil {
 		t.Fatal("unexpected initial release")

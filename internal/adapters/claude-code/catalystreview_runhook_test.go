@@ -67,6 +67,7 @@ func newClaudeReviewSession(t *testing.T, sid string) claudeReviewSession {
 	t.Helper()
 	t.Cleanup(devconfig.SetManagedRootForTest(t.TempDir()))
 	core, _ := alignEnv(t)
+	agentDecides(t)
 	return claudeReviewSession{t: t, sid: sid, w: seedAlignment(t, sid), core: core}
 }
 
@@ -90,7 +91,7 @@ func (s claudeReviewSession) backendEdit(agent, id, replacement string) string {
 
 func (s claudeReviewSession) hold(payload string) string {
 	s.t.Helper()
-	out := runHookOut(s.t, "PreToolUse", payload)
+	out := heldHook(s.t, payload)
 	decision, reason := denyOf(s.t, out)
 	m := catalystReviewRef.FindStringSubmatch(reason)
 	if decision != ccDecisionDeny || len(m) != 2 {
@@ -152,10 +153,22 @@ func TestCatalystAgentReviewReachability_Claude(t *testing.T) {
 	})
 	t.Run("no tool call id", func(t *testing.T) {
 		s := newClaudeReviewSession(t, "sess-review-no-id")
-		out := runHookOut(t, "PreToolUse", s.backendEdit("", "", "organization: string;"))
+		out := heldHook(t, s.backendEdit("", "", "organization: string;"))
 		decision, reason := denyOf(t, out)
 		if decision != ccDecisionDeny || strings.Contains(reason, ": catalyst-review") || !strings.Contains(reason, "Revise the proposed action") {
 			t.Fatalf("an unidentified call must be revised, not reviewed: %q", out)
 		}
 	})
+}
+
+// heldHook makes a tool call that OpenBox holds. The first hold for a finding
+// only gives a correction, so the agent makes the same call again after one,
+// and the answer is the one that names who decides.
+func heldHook(t *testing.T, payload string) string {
+	t.Helper()
+	out := runHookOut(t, "PreToolUse", payload)
+	if strings.Contains(out, hookflowtest.OnlyCorrected) {
+		out = runHookOut(t, "PreToolUse", payload)
+	}
+	return out
 }

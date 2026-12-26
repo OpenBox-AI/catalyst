@@ -6,7 +6,7 @@ import { ManagedEngine } from "./ManagedEngine";
 
 const checking: StartupUpgradeState = {
   phase: "checking",
-  message: "Checking your OpenBox setup…",
+  message: "Checking your Catalyst setup…",
 };
 const slowAfterMs = 30_000;
 const stopLoadingAfterMs = 60_000;
@@ -70,9 +70,9 @@ export default function StartupUpgrade({ bridge, children }: { bridge: StartupUp
   // Retrying can't help: the app keeps the agent's environment until it is reopened.
   const openedFromAgent = blocked && state.reason === "governed_session";
   const title = openedFromAgent
-    ? "Reopen OpenBox Outside the Agent"
-    : timedOut ? "OpenBox Needs More Time"
-    : blocked ? "OpenBox Couldn’t Finish Updating" : "Preparing OpenBox";
+    ? "Reopen Catalyst yourself"
+    : timedOut ? "Catalyst needs more time"
+    : blocked ? "Catalyst couldn’t finish updating" : "Preparing Catalyst";
   const retry = async () => {
     if (retrying.current) return;
     retrying.current = true;
@@ -89,7 +89,7 @@ export default function StartupUpgrade({ bridge, children }: { bridge: StartupUp
     }
   };
   const message = expired
-    ? "OpenBox hasn’t finished checking protection. If this message stays on screen, close and reopen OpenBox."
+    ? "Catalyst is still checking your agents. If this stays on screen, close and reopen Catalyst."
     : state.message;
   return (
     <main className="grid min-h-dvh place-items-center bg-background px-6 text-foreground">
@@ -102,7 +102,7 @@ export default function StartupUpgrade({ bridge, children }: { bridge: StartupUp
         {!blocked && <Spinner />}
         {blocked && !openedFromAgent && !expired && (
           <Button className="self-end" disabled={state.retry_pending} onClick={() => void retry()}>
-            {timedOut ? "Try Again" : "Retry Update"}
+            {timedOut ? "Try again" : "Retry update"}
           </Button>
         )}
       </div>

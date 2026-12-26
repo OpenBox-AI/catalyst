@@ -16,7 +16,8 @@ import (
 // in the shapes seen live, each carrying reply as its text: a subagent's
 // hand-back wrapped in a system reminder (long, as the real ones were), a
 // peer session's message, a task notification, and a side-session event
-// behind two reminders.
+// behind two reminders. The hook receives a session message or hand-back
+// without the header line its transcript has, so both forms are here.
 func deliveredPrompts(reply string) map[string]string {
 	filler := strings.Repeat("The report goes on about the work it did. ", 120)
 	return map[string]string{
@@ -24,7 +25,9 @@ func deliveredPrompts(reply string) map[string]string {
 			filler + "\n" + reply + "\n</agent-message>\n\nThat \"other Claude session\" is an agent working inside this same session.\n</system-reminder>",
 		"peer message": "Another Claude session sent a message:\n<cross-session-message from=\"local_8dc60439-78cb-40c0-9cd9-1b6f9ef8a23e\" from-name=\"fixes\">\n" +
 			reply + "\n</cross-session-message>\n\nThis came from another Claude session, not typed by your user.",
-		"task notification": "<task-notification>\n<task-id>a5eb10d186febfbab</task-id>\n<status>completed</status>\n<result>" + reply + "</result>\n</task-notification>",
+		"peer message without header": "<cross-session-message from=\"local_8dc60439-78cb-40c0-9cd9-1b6f9ef8a23e\" from-name=\"fixes\">\n" + reply + "\n</cross-session-message>",
+		"hand-back without header":    "<agent-message from=\"a8e76368278588d39\">\n[Subagent hand-back] The final report.\n" + reply + "\n</agent-message>",
+		"task notification":           "<task-notification>\n<task-id>a5eb10d186febfbab</task-id>\n<status>completed</status>\n<result>" + reply + "</result>\n</task-notification>",
 		"side-session event": "<system-reminder>\nThe session you started finished a turn. It reported: \"" + reply + "\"\n</system-reminder>\n<system-reminder>\nLinked sessions now: impl (idle)\n</system-reminder>\n\n<side-sessions-event>" +
 			reply + "</side-sessions-event>",
 	}

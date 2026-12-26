@@ -7,7 +7,6 @@ import (
 	wire "encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -31,7 +30,9 @@ func jevWorkerDir() (string, error) {
 		return "", jevNativeUnavailable()
 	}
 	key := sha256.Sum256([]byte(devconfig.AdminEnginePath() + "\x00" + JevScorerSHA256 + "\x00" + JevGPUScorerSHA256))
-	dir := filepath.Join(root, fmt.Sprintf("openbox-jev-%x", key[:12]))
+	// Keep upgraded hooks off a still-busy serial worker
+	// after a scheduler upgrade, even when the scorer binaries have not changed.
+	dir := filepath.Join(root, fmt.Sprintf("openbox-jev-v3-%x", key[:12]))
 	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}
@@ -49,20 +50,25 @@ func LaunchJevWorker() error {
 	}
 	cmd := exec.Command(engine, JevWorkerCommand)
 	cmd.Dir = filepath.Dir(engine)
-	// Do not keep provider credentials or hook-specific configuration alive
-	// in a process shared with the next agent. Keep only OS path coordinates.
-	cmd.Env = []string{}
-	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "SystemRoot", "APPDATA", "LOCALAPPDATA", "USERPROFILE"} {
-		if value := os.Getenv(key); filepath.IsAbs(value) {
-			cmd.Env = append(cmd.Env, key+"="+value)
-		}
-	}
+	cmd.Env = jevWorkerEnv()
 	detachJevWorker(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+// Keep only absolute path coordinates, including the home against which
+// the receiving worker checks audit references. Never inherit credentials.
+func jevWorkerEnv() []string {
+	env := []string{}
+	for _, key := range []string{"HOME", devconfig.EnvHome, "XDG_CONFIG_HOME", "SystemRoot", "APPDATA", "LOCALAPPDATA", "USERPROFILE"} {
+		if value := os.Getenv(key); filepath.IsAbs(value) {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
 }
 
 func scoreSharedJev(ctx context.Context, large bool, payload []byte) ([]byte, error) {
@@ -80,11 +86,11 @@ func scoreSharedJev(ctx context.Context, large bool, payload []byte) ([]byte, er
 	return raw, nil
 }
 
-// Queue on the client's deadline before connecting. A new worker can be
-// started only before sending a frame. Never replay evidence after a write.
-func exchangeJev(ctx context.Context, dir, engine string, large bool, payload []byte, start func() error) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, DefaultDeadline)
-	defer cancel()
+// Dial a running worker directly. Only cold starts need the launch lock.
+func connectJev(ctx context.Context, dir string, start func() error) (net.Conn, error) {
+	if conn, err := dialJev(ctx, dir); err == nil {
+		return conn, nil
+	}
 	lock := flock.New(filepath.Join(dir, "request.lock"))
 	if ok, err := lock.TryLockContext(ctx, jevSlotPoll); err != nil || !ok {
 		if ctx.Err() != nil {
@@ -109,18 +115,19 @@ func exchangeJev(ctx context.Context, dir, engine string, large bool, payload []
 			}
 		}
 	}
-	defer conn.Close()
-	// A private directory or DACL alone cannot identify the signed engine.
-	pid := jevPeerPID(conn)
-	if pid <= 0 {
-		return nil, jevNativeUnavailable()
-	}
-	peer, err := os.Stat(processExecutable(pid))
+	return conn, nil
+}
+
+// Never replay evidence after a write.
+func exchangeJev(ctx context.Context, dir, engine string, large bool, payload []byte, start func() error) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, DefaultDeadline)
+	defer cancel()
+	conn, err := connectJev(ctx, dir, start)
 	if err != nil {
-		return nil, jevNativeUnavailable()
+		return nil, err
 	}
-	trusted, err := os.Stat(engine)
-	if err != nil || !os.SameFile(peer, trusted) {
+	defer conn.Close()
+	if !trustedJevPeer(conn, engine) {
 		return nil, jevNativeUnavailable()
 	}
 	deadline, _ := ctx.Deadline()
@@ -142,7 +149,7 @@ func exchangeJev(ctx context.Context, dir, engine string, large bool, payload []
 }
 
 // RunJevWorker is the managed engine's private, on-demand child entry point.
-func RunJevWorker() error {
+func RunJevWorker(sink SecurityAuditSink) error {
 	if !devconfig.RunningAdminEngine() {
 		return jevNativeUnavailable()
 	}
@@ -151,10 +158,10 @@ func RunJevWorker() error {
 		return err
 	}
 	executable := filepath.Join(filepath.Dir(devconfig.AdminEnginePath()), JevBundleDir, jevExecutableName())
-	return serveJev(dir, executable, jevIdle)
+	return serveJev(dir, executable, jevIdle, sink)
 }
 
-func serveJev(dir, executable string, idle time.Duration) error {
+func serveJev(dir, executable string, idle time.Duration, sinks ...SecurityAuditSink) error {
 	weight, err := InstalledJevWeight(filepath.Dir(executable))
 	if err != nil {
 		return err
@@ -170,80 +177,22 @@ func serveJev(dir, executable string, idle time.Duration) error {
 	}
 	defer listener.Close()
 	large := weight.Name == JevLargeFile
-	return serveJevRequests(listener, executable, large, idle, startJevGPU(dir, executable, large))
+	return serveJevRequests(listener, executable, large, idle, startJevGPU(dir, executable, large), sinks...)
 }
 
-func serveJevRequests(listener net.Listener, executable string, large bool, idle time.Duration, gpu *jevGPU) error {
-	defer gpu.close()
-	var session *jevNativeSession
-	defer func() {
-		if session != nil {
-			session.close()
-		}
-	}()
-	for {
-		// The idle timer runs only during Accept, never during inference.
-		timer := time.AfterFunc(idle, func() { _ = listener.Close() })
-		conn, err := gpu.accept(listener, &session)
-		timer.Stop()
-		if err != nil {
-			if errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
-				return nil
-			}
-			return err
-		}
-		if gpu.cancel != nil && !gpu.healthy() {
-			gpu.cancel()
-			if session != nil && session.executable != executable {
-				session.close()
-				session = nil
-			}
-		}
-		accelerated := session != nil && session.executable != executable
-		session = handleJev(conn, executable, large, session)
-		if accelerated && session == nil {
-			gpu.failed()
-		}
+func trustedJevPeer(conn net.Conn, engine string) bool {
+	// A private directory or DACL alone cannot identify the signed engine.
+	pid := jevPeerPID(conn)
+	if pid <= 0 {
+		return false
 	}
-}
-
-func handleJev(conn net.Conn, executable string, large bool, session *jevNativeSession) *jevNativeSession {
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-	var header [9]byte
-	if _, err := io.ReadFull(conn, header[:]); err != nil || header[8] > 1 || (header[8] == 1) != large {
-		return session
-	}
-	deadline := time.Unix(0, int64(wire.BigEndian.Uint64(header[:])))
-	if deadline.Before(time.Now()) || deadline.After(time.Now().Add(DefaultDeadline)) {
-		return session
-	}
-	_ = conn.SetDeadline(deadline)
-	reader := bufio.NewReaderSize(conn, jevMaxRequestBytes+1)
-	frame, err := reader.ReadSlice('\n')
-	if err != nil || len(frame) < 2 {
-		return session
-	}
-	ctx, cancel := context.WithDeadline(context.Background(), deadline)
-	defer cancel()
-	// Disconnecting cancels a wedged decode as well as the client's wait.
-	go func() {
-		var b [1]byte
-		_, _ = conn.Read(b[:])
-		cancel()
-	}()
-	if session == nil {
-		session = &jevNativeSession{ctx: context.Background(), executable: executable, large: large}
-	}
-	judge := jevStyleActionJudge{executable: session.executable, large: large, gpu: session.executable != executable}
-	raw, err := session.score(ctx, judge, frame[:len(frame)-1])
-	if err == nil {
-		_, err = decodeJevStyleScore(raw)
-	}
+	peer, err := os.Stat(processExecutable(pid))
 	if err != nil {
-		session.close()
-		return nil
+		return false
 	}
-	_, _ = conn.Write(raw)
-	return session
+	trusted, err := os.Stat(engine)
+	if err != nil || !os.SameFile(peer, trusted) {
+		return false
+	}
+	return true
 }

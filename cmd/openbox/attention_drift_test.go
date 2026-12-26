@@ -139,7 +139,7 @@ func TestAttentionListsDriftPausesForEveryProvider(t *testing.T) {
 					case pause.reviewID:
 						want := attentionAction{Type: "open_session", SessionRef: g.SessionRef}
 						if capable {
-							want = attentionAction{Type: "allow_drift_once", SessionRef: g.SessionRef, QuestionID: pause.reviewID, GoalRevision: pause.revision, ReasonRequired: true}
+							want = attentionAction{Type: "allow_drift_once", SessionRef: g.SessionRef, QuestionID: pause.reviewID, GoalRevision: pause.revision}
 						}
 						if item.Action != want || item.Target != "billing/invoice.go" || !strings.Contains(item.Reason, "invoice.go") {
 							t.Fatalf("%s review = %+v, want action %+v", g.Provider, item, want)
@@ -256,11 +256,6 @@ func TestAttentionResolvedListsAnsweredRuleDecisions(t *testing.T) {
 		t.Fatalf("waiting = %+v", doc)
 	}
 	ref := doc.Groups[0].SessionRef
-	for _, item := range doc.Groups[0].Items {
-		if !item.Action.ReasonRequired {
-			t.Fatalf("decision does not require a reason: %+v", item)
-		}
-	}
 	a, _, _ := testApp(nil)
 	if code := a.run([]string{"session", "answer", "--session-ref", ref, "--reason=   ", "Q-1", "continue"}); code == exitOK {
 		t.Fatal("an empty reason was accepted")
@@ -284,6 +279,26 @@ func TestAttentionResolvedListsAnsweredRuleDecisions(t *testing.T) {
 	}
 	if got := resolved["Q-2@rule-resolved"]; got.Outcome != constraints.DriftAckDecline || got.Kind != "judged" || got.DecisionReason != "Reviewed the rule and chose stop" {
 		t.Fatalf("stop = %+v", got)
+	}
+}
+
+// Both answers work in one click: the app sends no reason, and none is asked for.
+func TestAttentionAnswersNeedNoReason(t *testing.T) {
+	isolateHome(t)
+	seedAttentionAsks(t, "rule-one-click", 2, time.Now().UTC().Add(-time.Hour).Round(time.Second))
+	ref := attentionDoc(t).Groups[0].SessionRef
+	for id, verdict := range map[string]string{"Q-1": "continue", "Q-2": "stop"} {
+		a, _, errb := testApp(nil)
+		if code := a.run([]string{"session", "answer", "--session-ref", ref, id, verdict}); code != exitOK {
+			t.Fatalf("answer %s exit %d: %s", id, code, errb)
+		}
+	}
+	if doc := attentionDoc(t); doc.TotalItems != 0 {
+		t.Fatalf("answered asks still waiting: %+v", doc)
+	}
+	resolved := attentionItems(resolvedDoc(t))
+	if resolved["Q-1@rule-one-click"].Outcome != constraints.DriftAckOnce || resolved["Q-2@rule-one-click"].Outcome != constraints.DriftAckDecline {
+		t.Fatalf("resolved = %+v", resolved)
 	}
 }
 

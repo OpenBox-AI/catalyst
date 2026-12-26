@@ -1,13 +1,14 @@
 package hookflow
 
 import (
+	"errors"
 	"log"
 	"os"
 	"os/exec"
-	"strings"
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/selflaunch"
 )
 
 // EnvFlushSession carries the session id from the realtime trigger to the
@@ -27,7 +28,7 @@ const DefaultRealtimeWindow = 2 * time.Second
 type RealtimeTrigger struct {
 	Spool    Spool
 	Provider string // adapter name as the hook subcommand spells it, e.g. "claude-code"
-	// Self is the binary to spawn; empty ⇒ os.Executable() (never a PATH lookup).
+	// Self is the binary to spawn; empty ⇒ this program (selflaunch.Path).
 	Self string
 	// Window is the debounce window; zero ⇒ DefaultRealtimeWindow.
 	Window time.Duration
@@ -73,28 +74,23 @@ func (t RealtimeTrigger) Maybe(logger *log.Logger, sessionID string) {
 }
 
 // selfBinary resolves the binary to spawn: the injected override, else
-// os.Executable() (never a PATH lookup). It reports !ok when that cannot be
-// resolved, or when it is the `go test` binary -- spawning that with hook args
+// this program's own file (never a PATH lookup). It reports !ok when that cannot
+// be resolved, or, silently, in a test program: spawning that with hook args
 // would re-run the suite recursively, since those tests reach this code again:
 // a fork bomb, not a flusher. what prefixes the diagnostic.
 func selfBinary(logger *log.Logger, override, what string) (string, bool) {
 	if override != "" {
 		return override, true
 	}
-	exe, err := os.Executable()
-	if err != nil || exe == "" {
-		logger.Printf("%s: cannot resolve own binary: %v", what, err)
-		return "", false
-	}
-	if testBinary(exe) {
+	exe, err := selflaunch.Path()
+	if err != nil {
+		if !errors.Is(err, selflaunch.ErrTestProgram) {
+			logger.Printf("%s: cannot resolve own binary: %v", what, err)
+		}
 		return "", false
 	}
 	return exe, true
 }
-
-// testBinary reports whether exe is a `go test` binary, which never spawns
-// a detached child of itself.
-func testBinary(exe string) bool { return strings.HasSuffix(strings.TrimSuffix(exe, ".exe"), ".test") }
 
 // claimWindowLock takes an mtime-debounced lockfile and reports whether this
 // process owns the window. A lock that vanished mid-race, or one still inside

@@ -376,8 +376,8 @@ func TestAdminFinalizeRejectsPresentButUntrustedCA(t *testing.T) {
 	f.urls["Wi-Fi"], f.enabled["Wi-Fi"] = plan.PACURL, true
 	base := f.handler()
 	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
-		if name == "security" && args[0] == "verify-cert" {
-			return nil, errors.New("certificate is not trusted")
+		if name == "security" && args[0] == "trust-settings-export" && args[1] == "-d" {
+			return nil, os.WriteFile(args[2], []byte(`<plist><dict><key>trustVersion</key><integer>1</integer><key>trustList</key><dict><key>`+f.sha1+`</key><dict/></dict></dict></plist>`), 0o600)
 		}
 		return base(name, args)
 	}
@@ -396,10 +396,10 @@ func TestAdminFinalizeRejectsUserTrustWithoutAdminTrust(t *testing.T) {
 	f.urls["Wi-Fi"], f.enabled["Wi-Fi"] = plan.PACURL, true
 	base := f.handler()
 	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
-		if name == "security" && args[0] == "trust-settings-export" {
+		if name == "security" && args[0] == "trust-settings-export" && args[1] == "-d" {
 			return nil, os.WriteFile(args[2], []byte(`<plist><dict><key>trustVersion</key><integer>1</integer><key>trustList</key><dict/></dict></plist>`), 0o600)
 		}
-		// The ordinary verify-cert succeeds, as it can for user-only trust.
+
 		return base(name, args)
 	}
 	_, ok, err := FinalizeAdminPlan(context.Background(), run, ap, home)
@@ -595,6 +595,68 @@ func TestAdminFinalizeDeactivationRejectsMalformedProxyReadBack(t *testing.T) {
 			}
 			if saved, err := LoadSystemEntry(home); err != nil || saved == nil {
 				t.Fatalf("malformed read-back cleared the recovery record: entry=%+v err=%v", saved, err)
+			}
+		})
+	}
+}
+
+func TestUninstallRetryWithVPNAndMissingCAFiles(t *testing.T) {
+	for _, desktop := range []bool{false, true} {
+		t.Run(map[bool]string{false: "terminal", true: "desktop"}[desktop], func(t *testing.T) {
+			withSeams(t, 501, !desktop)
+			home := adminHome(t)
+			const service = "LG Monitor Controls"
+			const vpn = "ProtonVPN"
+			const vpnURL = "https://vpn.example.invalid/proxy.pac"
+			sha := strings.Repeat("CD", 20)
+			entry := SystemEntry{Schema: systemEntrySchema, PACActivated: true, PACURL: "http://127.0.0.1:8790/proxy.pac",
+				Scopes:  []ProxyScope{{Service: service}, {Service: "Wi-Fi", PriorURLPresent: true, PriorURL: "https://example.invalid/old.pac", PriorEnabled: true}},
+				CATrust: &CATrustState{SHA1: sha, CAPath: filepath.Join(home, ".openbox", "transport-ca.pem"), Keychain: systemKeychainPath}}
+			if err := persistSystemEntry(home, &entry); err != nil {
+				t.Fatal(err)
+			}
+			f := newFixture(t, []string{service, vpn, "Wi-Fi"}, nil, sha)
+			delete(f.idServices, f.serviceIDs[vpn])
+			f.idServices["ch.protonvpn.mac"], f.serviceIDs[vpn] = vpn, "ch.protonvpn.mac"
+			f.urls[service], f.enabled[service] = entry.PACURL, true
+			f.urls[vpn], f.enabled[vpn] = vpnURL, true
+			f.urls["Wi-Fi"], f.enabled["Wi-Fi"] = entry.Scopes[1].PriorURL, true
+			base := f.handler()
+			rec := &recorder{t: t, handle: func(name string, args []string) ([]byte, error) {
+				out, err := base(name, args)
+				if isCall(recordedCall{name: name, args: args}, "security", "delete-certificate", "-Z", sha, systemKeychainPath) && err == nil {
+					f.sha1 = ""
+				}
+				return out, err
+			}}
+			ctx := context.Background()
+			if desktop {
+				rep, err := PlanSystemPACDeactivation(home, entry)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ap, err := LoadAdminPlan(rep.AdminPlan)
+				if err != nil {
+					t.Fatal(err)
+				}
+				owned, err := LoadSystemEntryOwned(home, os.Getuid())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := ApplyAdminPlan(ctx, rec.run, ap, owned, AdminCA{}, time.Now(), func(AdminOpResult) {}); err != nil {
+					t.Fatal(err)
+				}
+				if results, ok, err := FinalizeAdminPlan(ctx, rec.run, ap, home); err != nil || !ok {
+					t.Fatalf("finalize: %v %v", results, err)
+				}
+				if saved, err := LoadSystemEntry(home); err != nil || saved != nil {
+					t.Fatalf("record remained: %v %v", saved, err)
+				}
+			} else if report, err := DeactivateSystemPAC(ctx, rec.run, entry); err != nil || !reflect.DeepEqual(report.Restored, []string{service}) {
+				t.Fatalf("retry: %+v %v", report, err)
+			}
+			if _, exists := f.urls[service]; exists || f.enabled[service] || f.urls[vpn] != vpnURL || !f.enabled[vpn] || f.urls["Wi-Fi"] != entry.Scopes[1].PriorURL || !f.enabled["Wi-Fi"] || f.sha1 != "" {
+				t.Fatalf("unexpected state: %v %v trust=%q", f.urls, f.enabled, f.sha1)
 			}
 		})
 	}

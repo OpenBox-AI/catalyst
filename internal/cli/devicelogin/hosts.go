@@ -75,8 +75,8 @@ func IsLoopback(host string) bool {
 // agent can write, so plain HTTP would let a rewrite move the login off TLS.
 func requireSecure(what, raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("the %s %q is not a valid URL; refusing to log in", what, raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || strings.HasSuffix(u.Host, ":") || strings.ContainsAny(raw, "#\\") {
+		return nil, fmt.Errorf("the %s is not a valid URL; refusing to log in", what)
 	}
 	switch {
 	case strings.EqualFold(u.Scheme, "https"):
@@ -86,4 +86,19 @@ func requireSecure(what, raw string) (*url.URL, error) {
 	default:
 		return nil, fmt.Errorf("the %s %q does not use https; refusing to log in over an unencrypted connection", what, raw)
 	}
+}
+
+// sameOrigin includes the port. Two services on loopback can belong to the
+// same deployment without both being authorized to receive a refresh token.
+func sameOrigin(a, b *url.URL) bool {
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if u.Scheme == "https" {
+			return "443"
+		}
+		return "80"
+	}
+	return a.Scheme == b.Scheme && strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
 }

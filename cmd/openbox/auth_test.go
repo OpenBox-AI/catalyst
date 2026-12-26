@@ -243,7 +243,8 @@ func TestSecretsAndCoordinatesGoToDifferentFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := &devicelogin.Result{AccessToken: testBearer, RefreshToken: testRefresh1, Email: testLoginEmail}
-	if code := a.writeLogin(orgEnv, f.backendURL, res); code != exitOK {
+	deployment := devconfig.Deployment{Endpoints: devconfig.Endpoints{Backend: f.backendURL}}
+	if code := a.saveLogin(orgEnv, deployment, deployment, res); code != exitOK {
 		t.Fatalf("writeLogin exit = %d", code)
 	}
 	if code := a.writeCoordinates(f); code != exitOK {
@@ -540,7 +541,7 @@ func TestAuthWritesTheOrganizationBeforeTheLogin(t *testing.T) {
 	if len(lf.revokes) != 0 {
 		t.Error("a login was revoked by a run that saved nothing")
 	}
-	if !strings.Contains(errb.String(), "write dev config") {
+	if !strings.Contains(errb.String(), "read dev config") {
 		t.Errorf("the failure does not name the dev config:\n%s", errb.String())
 	}
 }
@@ -583,7 +584,7 @@ func TestAuthLoginFailureWritesNothing(t *testing.T) {
 			t.Errorf("a failed login wrote %s (err=%v)", p, err)
 		}
 	}
-	for _, want := range []string{"login failed", "declined", "Nothing was written"} {
+	for _, want := range []string{"login failed", "declined", "No login was written"} {
 		if !strings.Contains(errb.String(), want) {
 			t.Errorf("the failure does not say %q:\n%s", want, errb.String())
 		}

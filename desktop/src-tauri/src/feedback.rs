@@ -170,14 +170,14 @@ struct Reply {
 
 #[tauri::command]
 pub async fn feedback_send(app: AppHandle, feedback: Feedback) -> Result<(), String> {
-    let url = endpoint(&app).ok_or("Feedback is not set up in this version of OpenBox.")?;
+    let url = endpoint(&app).ok_or("Feedback is not set up in this version of Catalyst.")?;
     let body = payload(
         feedback,
         &app.package_info().version.to_string(),
         &os_version(),
     )?;
     let offline =
-        "OpenBox couldn't send your feedback. Check your internet connection and try again.";
+        "Catalyst couldn't send your feedback. Check your internet connection and try again.";
     let client = crate::net::client(Duration::from_secs(60)).map_err(|_| offline)?;
     // An Apps Script web app answers through a redirect, which the client follows.
     let response = client.post(url).json(&body).send().await.map_err(|e| {

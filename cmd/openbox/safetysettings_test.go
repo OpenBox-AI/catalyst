@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -239,7 +240,8 @@ func TestSafetySettingsSubcommandsAndTheGuard(t *testing.T) {
 }
 
 // safety show lists every security check, with the title and description the
-// Settings screen shows, and on a fresh install every one of them warns.
+// Settings screen shows. On a fresh install every one of them warns, except
+// the optional packs, which are off.
 func TestSafetySettingsShowListsEverySecurityCheckAtWarn(t *testing.T) {
 	home := safetySettingsHome(t)
 	_, out, _ := safetySettingsRun(t, home, "show")
@@ -251,12 +253,16 @@ func TestSafetySettingsShowListsEverySecurityCheckAtWarn(t *testing.T) {
 	if err := json.Unmarshal([]byte(js), &v); err != nil {
 		t.Fatal(err)
 	}
-	if v.ProxySecretEnforceEffect != "recorded_only" || v.ProxySecretEnforce || len(v.Rules) != 0 || len(v.Checks) != 11 {
+	if v.ProxySecretEnforceEffect != "recorded_only" || v.ProxySecretEnforce || len(v.Rules) != 0 || len(v.Checks) != 11+len(builtin.Optional) {
 		t.Fatalf("json view = %+v", v)
 	}
 	for _, c := range v.Checks {
-		if !c.Evaluated || c.Mode != "monitor" || c.Title == "" || c.Description == "" || c.Locked {
-			t.Errorf("%s = %+v, want an evaluated, unlocked, titled check at monitor", c.Check, c)
+		mode := "monitor"
+		if slices.Contains(builtin.Optional, c.Check) {
+			mode = "off"
+		}
+		if !c.Evaluated || c.Mode != mode || c.Title == "" || c.Description == "" || c.Locked {
+			t.Errorf("%s = %+v, want an evaluated, unlocked, titled check at %s", c.Check, c, mode)
 		}
 		if !strings.Contains(out, c.Check) {
 			t.Errorf("show does not list %s", c.Check)

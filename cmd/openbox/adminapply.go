@@ -106,6 +106,13 @@ func (a *app) runAdminApply(args []string) int {
 	if err != nil {
 		return a.machineError("bad_record", exitError, err.Error())
 	}
+	if a.managedRelay {
+		if err := applyProtectedRelay(ap, entry, func(r activation.AdminOpResult) { a.step(r.Op.Kind, r.Status, r.Detail, adminOpFields(r.Op)) }); err != nil {
+			return a.machineError("apply_failed", exitError, err.Error())
+		}
+		a.setResult("plan", ap.Path)
+		return exitOK
+	}
 	ca, cleanup, err := rootCopyOfCA(ap)
 	if err != nil {
 		return a.machineError("bad_ca", exitError, err.Error())

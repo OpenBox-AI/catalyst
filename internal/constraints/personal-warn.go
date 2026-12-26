@@ -28,4 +28,7 @@ type PersonalWarnDecision struct {
 	// Turn is the provider turn a Catalyst decision was recorded in: the
 	// acting agent's Proceed once releases a retry only in that turn.
 	Turn string `json:"turn,omitempty"`
+	// Route is who may settle the hold: "agent" or "developer". It is empty
+	// when the hold was recorded without a route.
+	Route string `json:"route,omitempty"`
 }

@@ -78,7 +78,7 @@ func TestTransferReceiverEffects(t *testing.T) {
 				in.Input = raw
 				attempt := func() {
 					t.Helper()
-					result := ReviewCatalystAttempt(t.Context(), new(bytes.Buffer), discard(), in, &RuntimeATRDecision{Final: atr.VerdictAllow})
+					result := reviewAfterCorrection(t.Context(), new(bytes.Buffer), discard(), in, &RuntimeATRDecision{Final: atr.VerdictAllow})
 					if result == nil || !result.validate(t.Context(), nil) {
 						return
 					}
@@ -145,7 +145,7 @@ func TestTransferInterruptedDispatch(t *testing.T) {
 			in := transferFixture(t)
 			confirms := approvalsigtest.Confirmed(t, false)
 			review := func(ctx context.Context, verdict atr.Verdict) *CatalystReview {
-				return ReviewCatalystAttempt(ctx, new(bytes.Buffer), discard(), in, &RuntimeATRDecision{Final: verdict})
+				return reviewAfterCorrection(ctx, new(bytes.Buffer), discard(), in, &RuntimeATRDecision{Final: verdict})
 			}
 			agent := WithProviderToolIdentity(t.Context(), "thread", "unrelated-agent")
 			if review(agent, atr.VerdictAllow) != nil || len(confirms.Seen()) != 0 {
@@ -205,7 +205,7 @@ func TestTransferApprovalCannotFollowContinuation(t *testing.T) {
 			in.Scope.Provider = host
 			confirms := approvalsigtest.Confirmed(t, false)
 			review := func() *CatalystReview {
-				return ReviewCatalystAttempt(t.Context(), new(bytes.Buffer), discard(), in, &RuntimeATRDecision{Final: atr.VerdictAllow})
+				return reviewAfterCorrection(t.Context(), new(bytes.Buffer), discard(), in, &RuntimeATRDecision{Final: atr.VerdictAllow})
 			}
 			if review() != nil || len(confirms.Seen()) != 1 {
 				t.Fatal("original should be held for confirmation")

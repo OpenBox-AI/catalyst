@@ -28,4 +28,6 @@
 @theme {
   --container-window-narrow: 900px;
   --container-window-medium: 1100px;
+  /* compact: the narrowest window that keeps the Workspace's project list open beside a chat. */
+  --breakpoint-compact: 720px;
 }

@@ -363,3 +363,11 @@ const maxHookPayload = hookflow.MaxHookPayload // 32 MiB; Muse itself never deli
 
 // ParseHookEvent decodes a Muse hook payload from r over a bounded reader.
 func ParseHookEvent(r io.Reader) (*HookEvent, error) { return hookflow.ParseHookEvent[HookEvent](r) }
+
+// SubagentOrigin reports structural evidence for the session browser.
+func (ev *HookEvent) SubagentOrigin(hook string) (string, bool) {
+	if ev == nil || ev.HookEventName != hook {
+		return "", false
+	}
+	return "", ev.SessionID == ev.ChildSessionID && observerSubagents[ev.SubagentID]
+}

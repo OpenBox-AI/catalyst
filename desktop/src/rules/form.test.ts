@@ -28,13 +28,13 @@ describe("rule form", () => {
 
   it("words a replay with its window first and never as safe", () => {
     expect(historyLines(replay())).toEqual([
-      "2026-12-01 to 2026-12-07: 24 replayable recorded actions, 1 not replayable.",
-      "The check matched 3 of the 24 replayable actions, on 1 day; 2 of them nothing held at the time.",
+      "From 2026-12-01 to 2026-12-07, Catalyst could test this rule on 24 past actions (1 couldn’t be tested).",
+      "This rule would have matched 3 of 24 past actions over 1 day. 2 of those weren’t stopped at the time.",
     ]);
     expect(historyLines(replay({ matched: 0, days: [] }))[1]).toBe(
-      "The check matched none of the 24 replayable actions. That says nothing about actions that were not recorded or not replayable.");
+      "This rule wouldn’t have stopped any of 24 past actions. Actions Catalyst didn’t record aren’t included.");
     expect(historyLines(replay({ status: "capture_off", message: "content capture is off, nothing to replay", replayable: 0, matched: 0, days: [] }))).toEqual([
-      "2026-12-01 to 2026-12-07: 0 replayable recorded actions, 1 not replayable.",
+      "From 2026-12-01 to 2026-12-07, Catalyst could test this rule on 0 past actions (1 couldn’t be tested).",
       "Content capture is off, nothing to replay.",
     ]);
     const few = historyLines(replay({ status: "not_enough_history", message: "not enough history: 3 replayable recorded actions in this repository in the window, fewer than the 20 a replay needs to mean much", replayable: 3, matched: 0, days: [] }));
@@ -45,13 +45,13 @@ describe("rule form", () => {
   it("words an edit's decision diff and what it does to actions marked real", () => {
     const diff = { compared: true, newly_held_count: 0, newly_passed_count: 3, marked_real: 0, marked_real_passed_count: 0 };
     expect(historyLines(replay({ diff: { ...diff, evidence: "no recorded evidence for this rule" } })).slice(2)).toEqual([
-      "Compared with the saved rule: 0 newly held, 3 newly passed.",
-      "Actions you marked real for this rule: no recorded evidence for this rule.",
+      "Compared with the current rule: 0 more would stop, 3 more would go through.",
+      "Actions you said it should have stopped: no recorded evidence for this rule.",
     ]);
     const passed = [{ at: "2026-12-05T08:49:00Z", action: "Edit example-backend/src/app.ts", held_then: true, marked_real: true }];
     expect(historyLines(replay({ diff: { ...diff, marked_real: 1, marked_real_passed_count: 1, marked_real_passed: passed } })).at(-1)).toBe(
-      "The change lets through 1 of the 1 action you marked real for this rule.");
-    expect(historyLines(replay({ counts_only: true })).at(-1)).toBe("Counts only: recorded actions are not shown in an agent session.");
+      "The change lets through 1 of the 1 action you said it should have stopped.");
+    expect(historyLines(replay({ counts_only: true })).at(-1)).toBe("Only the numbers are shown here, not the actions themselves.");
   });
 
   it("distinguishes missing and partial decision comparisons from zero changes", () => {
@@ -61,7 +61,7 @@ describe("rule form", () => {
     const partial = "Partial comparison: 21 compared, 3 skipped because one or both decisions were unknown.";
     expect(historyLines(replay({ diff: { ...diff, compared: true, note: partial } })).slice(2)).toEqual([
       partial,
-      "Compared with the saved rule: 0 newly held, 0 newly passed.",
+      "Compared with the current rule: 0 more would stop, 0 more would go through.",
     ]);
   });
 
@@ -110,14 +110,15 @@ describe("rule form", () => {
 
   it("does not present an unsampled judged preview as zero matches", () => {
     const lines = historyLines(replay({ judged: { sampled: 0 }, in_scope: 8, matched: 0, undecided: 2 }));
-    expect(lines.join(" ")).toContain("8 unknown");
+    expect(lines.join(" ")).toContain("8 actions covered");
     expect(lines.join(" ")).not.toContain("matched none");
   });
 
   it("names what happens when a rule is broken", () => {
-    expect(NEW_RULE_ACTION).toBe("warn");
-    expect(["warn", "acknowledge", "block", "approve"].map((a) => ruleActionLabel(ruleActionOf(a)!))).toEqual(["Warn", "Ask", "Block", "Approval Required"]);
-    expect(ruleActionHint("warn")).toBe("The agent continues and is told; you get a notification.");
+    // A new rule blocks; one that turns out to need judgement asks instead.
+    expect(NEW_RULE_ACTION).toBe("block");
+    expect(["warn", "acknowledge", "block", "approve"].map((a) => ruleActionLabel(ruleActionOf(a)!))).toEqual(["Warn", "Ask", "Block", "Approval required"]);
+    expect(ruleActionHint("warn")).toBe("Show a warning and let the action continue.");
     // A rule without one keeps the default for how it is checked.
     expect(ruleActionOf("", "exact")).toBe("block");
     expect(ruleActionOf(undefined, "judged")).toBe("acknowledge");

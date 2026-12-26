@@ -36,7 +36,7 @@ export function rework(effort: Effort | undefined): Rework | undefined {
 
 /** One tip when one driver dominates; rework counts only when most of the cost is labelled. */
 export function tip(rr: Rereading | undefined, rw: Rework | undefined): string | undefined {
- if (rr && rr.bp > 5000) return 'Start a fresh session when you switch tasks.';
+ if (rr && rr.bp > 5000) return 'Start a new chat when you switch tasks.';
  if (rw && rw.bp > 2500 && rw.unlabelledBp <= 5000) return 'A lot of this went to redoing work; a clearer first prompt or plan usually helps.';
  return undefined;
 }
@@ -50,8 +50,8 @@ const typeName = (type: string) => TYPE_NOUNS[type] ?? 'task';
 export function comparison(wholeNanos: number, baseline: Baseline | undefined, pricing = { priced: true, partial: false }): { ratio: string; text: string; detail: string } | undefined {
  if (!baseline || baseline.median_usd_nanos <= 0 || !pricing.priced) return undefined;
  const ratio = `${Number((wholeNanos / baseline.median_usd_nanos).toFixed(1))}×`;
- const partial = pricing.partial ? ' (partial)' : '';
- return { ratio: ratio + partial, text: `${ratio} your typical ${typeName(baseline.work_type)}${partial}`, detail: `your typical ${typeName(baseline.work_type)}: ${dollars(baseline.median_usd_nanos)}, the middle of ${baseline.tasks} similar tasks` };
+ const partial = pricing.partial ? ' · priced so far' : '';
+ return { ratio: ratio + partial, text: `${ratio} your typical ${typeName(baseline.work_type)}${partial}`, detail: `your typical ${typeName(baseline.work_type)}: ${dollars(baseline.median_usd_nanos)} (the median of ${baseline.tasks} similar tasks)` };
 }
 /** How a task's whole cost is priced, for comparison(). */
 export const pricingOf = (t: Totals) => ({ priced: t.priced_units > 0, partial: t.unpriced_units > 0 });

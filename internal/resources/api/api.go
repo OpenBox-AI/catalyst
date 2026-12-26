@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/model"
+	"github.com/openbox-ai/openbox-shift-left/internal/resources/runaway"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/sysinfo"
 )
 
@@ -72,6 +73,15 @@ type Req struct {
 	PauseMinutes *int            `json:"pause_minutes,omitempty"`
 	IdleMinutes  int             `json:"idle_minutes,omitempty"`
 	NeverStop    []string        `json:"never_stop,omitempty"`
+
+	// Runaway protection. CmdShown is Cmd with secrets removed, the only form that is kept.
+	CmdShown    string   `json:"cmd_shown,omitempty"`
+	RunawayStop *bool    `json:"runaway_stop,omitempty"`
+	IncidentID  string   `json:"incident_id,omitempty"`
+	IncidentIDs []string `json:"incident_ids,omitempty"`
+	Reminder    bool     `json:"reminder,omitempty"` // /told: it was the end-of-turn reminder
+	// Code is the project's code now, read by the daemon when an incident needs it.
+	Code string `json:"-"`
 
 	DecisionID string `json:"decision_id,omitempty"`
 	Verdict    string `json:"verdict,omitempty"` // right | wrong
@@ -139,12 +149,24 @@ type CountResp struct {
 
 type InboxResp struct {
 	Questions []string `json:"questions"`
+	// Incidents are runaways this session has not been told about. They count as told only once
+	// the hook says it wrote them (/told).
+	Incidents []IncidentNote `json:"incidents,omitempty"`
+}
+
+type IncidentNote struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
 }
 
 type TouchResp struct {
-	Touched []string     `json:"touched"`
-	Thawed  []string     `json:"thawed,omitempty"`
-	Kind    string       `json:"kind,omitempty"`    // with Gate: the lease kind the command needs
+	Touched []string `json:"touched"`
+	Thawed  []string `json:"thawed,omitempty"`
+	Kind    string   `json:"kind,omitempty"` // with Gate: the lease kind the command needs
+	// RunLimit is how many processes the command may add when that is not the usual number.
+	RunLimit int `json:"run_limit,omitempty"`
+	// Refuse is why a command that ran away may not start again now, with Gate.
+	Refuse  string       `json:"refuse,omitempty"`
 	Acquire *AcquireResp `json:"acquire,omitempty"` // with Gate: the answer for that lease
 }
 
@@ -215,6 +237,8 @@ type Status struct {
 	FailOpen string `json:"fail_open,omitempty"`
 	// Leaks are processes whose memory keeps climbing with nothing to explain it.
 	Leaks []*model.Leak `json:"leaks,omitempty"`
+	// Incidents are the runaways Catalyst ended, newest last.
+	Incidents []*runaway.Incident `json:"incidents,omitempty"`
 	// VaultAccounts are the accounts agents may ask for (no secrets); VaultGrants the access
 	// given, newest last.
 	VaultAccounts []*model.VaultAccount `json:"vault_accounts,omitempty"`

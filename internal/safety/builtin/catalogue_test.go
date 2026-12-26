@@ -1,6 +1,9 @@
 package builtin
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestCatalogueContainsPrivacyMetadata(t *testing.T) {
 	cat, err := Catalogue()
@@ -33,6 +36,11 @@ var presetTable = map[string][3]string{
 	CheckThreatInToolResult:   {"monitor", "monitor", "enforce"},
 	CheckSelfProtection:       {"monitor", "monitor", "enforce"},
 	CheckProxySecretHold:      {"off", "monitor", "enforce"},
+	// The optional packs stay off until someone selects them.
+	"cloud_production":           {"off", "off", "off"},
+	"database_destruction":       {"off", "off", "off"},
+	"infrastructure_destruction": {"off", "off", "off"},
+	"kubernetes_production":      {"off", "off", "off"},
 }
 
 // A fresh install uses Recommended, which must block nothing.
@@ -42,8 +50,12 @@ func TestCatalogue_RecommendedBlocksNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range cat.Checks {
-		if got := cat.Default(c.ID, "recommended"); got != "monitor" {
-			t.Errorf("%s recommended = %q, want monitor", c.ID, got)
+		want := "monitor"
+		if slices.Contains(Optional, c.ID) {
+			want = "off"
+		}
+		if got := cat.Default(c.ID, "recommended"); got != want {
+			t.Errorf("%s recommended = %q, want %s", c.ID, got, want)
 		}
 		if c.Title == "" || c.Description == "" {
 			t.Errorf("%s needs a title and description for the Settings row", c.ID)

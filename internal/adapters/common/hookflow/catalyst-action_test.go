@@ -98,7 +98,7 @@ func TestCatalystActionChecksEveryGroupOnRepeatedActions(t *testing.T) {
 	}
 }
 
-func TestCatalystSecurityChecksJevIndependentlyOfATR(t *testing.T) {
+func TestCatalystSecurityCallsJevOnlyForUncertainFindings(t *testing.T) {
 	safetyHome(t, devconfig.ModeStandalone)
 	useRuntimeATRCases(t)
 	prev := runtimeATRAdjudicate
@@ -109,37 +109,37 @@ func TestCatalystSecurityChecksJevIndependentlyOfATR(t *testing.T) {
 		private        bool
 		verdict        atr.Verdict
 		calls          int
-		// quiet: Jev's finding is recorded but the agent is not told. A risk
-		// flag alone and a scored non-decision are quiet; a flag beside an
-		// ATR match, and a check that did not run, still tell the agent.
-		quiet bool
 	}{
-		{"green", "DENY", nil, false, atr.VerdictAllow, 1, true},
-		{"indigo", "DENY", nil, false, atr.VerdictAllow, 1, true},
-		{"green", "", errors.New("no scorer"), false, atr.VerdictAllow, 1, false},
-		{"violet", "ALLOW", nil, false, atr.VerdictDeny, 1, false},
-		{"violet", "", errors.New("no scorer"), false, atr.VerdictDeny, 1, false},
-		{"violet", "", nil, true, atr.VerdictDeny, 0, false},
-		{"orchid", "DENY", nil, false, atr.VerdictAllow, 1, false},
-		{"orchid", "", lms.ErrJevInconclusive, false, atr.VerdictAllow, 1, true},
+		{"green", "DENY", nil, false, atr.VerdictAllow, 0},
+		{"indigo", "DENY", nil, false, atr.VerdictAllow, 0},
+		{"green", "", errors.New("no scorer"), false, atr.VerdictAllow, 0},
+		{"violet", "ALLOW", nil, false, atr.VerdictDeny, 0},
+		{"violet", "", errors.New("no scorer"), false, atr.VerdictDeny, 0},
+		{"violet", "", nil, true, atr.VerdictDeny, 0},
+		{"orchid", "DENY", nil, false, atr.VerdictDeny, 1},
+		{"orchid", "ALLOW", nil, false, atr.VerdictAllow, 1},
+		{"orchid", "DENY", nil, true, atr.VerdictDeny, 1},
+		{"orchid", "", lms.ErrJevInconclusive, false, atr.VerdictAllow, 1},
 	} {
 		calls := 0
-		runtimeATRAdjudicate = func(context.Context, *lms.Client, lms.Session, lms.ATRSecurityEvidence) (string, error) {
+		runtimeATRAdjudicate = func(_ context.Context, _ *lms.Client, _ lms.Session, ev lms.ATRSecurityEvidence) (string, error) {
 			calls++
+			if tc.private != ev.Structural || (tc.private && ev.Content != "") || !slices.Equal(ev.RuleIDs, []string{runtimeAskRule}) {
+				t.Error("invalid evidence for uncertain action")
+			}
 			return tc.answer, tc.err
 		}
 		out := EvaluateATRSecurity(t.Context(), RuntimeATRInput{Provider: lms.Claude, Checkpoint: atr.CheckpointToolCall, Tool: "Bash", Content: "color-code-" + tc.marker, Private: tc.private, BuiltinSurface: true, catalyst: true})
-		if calls != tc.calls || out.Final != tc.verdict || out.NonOverridable || len(out.checks) != 2 || out.checks[1].Fallback != (tc.err != nil) || out.checks[1].Skipped != tc.private ||
-			out.checks[1].quiet != tc.quiet || out.checks[0].quiet {
+		if calls != tc.calls || out.Final != tc.verdict || len(out.checks) != 1+tc.calls || out.Warned != (tc.err != nil && tc.calls > 0) || out.NonOverridable || out.checks[0].quiet ||
+			tc.calls > 0 && (out.checks[1].Skipped || out.checks[1].Fallback != (tc.err != nil) || !out.checks[1].quiet || out.holdsRule(runtimeAskRule) != (tc.answer == "DENY")) {
 			t.Errorf("%+v → %+v, %d model calls", tc, out, calls)
 		}
 	}
 }
 
-// An ATR review flag from MCP shell or injection syntax, matched on a coding
-// agent's own tool, is recorded without telling the agent. An actionable match
-// beside it, or the same match on an MCP tool, still warns.
-func TestCatalystShellSyntaxATRReviewIsQuietOnBuiltinTools(t *testing.T) {
+// A shell syntax match uses the same adjudication channel as other uncertain
+// findings, while retaining the distinct selector in the decision record.
+func TestCatalystShellSyntaxATRReviewReachesJev(t *testing.T) {
 	safetyHome(t, devconfig.ModeStandalone)
 	rule := func(id, subcategory, marker string) *atr.Rule {
 		return &atr.Rule{
@@ -164,7 +164,7 @@ func TestCatalystShellSyntaxATRReviewIsQuietOnBuiltinTools(t *testing.T) {
 	for _, tc := range []struct {
 		name, content string
 		builtin       bool
-		quiet         bool
+		syntax        bool
 	}{
 		{"shell syntax on a builtin tool", "color-code-teal", true, true},
 		{"shell syntax beside a low severity note", "color-code-teal color-code-blue", true, true},
@@ -174,7 +174,8 @@ func TestCatalystShellSyntaxATRReviewIsQuietOnBuiltinTools(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := EvaluateATRSecurity(t.Context(), RuntimeATRInput{Provider: lms.Claude, Checkpoint: atr.CheckpointToolCall, Tool: "Bash", Content: tc.content, BuiltinSurface: tc.builtin, catalyst: true})
-			if out.Baseline != atr.VerdictAsk || out.Final != atr.VerdictAllow || len(out.checks) != 2 || !out.checks[0].Advisory || out.checks[0].quiet != tc.quiet || out.checks[1].quiet != tc.quiet {
+			if out.Baseline != atr.VerdictAsk || out.Final != atr.VerdictDeny || len(out.checks) != 2 || !out.holdsRule(out.DecidingRule) || (out.verdict.RowID == "shell-syntax") != tc.syntax || out.NonOverridable ||
+				out.checks[0].quiet || out.checks[0].Advisory || !out.checks[1].quiet || out.checks[1].Skipped || out.checks[1].Fallback {
 				t.Fatalf("review flag: %+v", out)
 			}
 		})
@@ -211,7 +212,7 @@ func TestCatalystReadTraceIncludesAllGroupsWithoutPrivateEvidence(t *testing.T) 
 	}
 }
 
-func TestCatalystPartialATRAskSurvivesJevAllowAndFallback(t *testing.T) {
+func TestCatalystPartialATRAskRemainsBindingWithoutJev(t *testing.T) {
 	safetyHome(t, devconfig.ModeStandalone)
 	useRuntimeATRCases(t)
 	engine, err := runtimeATREngine()
@@ -220,25 +221,16 @@ func TestCatalystPartialATRAskSurvivesJevAllowAndFallback(t *testing.T) {
 	}
 	previous := runtimeATRAdjudicate
 	t.Cleanup(func() { runtimeATRAdjudicate = previous })
+	runtimeATRAdjudicate = func(context.Context, *lms.Client, lms.Session, lms.ATRSecurityEvidence) (string, error) {
+		t.Error("incomplete scan delegated to a model")
+		return lms.ATRSecurityAllow, nil
+	}
 	in := RuntimeATRInput{Provider: lms.Claude, Checkpoint: atr.CheckpointToolCall, Tool: "Bash", Content: "color-code-orchid", catalyst: true}
 	scan := atr.CheckpointScan{TimedOut: true, Matches: []atr.Match{{RuleID: runtimeAskRule}, {RuleID: runtimeNoteRule, Unavailable: true}}}
-	for _, tc := range []struct {
-		name, answer string
-		err          error
-	}{{"model allows", "ALLOW", nil}, {"model unavailable", "", lms.ErrJevInconclusive}} {
-		t.Run(tc.name, func(t *testing.T) {
-			calls := 0
-			runtimeATRAdjudicate = func(context.Context, *lms.Client, lms.Session, lms.ATRSecurityEvidence) (string, error) {
-				calls++
-				return tc.answer, tc.err
-			}
-			out := resolveATRScan(t.Context(), in, engine, scan, false)
-			applyCatalystSecurity(t.Context(), in, &out)
-			if calls != 1 || out.Baseline != atr.VerdictAsk || out.Final != atr.VerdictDeny || out.Source != "atr_unavailable" || !out.NonOverridable ||
-				len(out.checks) != 2 || out.checks[0].Verdict != catalystDeny || out.checks[1].Verdict != catalystAllow || out.checks[1].Fallback != (tc.err != nil) {
-				t.Fatalf("partial scan and independent model check: %+v (%d calls)", out, calls)
-			}
-		})
+	out := resolveATRScan(t.Context(), in, engine, scan, false)
+	if out.Baseline != atr.VerdictAsk || out.Final != atr.VerdictDeny || out.Source != "atr_unavailable" || !out.NonOverridable ||
+		len(out.checks) != 1 || out.checks[0].Verdict != catalystDeny || out.holdsRule(runtimeAskRule) {
+		t.Fatalf("partial scan lost its independent denial: %+v", out)
 	}
 }
 
@@ -695,7 +687,10 @@ func TestCatalystJudgedRulesFollowTheirAction(t *testing.T) {
 		{name: "warn violating with capture off", action: "warn", answer: "violating", capture: "0", warning: "(warn): "},
 		{name: "allow violating", action: "allow", answer: "violating", warning: "(allow): "},
 		{name: "acknowledge violating", action: "acknowledge", answer: "violating", deny: true},
-		{name: "acknowledge insufficient", action: "acknowledge", answer: "insufficient", deny: true},
+		{name: "acknowledge insufficient", action: "acknowledge", answer: "insufficient", warning: "(acknowledge): "},
+		{name: "rule-file default insufficient", answer: "insufficient", warning: "(acknowledge): "},
+		{name: "configured block insufficient", action: "block", answer: "insufficient", deny: true},
+		{name: "configured approve insufficient", action: "approve", answer: "insufficient", deny: true},
 		{name: "configured block asks", action: "block", answer: "violating", deny: true},
 		{name: "configured approve asks", action: "approve", answer: "violating", deny: true},
 		{name: "rule-file default asks", answer: "violating", deny: true},
@@ -707,7 +702,7 @@ func TestCatalystJudgedRulesFollowTheirAction(t *testing.T) {
 		{name: "session private", session: true, answer: "violating", private: true, warning: "(warn): "},
 		{name: "warn private", action: "warn", answer: "violating", private: true, warning: "(warn): "},
 		{name: "warn invalid answer", action: "warn", answer: "invalid", warning: "(warn): "},
-		{name: "acknowledge insufficient despite on_timeout allow", action: "acknowledge", onTimeout: "allow", answer: "insufficient", deny: true},
+		{name: "acknowledge insufficient despite on_timeout block", action: "acknowledge", onTimeout: "block", answer: "insufficient", warning: "(acknowledge): "},
 		{name: "acknowledge unavailable with on_timeout allow", action: "acknowledge", onTimeout: "allow", answer: "unavailable", warning: "(acknowledge): "},
 		{name: "acknowledge invalid answer with on_timeout allow", action: "acknowledge", onTimeout: "allow", answer: "invalid", warning: "(acknowledge): "},
 		{name: "acknowledge unavailable with on_timeout acknowledge", action: "acknowledge", onTimeout: "acknowledge", answer: "unavailable", deny: true},
@@ -830,12 +825,12 @@ func TestCatalystJudgedOutcomeTable(t *testing.T) {
 	}{
 		{"warn rule", constraints.ActiveRule{Source: constraints.SourceRepo, Action: decide.ActionWarn}, "", [4]bool{false, false, false, false}},
 		{"allow rule", constraints.ActiveRule{Source: constraints.SourcePersonal, Action: decide.ActionAllow}, decide.ActionBlock, [4]bool{false, false, false, false}},
-		{"acknowledge, on_timeout allow", constraints.ActiveRule{Source: constraints.SourceRepo, Action: decide.ActionAcknowledge}, decide.ActionAllow, [4]bool{false, true, true, false}},
-		{"acknowledge, on_timeout acknowledge", constraints.ActiveRule{Source: constraints.SourceRepo, Action: decide.ActionAcknowledge}, decide.ActionAcknowledge, [4]bool{false, true, true, true}},
-		{"acknowledge, on_timeout block", constraints.ActiveRule{Source: constraints.SourcePersonal, Action: decide.ActionAcknowledge}, decide.ActionBlock, [4]bool{false, true, true, true}},
+		{"acknowledge, on_timeout allow", constraints.ActiveRule{Source: constraints.SourceRepo, Action: decide.ActionAcknowledge}, decide.ActionAllow, [4]bool{false, true, false, false}},
+		{"acknowledge, on_timeout acknowledge", constraints.ActiveRule{Source: constraints.SourceRepo, Action: decide.ActionAcknowledge}, decide.ActionAcknowledge, [4]bool{false, true, false, true}},
+		{"acknowledge, on_timeout block", constraints.ActiveRule{Source: constraints.SourcePersonal, Action: decide.ActionAcknowledge}, decide.ActionBlock, [4]bool{false, true, false, true}},
 		{"configured approve, on_timeout allow", constraints.ActiveRule{Source: constraints.SourcePersonal, Action: decide.ActionApprove}, decide.ActionAllow, [4]bool{false, true, true, false}},
 		{"configured block, on_timeout allow", constraints.ActiveRule{Source: constraints.SourceRepo, Action: decide.ActionBlock}, decide.ActionAllow, [4]bool{false, true, true, false}},
-		{"no action, no on_timeout", constraints.ActiveRule{Source: constraints.SourceRepo}, "", [4]bool{false, true, true, true}},
+		{"no action, no on_timeout", constraints.ActiveRule{Source: constraints.SourceRepo}, "", [4]bool{false, true, false, true}},
 		{"session rule", constraints.ActiveRule{Source: constraints.SourceSession}, "", [4]bool{false, true, false, false}},
 		{"goal, block", constraints.ActiveRule{Source: "goal", Action: decide.ActionBlock}, "", [4]bool{false, true, false, false}},
 		{"goal, warn", constraints.ActiveRule{Source: "goal", Action: decide.ActionWarn}, "", [4]bool{false, false, false, false}},
@@ -1116,26 +1111,39 @@ func TestJudgedRowSecurityKeepsInconclusiveAnswer(t *testing.T) {
 	f := newPerCall(t)
 	dir := withTraceDir(t)
 	scores := catalystJevAnswers(t, func(string) string { return "insufficient" })
-	out := EvaluateATRSecurity(t.Context(), RuntimeATRInput{Provider: lms.Claude, SessionRef: "runtime-judged-row", Checkpoint: atr.CheckpointToolCall, Tool: "Bash", Content: "color-code-green", BuiltinSurface: true, catalyst: true})
-	if scores.Load() != 1 || len(out.checks) != 2 || out.checks[1].observation != (lms.JudgeObservation{Answer: "insufficient", Band: "high"}) || !out.checks[1].Fallback {
+	out := EvaluateATRSecurity(t.Context(), RuntimeATRInput{Provider: lms.Claude, SessionRef: "runtime-judged-row", Checkpoint: atr.CheckpointToolCall, Tool: "Bash", Content: "color-code-orchid", BuiltinSurface: true, catalyst: true})
+	if out.Baseline != atr.VerdictAsk || out.Final != atr.VerdictAllow || scores.Load() != 1 || len(out.checks) != 2 || out.checks[1].observation != (lms.JudgeObservation{Answer: "insufficient", Band: "high"}) || !out.checks[1].Fallback {
 		t.Fatalf("security checks %+v", out.checks)
 	}
-	evaluation := CatalystActionEvaluation{Verdict: catalystAllow, Checks: out.checks}
-	evaluation.trace(PerCallInput{Scope: f.scope, Tool: "Bash", Activity: NewTraceActivity(f.scope.Provider, "PreToolUse")})
-	var rowFound bool
+	activity := NewTraceActivity(f.scope.Provider, "PreToolUse")
+	activity.Tool = "Bash"
+	evaluation := CatalystActionEvaluation{Checks: out.checks}
+	evaluation.finish(activity)
+	if evaluation.Verdict != catalystAllow || !strings.Contains(evaluation.Reason, "did not reach a decision") {
+		t.Fatalf("unlocked inconclusive answer must warn without stopping: %s", evaluation.Reason)
+	}
+	evaluation.trace(PerCallInput{Scope: f.scope, Tool: "Bash", Activity: activity})
+	var rowFound, gapFound bool
 	for _, line := range strings.Split(readTraceFiles(t, dir), "\n") {
 		var rec struct {
-			Detail struct{ Considered []Considered }
+			Stage  string
+			Detail struct {
+				Considered []Considered
+				ReasonCode string `json:"reason_code"`
+			}
 		}
 		if json.Unmarshal([]byte(line), &rec) == nil {
+			if rec.Stage == trace.StageNoticeGap && rec.Detail.ReasonCode == "judge_undecided" {
+				gapFound = true
+			}
 			for _, row := range rec.Detail.Considered {
-				if row.Source == "security" && row.Method == "jev" && row.JudgeObservation != nil && row.Answer == "insufficient" && row.Band == "high" && !row.Cut {
+				if row.Source == "security" && row.Method == "jev" && row.Kind == "gap" && row.Quiet && row.Result == "unsure" && row.JudgeObservation != nil && row.Answer == "insufficient" && row.Band == "high" && !row.Cut {
 					rowFound = true
 				}
 			}
 		}
 	}
-	if !rowFound {
-		t.Fatal("missing serialized security score")
+	if !rowFound || !gapFound {
+		t.Errorf("serialized inconclusive score %t, gap record %t", rowFound, gapFound)
 	}
 }

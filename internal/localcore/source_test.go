@@ -315,3 +315,16 @@ func TestFileSourceWarnIsTheWeakestWhenMerged(t *testing.T) {
 		t.Fatalf("warn met by block = %+v, want block/block", p.Rules)
 	}
 }
+
+func TestFileSourceRetainsReadOperationWithoutRepeatingPath(t *testing.T) {
+	f := newFileSourceFixture(t)
+	if err := os.Mkdir(f.user, 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.src.AutonomousRules(testRepo)
+	var file *RuleFileError
+	var op *os.PathError
+	if !errors.As(err, &file) || !errors.As(err, &op) || op.Path != f.user || op.Op != "read" && op.Op != "open" || strings.Contains(file.Err.Error(), f.user) {
+		t.Fatalf("lost read operation or repeated path: %v", err)
+	}
+}

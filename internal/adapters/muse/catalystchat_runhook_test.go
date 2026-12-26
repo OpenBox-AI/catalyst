@@ -36,7 +36,7 @@ func autonomousOff(t *testing.T) *atomic.Int32 {
 
 func (s museReviewSession) chatHold(payload string) string {
 	s.t.Helper()
-	out, _ := runHook(s.t, "PreToolUse", payload)
+	out := heldHook(s.t, payload)
 	reason := denyReasonOf(s.t, out)
 	if strings.Contains(reason, "The question for the developer could not be recorded") {
 		// Recording the question waits a bounded time for the session's
@@ -86,9 +86,11 @@ func TestCatalystChatRelease_Muse(t *testing.T) {
 	// whatever it says, as on Claude Code and Codex: it is never read as an
 	// answer at all.
 	for name, text := range map[string]string{
-		"task notification":         "<task-notification>\n<task-id>a5eb10d186febfbab</task-id>\n<result>" + reply + "</result>\n</task-notification>",
-		"another session's message": "Another Claude session sent a message:\n<cross-session-message from=\"peer\">\n" + reply + "\n</cross-session-message>",
-		"reminders only":            "<system-reminder>\n" + reply + "\n</system-reminder>",
+		"task notification":          "<task-notification>\n<task-id>a5eb10d186febfbab</task-id>\n<result>" + reply + "</result>\n</task-notification>",
+		"another session's message":  "Another Claude session sent a message:\n<cross-session-message from=\"peer\">\n" + reply + "\n</cross-session-message>",
+		"session message, no header": "<cross-session-message from=\"peer\">\n" + reply + "\n</cross-session-message>",
+		"hand-back, no header":       "<agent-message from=\"a1\">\n" + reply + "\n</agent-message>",
+		"reminders only":             "<system-reminder>\n" + reply + "\n</system-reminder>",
 	} {
 		if out := s.prompt("delivered-"+strings.ReplaceAll(name, " ", "-"), "", text); strings.Contains(out, "recorded the developer's") || strings.Contains(out, "answer") {
 			t.Fatalf("%s: a delivered prompt was read as an answer: %s", name, out)
@@ -207,4 +209,16 @@ func TestCatalystHardBlockIsReleasedOnlyOutOfBand_Muse(t *testing.T) {
 	if next := s.chatHold(write("call-second")); next == label {
 		t.Fatalf("the second retry reused %s", label)
 	}
+}
+
+// agentDecides turns on "Let my agent decide" through managed policy, for
+// tests about the acting agent reviewing its own held action. Without it the
+// developer is asked, which is the default.
+func agentDecides(t *testing.T) {
+	t.Helper()
+	cfg := filepath.Join(t.TempDir(), "managed.json")
+	if err := os.WriteFile(cfg, []byte(`{"local_constraints":{"enabled":true,"autonomous_judging":true},"locked":["local_constraints"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(devconfig.EnvManagedConfig, cfg)
 }

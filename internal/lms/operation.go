@@ -18,6 +18,10 @@ import (
 //go:embed prompts/*.txt prompts/*.json
 var prompts embed.FS
 
+// OpSecurityAudit is private to the resident Jev scheduler. It is never a
+// provider operation accepted by Prepare, Client.Do or the LMS wire protocol.
+const OpSecurityAudit = "security_audit"
+
 // Operation holds the model input and the contract used to validate its answer.
 // Session metadata, paths of configuration files and host transcripts never enter it.
 type Operation struct {
@@ -473,6 +477,7 @@ func compileResult(raw []byte) (RuleCompileResult, error) {
 		}
 		Examples        []struct{ Action, Label string }
 		Applicability   string
+		Subject         string
 		CommandTriggers []string
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -482,6 +487,9 @@ func compileResult(raw []byte) (RuleCompileResult, error) {
 	// Every answer carries the class, the cannotExpress one included: the
 	// rules a condition cannot express are the ones most often workflow.
 	r.Applicability, r.CommandTriggers = compileApplicability(a.Applicability, a.CommandTriggers)
+	if r.Applicability == ApplicabilityWorkflow && a.Subject == "ui" {
+		r.Subject = a.Subject
+	}
 	if r.CannotExpress {
 		return r, nil
 	}

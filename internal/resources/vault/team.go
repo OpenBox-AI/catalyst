@@ -62,11 +62,10 @@ func CheckTeamAccount(a *model.VaultAccount) error {
 		return fmt.Errorf("team account %q is not one the Team Vault listed", a.Name)
 	}
 	switch a.Kind {
-	case model.VaultAPIKey:
-		if !strings.HasPrefix(a.APIURL, "https://") {
-			return fmt.Errorf("%s: the API address must start with https://", a.Name)
+	case model.VaultAPIKey, model.VaultGitHub, model.VaultAWS:
+		if _, err := APIEndpoint(*a); err != nil {
+			return err
 		}
-	case model.VaultGitHub, model.VaultAWS:
 	default:
 		return fmt.Errorf("%s: the Team Vault lends no %q accounts", a.Name, a.Kind)
 	}
@@ -82,9 +81,13 @@ func CheckTeamAccount(a *model.VaultAccount) error {
 // an account saved on this machine: an API key goes through the proxy (the agent holds only a
 // proxy token), a GitHub token and an AWS session are handed to the command.
 func MintTeam(a model.VaultAccount, m Material, expires time.Time, o Opts) (*Credential, error) {
+	u, err := APIEndpoint(a)
+	if err != nil {
+		return nil, err
+	}
 	switch a.Kind {
 	case model.VaultAPIKey:
-		return mintAPIKey(a, m, o)
+		return mintAPIKey(a, m, o, u)
 	case model.VaultGitHub:
 		tok := strings.TrimSpace(m["token"])
 		if tok == "" {

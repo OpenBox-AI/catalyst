@@ -140,7 +140,7 @@ func blockSemanticGoal(ctx context.Context, stdout io.Writer, logger *log.Logger
 			occurrence = in.ToolUseID
 		}
 		recordAlignmentHistory(home, logger, in.Scope, intervention.Entry{Cause: constraints.CauseDrift, Outcome: intervention.Blocked, GoalAssessment: intervention.GoalDrift,
-			Policy: in.AlignmentPolicy, GoalRevision: revision, QuestionID: questionID, At: now, ActionKey: key}, occurrence)
+			Policy: in.AlignmentPolicy, GoalRevision: revision, QuestionID: questionID, At: now, ActionKey: key, InvocationID: in.Activity.InvocationID}, occurrence)
 	}
 	return handled, false, denialPhase(written), nil
 }

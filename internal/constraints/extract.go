@@ -325,8 +325,10 @@ func applyExtraction(scope Scope, rev int, r lms.ExtractResult, asked *Goal) (ap
 		s.ExtractionUncertainties = mergeList(nil, r.Uncertainties)
 		proposed, n := dropShapeless(r.NewConstraints)
 		split, m := dropShapeless(SplitRestrictions(proposed))
-		dropped = n + m
-		r.NewConstraints = StatedRestrictions(s.PendingExtraction.Prompts, split)
+		rules, unclear := standaloneRules(split)
+		dropped = n + m + len(split) - len(rules)
+		r.NewConstraints = StatedRestrictions(s.PendingExtraction.Prompts, rules)
+		s.ExtractionUncertainties = mergeList(s.ExtractionUncertainties, StatedRestrictions(s.PendingExtraction.Prompts, unclear))
 		goalBefore := goalShown(s.Extracted.Goal)
 		applyOp(s, r)
 		OnGoalOp(s, r.Op, prev)
@@ -807,8 +809,8 @@ const SelectedPlanPreamble = "The developer selected a repository plan."
 
 // UnreadRestrictions are the restrictions the developer's pending prompts
 // state, found without the extraction helper: each sentence carrying a
-// restriction cue (as StatedRestrictions reads them), split into one rule
-// per restriction. They stand in for the prompts' session rules while the
+// restriction cue (restrictionSentences), split into one rule per
+// restriction, without those that say nothing alone. They stand in for the prompts' session rules while the
 // extraction cannot read them. Quoted plan data is not the developer's
 // instruction and is left out. The newest restrictions are kept when there
 // are more than the bound.
@@ -816,13 +818,10 @@ func UnreadRestrictions(prompts []string) []string {
 	var cued []string
 	for _, prompt := range prompts {
 		words, _, _ := strings.Cut(prompt, "\n\n"+SelectedPlanPreamble)
-		for _, sentence := range sentenceEnd.Split(words, -1) {
-			if sentence = cleanText(sentence, MaxConstraintRunes); sentence != "" && restrictionCue.MatchString(sentence) {
-				cued = append(cued, sentence)
-			}
-		}
+		cued = append(cued, restrictionSentences(words)...)
 	}
-	out, _ := dropShapeless(SplitRestrictions(cued))
+	split, _ := dropShapeless(SplitRestrictions(cued))
+	out, _ := standaloneRules(split)
 	if len(out) > maxUnreadRestrictions {
 		out = out[len(out)-maxUnreadRestrictions:]
 	}

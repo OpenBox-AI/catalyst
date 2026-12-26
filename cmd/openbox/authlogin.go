@@ -77,7 +77,22 @@ func (a *app) runAuthLogin(repin bool) int {
 	if err != nil {
 		return a.errorf("%v", err)
 	}
+	if devconfig.RequireEnrollment {
+		if err := a.ensureEnrollmentAuthority(); err != nil {
+			return a.errorf("%v", err)
+		}
+		d, err := devconfig.CurrentDeployment()
+		if err != nil || d.Organization != org {
+			return a.errorf("%v", devconfig.ErrEnrollment)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+		defer cancel()
+		return a.claimAgents(ctx, cloudLoginDeps(a, d.Backend, org, repin))
+	}
 	backendURL := devconfig.ResolveBackendURL()
+	if backendURL == "" {
+		return a.errorf("%v", devconfig.ErrEnrollment)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	return a.claimAgents(ctx, cloudLoginDeps(a, backendURL, org, repin))
@@ -96,6 +111,9 @@ func cloudLoginDeps(a *app, backendURL, org string, repin bool) loginDeps {
 			if err != nil {
 				return "", err
 			}
+			if dc.BackendURL != backendURL {
+				return "", devconfig.ErrEnrollment
+			}
 			cl, err := hookflow.Credentials{BaseURL: dc.BaseURL, APIKey: dc.APIKey, AgentID: dc.AgentID,
 				WorkloadPrivateKey: dc.WorkloadPrivateKey, TokenCachePath: dc.TokenCachePath}.NewClient(nil)
 			if err != nil {
@@ -112,6 +130,9 @@ func cloudLoginDeps(a *app, backendURL, org string, repin bool) loginDeps {
 			dc, err := devconfig.ResolveCredentialsFor(tool)
 			if err != nil {
 				return nil, err
+			}
+			if dc.BackendURL != backendURL {
+				return nil, devconfig.ErrEnrollment
 			}
 			return backend.NewAgent(backendURL, dc.APIKey).BundleSigningKey(ctx)
 		},

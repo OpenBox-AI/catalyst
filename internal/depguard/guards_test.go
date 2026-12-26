@@ -39,7 +39,8 @@ type subtreeGuard struct {
 	// writes ~/.openbox/.env, with every guard still green.
 	repoLocal map[string]bool
 	// exactRepoEdges permits only the named importer and target package.
-	exactRepoEdges []repoEdge
+	exactRepoEdges     []repoEdge
+	exactExternalEdges []repoEdge
 	// why documents anything a reader would otherwise mistake for an oversight.
 	why string
 }
@@ -128,6 +129,23 @@ func guards() []subtreeGuard {
 		},
 		{
 			name: "internal/safety",
+			// Only the Proof expression compiler interprets reviewed CEL. Generated
+			// messages use protobuf reflection. Domain classification uses the local
+			// public suffix list without admitting the rest of x/net.
+			exactExternalEdges: []repoEdge{
+				{repoPrefix + "/internal/safety/proof/facts", "golang.org/x/net/publicsuffix"},
+				{repoPrefix + "/internal/safety/proof/semantic/factspb", "google.golang.org/protobuf/reflect/protoreflect"},
+				{repoPrefix + "/internal/safety/proof/semantic", "google.golang.org/protobuf/reflect/protoreflect"},
+				{repoPrefix + "/internal/safety/proof/semantic/factspb", "google.golang.org/protobuf/runtime/protoimpl"},
+				{repoPrefix + "/internal/safety/proof/semantic", "github.com/google/cel-go/cel"},
+				{repoPrefix + "/internal/safety/proof/semantic", "github.com/google/cel-go/checker"},
+				{repoPrefix + "/internal/safety/proof/semantic", "github.com/google/cel-go/common/ast"},
+				{repoPrefix + "/internal/safety/proof/semantic", "github.com/google/cel-go/common/operators"},
+				{repoPrefix + "/internal/safety/proof/semantic", "github.com/google/cel-go/common/overloads"},
+				{repoPrefix + "/internal/safety/proof/semantic", "github.com/google/cel-go/common/types"},
+				{repoPrefix + "/internal/safety/proof/semantic", "github.com/google/cel-go/common/types/ref"},
+				{repoPrefix + "/internal/safety/proof/semantic", "github.com/google/cel-go/interpreter"},
+			},
 			exactRepoEdges: []repoEdge{
 				// Local scan evidence uses the existing secret redactor before serialization.
 				{repoPrefix + "/internal/safety/systemscan", repoPrefix + "/internal/decision"},
@@ -488,10 +506,11 @@ func TestSubtreeDependenciesAreReviewed(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", g.name, err)
 			}
-			for _, p := range unallowed(got.external, g.external) {
+			unreviewed, _ := reviewEdges(got.external, got.externalEdges, g.external, g.exactExternalEdges)
+			for _, edge := range unreviewed {
 				t.Errorf("%s imports external %q, which its allowlist does not name (%s). "+
 					"Add it deliberately -- widening a list to make an import pass is what "+
-					"this guard forbids -- or move whatever needs it to a caller.", g.name, p, g.why)
+					"this guard forbids -- or move whatever needs it to a caller.", edge.importer, edge.target, g.why)
 			}
 			unexpected, _ := reviewRepoEdges(got, g.repoLocal, g.exactRepoEdges)
 			for _, edge := range unexpected {
@@ -511,6 +530,10 @@ func TestSubtreeAllowlistsHaveNoDeadEntries(t *testing.T) {
 			got, err := subtreeImports(filepath.Join(root, g.name), self)
 			if err != nil {
 				t.Fatalf("%s: %v", g.name, err)
+			}
+			_, unusedExternal := reviewEdges(got.external, got.externalEdges, g.external, g.exactExternalEdges)
+			for _, edge := range unusedExternal {
+				t.Errorf("%s does not use the approved external import %q", edge.importer, edge.target)
 			}
 			for _, p := range dead(got.external, g.external) {
 				t.Errorf("%s allows external %q but imports nothing under it; drop it rather "+
@@ -701,5 +724,14 @@ func TestAdaptersDoNotImportEachOther(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestExternalEdgesDoNotAuthorizeSiblingPackages(t *testing.T) {
+	approved := repoEdge{"safety/reader", "example.org/reader"}
+	sibling := repoEdge{"safety/relay", approved.target}
+	bad, unused := reviewEdges([]string{approved.target}, map[repoEdge]bool{sibling: true}, nil, []repoEdge{approved})
+	if len(bad) != 1 || bad[0] != sibling || len(unused) != 1 || unused[0] != approved {
+		t.Fatalf("unexpected %v, unused %v", bad, unused)
 	}
 }

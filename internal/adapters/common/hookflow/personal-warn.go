@@ -62,6 +62,16 @@ type PersonalWarn struct {
 	// after its hold ended keeps the question's findings.
 	origin func(constraints.State) string
 	asked  string
+	// guide returns the correction for the refusal, when there is one.
+	guide func() guidance
+	// route is who may settle the hold. With developerWhy set only the
+	// developer may. It completes "because ...", and question is the sentence
+	// that the developer is asked.
+	route                  holdRoute
+	developerWhy, question string
+	// questionsFull is set when no question was recorded because the most
+	// questions already wait.
+	questionsFull bool
 }
 
 type personalWarnFinding struct {
@@ -210,7 +220,7 @@ func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.
 			now := time.Now().UTC()
 			personalWarnPrune(s, now)
 			basis := p.basis(*s)
-			p.asked = ""
+			p.asked, p.questionsFull = "", false
 			// A Catalyst decision is keyed by its action context (thread,
 			// agent and directory) and exact action, so parallel calls, and
 			// sub-agents sharing the thread, each keep their own open hold.
@@ -223,7 +233,7 @@ func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.
 				matches := previous.Action == action && previous.FindingsKey == findings && previous.Context == binding && previous.Basis == basis
 				// The acting agent's Proceed once releases a retry only in
 				// the turn it was recorded in.
-				if matches && previous.Choice == personalProceed && previous.NativeID != a.Correlation.ToolCallID && previous.ResponseID != a.Correlation.ToolCallID &&
+				if matches && p.developerWhy == "" && previous.Choice == personalProceed && previous.NativeID != a.Correlation.ToolCallID && previous.ResponseID != a.Correlation.ToolCallID &&
 					(!p.catalyst || previous.Turn == a.Correlation.TurnID) {
 					admitted = previous
 					s.PersonalWarn = slices.Delete(s.PersonalWarn, i, i+1)
@@ -234,6 +244,8 @@ func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.
 				}
 				if matches && previous.NativeID == a.Correlation.ToolCallID && previous.Choice == "" {
 					hold = previous
+					hold.Route = string(p.route.owner)
+					s.PersonalWarn[i] = hold
 					if p.ask != nil {
 						p.asked = p.ask(s, hold)
 					}
@@ -266,6 +278,7 @@ func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.
 				NativeID: a.Correlation.ToolCallID, Expires: expires, Holds: holds}
 			if p.catalyst {
 				hold.Origin = origin
+				hold.Route = string(p.route.owner)
 			}
 			for _, ref := range p.refsAt(a, hold.Origin) {
 				if ref != "" && !slices.Contains(hold.Findings, ref) {
@@ -299,6 +312,7 @@ func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.
 		return ApplyResult{}, false
 	}
 	if err != nil || hold.Reference == "" {
+		p.asked = "" // the question was not saved
 		reason := personalWarnHoldPrefix + " A retry cannot be authorized because its session identity or decision state is unavailable."
 		if p.notes != "" {
 			reason += "\n\n" + TruncateBytes(redact(p.notes), 1000)
@@ -339,7 +353,16 @@ func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.
 		"openbox session warn-decision " + hold.Reference + " proceed-once 'short reason'\n" +
 		"Use stop in place of proceed-once to stop. Retry the same action only after OpenBox records Proceed once."
 	if p.catalyst {
-		reason = "DENY — Catalyst held this action. Revise the proposed action, or choose Allow once for this exact attempt. " +
+		opening, choice := "DENY — Catalyst held this action. ", "Revise the proposed action"
+		if p.guide != nil && hold.Holds < catalystLoopGuardHolds {
+			if g := p.guide(); g.lead != "" {
+				opening = "DENY — Catalyst held this action.\n" + g.lead
+				if g.stop {
+					choice = "Stop"
+				}
+			}
+		}
+		reason = opening + choice + ", or choose Allow once for this exact attempt. " +
 			"Send this line, with a short reason, as the entire shell command with nothing before or after it, because OpenBox reads it before the shell runs:\n: catalyst-review " + hold.Reference +
 			" proceed-once 'short reason'\nUse stop in place of proceed-once to stop. Retry the same action only after OpenBox records Proceed once. " +
 			"If you cannot run a shell command, revise the action or stop."
@@ -351,6 +374,12 @@ func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.
 		}
 		if p.asked != "" {
 			reason += "\n" + catalystDeveloperRoute(p.asked)
+		}
+		if p.developerWhy != "" {
+			reason = opening + p.route.developerOnly(p.developerWhy, p.asked, p.question)
+			if p.questionsFull {
+				reason = opening + strings.TrimSpace(catalystFullText(false))
+			}
 		}
 	}
 	if rules := personalWarnRules(p.findings); rules != "" {
@@ -537,7 +566,7 @@ func (p *PersonalWarn) RouteResponse(ctx context.Context, logger *log.Logger, st
 	thread, binding := p.context(a)
 	if len(fields) == 4 && len(reason) > 0 && len(reason) <= personalWarnReasonMax && utf8.ValidString(reason) && !strings.ContainsFunc(reason, unicode.IsControl) && binding != "" {
 		var answered constraints.PersonalWarnDecision
-		var valid bool
+		var valid, notAgents bool
 		ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 		defer cancel()
 		_, err := constraints.UpdateCtx(ctx, p.scope, func(s *constraints.State) error {
@@ -548,6 +577,12 @@ func (p *PersonalWarn) RouteResponse(ctx context.Context, logger *log.Logger, st
 			for i, d := range s.PersonalWarn {
 				if d.Reference == fields[1] && d.Thread == thread && d.Context == binding && d.Choice == "" &&
 					d.NativeID != a.Correlation.ToolCallID && d.Basis == p.basis(*s) {
+					// A hold with no recorded route may be the developer's.
+					// Its retry finds out, and records the route.
+					if p.catalyst && (d.Route == string(settledByDeveloper) || devconfig.GuidedRouting() && d.Route != string(settledByAgent)) {
+						notAgents = true
+						break
+					}
 					d.Choice = fields[2]
 					d.ResponseID = a.Correlation.ToolCallID
 					d.Turn = a.Correlation.TurnID
@@ -573,6 +608,9 @@ func (p *PersonalWarn) RouteResponse(ctx context.Context, logger *log.Logger, st
 			return nil
 		})
 		message = "OpenBox rejected the decision. The warning is expired, answered, or belongs to a different action context."
+		if notAgents {
+			message = "OpenBox rejected the decision. Nothing was recorded and nothing was released, because this hold is not yours to approve. Retry the action once to see who can."
+		}
 		if err != nil && valid {
 			failure := errors.New("OpenBox could not save the decision. The held action has no permission to run.")
 			logger.Print(failure)

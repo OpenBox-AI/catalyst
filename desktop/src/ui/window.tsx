@@ -10,16 +10,17 @@ import {
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
-  SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarGroupLabel,
 } from "@/components/ui/sidebar";
 import { Upcoming } from "./controls";
 import { Icon, type IconName } from "./icons";
 import { Badge, Tabs } from "./parts";
-import { SECTIONS, type Section } from "./sections";
+import { Wordmark } from "./logo";
+import { NAV_GROUPS, SETTINGS_SECTIONS, type Section } from "./sections";
 import { HELP_TARGET, pageTarget, sidebarTarget } from "./tours";
 
 // The main window's frame: the sidebar of places, and the toolbar + content a screen renders into it.
@@ -49,10 +50,16 @@ export interface ShellApi {
   connectCodingTools?: (mode?: "standalone" | "org") => void;
   /** Opens Rules with the Edit Rule window of the rule labelled `label`, when the repository shown has it. */
   openRule: (label: string) => void;
+  /** Opens Rules with a new rule's editor. */
+  newRule?: () => void;
   sidebarHidden: boolean;
   toggleSidebar: () => void;
   /** Sets (or, with null, clears) the shown screen's hold on leaving it; one screen at a time. */
   guardLeave: (guard: LeaveGuard | null) => void;
+  /** Whether a team suggestion may show now: a Personal Mac in its normal window, with nothing waiting
+   *  or uncertain (no decision, protection warning, failed check, finding, dialog, tour or lost
+   *  connection). Unset, as in a test rendering a screen alone, none shows. */
+  teamSuggestions?: boolean;
 }
 
 /**
@@ -76,12 +83,12 @@ export const WindowNoticesContext = createContext<ReactNode>(null);
 
 const withShortcut = (label: string, shortcut: string | null) => shortcut ? `${label} (${shortcut})` : label;
 
-/** Show Sidebar, after room for the traffic lights the system draws over the window's top-leading corner. */
+/** Show sidebar, after room for the traffic lights the system draws over the window's top-leading corner. */
 export function ShowSidebar({ onShow }: { onShow: () => void }) {
   const { sidebarShortcut } = useApp().platform.strings;
   return (
     <div data-tauri-drag-region="deep" className="flex flex-none items-center border-b bg-page pl-20">
-      <ShadButton variant="ghost" size="icon-sm" aria-label="Show Sidebar" title={withShortcut("Show Sidebar", sidebarShortcut)} className="text-muted-foreground" onClick={onShow}>
+      <ShadButton variant="ghost" size="icon-sm" aria-label="Show sidebar" title={withShortcut("Show sidebar", sidebarShortcut)} className="text-muted-foreground" onClick={onShow}>
         <Icon name="sidebar" size={16} />
       </ShadButton>
     </div>
@@ -90,7 +97,7 @@ export function ShowSidebar({ onShow }: { onShow: () => void }) {
 
 /**
  * A screen in the main window: its `toolbar` (a Toolbar) on top, then `children` in a region that
- * scrolls under it. With the sidebar hidden, Show Sidebar sits at the toolbar's leading edge.
+ * scrolls under it. With the sidebar hidden, Show sidebar sits at the toolbar's leading edge.
  */
 export function Window({ toolbar, children }: { toolbar: ReactNode; children: ReactNode }) {
   const shell = useShell();
@@ -176,7 +183,7 @@ export function Toolbar<K extends string>({ title, subtitle, icon, onBack, views
 /* ---------- the sidebar ---------- */
 
 /** The current place: the brand tint, its label and icon in the brand ink. */
-const CURRENT = "data-[active=true]:bg-nav-current data-[active=true]:text-tint-brand-foreground data-[active=true]:[&>svg]:text-tint-brand-foreground";
+const CURRENT = "data-[active=true]:bg-card data-[active=true]:font-semibold data-[active=true]:text-foreground data-[active=true]:shadow-xs data-[active=true]:[&>svg]:text-foreground";
 const DOT = { warn: "bg-dot-warning", error: "bg-badge-error-fg" } as const;
 
 /** A mark beside a place: a count (Decisions waiting) or a dot with the reason for assistive tech. */
@@ -187,7 +194,7 @@ export type SidebarMarks = {
 
 /** What the sidebar's ? button offers: the shown page's tour, the whole onboarding and, where this
  *  build can send it, feedback (also the Send Feedback row above Settings). */
-export type SidebarHelp = { tourPage?: () => void; fullTour: () => void; feedback?: () => void };
+export type SidebarHelp = { features?: () => void; tourPage?: () => void; fullTour: () => void; feedback?: () => void };
 
 /**
  * The ? button: Help, a menu of the two tours, as the app menu's Help offers them. The tour chosen
@@ -203,16 +210,21 @@ function HelpMenu({ help, rail }: { help: SidebarHelp; rail: boolean }) {
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <ShadButton ref={trigger} variant="ghost" size="icon-sm" aria-label="Help" data-tour={HELP_TARGET} className={cn("flex-none text-sidebar-foreground", rail && "self-center")}>
-              <Icon name="help" size={16} />
-            </ShadButton>
+            {rail
+              ? <ShadButton ref={trigger} variant="ghost" size="icon-sm" aria-label="Help" data-tour={HELP_TARGET} className="flex-none self-center text-sidebar-foreground">
+                  <Icon name="help" size={16} />
+                </ShadButton>
+              : <SidebarMenuButton ref={trigger} aria-label="Help" data-tour={HELP_TARGET}>
+                  <Icon name="help" />
+                  <span>Help</span>
+                </SidebarMenuButton>}
           </DropdownMenuTrigger>
         </TooltipTrigger>
-        <TooltipContent side="right">Help</TooltipContent>
+        <TooltipContent side="right" hidden={!rail}>Help</TooltipContent>
       </Tooltip>
       <DropdownMenuContent
         side={rail ? "right" : "top"}
-        align="end"
+        align={rail ? "end" : "start"}
         className="min-w-44"
         onCloseAutoFocus={(event) => {
           const run = chosen.current;
@@ -223,11 +235,15 @@ function HelpMenu({ help, rail }: { help: SidebarHelp; rail: boolean }) {
           run();
         }}
       >
-        {help.tourPage && <DropdownMenuItem onSelect={() => (chosen.current = help.tourPage ?? null)}>Tour This Page</DropdownMenuItem>}
-        <DropdownMenuItem onSelect={() => (chosen.current = help.fullTour)}>Show Onboarding</DropdownMenuItem>
+        {help.features && <>
+          <DropdownMenuItem onSelect={() => (chosen.current = help.features ?? null)}>Explore features</DropdownMenuItem>
+          <DropdownMenuSeparator />
+        </>}
+        {help.tourPage && <DropdownMenuItem onSelect={() => (chosen.current = help.tourPage ?? null)}>Tour this page</DropdownMenuItem>}
+        <DropdownMenuItem onSelect={() => (chosen.current = help.fullTour)}>Show the welcome tour</DropdownMenuItem>
         {help.feedback && <>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => (chosen.current = help.feedback ?? null)}>Send Feedback…<DropdownMenuShortcut>{feedback.openShortcut}</DropdownMenuShortcut></DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => (chosen.current = help.feedback ?? null)}>Send feedback…<DropdownMenuShortcut>{feedback.openShortcut}</DropdownMenuShortcut></DropdownMenuItem>
         </>}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -240,20 +256,24 @@ function HelpMenu({ help, rail }: { help: SidebarHelp; rail: boolean }) {
  * beside it. In a window narrower than 900px (`rail`) it is an 80px icon rail: labels, group labels
  * and Hide Sidebar go; each place keeps its tooltip, count and dot, and ? sits under Settings.
  */
-export function AppSidebar({ current, onNavigate, onHide, rail, marks, disabled, help, beta }: { current: Section; onNavigate: (s: Section) => void; onHide: () => void; rail: boolean; marks: SidebarMarks; disabled?: (s: Section) => boolean; help?: SidebarHelp; /** A private beta build: a BETA badge at the top. */ beta?: boolean }) {
+/** The plan line above Settings: Upgrade to OpenBox in Personal mode, the organization with Manage once connected. */
+export interface SidebarPlan { label: string; detail?: string; /** A second line under the label, in the wide sidebar. */ sub?: string; onOpen: () => void }
+
+export function AppSidebar({ current, onNavigate, onRail, rail, marks, disabled, help, beta, plan }: { current: Section; onNavigate: (s: Section) => void; /** Collapse to the icon rail, or expand from it; absent while a narrow window holds the rail. */ onRail?: () => void; rail: boolean; marks: SidebarMarks; disabled?: (s: Section) => boolean; help?: SidebarHelp; /** A private beta build: a BETA badge at the top. */ beta?: boolean; plan?: SidebarPlan }) {
   const { platform } = useApp();
-  const { feedback, sidebarShortcut } = platform.strings;
-  const groups = [...new Set(SECTIONS.map((s) => s.group))];
+  const { feedback } = platform.strings;
   const item = (key: Section, icon: IconName, label: string) => {
     const count = marks.counts[key];
     const dot = marks.dots[key];
     const dotId = `sidebar-dot-${key}`;
     const upcoming = platform.upcoming?.has(key);
+    // Resources, Storage and Vault are Settings tabs: Settings stays current on them.
+    const isCurrent = key === "settings" ? SETTINGS_SECTIONS.includes(current) : current === key;
     const button = (
       <SidebarMenuButton
-        isActive={current === key}
-        aria-current={current === key ? "page" : undefined}
-        aria-label={label}
+        isActive={isCurrent}
+        aria-current={isCurrent ? "page" : undefined}
+        aria-label={count ? `${label}, ${count}` : label}
         aria-describedby={dot ? dotId : undefined}
         data-tour={sidebarTarget(key)}
         disabled={upcoming || disabled?.(key)}
@@ -268,7 +288,10 @@ export function AppSidebar({ current, onNavigate, onHide, rail, marks, disabled,
     return (
       <SidebarMenuItem key={key}>
         {upcoming ? <Upcoming label={label} side="right" className="flex w-full">{button}</Upcoming> : button}
-        {count ? <SidebarMenuBadge className={cn("tabular-nums", rail && "top-0 right-0")}>{count}</SidebarMenuBadge> : null}
+        {/* In the rail a count is a dot, so it never covers the icon; the button's name still carries the number. */}
+        {count ? (rail
+          ? !dot && <SidebarMenuBadge className="top-0 right-1"><span aria-hidden="true" className="size-2 rounded-full bg-primary" /></SidebarMenuBadge>
+          : <SidebarMenuBadge className="rounded-full bg-primary px-1.5 text-primary-foreground tabular-nums peer-data-[active=true]/menu-button:text-primary-foreground">{count}</SidebarMenuBadge>) : null}
         {dot && (
           <SidebarMenuBadge className={cn(rail && "top-0 right-1")}>
             <span aria-hidden="true" className={cn("size-2 rounded-full", DOT[dot.tone])} />
@@ -280,42 +303,68 @@ export function AppSidebar({ current, onNavigate, onHide, rail, marks, disabled,
   };
   return (
     <Sidebar collapsible="none" data-rail={rail ? "" : undefined} className={cn("border-r border-sidebar-border", rail && "w-20")}>
-      {/* The top-left corner stays clear for the window's traffic lights: BETA sits on the trailing edge. */}
-      <div data-tauri-drag-region="deep" className="flex h-13 flex-none items-center justify-end gap-2 px-4">
-        {beta && !rail && (
-          <span title="Private beta">
-            <Badge tone="brand">BETA</Badge>
-          </span>
-        )}
-        {!rail && (
-          <ShadButton variant="ghost" size="icon-sm" aria-label="Hide Sidebar" title={withShortcut("Hide Sidebar", sidebarShortcut)} className="text-muted-foreground" onClick={onHide}>
+      {/* The top-left corner is the window's own buttons' strip: Collapse sits on its trailing edge, and
+          in the rail Expand sits under it, so neither is ever drawn under the buttons. */}
+      <div data-tauri-drag-region="deep" className="flex h-13 flex-none items-center justify-end gap-2 px-3">
+        {!rail && onRail && (
+          <ShadButton variant="ghost" size="icon-sm" aria-label="Collapse sidebar" title="Collapse sidebar" className="text-muted-foreground" onClick={onRail}>
             <Icon name="sidebar" size={16} />
           </ShadButton>
         )}
       </div>
+      {rail ? onRail && (
+        <div className="flex flex-none justify-center pb-1">
+          <ShadButton variant="ghost" size="icon-sm" aria-label="Expand sidebar" title="Expand sidebar" className="text-muted-foreground" onClick={onRail}>
+            <Icon name="sidebar" size={16} />
+          </ShadButton>
+        </div>
+      ) : (
+        <div className="flex flex-none items-center gap-2 px-4 pb-2">
+          <Wordmark width={84} />
+          {beta && <span title="Private beta"><Badge tone="brand">BETA</Badge></span>}
+        </div>
+      )}
       <nav aria-label="Sections" className="flex min-h-0 flex-1 flex-col">
-        <SidebarContent className="gap-0">
-          {groups.map((group) => (
-            <SidebarGroup key={group} className="py-1">
-              {!rail && <SidebarGroupLabel>{group}</SidebarGroupLabel>}
-              <SidebarMenu>{SECTIONS.filter((s) => s.group === group).map((s) => item(s.key, s.icon, s.label))}</SidebarMenu>
+        <SidebarContent className={cn("gap-0", rail && "[scrollbar-gutter:stable]")}>
+          {NAV_GROUPS.map((group) => (
+            <SidebarGroup key={group.name} className="py-1.5">
+              {!rail && <SidebarGroupLabel className="h-6 text-xs font-medium text-muted-foreground">{group.name}</SidebarGroupLabel>}
+              <SidebarMenu>{group.items.map((s) => item(s.key, s.icon, s.label))}</SidebarMenu>
             </SidebarGroup>
           ))}
         </SidebarContent>
-        {/* Send Feedback, with its shortcut. */}
-        {help?.feedback && <SidebarMenu className="px-2">
-          <SidebarMenuItem>
-            <SidebarMenuButton aria-label="Send Feedback" tooltip={{ children: withShortcut("Send Feedback", feedback.openShortcut), hidden: !rail }} className={rail ? "justify-center [&>span]:hidden" : "pr-1 tracking-tight"} onClick={help.feedback}>
-              <Icon name="chat" />
-              <span className="min-w-0 flex-1 truncate">Send Feedback</span>
-              {!rail && <kbd className="-ml-1 font-sans text-xs text-muted-foreground">{feedback.openShortcut}</kbd>}
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>}
-        {/* Wide: Settings and ? side by side. Rail: Settings full width like every other place, ? under it. */}
-        <SidebarFooter className={cn("gap-1", rail ? "flex-col" : "flex-row items-center")}>
-          <SidebarMenu className={cn(!rail && "min-w-0 flex-1")}>{item("settings", "gear", "Settings")}</SidebarMenu>
-          {help && <HelpMenu help={help} rail={rail} />}
+        <SidebarFooter className="gap-2.5">
+          {/* The plan card: Upgrade to OpenBox in Personal mode, the organisation once connected. */}
+          {plan && (rail
+            ? <SidebarMenu>
+                <SidebarMenuItem>
+                  <SidebarMenuButton aria-label={plan.detail ? `${plan.label}, ${plan.detail}` : plan.label} data-tour="sidebar-plan" tooltip={{ children: plan.label }} className="justify-center [&>span]:hidden" onClick={plan.onOpen}>
+                    <Icon name="org" />
+                    <span>{plan.label}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              </SidebarMenu>
+            : <ShadButton variant="ghost" data-tour="sidebar-plan" aria-label={plan.detail ? `${plan.label}, ${plan.detail}` : plan.label} onClick={plan.onOpen}
+                className="h-auto w-full justify-start gap-2.5 rounded-lg border border-sidebar-border bg-card px-3 py-2.5 text-left font-normal whitespace-normal hover:bg-sidebar-accent">
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-sm font-semibold text-foreground">{plan.label}</span>
+                  {(plan.sub ?? plan.detail) && <span className="truncate text-xs text-muted-foreground">{plan.sub ?? plan.detail}</span>}
+                </span>
+                <span aria-hidden="true" className="flex-none text-base text-muted-foreground">›</span>
+              </ShadButton>)}
+          {plan && !rail && <div aria-hidden="true" className="mx-1 h-px bg-sidebar-border" />}
+          <SidebarMenu>
+            {/* Send feedback, with its shortcut in the tooltip. */}
+            {help?.feedback && <SidebarMenuItem>
+              <SidebarMenuButton aria-label="Send feedback" tooltip={{ children: withShortcut("Send feedback", feedback.openShortcut), hidden: !rail }} className={rail ? "justify-center [&>span]:hidden" : undefined} onClick={help.feedback}>
+                <Icon name="chat" />
+                <span className="min-w-0 flex-1 truncate">Send feedback</span>
+                {!rail && <kbd className="font-sans text-xs text-muted-foreground">{feedback.openShortcut}</kbd>}
+              </SidebarMenuButton>
+            </SidebarMenuItem>}
+            {help && <SidebarMenuItem className={rail ? "flex justify-center" : undefined}><HelpMenu help={help} rail={rail} /></SidebarMenuItem>}
+            {item("settings", "gear", "Settings")}
+          </SidebarMenu>
         </SidebarFooter>
       </nav>
     </Sidebar>

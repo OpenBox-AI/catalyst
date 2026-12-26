@@ -56,7 +56,7 @@ describe("each simulated Mac", () => {
   const addRule = (mac: ReturnType<typeof simulatedMac>, text: string) => run(mac, ["rules", "set", "--repo", "/workspace/openbox"], JSON.stringify({ text }));
   const firstTask = async (mac: ReturnType<typeof simulatedMac>) => ((await run(mac, ["finops", "items", "--query-stdin"], finopsQuery)).data!.items as { id: string; status: string }[])[0]!;
 
-  it("keeps its own sample rules and FinOps statuses, so one Mac's changes never reach another", async () => {
+  it("keeps its own sample rules and Costs statuses, so one Mac's changes never reach another", async () => {
     const page = simulatedMac(setUpMachine());
     const tour = simulatedMac(setUpMachine());
     const pristine = await ruleTexts(tour);
@@ -97,7 +97,7 @@ describe("withoutHistory", () => {
     });
   });
 
-  it("empties a FinOps document under its data", () => {
+  it("empties a Costs document under its data", () => {
     const line = JSON.stringify({ schema_version: 1, kind: "items", data: { items: [{ id: "w" }], total: 1, sequence: 4 } });
     expect(JSON.parse(withoutHistory(line))).toEqual({ schema_version: 1, kind: "items", data: { items: [], total: 0, sequence: 4 } });
   });

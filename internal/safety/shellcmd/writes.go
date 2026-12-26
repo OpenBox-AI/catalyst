@@ -20,7 +20,7 @@ func Writes(p Parsed) ([]check.FileChange, bool) {
 		return nil, false
 	}
 	var out []check.FileChange
-	for _, c := range p.Calls {
+	for _, c := range p.CallsByDirectory {
 		for _, r := range c.Redirects {
 			if !r.Output() {
 				continue

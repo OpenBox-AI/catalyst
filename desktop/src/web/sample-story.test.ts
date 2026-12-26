@@ -74,7 +74,7 @@ describe("the simulated Mac's story", () => {
       for (const item of items.items) expect(item.title, session.goal.text).toBe(session.goal.text);
       const listed = items.items.reduce((n: number, item: { totals: { estimated_usd_nanos: number } }) => n + item.totals.estimated_usd_nanos, 0);
       expect(receipt.summary.coding.estimated_usd_nanos, session.goal.text).toBe(listed);
-      // The whole task is the same from a session as from FinOps, so "vs. Typical" agrees in both.
+      // The whole task is the same from a session as from Costs, so "vs. Typical" agrees in both.
       for (const item of items.items as { id: string; whole_item_totals: unknown; baseline?: unknown }[]) {
         const same = (all.items as typeof item[]).find((other) => other.id === item.id)!;
         expect(item.whole_item_totals, session.goal.text).toEqual(same.whole_item_totals);
@@ -87,7 +87,7 @@ describe("the simulated Mac's story", () => {
       const stamps = JSON.stringify(timeline).match(/\d{4}-\d\d-\d\dT[\d:.]+Z/g)!.map(Date.parse);
       expect(Math.max(...stamps), session.session_ref).toBe(Date.parse(session.updated_at));
     }
-    // FinOps's tasks were worked on this week.
+    // Costs's tasks were worked on this week.
     const { data: week } = await finops("items", {});
     for (const item of week.items) expect(Date.parse(STORY_AS_OF) - Date.parse(item.last_activity), item.title).toBeLessThan(7 * 86_400_000);
     // "Refactor approval queue" is the one worked on last, within the last day (a calendar date would fail just

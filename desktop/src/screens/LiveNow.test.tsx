@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isSessionPeers, type SessionPeersDoc } from "../cli/types";
-import { fakeCli, renderWith } from "../testing/harness";
-import LiveNow, { activeAgo, repoName } from "./LiveNow";
+import { fakeCli, fakeShell, inShell, renderWith } from "../testing/harness";
+import LiveNow, { activeAgo, isStale, liveCount, repoName } from "./LiveNow";
 
 const fixture = (name: string) => readFileSync(join(__dirname, "../cli/__fixtures__", `session__${name}.json.golden`), "utf8").trim();
 const peers = JSON.parse(fixture("peers")) as SessionPeersDoc;
@@ -46,22 +46,46 @@ describe("Live Now", () => {
     renderWith(<LiveNow />, fakeCli({ "session peers": reply(room) }));
     await screen.findByRole("region", { name: "repo" });
     expect(screen.getByText("Refactor web/login.tsx token refresh")).toBeTruthy();
-    const claims = screen.getByRole("list", { name: `Claimed by Claude Code ${a!.session_id.slice(0, 8)}` });
+    const claims = screen.getByRole("list", { name: `Claude Code ${a!.session_id.slice(0, 8)} plans to work on` });
     expect(claims.textContent).toContain("web/auth");
     expect(claims.textContent).toContain("moving auth to the new client");
-    const msgs = screen.getByRole("list", { name: "Room messages" });
+    const msgs = screen.getByRole("list", { name: "Messages between chats" });
     expect(msgs.textContent).toContain(`Claude Code ${b!.session_id.slice(0, 8)} asked Claude Code ${a!.session_id.slice(0, 8)}`);
     expect(msgs.textContent).toContain("Can I change web/login.tsx?");
     expect(msgs.textContent).not.toContain("waiting for an answer");
-    expect(msgs.textContent).toContain("Released: web/login.tsx");
+    expect(msgs.textContent).toContain("Finished working on: web/login.tsx");
   });
 
-  it("stays out of the way with one session per repository", async () => {
+  it("shows a repository with one live session too, and says when nothing is running", async () => {
     const alone = { ...peers, repos: [{ ...peers.repos[0]!, sessions: peers.repos[0]!.sessions.slice(0, 1) }] };
-    const cli = fakeCli({ "session peers": reply(alone) });
-    const { container } = renderWith(<LiveNow />, cli);
-    await waitFor(() => expect(cli.calls.length).toBeGreaterThan(0));
-    expect(within(container).queryByText("Live Now")).toBeNull();
+    const view = renderWith(<LiveNow />, fakeCli({ "session peers": reply(alone) }));
+    expect(await screen.findByRole("region", { name: "repo" })).toBeTruthy();
+    view.unmount();
+    renderWith(<LiveNow />, fakeCli({ "session peers": reply({ ...peers, repos: [] }) }));
+    expect(await screen.findByText("Nothing running")).toBeTruthy();
+    expect(screen.getByText("Sessions that are still working appear here.")).toBeTruthy();
+  });
+
+  it("says when Agent Sync is off, and opens Settings to turn it on", async () => {
+    const onSettings = vi.fn();
+    renderWith(<LiveNow onSettings={onSettings} />, fakeCli({ "session peers": reply({ ...peers, enabled: false }) }));
+    expect(await screen.findByText("Agent Sync is off, so your chats don’t check each other’s edits.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Turn it on in Settings" }));
+    expect(onSettings).toHaveBeenCalledOnce();
+  });
+
+  it("opens a live session's conversation", async () => {
+    const onOpen = vi.fn();
+    renderWith(<LiveNow onOpen={onOpen} />, fakeCli({ "session peers": { lines: [fixture("peers")] } }));
+    const repo = await screen.findByRole("region", { name: "repo" });
+    fireEvent.click(within(repo).getAllByRole("button", { name: "Open conversation" })[0]!);
+    expect(onOpen).toHaveBeenCalledWith(peers.repos[0]!.sessions[0]);
+  });
+
+  it("counts the sessions still working", () => {
+    const now = Date.parse(peers.repos[0]!.sessions[0]!.last_active_at);
+    expect(liveCount(peers, now)).toBeGreaterThan(0);
+    expect(liveCount(null)).toBe(0);
   });
 
   it("shows teammates working in the repository, even beside one session of yours", async () => {
@@ -88,10 +112,9 @@ describe("Live Now", () => {
     expect(isSessionPeers(needsPlan)).toBe(true);
     const { platform } = renderWith(<LiveNow />, fakeCli({ "session peers": reply(needsPlan) }));
     const note = await screen.findByRole("region", { name: "Team presence needs the Team plan" });
-    expect(note.textContent).toContain("Your own sessions still share with each other for free");
-    expect(note.textContent).toContain("An administrator can upgrade the organization's plan.");
-    expect(screen.getByRole("region", { name: "Live now" }).textContent).toContain("Free");
-    fireEvent.click(within(note).getByRole("button", { name: "See Plans" }));
+    expect(note.textContent).toContain("Your own chats still share with each other for free");
+    expect(note.textContent).toContain("An administrator can upgrade the organization’s plan.");
+    fireEvent.click(within(note).getByRole("button", { name: "See plans" }));
     expect(platform.openUrl).toHaveBeenCalledWith(upgradeUrl);
   });
 
@@ -99,8 +122,8 @@ describe("Live Now", () => {
     const needsPlan = { ...peers, team: "needs_plan", repos: [{ ...peers.repos[0]!, sessions: peers.repos[0]!.sessions.slice(0, 1) }] };
     renderWith(<LiveNow />, fakeCli({ "session peers": reply(needsPlan) }));
     const note = await screen.findByRole("region", { name: "Team presence needs the Team plan" });
-    expect(note.textContent).toContain("Ask your OpenBox administrator to enable the Team plan.");
-    expect(within(note).queryByRole("button", { name: "See Plans" })).toBeNull();
+    expect(note.textContent).toContain("Ask your administrator to turn on the Team plan.");
+    expect(within(note).queryByRole("button", { name: "See plans" })).toBeNull();
   });
 
   it("names times and repositories plainly", () => {
@@ -110,5 +133,53 @@ describe("Live Now", () => {
     expect(activeAgo("2026-12-08T07:00:00Z", now)).toBe("3 h ago");
     expect(repoName("/Users/dev/code/billing-api/.git")).toBe("billing-api");
     expect(repoName("/tmp/repo")).toBe("repo");
+  });
+
+  it("labels a peer quiet for half an hour as possibly stopped, without hiding it", () => {
+    const now = Date.parse("2026-12-08T10:10:00Z");
+    expect(isStale("2026-12-08T09:45:00Z", now)).toBe(false);
+    expect(isStale("2026-12-08T09:40:00Z", now)).toBe(true);
+  });
+
+  describe("team suggestion", () => {
+    const TITLE = "Is anyone else editing this project?";
+    const [a, b] = peers.repos[0]!.sessions;
+    const room = (over: Partial<SessionPeersDoc["repos"][number]> = {}, top: Partial<SessionPeersDoc> = {}) => ({
+      ...peers, ...top,
+      repos: [{ ...peers.repos[0]!, sessions: [{ ...a!, recent_edits: ["web/a.tsx"], claims: [] }, { ...b!, recent_edits: ["web/b.tsx"], claims: [] }], messages: [], ...over }],
+    });
+    const show = (doc: unknown, teamSuggestions = true) => {
+      localStorage.clear();
+      const cli = fakeCli({ "session peers": reply(doc) });
+      renderWith(inShell(<LiveNow />, fakeShell({ teamSuggestions })), cli);
+      return cli;
+    };
+
+    it("asks about teammates beside two sessions that do not overlap, with no CLI call of its own", async () => {
+      const cli = show(room());
+      await screen.findByRole("region", { name: "repo" });
+      const card = screen.getByRole("region", { name: TITLE });
+      expect(card.textContent).toContain("It’s off until you turn it on and never shows prompts, files or file names.");
+      expect(cli.argsOf()).toEqual(["session peers"]);
+    });
+
+    it("is not shown while an overlap is shown: a shared file, a claim or an unanswered question", async () => {
+      for (const doc of [
+        room({ sessions: [{ ...a!, recent_edits: ["web/x.tsx"], claims: [] }, { ...b!, recent_edits: ["web/x.tsx"], claims: [] }] }),
+        room({ sessions: [{ ...a!, recent_edits: [], claims: [{ path: "web", reason: "r", at: new Date().toISOString() }] }, { ...b!, recent_edits: [], claims: [] }] }),
+        room({ messages: [{ id: "M-1", kind: "ask", from_session_id: b!.session_id, from_tool: "Claude Code", to_session_id: a!.session_id, text: "?", release: [], at: new Date().toISOString(), answered: false }] }),
+      ]) {
+        show(doc);
+        await screen.findAllByRole("region", { name: "repo" });
+        expect(screen.queryByRole("region", { name: TITLE })).toBeNull();
+      }
+    });
+
+    it("is not shown in Organization mode or where team presence already has a state", async () => {
+      show(room(), false);
+      show(room({}, { team: "needs_plan" }));
+      expect((await screen.findAllByRole("region", { name: "repo" })).length).toBe(2);
+      expect(screen.queryByRole("region", { name: TITLE })).toBeNull();
+    });
   });
 });

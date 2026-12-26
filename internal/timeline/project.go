@@ -122,6 +122,7 @@ type compactEvidence struct {
 	advisories  []Finding
 	gapReason   string
 	blockReason string
+	decision    *decisionFacts
 }
 type Builder struct {
 	scopes       map[string]bool
@@ -257,6 +258,7 @@ func (b *Builder) add(id string, r trace.Record, holdSupport bool) error {
 	}
 	c := compactEvidence{id: id, record: r, matches: b.query == "", claudeFailure: supportFailure}
 	c.oldWarning = readRecordedGoalWarning(r)
+	c.decision = readDecisionFacts(r)
 	c.holdRef = holdRef
 	c.workflowFinding = CatalystHoldFinding(r)
 	if r.Stage == trace.StageDecisionResponse && DeveloperChatAnswer(r.Outcome) {
@@ -687,6 +689,7 @@ func projectActivity(identity string, rows []*compactEvidence, listOnly bool) Ac
 			proof(&a, "supporting", row.id)
 			continue
 		}
+		a.decision.merge(row.decision)
 		facts := r.Activity
 		failureEcho := false
 		if key := row.claudeFailure; key != nil {

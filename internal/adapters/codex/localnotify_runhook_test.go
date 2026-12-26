@@ -44,8 +44,8 @@ func TestLocalNotifyGoalAndConstraintsThroughHook(t *testing.T) {
 				return "insufficient"
 			})
 			seedModelGoalBreak(t, goalScope(t, sid, w.root), "example-backend/src/auth/login-request.dto.ts")
-			out, _ := runHook(t, "PreToolUse", w.backendPatch(sid, "notify-tool"))
-			if !conformance.ToolDenialRequiresRevision(out, "C-2", "C-3") || srv.Hits() != 0 {
+			out := heldHook(t, w.backendPatch(sid, "notify-tool"))
+			if !conformance.ToolDenialAsksDeveloper(out, "C-2", "C-3") || srv.Hits() != 0 {
 				t.Fatalf("local refusal reached Core or lost its reason: %s", out)
 			}
 			state, err := constraints.Load(goalScope(t, sid, w.root))

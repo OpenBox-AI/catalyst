@@ -73,12 +73,12 @@ pub enum AdminError {
 impl std::fmt::Display for AdminError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            AdminError::UnknownPlan => write!(f, "this administrator plan did not come from OpenBox in this session"),
+            AdminError::UnknownPlan => write!(f, "this administrator plan did not come from Catalyst in this session"),
             AdminError::UnsafePath(p) => write!(f, "refusing a path with unexpected characters: {p:?}"),
-            AdminError::NoTeamId => write!(f, "this build of the app has no signing team, so it cannot verify the OpenBox CLI it would run as an administrator"),
+            AdminError::NoTeamId => write!(f, "this build of the app has no signing team, so it cannot verify the Catalyst CLI it would run as an administrator"),
             AdminError::BadTeamId => write!(f, "the app's signing team ID is malformed"),
-            AdminError::MissingDevPin => write!(f, "the bundled OpenBox CLI has no valid development signing identity"),
-            AdminError::UnsignedCli(why) => write!(f, "the OpenBox CLI inside this app is not signed by the app's team, so it will not be run as an administrator ({why})"),
+            AdminError::MissingDevPin => write!(f, "the bundled Catalyst CLI has no valid development signing identity"),
+            AdminError::UnsignedCli(why) => write!(f, "the Catalyst CLI inside this app is not signed by the app's team, so it will not be run as an administrator ({why})"),
         }
     }
 }
@@ -354,7 +354,7 @@ fn admin_script_for_action(
         }
         (None, EngineAdminAction::Setup) => format!(
             "h=$(/usr/bin/codesign -d --verbose=4 \"$d/openbox\" 2>&1 | /usr/bin/sed -n 's/^CDHash=//p')\n\
-             case \"$h\" in *[!0-9a-f]*|'') echo 'the bundled OpenBox CLI has no code directory hash to pin' >&2; exit 1;; esac\n\
+             case \"$h\" in *[!0-9a-f]*|'') echo 'the bundled Catalyst CLI has no code directory hash to pin' >&2; exit 1;; esac\n\
              [ ${{#h}} -eq 40 ] || {{ echo 'the bundled OpenBox CLI has no code directory hash to pin' >&2; exit 1; }}\n\
              (umask 022; /bin/mkdir -p '{dir}' && printf '%s\\n' \"$h\" > '{DEV_ENGINE_PIN}.tmp' && /bin/mv -f '{DEV_ENGINE_PIN}.tmp' '{DEV_ENGINE_PIN}')\n",
             dir = Path::new(DEV_ENGINE_PIN).parent().map(|p| p.display().to_string()).unwrap_or_default(),
@@ -366,12 +366,29 @@ fn admin_script_for_action(
     } else {
         String::new()
     };
+    // The elevated CLI runs outside Contents/MacOS. Stage its optional
+    // companion beside it. The CLI verifies the protected copy before use.
+    let relay = if require_signature && matches!(action, EngineAdminAction::Setup) {
+        let contents = Path::new(cli)
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| AdminError::UnsafePath(cli.into()))?;
+        format!(
+            "lib='{}/Resources/libopenbox-relay.dylib'\n\
+             if [ -f \"$lib\" ] && [ ! -L \"$lib\" ]; then\n\
+               /bin/cp -P \"$lib\" \"$d/libopenbox-relay.dylib\"\n\
+             fi\n",
+            contents.display()
+        )
+    } else {
+        String::new()
+    };
     Ok(format!(
         "set -eu\n\
          d=$(/usr/bin/mktemp -d /private/tmp/openbox-admin.XXXXXX)\n\
          trap '/bin/rm -rf \"$d\"' EXIT\n\
          /bin/cp '{cli}' \"$d/openbox\"\n\
-         {verify}\
+         {verify}{relay}\
          /bin/launchctl asuser {uid} \"$d/openbox\" admin-apply --plan '{plan}'{pin_arg}{bundle_arg}{recover_arg} --json\n"
     ))
 }
@@ -451,7 +468,7 @@ pub(crate) async fn apply_protection_plan(
     let outcome = request_osascript(&script).await?;
     if !outcome.status.success() {
         return Err(
-            "Administrator approval did not complete. Retry to finish the proxy change.".into(),
+            "Administrator approval didn’t finish. Try again.".into(),
         );
     }
     Ok(())
@@ -459,7 +476,7 @@ pub(crate) async fn apply_protection_plan(
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) async fn apply_protection_plan(_: &tauri::AppHandle, _: &str) -> Result<(), String> {
-    Err("This platform has no OpenBox relay administrator step.".into())
+    Err("This platform has no Catalyst relay administrator step.".into())
 }
 
 /// Why a hooks plan's administrator step did not succeed, and whether it may
@@ -549,7 +566,7 @@ pub(crate) async fn apply_hooks_plan(
     _: &str,
     _: impl std::future::Future<Output = ()>,
 ) -> Result<(), AdminStepError> {
-    Err(AdminStepError::unchanged("Installing OpenBox's hooks needs an administrator step this app cannot run on this platform. Run `openbox init` in a terminal instead."))
+    Err(AdminStepError::unchanged("Catalyst can’t finish setup here on its own. Technical details: run `openbox init` in a terminal to finish it."))
 }
 
 #[cfg(target_os = "macos")]
@@ -579,7 +596,7 @@ fn hooks_outcome(success: bool, stdout: &str, stderr: &str) -> Result<(), AdminS
         // Only this prompt changed nothing: an earlier agent's step may have
         // applied, and setup's rollback names what remains.
         return Err(AdminStepError {
-            message: "The administrator prompt was cancelled, so this administrator step changed nothing.".into(),
+            message: "You closed the administrator prompt, so nothing changed.".into(),
             permission_denied: true,
             may_have_applied: false,
         });
@@ -596,7 +613,7 @@ fn hooks_outcome(success: bool, stdout: &str, stderr: &str) -> Result<(), AdminS
         });
     let why = reported.unwrap_or_else(|| stderr.trim().to_string());
     Err(AdminStepError {
-        message: format!("The administrator step did not finish changing OpenBox's hooks: {why}"),
+        message: format!("Setup couldn’t finish turning on Catalyst’s checks: {why}"),
         permission_denied: false,
         may_have_applied: true,
     })
@@ -703,12 +720,12 @@ async fn run_osascript(
 mod tests {
     use super::*;
 
-    const CLI: &str = "/Applications/OpenBox.app/Contents/MacOS/openbox";
+    const CLI: &str = "/Applications/Catalyst.app/Contents/MacOS/openbox";
     const PLAN: &str = "/Users/dev/.openbox/admin/plan-1.json";
 
     #[test]
     fn failure_kind_words_each_known_failure() {
-        let reported = "The administrator step did not finish changing OpenBox's hooks: 0:979: execution error: \
+        let reported = "Setup couldn’t finish turning on Catalyst’s checks: 0:979: execution error: \
             error: install_engine: refusing the engine: /Library/Application Support/OpenBox/bin/.openbox.13f183f3448c5d6d.tmp \
             is not signed with the hardened runtime (codesign -o runtime) (1)";
         assert_eq!(failure_kind(false, reported), "engine_signature");
@@ -723,7 +740,7 @@ mod tests {
         assert_eq!(hooks_outcome(true, "", ""), Ok(()));
         let cancelled =
             hooks_outcome(false, "", "0:44: execution error: User canceled. (-128)").unwrap_err();
-        assert!(cancelled.message.contains("cancelled"), "{cancelled:?}");
+        assert!(cancelled.message.contains("closed the administrator prompt"), "{cancelled:?}");
         assert!(!cancelled.may_have_applied);
         // An earlier agent's step may have applied: only this one is unchanged.
         assert!(
@@ -818,7 +835,7 @@ mod tests {
             );
         }
         assert!(safe_path("/Users/dev/my plans/p.json", false).is_err());
-        assert!(safe_path("/Volumes/My Apps/OpenBox.app/Contents/MacOS/openbox", true).is_ok());
+        assert!(safe_path("/Volumes/My Apps/Catalyst.app/Contents/MacOS/openbox", true).is_ok());
         assert!(admin_script(
             "/Applications/Open'Box.app/Contents/MacOS/openbox",
             PLAN,
@@ -836,11 +853,13 @@ mod tests {
         let apply = s
             .find("admin-apply --plan '/Users/dev/.openbox/admin/plan-1.json' --json")
             .expect("apply line");
-        assert!(codesign < apply);
+        let stage = s.find("/bin/cp -P \"$lib\" \"$d/libopenbox-relay.dylib\"").unwrap();
+        assert!(s.contains("lib='/Applications/Catalyst.app/Contents/Resources/libopenbox-relay.dylib'"));
+        assert!(codesign < stage && stage < apply);
         assert!(s.starts_with("set -eu\n"));
         assert!(s.contains("/bin/launchctl asuser 501 \"$d/openbox\" admin-apply"));
         assert!(
-            s.contains("/bin/cp '/Applications/OpenBox.app/Contents/MacOS/openbox' \"$d/openbox\"")
+            s.contains("/bin/cp '/Applications/Catalyst.app/Contents/MacOS/openbox' \"$d/openbox\"")
         );
         assert!(!s.contains(".local/bin"));
     }

@@ -21,7 +21,7 @@ export function ProviderSession({ provider, sessions, onClose }: {
   const alive = useRef(true);
   const active = useRef<string | null>(null);
   const name = toolName(provider);
-  const title = `Verify ${name} protection`;
+  const title = `Check ${name} is working with Catalyst`;
   const verifiedSurface = verified ? (test?.external ? "external" : "bundled") : null;
 
   useEffect(() => {
@@ -82,7 +82,7 @@ export function ProviderSession({ provider, sessions, onClose }: {
       setTest(null);
       setExpired(false);
       const receipt = await sessions.launch(provider, null, external);
-      if (!receipt) throw new Error("OpenBox could not start the protection test.");
+      if (!receipt) throw new Error("Catalyst could not start the protection test.");
       if (!alive.current) {
         await sessions.cancel(receipt.attempt);
         return;
@@ -121,29 +121,29 @@ export function ProviderSession({ provider, sessions, onClose }: {
 
   return <Modal label={title} title={title} wide actions={
     <>
-      <Button variant="secondary" disabled={busy} onClick={() => onClose(verifiedSurface)}>{verified ? "Close" : "Cancel Test"}</Button>
-      {verified ? <Button variant="primary" onClick={() => { onClose(verifiedSurface); shell.navigate("sessions"); }}>View Sessions</Button>
+      <Button variant="secondary" disabled={busy} onClick={() => onClose(verifiedSurface)}>{verified ? "Close" : "Cancel test"}</Button>
+      {verified ? <Button variant="primary" onClick={() => { onClose(verifiedSurface); shell.navigate("sessions"); }}>View chats</Button>
         : (!test || expired) && <>
-          <Button variant="secondary" disabled={busy} onClick={() => void start(true)}>Use Existing App</Button>
-          <Button variant="primary" disabled={busy} onClick={() => void start(false)}>{busy && <Spinner />}{expired ? "Try Again" : "Start Bundled Session"}</Button>
+          <Button variant="secondary" disabled={busy} onClick={() => void start(true)}>Use my own {name}</Button>
+          <Button variant="primary" disabled={busy} onClick={() => void start(false)}>{busy && <Spinner />}{expired ? "Try again" : "Use Catalyst’s copy"}</Button>
         </>}
     </>
   }>
-    <Note>OpenBox waits for a fresh hook event from a new session in this test workspace.</Note>
-    {provider === "muse" && <Note>Complete Muse’s workspace trust prompt. If Muse asks you to restart, close that session and open a new one in the same test folder.</Note>}
+    <Note>Start a new chat in this folder. Catalyst shows it here as soon as it sees the agent’s first action.</Note>
+    {provider === "muse" && <Note>In Muse Code, choose to trust this folder. If it asks you to restart, close that chat and open a new one in the same folder.</Note>}
     {test?.external && !verified && !expired && <>
-      <Note>Open this folder in your existing {name} app and start a new session there.</Note>
+      <Note>Open this folder in your existing {name} app and start a new chat there.</Note>
       <div className="flex items-center gap-3">
         <code className="min-w-0 flex-1 wrap-anywhere text-xs select-all">{test.workspace}</code>
-        <Button size="sm" variant="secondary" onClick={() => void copy()}>{copied ? "Copied" : "Copy Folder"}</Button>
+        <Button size="sm" variant="secondary" onClick={() => void copy()}>{copied ? "Copied" : "Copy folder"}</Button>
       </div>
     </>}
     {!verified && test && !expired && <div className="flex flex-wrap items-center gap-3">
-      <Note role="status"><Spinner /> Waiting for {test.external ? "the existing app" : "the bundled session"} to send a hook event…</Note>
-      {!test.external && provider === "muse" && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void restart()}>Reopen Test Session</Button>}
+      <Note role="status"><Spinner /> Waiting for a fresh action from {test.external ? "the existing app" : "Catalyst’s copy"}…</Note>
+      {!test.external && provider === "muse" && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void restart()}>Reopen test chat</Button>}
     </div>}
-    {verified && <div role="status"><Badge tone="ok" dot>Protection verified</Badge><Note>OpenBox received a hook event from {test?.external ? "the existing app" : "the bundled session"}.</Note></div>}
-    {expired && <Note role="status">OpenBox didn’t receive a hook event. Complete the provider’s trust steps, then try again or open Diagnostics.</Note>}
+    {verified && <div role="status"><Badge tone="ok" dot>Catalyst can see {name}</Badge><Note>Catalyst checked an action from {test?.external ? "the existing app" : "Catalyst’s copy"}.</Note></div>}
+    {expired && <Note role="status">Catalyst hasn’t seen an action yet. Finish any questions {name} asks, then try again or open Diagnostics.</Note>}
     <ErrorNote message={error} />
   </Modal>;
 }

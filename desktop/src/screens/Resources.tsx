@@ -4,19 +4,22 @@ import {
   entries,
   isResourcesReview,
   isResourcesStatus,
+  type ResourcesConfig,
   type ResourcesDecision,
+  type ResourcesIncident,
   type ResourcesLease,
   type ResourcesResource,
   type ResourcesSession,
   type ResourcesStatus,
 } from "../cli/resources-types";
-import { Button, RowMenu, type RowAction } from "../ui/controls";
-import { ListRow, Note, Page, metricRow } from "../ui/layout";
+import { Button, Hint, RowMenu, type RowAction } from "../ui/controls";
+import { Note, Page } from "../ui/layout";
 import { useMenuCommand } from "../ui/menu";
-import { Badge, Card, ConfirmDialog, EmptyState, ErrorNote, Loading, Metric, PanelError, Toggle, type Tone } from "../ui/parts";
+import { Badge, ConfirmDialog, ErrorNote, Loading, PanelError, Toggle, type Tone } from "../ui/parts";
+import { Callout } from "../ui/callout";
+import { SettingsBlock, SettingsItem, SettingsSection } from "./settings-rows";
 import { Toolbar, Window } from "../ui/window";
-import { PlanBadge } from "../ui/plan";
-import { RowGroup, ScrollList } from "../ui/disclosure";
+import { ScrollList } from "../ui/disclosure";
 
 /** The lane's status, read again every 10 seconds while the page is open. */
 export const RESOURCES_STATUS_ARGS = ["resources", "status"];
@@ -38,11 +41,12 @@ export function agentName(agent: string): string {
 /** Whole minutes from `now` until `iso` (negative when it has passed). */
 const minutesUntil = (iso: string, now: number) => Math.round((Date.parse(iso) - now) / 60_000);
 
-/** "12 min ago", "in 5 min", "just now". */
+/** "12 min ago", "in 5 min", "just now"; whole days from two days on. */
 export function relative(iso: string, now: number): string {
   const m = minutesUntil(iso, now);
   if (Math.abs(m) < 1) return "just now";
-  const span = Math.abs(m) < 120 ? `${Math.abs(m)} min` : `${Math.round(Math.abs(m) / 60)} h`;
+  const hours = Math.round(Math.abs(m) / 60);
+  const span = Math.abs(m) < 120 ? `${Math.abs(m)} min` : hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`;
   return m > 0 ? `in ${span}` : `${span} ago`;
 }
 
@@ -95,10 +99,6 @@ export function holdings(st: ResourcesStatus): { held: Holding[]; unheld: Resour
   return { held, unheld };
 }
 
-/** The page's views: what is happening now, what OpenBox did, and how far it may go. */
-export type ResourcesTab = "now" | "history" | "settings";
-const TABS: [ResourcesTab, string][] = [["now", "Now"], ["history", "History"], ["settings", "Settings"]];
-
 type Ask = { title: string; body: ReactNode; confirm: string; destructive?: boolean; args: string[] };
 
 /**
@@ -107,13 +107,15 @@ type Ask = { title: string; body: ReactNode; confirm: string; destructive?: bool
  * what was stopped, and the decisions to mark right or wrong. Every action is one allow-listed
  * `openbox resources` verb; the page reads the lane again after each.
  */
-export default function Resources() {
-  const { device, resourcesUnavailable } = useApp().platform.strings;
+/** What a failed status read says: the CLI's own text is not written for people. */
+const LOAD_ERROR = "Catalyst couldn’t read this right now. Try again.";
+
+export default function Resources({ embedded = false }: { /** Shown as Settings › Resources: the body only, without a window of its own. */ embedded?: boolean }) {
+  const { resourcesUnavailable } = useApp().platform.strings;
   const status = useDocument(RESOURCES_STATUS_ARGS, isResourcesStatus, undefined, POLL_MS);
   const review = useDocument(RESOURCES_REVIEW_ARGS, isResourcesReview);
   const cli = useCli();
   const [ask, setAsk] = useState<Ask | null>(null);
-  const [tab, setTab] = useState<ResourcesTab>("now");
   const reload = () => { status.reload(); review.reload(); };
   useMenuCommand("refresh", reload);
 
@@ -128,40 +130,42 @@ export default function Resources() {
   const st = status.doc;
   const notRunning = !st && status.error !== null && /not running/i.test(status.error);
 
-  return (
-    <Window toolbar={<Toolbar title="Resources" page="resources" views={{ label: "Resources view", tabs: TABS, current: tab, onChange: setTab, idPrefix: "resources", tour: "resources-tabs" }}><PlanBadge plan="free" />{st && <Badge tone={st.config.dry_run ? "gray" : "ok"} dot>{st.config.dry_run ? "Dry Run" : "Auto-Stop"}</Badge>}</Toolbar>}>
-      <Page gap="lg" aria-busy={status.loading || cli.busy}>
-        <ErrorNote message={cli.error} />
-        {notRunning && (
-          <Card>
-            <EmptyState title="Resource management isn't running">
-              {resourcesUnavailable ?? `OpenBox installs it with protection. Open Protection → Diagnostics to check this ${device}, then come back.`}
-            </EmptyState>
-          </Card>
-        )}
-        {!st && !notRunning && status.error && <PanelError message={status.error} onRetry={reload} />}
-        {!st && !status.error && <Loading label="Loading resources…" />}
-        {st && <Body tab={tab} st={st} now={now} review={review.doc} reviewError={review.error} busy={cli.busy} act={act} confirmThen={confirmThen} />}
-      </Page>
-      {ask && (
-        <ConfirmDialog title={ask.title} confirmLabel={ask.confirm} destructive={ask.destructive} busy={cli.busy}
-          onCancel={() => setAsk(null)}
-          onConfirm={() => { void act(ask.args).then(() => setAsk(null)); }}>
-          {ask.body}
-        </ConfirmDialog>
+  const body = (
+    <div className="flex flex-col gap-7" aria-busy={status.loading || cli.busy}>
+      <ErrorNote message={cli.error} />
+      {notRunning && (
+        <Callout tone="neutral" title="Resource management isn’t running">
+          {resourcesUnavailable ?? "It’s set up with Catalyst. Open Protection › Diagnostics to fix it, then come back."}
+        </Callout>
       )}
+      {!st && !notRunning && status.error && <PanelError message={LOAD_ERROR} onRetry={reload} />}
+      {!st && !status.error && <Loading label="Loading resources…" />}
+      {st && <Body st={st} now={now} review={review.doc} reviewError={review.error} busy={cli.busy} act={act} confirmThen={confirmThen} />}
+    </div>
+  );
+  const dialog = ask && (
+    <ConfirmDialog title={ask.title} confirmLabel={ask.confirm} destructive={ask.destructive} busy={cli.busy}
+      onCancel={() => setAsk(null)}
+      onConfirm={() => { void act(ask.args).then(() => setAsk(null)); }}>
+      {ask.body}
+    </ConfirmDialog>
+  );
+  if (embedded) return <>{body}{dialog}</>;
+  return (
+    <Window toolbar={<Toolbar title="Resources" page="resources" />}>
+      <Page>{body}</Page>
+      {dialog}
     </Window>
   );
 }
 
-function Body({ tab, st, now, review, reviewError, busy, act, confirmThen }: {
-  tab: ResourcesTab; st: ResourcesStatus; now: number; review: { decisions: ResourcesDecision[] | null; reviewed: number; wrong: number; false_rate: number } | null; reviewError: string | null;
+function Body({ st, now, review, reviewError, busy, act, confirmThen }: {
+  st: ResourcesStatus; now: number; review: { decisions: ResourcesDecision[] | null; reviewed: number; wrong: number; false_rate: number } | null; reviewError: string | null;
   busy: boolean; act: (args: string[]) => Promise<boolean>; confirmThen: (a: Ask) => void;
 }) {
   const { mem } = st;
   const device = useDevice();
-  const used = Math.max(0, mem.total_mb - mem.available_mb);
-  const usedPercent = mem.total_mb > 0 ? Math.round((100 * used) / mem.total_mb) : 0;
+  const { resourcesUnavailable } = useApp().platform.strings;
   const press = pressure(mem.pressure_level);
   const { held, unheld } = holdings(st);
   const approvals = entries(st.approvals).filter((a) => a.state === "pending" && !a.vault && Date.parse(a.expires) > now);
@@ -170,171 +174,209 @@ function Body({ tab, st, now, review, reviewError, busy, act, confirmThen }: {
   const stopped = [...(st.stopped ?? [])].reverse().slice(0, 5);
   const autoStop = !st.config.dry_run;
 
+  const stop = (r: ResourcesResource) => confirmThen({
+    title: `Stop ${r.name}?`, confirm: "Stop", destructive: true, args: ["resources", "stop", r.id],
+    body: <p>It frees about {gb(r.mem_mb)}. You can restore it from Recently stopped on this page.</p>,
+  });
   const resourceActions = (r: ResourcesResource): RowAction[] => [
     ...(r.paused_at ? [{ label: "Resume", onSelect: () => void act(["resources", "resume", r.id]) }] : []),
     r.pinned
-      ? { label: "Stop Keeping", description: "OpenBox may pause or stop it again", onSelect: () => void act(["resources", "unpin", r.id]) }
-      : { label: "Keep", description: "OpenBox never pauses or stops it", onSelect: () => void act(["resources", "pin", r.id]) },
-    "-",
-    {
-      label: "Stop…", destructive: true, onSelect: () => confirmThen({
-        title: `Stop ${r.name}?`, confirm: "Stop", destructive: true, args: ["resources", "stop", r.id],
-        body: <p>It gives back about {gb(r.mem_mb)}. You can restore it from Recently Stopped on this page.</p>,
-      }),
-    },
+      ? { label: "Stop keeping", description: "Catalyst may pause or stop it again", onSelect: () => void act(["resources", "unpin", r.id]) }
+      : { label: "Keep", description: "Catalyst never pauses or stops it", onSelect: () => void act(["resources", "pin", r.id]) },
   ];
-  const resourceRow = (r: ResourcesResource, extra?: ReactNode) => {
+  const resourceRow = (r: ResourcesResource, who: string, extra?: ReactNode) => {
     const state = resourceState(r, now);
     return (
-      <ListRow key={r.id} data-tour="resources-resource" mark={r.paused_at ? "‖" : "•"} tone={r.paused_at ? "warn" : r.pinned ? "ok" : "info"}
+      <SettingsItem key={r.id} data-tour="resources-resource"
         title={<span className="flex flex-wrap items-center gap-2">{r.name}{state && <Badge tone={state.tone}>{state.label}</Badge>}</span>}
-        actions={<><span className="text-sm text-muted-foreground tabular-nums">{gb(r.mem_mb)}</span><RowMenu label={`Actions for ${r.name}`} items={resourceActions(r)} /></>}>
-        <span>{r.detail}</span>
-        {extra}
-      </ListRow>
+        description={[who, r.detail].filter(Boolean).join(" · ")}
+        control={<>
+          <span className="font-mono text-foreground tabular-nums">{gb(r.mem_mb)}</span>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => stop(r)}>Stop</Button>
+          <RowMenu label={`Actions for ${r.name}`} items={resourceActions(r)} />
+        </>}>
+        {extra && <div className="text-xs text-muted-foreground">{extra}</div>}
+      </SettingsItem>
     );
   };
-
-  const panel = (key: ResourcesTab) => ({ role: "tabpanel", id: `resources-panel-${key}`, "aria-labelledby": `resources-tab-${key}`, className: "flex flex-col gap-6" });
-  // Each session's leases, then what it holds, largest first.
-  const holderRows = (leases: ResourcesLease[], resources: ResourcesResource[]) => [
-    ...leases.map((l) => (
-      <ListRow key={l.id} data-tour="resources-lease" mark="◆" tone="ok" title={`${l.kind} · ${l.mem_gb.toFixed(1)} GB promised`}
-        actions={<Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(["resources", "release", l.id])}>Release</Button>}>
-        <span>{l.purpose}</span>
-      </ListRow>
-    )),
-    ...[...resources].sort((a, b) => b.mem_mb - a.mem_mb).map((r) => resourceRow(r)),
+  const sessionLabel = (session: ResourcesSession) => `${session.repo || folder(session.cwd)}${session.branch ? ` · ${session.branch}` : ""} · started by ${agentName(session.agent)}${session.priority === 1 ? " · urgent" : ""}`;
+  const rows = [
+    ...held.flatMap(({ session, leases, resources }) => [
+      ...leases.map((l) => (
+        <SettingsItem key={l.id} data-tour="resources-lease" title={`${l.kind} · ${l.mem_gb.toFixed(1)} GB reserved`} description={`${l.purpose} · ${sessionLabel(session)}`}
+          control={<Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(["resources", "release", l.id])}>Free up</Button>} />
+      )),
+      ...[...resources].sort((a, b) => b.mem_mb - a.mem_mb).map((r) => resourceRow(r, sessionLabel(session))),
+    ]),
+    ...unheld.map((r) => resourceRow(r, "Not used by any chat", r.owner_gone_at
+      ? `Left behind by a chat that ended ${relative(r.owner_gone_at, now)}.`
+      : r.ask_only ? "Catalyst only asks about this; it never pauses or stops it." : r.orphan_since ? `Running unused since ${relative(r.orphan_since, now)}.` : null)),
   ];
 
-  if (tab === "history") {
-    return (
-      <div {...panel("history")}>
-        {stopped.length > 0 && (
-          <Card title="Recently Stopped" label="Recently Stopped">
-            {stopped.map((s) => (
-              <ListRow key={`${s.resource.id}-${s.stopped_at}`} mark="■" tone="info" title={s.resource.name}
-                actions={<Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(["resources", "restore", s.resource.id])}>Restore</Button>}>
-                <span>Stopped {relative(s.stopped_at, now)}{s.by === "openbox" ? " by OpenBox" : ""}: {s.why}. Gave back {gb(s.freed_mb)}.</span>
-              </ListRow>
-            ))}
-          </Card>
-        )}
+  return (
+    <>
+      {st.hot_since && <Note>Your {device} is under heavy load. New builds wait and busy agents slow down until it recovers.</Note>}
+      {st.fail_open && <Note>Catalyst is letting everything through for now: {st.fail_open}.</Note>}
 
-        <Decisions review={review} error={reviewError} now={now} busy={busy} act={act} />
-      </div>
-    );
-  }
-  if (tab === "settings") {
-    return (
-      <div {...panel("settings")}>
-        <Card title="Auto-stop" tour="resources-mode"
-          right={<Toggle label="Auto-stop" on={autoStop} disabled={busy} onChange={(on) => {
+      {(approvals.length > 0 || leaks.length > 0 || waiters.length > 0) && (
+        <SettingsSection title="Needs you" data-tour="resources-approvals">
+          {approvals.map((a) => (
+            <SettingsItem key={a.id} title={a.what} description={`Asked from ${a.from || "a terminal"} ${relative(a.created, now)}. If that wasn’t you, deny it.`}
+              control={<>
+                <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(["resources", "deny", a.id])}>Deny</Button>
+                <Button size="sm" variant="primary" disabled={busy} onClick={() => void act(["resources", "approve", a.id])}>Approve</Button>
+              </>} />
+          ))}
+          {leaks.map((l) => (
+            <SettingsItem key={l.id} title={`${l.name} keeps growing`} description={`${gb(l.start_mb)} → ${gb(l.now_mb)} since ${relative(l.since, now)}, about ${gb(l.rate_mb_per_hour)} an hour.`}
+              control={<>
+                <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(["resources", "leak", "dismiss", l.id])}>Leave it</Button>
+                <Button size="sm" variant="primary" disabled={busy} onClick={() => void act(["resources", "leak", "accept", l.id])}>{l.action === "restart" ? "Restart" : "Stop"}</Button>
+              </>} />
+          ))}
+          {waiters.map((w) => (
+            <SettingsItem key={`${w.session}-${w.kind}`} title={`${agentName(w.agent ?? "")} is waiting for ${gb(w.need_mb)}`} description={`${w.purpose || w.kind} · waiting since ${relative(w.since, now)}. It starts when the memory is there.`} />
+          ))}
+        </SettingsSection>
+      )}
+
+      {st.config.runaway_stop !== undefined && resourcesUnavailable === null && (
+        <Runaways config={st.config} incidents={st.incidents ?? []} now={now} busy={busy} act={act} confirmThen={confirmThen} />
+      )}
+
+      <SettingsSection title="What’s using memory" data-tour="resources-holders"
+        right={<>{press.tone === "warn" || press.tone === "err" ? <Badge tone={press.tone} dot>{press.label}</Badge> : null}<span data-tour="resources-memory">{gb(mem.available_mb)} free</span></>}>
+        {rows.length === 0 && <SettingsBlock>No agent processes are running.</SettingsBlock>}
+        {rows.length > 0 && <ScrollList label="Chats and what they’re using">{rows}</ScrollList>}
+      </SettingsSection>
+
+      {stopped.length > 0 && (
+        <SettingsSection title="Recently stopped" right={`${gb(st.freed_today_mb)} freed today`}>
+          {stopped.map((s) => (
+            <SettingsItem key={`${s.resource.id}-${s.stopped_at}`} title={s.resource.name}
+              description={`Stopped ${relative(s.stopped_at, now)}${s.by === "openbox" ? " by Catalyst" : ""}: ${s.why}. Freed ${gb(s.freed_mb)}.`}
+              control={<>
+                <Badge>Stopped</Badge>
+                <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(["resources", "restore", s.resource.id])}>Restore</Button>
+              </>} />
+          ))}
+        </SettingsSection>
+      )}
+
+      <Decisions review={review} error={reviewError} now={now} busy={busy} act={act} />
+
+      <SettingsSection title="Auto-stop" data-tour="resources-mode" right={<Badge tone={autoStop ? "ok" : "gray"} dot>{autoStop ? "Auto-stop" : "Practice mode"}</Badge>}>
+        <SettingsItem title="Auto-stop"
+          description={autoStop
+            ? "Catalyst pauses, then stops, programs nothing is using, to free memory for your agents."
+            : "Practice mode: Catalyst shows what it would pause or stop, without doing it. Mark its choices; when they look right, turn on auto-stop."}
+          control={<Toggle label="Auto-stop" on={autoStop} disabled={busy} onChange={(on) => {
             if (!on) { void act(["resources", "config", "--dry-run", "true"]); return; }
             confirmThen({
-              title: "Turn On Auto-Stop?", confirm: "Turn On", args: ["resources", "config", "--dry-run", "false"],
+              title: "Turn on auto-stop?", confirm: "Turn on", args: ["resources", "config", "--dry-run", "false"],
               body: <>
-                <p>OpenBox will pause what nobody holds once its grace time passes, and stop it if it stays unused. Anything stopped can be restored.</p>
+                <p>Catalyst will pause anything unused after a short wait, and stop it if it stays unused. Anything stopped can be restored.</p>
                 <p>Things you start yourself, apps and virtual machines are only ever asked about.</p>
               </>,
             });
-          }} />}>
-          <p className="px-6 py-4 text-sm text-secondary-foreground">
-            {autoStop
-              ? "OpenBox pauses and stops what nobody holds to make room for your agents."
-              : "Dry run: OpenBox reports what it would pause or stop, and changes nothing. Mark its decisions below; when they look right, turn on auto-stop."}
-          </p>
-          {(st.trust_levels ?? []).map((t) => (
-            <ListRow key={t.category} mark={t.on ? "✓" : "–"} tone={t.on ? "ok" : "info"} title={t.title}
-              actions={<Badge tone={t.on ? "ok" : "gray"}>{t.on ? "On" : "Reports Only"}</Badge>}>
-              <span>{t.evidence}</span>
-              {t.blocked && !t.on && <span>To turn this on, {t.blocked}.</span>}
-            </ListRow>
-          ))}
-        </Card>
+          }} />} />
+        {(st.trust_levels ?? []).map((t) => (
+          <SettingsItem key={t.category} title={t.title} description={t.evidence} control={<Badge tone={t.on ? "ok" : "gray"}>{t.on ? "On" : "Reports only"}</Badge>}>
+            {t.blocked && !t.on && <div className="text-xs text-muted-foreground">To turn this on, {t.blocked}.</div>}
+          </SettingsItem>
+        ))}
+      </SettingsSection>
+    </>
+  );
+}
 
-      </div>
-    );
+const INCIDENT_STATE: Record<string, { tone: Tone; label: string }> = {
+  waiting: { tone: "warn", label: "Waiting for fix" },
+  trial: { tone: "brand", label: "Trial allowed" },
+  needs_you: { tone: "err", label: "Needs you" },
+  allowed: { tone: "brand", label: "One run allowed" },
+  blocked: { tone: "gray", label: "Kept blocked" },
+  resolved: { tone: "ok", label: "Resolved" },
+};
+
+/** When a command was last stopped, as far as the record says: an answer or a fix also moves `updated`. */
+const stoppedAt = (i: ResourcesIncident) => (i.state === "needs_you" ? i.updated : i.created);
+
+function stoppedWhen(i: ResourcesIncident, now: number): string {
+  const when = relative(stoppedAt(i), now);
+  if (i.times < 2) return `stopped ${when}`;
+  return `stopped ${i.times === 2 ? "twice" : `${i.times} times`}, ${i.state === "needs_you" ? "last" : "first"} ${when}`;
+}
+
+/** The most it used before it was stopped, in plain words. */
+function peakOf(i: ResourcesIncident): string {
+  if (i.why === "memory") return `Reached ${gb(i.peak_mb)} of memory.`;
+  if (i.why === "disk") return `Wrote ${gb((i.wrote_b ?? 0) / 2 ** 20)}, with ${gb((i.free_b ?? 0) / 2 ** 20)} of disk space left.`;
+  const copies = i.program && i.copies > 1 ? `, ${i.copies >= i.peak ? "all" : i.copies} of them ${i.program}` : "";
+  return `Reached ${i.peak} processes${copies}.`;
+}
+
+/** What happens next, where the state alone does not say it. */
+function incidentNext(i: ResourcesIncident, config: ResourcesConfig): string | null {
+  const twice = config.run_processes ? `up to ${2 * config.run_processes} processes, twice the usual number` : "up to twice the usual number of processes";
+  if (i.state === "waiting") {
+    const unfixed = i.unresolved ? "The agent ended its turn without fixing it." : "";
+    const mayRun = config.runaway_stop ? `If the cause lies outside the project, you can allow one run of ${twice}.` : "";
+    return [unfixed, mayRun].filter(Boolean).join(" ") || null;
   }
+  if (!config.runaway_stop) return null; // nothing is held back or limited while it is off
+  switch (i.state) {
+    case "trial": return config.trial_processes ? `The code changed, so it may run once with up to ${config.trial_processes} processes.` : "The code changed, so it may run once.";
+    case "needs_you":
+    case "blocked": return `If you allow one run, it may start ${twice}, and Catalyst won’t stop it for using too much memory or disk.`;
+    case "allowed": return `It may start ${twice}.`;
+    default: return null;
+  }
+}
+
+/** The switch for stopping runaway commands, and each one that was stopped: what needs an answer first,
+ *  then the newest. */
+function Runaways({ config, incidents, now, busy, act, confirmThen }: {
+  config: ResourcesConfig; incidents: ResourcesIncident[]; now: number; busy: boolean; act: (args: string[]) => Promise<boolean>; confirmThen: (a: Ask) => void;
+}) {
+  const on = config.runaway_stop === true;
+  const listed = [...incidents].sort((a, b) => Number(b.state === "needs_you") - Number(a.state === "needs_you") || Date.parse(stoppedAt(b)) - Date.parse(stoppedAt(a)));
+  const held = listed.some((i) => i.state !== "resolved");
   return (
-    <div {...panel("now")}>
-      <Card title="Memory" tour="resources-memory" right={<Badge tone={press.tone} dot>{press.label}</Badge>}>
-        <div className="flex flex-col gap-4 px-6 py-5">
-          <div className="flex flex-col gap-1.5">
-            <div role="meter" aria-label="Memory in use" aria-valuemin={0} aria-valuemax={100} aria-valuenow={usedPercent} aria-valuetext={`${gb(used)} of ${gb(mem.total_mb)} in use`}
-              className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
-              <div className={`h-full rounded-full ${press.tone === "err" ? "bg-badge-error-fg" : press.tone === "warn" ? "bg-badge-warning-fg" : "bg-primary"}`} style={{ width: `${usedPercent}%` }} />
-            </div>
-            <p className="text-xs text-muted-foreground">{gb(used)} of {gb(mem.total_mb)} in use{mem.swap_used_mb > 0 ? ` · ${gb(mem.swap_used_mb)} swapped` : ""}</p>
-          </div>
-          <div className={metricRow(3)}>
-            <Metric variant="inline" label="Free now" value={gb(mem.available_mb)} />
-            <Metric variant="inline" label="Can promise" value={gb(st.headroom_mb)} caption={`${st.config.headroom_gb} GB always kept free`} />
-            <Metric variant="inline" label="Freed today" value={gb(st.freed_today_mb)} caption={`${gb(st.freed_week_mb)} this week`} />
-          </div>
-          {st.hot_since && <Note>This {device} has been running hot since {new Date(st.hot_since).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Builds wait and busy agents are asked to ease off until it cools.</Note>}
-          {st.fail_open && <Note>OpenBox is letting everything through for now: {st.fail_open}.</Note>}
-        </div>
-      </Card>
-
-      {(approvals.length > 0 || leaks.length > 0 || waiters.length > 0) && (
-        <Card title="Needs You" tour="resources-approvals" label="Needs You">
-          {approvals.map((a) => (
-            <ListRow key={a.id} mark="?" tone="warn" title={a.what}
-              actions={<>
-                <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(["resources", "deny", a.id])}>Deny</Button>
-                <Button size="sm" variant="primary" disabled={busy} onClick={() => void act(["resources", "approve", a.id])}>Approve</Button>
-              </>}>
-              <span>Asked from {a.from || "a terminal"} {relative(a.created, now)}. If that wasn't you, deny it.</span>
-            </ListRow>
-          ))}
-          {leaks.map((l) => (
-            <ListRow key={l.id} mark="↑" tone="warn" title={`${l.name} keeps growing`}
-              actions={<>
-                <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(["resources", "leak", "dismiss", l.id])}>Leave It</Button>
-                <Button size="sm" variant="primary" disabled={busy} onClick={() => void act(["resources", "leak", "accept", l.id])}>{l.action === "restart" ? "Restart" : "Stop"}</Button>
-              </>}>
-              <span>{gb(l.start_mb)} → {gb(l.now_mb)} since {relative(l.since, now)}, about {gb(l.rate_mb_per_hour)} an hour.</span>
-            </ListRow>
-          ))}
-          {waiters.map((w) => (
-            <ListRow key={`${w.session}-${w.kind}`} mark="…" tone="info" title={`${agentName(w.agent ?? "")} is waiting for ${gb(w.need_mb)}`}>
-              <span>{w.purpose || w.kind} · waiting since {relative(w.since, now)}. It starts when the memory is there.</span>
-            </ListRow>
-          ))}
-        </Card>
+    <SettingsSection title="Runaway protection" data-tour="resources-runaway">
+      <SettingsItem title="Stop runaway commands"
+        description={on
+          ? "Catalyst stops an agent’s command that keeps starting copies of itself, or fills up memory or disk, and asks the agent to fix it."
+          : `Off. Nothing stops an agent’s command that keeps starting copies of itself, or fills up memory or disk.${held ? " The commands below can run again until you turn it on." : ""}`}
+        control={<Toggle label="Runaway protection" on={on} disabled={busy} onChange={(next) => {
+          if (next) { void act(["resources", "config", "--runaway-stop=true"]); return; }
+          confirmThen({
+            title: "Turn off runaway protection?", confirm: "Turn off", args: ["resources", "config", "--runaway-stop=false"],
+            body: <p>Catalyst will no longer stop a program that keeps starting copies of itself, or fills up memory or disk. It could freeze your computer.</p>,
+          });
+        }} />} />
+      {listed.length === 0 && <SettingsBlock>Nothing has been stopped.</SettingsBlock>}
+      {listed.length > 0 && (
+        <ScrollList label="Stopped commands" className="@container">
+          {listed.map((i) => {
+            const state = INCIDENT_STATE[i.state] ?? { tone: "gray" as const, label: "Stopped" };
+            const next = incidentNext(i, config);
+            const answer = (verb: "allow" | "block") => void act(["resources", "incident", i.id, verb]);
+            return (
+              <SettingsItem key={i.id} data-tour="resources-incident" className="@max-2xl:flex-col @max-2xl:items-stretch"
+                title={<span className="flex flex-wrap items-center gap-2"><span className="min-w-0 wrap-anywhere">{i.command}</span><Badge tone={state.tone}>{state.label}</Badge></span>}
+                description={<>{agentName(i.agent)} · <Hint text={i.project}><span tabIndex={0} className="rounded-sm focus-visible:outline-2 focus-visible:outline-ring">{folder(i.project)}</span></Hint> · {stoppedWhen(i, now)}</>}
+                control={on && (i.state === "needs_you" || i.state === "blocked" || i.state === "waiting") && <>
+                  {i.state === "needs_you" && <Button size="sm" variant="secondary" disabled={busy} aria-label={`Keep blocked: ${i.command}`} onClick={() => answer("block")}>Keep blocked</Button>}
+                  <Button size="sm" variant="secondary" disabled={busy} aria-label={`Allow one run: ${i.command}`} onClick={() => answer("allow")}>Allow one run</Button>
+                </>}>
+                <div className="text-sm wrap-anywhere text-muted-foreground">{[peakOf(i), i.left && "Some of its processes are still running.", next].filter(Boolean).join(" ")}</div>
+              </SettingsItem>
+            );
+          })}
+        </ScrollList>
       )}
-
-      <Card title="Who Holds What" tour="resources-holders" label="Who Holds What"
-        sub={held.length + unheld.length > 0 ? `${held.length} ${held.length === 1 ? "session" : "sessions"}${unheld.length > 0 ? ` · ${unheld.length} held by no session` : ""}` : undefined}>
-        {held.length === 0 && unheld.length === 0 && <EmptyState title="Nothing heavy is running">Builds, clusters, simulators and dev servers your agents start show up here.</EmptyState>}
-        {(held.length > 0 || unheld.length > 0) && (
-          <ScrollList label="Sessions and what they hold">
-            {held.map(({ session, leases, resources }) => (
-              <RowGroup key={session.id} label={`${agentName(session.agent)} session`}
-                title={<>
-                  <span className="text-sm font-semibold text-foreground">{agentName(session.agent)}</span>
-                  <span className="text-xs font-normal text-muted-foreground">{session.repo || folder(session.cwd)}{session.branch ? ` · ${session.branch}` : ""}</span>
-                  {session.priority === 1 && <Badge tone="brand">Urgent</Badge>}
-                </>}
-                meta={`using ${gb(session.footprint_mb)}`}
-                rows={holderRows(leases, resources)}
-                empty={<p className="px-6 py-3 text-xs text-muted-foreground">Holds nothing heavy.</p>}
-              />
-            ))}
-            {unheld.length > 0 && (
-              <RowGroup label="Held by No Session"
-                title={<span className="text-sm font-semibold text-foreground">Held by No Session</span>}
-                meta={`${unheld.length} · ${gb(unheld.reduce((sum, r) => sum + r.mem_mb, 0))}`}
-                rows={unheld.map((r) => resourceRow(r, r.owner_gone_at
-                  ? <span>Left by an ended session {relative(r.owner_gone_at, now)}.</span>
-                  : r.ask_only ? <span>OpenBox only asks about this; it never pauses or stops it.</span> : r.orphan_since ? <span>Running with no lease since {relative(r.orphan_since, now)}.</span> : null))}
-              />
-            )}
-          </ScrollList>
-        )}
-      </Card>
-    </div>
+    </SettingsSection>
   );
 }
 
@@ -342,28 +384,27 @@ function Decisions({ review, error, now, busy, act }: {
   review: { decisions: ResourcesDecision[] | null; reviewed: number; wrong: number; false_rate: number } | null; error: string | null; now: number; busy: boolean; act: (args: string[]) => Promise<boolean>;
 }) {
   const decisions = [...(review?.decisions ?? [])].sort((a, b) => Number(Boolean(a.verdict)) - Number(Boolean(b.verdict)) || Date.parse(b.time) - Date.parse(a.time)).slice(0, DECISIONS_SHOWN);
-  const sub = !review ? undefined : review.false_rate < 0 ? "None marked yet." : `${review.wrong} of ${review.reviewed} marked decisions were wrong.`;
+  const sub = !review ? undefined : review.false_rate < 0 ? "None marked yet" : `${review.wrong} of ${review.reviewed} marked wrong`;
   return (
-    <Card title="Decisions" sub={sub} tour="resources-decisions" label="Decisions">
-      {error && <div className="px-6 py-4"><ErrorNote message={error} /></div>}
-      {!review && !error && <div className="px-6 py-4"><Loading label="Loading decisions…" lines={2} /></div>}
-      {review && decisions.length === 0 && <EmptyState title="No decisions yet">When OpenBox pauses or stops something, or would in dry run, it shows up here for you to mark.</EmptyState>}
+    <SettingsSection title="Decisions" right={sub} data-tour="resources-decisions">
+      {error && <SettingsBlock><ErrorNote message={error} /></SettingsBlock>}
+      {!review && !error && <SettingsBlock><Loading label="Loading decisions…" lines={2} /></SettingsBlock>}
+      {review && decisions.length === 0 && <SettingsBlock>When Catalyst pauses or stops something, or would in practice mode, it shows up here for you to mark.</SettingsBlock>}
       {decisions.map((d) => {
-        const verb = d.action === "stop" ? "Stopped" : d.action === "pause" ? "Paused" : "Reclaimed";
+        const verb = d.action === "stop" ? "Stopped" : d.action === "pause" ? "Paused" : "Freed";
         const title = `${d.dry_run ? `Would have ${verb.toLowerCase()}` : verb} ${d.name || d.resource}`;
         return (
-          <ListRow key={d.id} data-tour="resources-decision" mark={d.verdict === "wrong" ? "✕" : d.verdict === "right" ? "✓" : "?"} tone={d.verdict === "wrong" ? "warn" : d.verdict === "right" ? "ok" : "info"} title={title}
-            actions={d.verdict
-              ? <Badge tone={d.verdict === "right" ? "ok" : "warn"}>{d.verdict === "right" ? "Marked Right" : "Marked Wrong"}</Badge>
+          <SettingsItem key={d.id} data-tour="resources-decision" title={title} description={`${d.why} · ${gb(d.mem_mb)} · ${relative(d.time, now)}`}
+            control={d.verdict
+              ? <Badge tone={d.verdict === "right" ? "ok" : "warn"}>{d.verdict === "right" ? "Marked right" : "Marked wrong"}</Badge>
               : <>
                 <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(["resources", "review", "mark", d.id, "wrong"])}>Wrong</Button>
                 <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(["resources", "review", "mark", d.id, "right"])}>Right</Button>
               </>}>
-            <span>{d.why} · {gb(d.mem_mb)} · {relative(d.time, now)}</span>
-            {d.note && <span>Your note: {d.note}</span>}
-          </ListRow>
+            {d.note && <div className="text-xs text-muted-foreground">Your note: {d.note}</div>}
+          </SettingsItem>
         );
       })}
-    </Card>
+    </SettingsSection>
   );
 }

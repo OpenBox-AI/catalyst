@@ -62,7 +62,7 @@ func protectionSuspendsHooks(home string) bool {
 	}
 	switch s.Phase {
 	case "pausing", "resuming":
-	case "paused":
+	case "paused", "uninstalling":
 		if !s.FilesDetached {
 			return false
 		}
@@ -109,7 +109,7 @@ func readProtection(home string) (*protectionRecord, error) {
 		if s.Transaction != "" {
 			return nil, errors.New("invalid OpenBox protection operation")
 		}
-	case "pausing", "paused", "resuming":
+	case "pausing", "paused", "resuming", "uninstalling":
 		if _, err := setuptransaction.Path(protectionRoot(home), s.Transaction); err != nil {
 			return nil, errors.New("invalid OpenBox protection operation")
 		}
@@ -341,7 +341,21 @@ func (s *protectionRecord) verifyPausedInstallation(userHome string) error {
 			return err
 		}
 	}
-	if s.Relay != nil {
+	if s.Relay != nil && s.Relay.ManagedRelay {
+		if !protectionRelayKnown(s.Services, s.Relay) || !s.RelayDetached {
+			return errors.New("OpenBox could not verify managed Relay deactivation")
+		}
+		if err := verifyNoProtectionPAC(s.Relay.PACURL); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(managedRootPEM()); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("OpenBox could not verify that the managed Relay certificate was removed")
+		}
+		// Missing public bytes cannot prove that the System keychain was cleaned.
+		if present, err := activation.CATrustPresent(context.Background(), systemPACRunner, s.Relay.CATrust.SHA1); err != nil || present {
+			return errors.New("OpenBox could not verify removal of the managed Relay root from the System keychain")
+		}
+	} else if s.Relay != nil {
 		if s.Relay.CATrust != nil {
 			trusted, err := activation.CATrustVerified(context.Background(), systemPACRunner, *s.Relay.CATrust)
 			if err != nil || trusted {
