@@ -257,6 +257,7 @@ func (r *safetyRun) enforceATR(ctx context.Context, stdout io.Writer) SafetyResu
 			reason = "ATR requested a security decision and the configured checker could not confirm ALLOW."
 		}
 		rule := evaluation.DecidingRule
+		reason += evaluation.unreadNote()
 		note := Notice{Kind: NoticeBlock, Cause: reason, Ref: rule}
 		text := "OpenBox blocked this action. " + reason
 		if rule != "" {
@@ -298,6 +299,7 @@ func (r *safetyRun) atrWarning(ev RuntimeATRDecision, threatCheck string) string
 			}
 			why += " Matched " + rule + title + "."
 		}
+		why += ev.unreadNote()
 		title, _ := ev.decidedBy(threatCheck, "")
 		if named := threatCheckTitles[title]; named != "" {
 			title = named
@@ -318,6 +320,14 @@ func (r *safetyRun) atrWarning(ev RuntimeATRDecision, threatCheck string) string
 		return ""
 	}
 	return r.in.Activity.DeliverAgentNotices(notices...)
+}
+
+// unreadNote keeps a failed reading visible when a finding decided instead.
+func (d RuntimeATRDecision) unreadNote() string {
+	if !d.proofGap || d.Source == "proof_unavailable" {
+		return ""
+	}
+	return " Part of the call could not be checked."
 }
 
 // decidedBy is the check that owns the deciding finding, with its mode. An
@@ -558,10 +568,12 @@ type RuntimeATRDecision struct {
 	proofs          []decision.Finding
 	proofMode       string
 	proofModes      map[string]string // By the check that owns a finding.
+	proofGap        bool              // A reading of the call failed.
 	decidingCheck   string            // Set when a Proof finding decided.
 	verdict         decision.Verdict
 	exhausted       bool
 	scriptGap       bool
+	selfUnread      bool // See CatalystActionCheck.selfUnread.
 	Reason          string
 	NonOverridable  bool
 	Baseline, Final atr.Verdict
@@ -692,6 +704,7 @@ func renderCatalystSecurity(out *RuntimeATRDecision) {
 	if finding != "" {
 		reason += " Matched " + finding + "."
 	}
+	reason += out.unreadNote()
 	out.checks = append(out.checks, CatalystActionCheck{Group: "security", RuleUID: out.DecidingRule, Method: "atr", Verdict: deterministic, Reason: reason, Advisory: warned})
 	if out.jev != "" {
 		diagnostic := securityDiagnosis(out.jev)
@@ -808,7 +821,7 @@ func resolveATRScans(ctx context.Context, in RuntimeATRInput, engine *atr.Engine
 				continue
 			}
 			verdict := atr.RuntimeVerdict([]atr.Match{match}, engine.Rule, in.BuiltinSurface, scan.Segmented)
-			if verdict != atr.VerdictAllow && (clears(match.RuleID, verdict) || verdict == atr.VerdictAsk && comment(match)) {
+			if verdict != atr.VerdictAllow && (clears(match.RuleID, verdict) || slices.Contains(scan.Reviewed, match.RuleID) || verdict == atr.VerdictAsk && comment(match)) {
 				verdict = atr.VerdictAllow
 			}
 			if rank[verdict] > rank[baseline] {

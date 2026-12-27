@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"os"
 	"path/filepath"
@@ -231,5 +232,98 @@ func TestRelayCleanupFailureNamesItsReason(t *testing.T) {
 	res := a.runRemovals(home, removalRequest{transport: true, uninstall: true})
 	if len(res.failed) == 0 || !strings.Contains(res.failed[0], "network settings are locked") {
 		t.Fatalf("the reason was dropped: %q", res.failed)
+	}
+}
+
+// unresolvedRelayTrust is the error a real inventory with these orphans gives.
+func unresolvedRelayTrust(t *testing.T, orphans ...*x509.Certificate) error {
+	t.Helper()
+	state, err := readRetirementState((&trustInventory{trusted: orphans}).run, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = state.candidates(nil, nil, nil); err == nil {
+		t.Fatal("orphaned trust passed the safety check")
+	}
+	return err
+}
+
+func TestUninstallReportsWhatItVerifiedAboutRelay(t *testing.T) {
+	orphans := []*x509.Certificate{retirementFixture(t, nil, 1, activation.CACommonName), retirementFixture(t, nil, 2, activation.CACommonName)}
+	trust := unresolvedRelayTrust(t, orphans...)
+	const idle, live, unknown = "proxy does not point at Relay", "proxy is STILL ROUTED to Relay", "Proxy routing is UNKNOWN"
+	for _, tc := range []struct {
+		name  string
+		err   error
+		proxy map[string]string // nil: the settings cannot be read
+		want  string
+	}{
+		{"stopped services", trust, map[string]string{"Wi-Fi": ""}, idle},
+		{"live route", trust, map[string]string{"Wi-Fi": systemPACURL(transport.DefaultAddr)}, live},
+		{"unreadable route", trust, nil, unknown},
+		{"other failure", errors.New("cannot verify user certificate trust"), map[string]string{"Wi-Fi": ""}, idle},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newInstalledMachine(t)
+			policy := isolateManaged(t)
+			writeManagedForTest(t, policy, nil)
+			isolateRelayArtifacts(t, tc.err)
+			if tc.proxy != nil {
+				fakeProxy(t, tc.proxy)
+			}
+			openboxHome := filepath.Join(m.home, ".openbox")
+			store := devconfig.StoreDir(openboxHome)
+			realStore(t, openboxHome)
+			plan := filepath.Join(activation.AdminDir(m.home), "earlier.json")
+			writeFile(t, plan, "{}")
+
+			a, out := m.app(t)
+			a.managedRelay = true
+			if code := uninstallAtTerminal(a, "--keep-data"); code == exitOK {
+				t.Fatalf("unfinished cleanup reported success:\n%s", out)
+			}
+			s := out.String()
+			for _, text := range []string{idle, live, unknown} {
+				if strings.Contains(s, text) != (text == tc.want) {
+					t.Errorf("%q reported = %v:\n%s", text, text != tc.want, s)
+				}
+			}
+			for _, claim := range []string{"env key changed", "environment key changed", "STILL RUNNING", "a lane is still routed"} {
+				if strings.Contains(s, claim) {
+					t.Errorf("claims %q without checking it", claim)
+				}
+			}
+			for _, c := range orphans {
+				if strings.Contains(s, relayTrustID(c)) != (tc.err == trust) {
+					t.Errorf("trust entry %s listed = %v", relayTrustID(c), tc.err != trust)
+				}
+			}
+			if strings.Contains(s, "administrator must review") != (tc.err == trust) {
+				t.Errorf("unresolved trust reported wrongly:\n%s", s)
+			}
+			if !strings.Contains(s, "removal is not finished") {
+				t.Errorf("a partial removal reads as complete:\n%s", s)
+			}
+			for _, path := range []string{store, plan} {
+				if !exists(path) {
+					t.Errorf("deleted %s before cleanup was verified", path)
+				}
+			}
+			if info, err := os.Stat(policy); err != nil || info.Size() != 0 {
+				t.Errorf("changed the organization policy file: %v", err)
+			}
+
+			// Resolved by the administrator: the same command now finishes.
+			isolateRelayArtifacts(t, nil)
+			fakeProxy(t, map[string]string{"Wi-Fi": ""})
+			b, second := m.app(t)
+			b.managedRelay = true
+			if code := uninstallAtTerminal(b, "--keep-data"); code != exitOK {
+				t.Fatalf("retry did not converge:\n%s", second)
+			}
+			if !exists(store) || !exists(policy) {
+				t.Error("the retry removed kept data or organization policy")
+			}
+		})
 	}
 }

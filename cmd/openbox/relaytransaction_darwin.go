@@ -325,23 +325,6 @@ func waitRelayTLS(ctx context.Context, cert []byte, providers []string) error {
 	}
 }
 
-// errRelayStillRouted is live routing at the Relay, as opposed to a proxy state
-// that could not be read: an administrator step can clear the first.
-var errRelayStillRouted = errors.New("Relay still owns active routing. Restore proxy settings before stopping it")
-
-func relayRoutingClear(ctx context.Context) error {
-	states, err := activation.LiveSystemPAC(ctx, systemPACRunner)
-	if err != nil {
-		return err
-	}
-	for _, state := range states {
-		if state.Enabled && state.URL == systemPACURL(transport.DefaultAddr) {
-			return errRelayStillRouted
-		}
-	}
-	return nil
-}
-
 func runRelayTransaction(ctx context.Context, ap activation.AdminPlan, entry *activation.SystemEntry, apply func(activation.AdminCA) error) error {
 	return withRelayLock(func() error {
 		if err := ctx.Err(); err != nil {

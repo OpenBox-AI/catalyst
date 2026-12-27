@@ -60,9 +60,11 @@ func DefaultHaltDir() string {
 // against the same policies (a policy that halted the old run halts the new
 // one on the same condition). No remove path is added, and none should be:
 // "presence is the decided state" stays true for the run it names.
-func haltPath(sessionID string) string {
+func haltPath(sessionID string) string { return haltPathIn(DefaultHaltDir(), sessionID) }
+
+func haltPathIn(dir, sessionID string) string {
 	sum := sha256.Sum256([]byte(sessionID))
-	return filepath.Join(DefaultHaltDir(), sanitizeSessionID(sessionID)+"-"+hex.EncodeToString(sum[:4])+".json")
+	return filepath.Join(dir, sanitizeSessionID(sessionID)+"-"+hex.EncodeToString(sum[:4])+".json")
 }
 
 // WriteSessionHalt latches a run as halted (see the run-vs-session-id note
@@ -84,6 +86,18 @@ func WriteSessionHalt(logger *log.Logger, sessionID string, e client.Evaluation)
 		return
 	}
 	traceLatchSet(sessionID, info)
+	// The relay and the commit hook of a machine not enrolled again since the
+	// upgrade still read the folder the environment names.
+	if dir := devconfig.OwnSuppliedConfigDir(); dir != "" {
+		dir = filepath.Join(dir, filepath.Base(DefaultHaltDir()))
+		err := os.MkdirAll(dir, 0o700)
+		if err == nil {
+			err = atomicWriteFile(haltPathIn(dir, sessionID), line, 0o600)
+		}
+		if err != nil {
+			logger.Printf("session halt latch not copied for the relay and commits: %v", err)
+		}
+	}
 }
 
 // prepareLatchWrite is the marshal-and-mkdir prelude WriteSessionHalt takes
@@ -123,7 +137,34 @@ func SessionHalted(sessionID string) (SessionHaltInfo, bool) {
 	if sessionID == "" {
 		return SessionHaltInfo{}, false
 	}
-	raw, err := os.ReadFile(haltPath(sessionID))
+	info, halted := haltedIn(DefaultHaltDir(), sessionID)
+	supplied := devconfig.SuppliedConfigDir()
+	if halted || supplied == "" {
+		return info, halted
+	}
+	// Both folders are asked for both ids a session can have, so neither one
+	// hides a halt the other holds.
+	other := filepath.Join(supplied, filepath.Base(DefaultHaltDir()))
+	if info, halted = haltedIn(other, sessionID); halted {
+		return info, true
+	}
+	run := RunIDIn(filepath.Join(supplied, "sessions"), sessionID)
+	if run == "" {
+		return SessionHaltInfo{}, false
+	}
+	if info, halted = haltedIn(other, run); halted {
+		return info, true
+	}
+	return haltedIn(DefaultHaltDir(), run)
+}
+
+// RunIDIn is the current run of a session in a session folder, "" for none.
+// The git package owns those records and imports this one, so it supplies it.
+var RunIDIn = func(sessionDir, sessionID string) string { return "" }
+
+// haltedIn is SessionHalted for the latches in one folder.
+func haltedIn(dir, sessionID string) (SessionHaltInfo, bool) {
+	raw, err := os.ReadFile(haltPathIn(dir, sessionID))
 	if err != nil {
 		return SessionHaltInfo{}, false
 	}

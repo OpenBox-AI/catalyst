@@ -150,6 +150,7 @@ func observeGoalToolResult(logger *log.Logger, scope constraints.Scope, activity
 	fp := constraints.NewAttempt(tool, input, cwd, toolUseID).Fingerprint
 	var phase constraints.AttemptPhase
 	if _, err := constraints.Update(scope, func(s *constraints.State) error {
+		constraints.FinishCall(s, toolUseID, refused)
 		if scope.RuleDecisionsOnly {
 			constraints.SettleAskReservation(s, key, fp)
 			return nil

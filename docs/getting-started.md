@@ -4,6 +4,11 @@ Install Catalyst, connect one coding tool, and verify a fresh session before
 adding the rest. See [what setup changes](footprint.md) for files, processes,
 and network destinations.
 
+Catalyst needs Git 2.34 or newer on your `PATH`. Check yours with `git --version`.
+Catalyst finds each repository's rule files through Git and blocks the agent's
+actions there when it cannot. With Git older than 2.36, that includes a
+repository that has a line break in a worktree path.
+
 ## Choose a setup route
 
 - **Desktop** provides guided setup and a visual test. Follow [Desktop setup](#desktop-setup).
@@ -250,7 +255,8 @@ Managed hooks and their engine live in administrator-owned locations. Your
 own hooks can continue alongside them. An older user-level installation may
 need another `init` to migrate. On macOS and Linux, Muse’s hooks remain in
 its user settings. See the [per-provider paths](../deployments/managed/README.md#where-catalysts-hooks-go).
-Linux trusts the locally installed engine. Windows requires the pinned signer
+Linux has no code signatures: the administrator step installs only the CLI you
+ran it from, and trusts that CLI as `install.sh` verified it. Windows requires the pinned signer
 and a protected install location.
 
 #### Development builds (macOS)

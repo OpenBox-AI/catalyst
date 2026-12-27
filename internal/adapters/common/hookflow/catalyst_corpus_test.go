@@ -15,6 +15,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -75,6 +77,11 @@ type catalystCorpus struct {
 	Rules   map[string]catalystCorpusRule `json:"rules"`
 	Cases   []catalystCorpusCase          `json:"cases"`
 	Session catalystCorpusSession         `json:"session"`
+	// ChatRuleReplay are recorded actions that a rule from the chat, or an
+	// unread prompt, held by mistake. ChatRuleCritical are actions that such
+	// a rule must still hold for the developer.
+	ChatRuleReplay   []catalystCorpusCase `json:"chat_rule_replay,omitempty"`
+	ChatRuleCritical []catalystCorpusCase `json:"chat_rule_critical,omitempty"`
 }
 
 // catalystCorpusRule is one rule as the developer configured it. A session
@@ -753,6 +760,17 @@ func (e *corpusEnv) evaluate(call corpusCall) (CatalystActionEvaluation, *Runtim
 // (out-of-band confirmations) opened.
 func (e *corpusEnv) review(call corpusCall) (*CatalystReview, string, int) {
 	e.t.Helper()
+	return e.reviewWith(call, reviewAfterCorrection)
+}
+
+// reviewOnce is one attempt, which may get a correction.
+func (e *corpusEnv) reviewOnce(call corpusCall) (*CatalystReview, string, int) {
+	e.t.Helper()
+	return e.reviewWith(call, ReviewCatalystAttempt)
+}
+
+func (e *corpusEnv) reviewWith(call corpusCall, review func(context.Context, io.Writer, *log.Logger, PerCallInput, *RuntimeATRDecision) *CatalystReview) (*CatalystReview, string, int) {
+	e.t.Helper()
 	id := e.nextID("review")
 	ctx, cancel, a := e.context(call, id)
 	defer cancel()
@@ -767,7 +785,7 @@ func (e *corpusEnv) review(call corpusCall) (*CatalystReview, string, int) {
 	}
 	defer func() { StartConfirmation = previous }()
 	var out bytes.Buffer
-	r := reviewAfterCorrection(WithTraceActivity(ctx, a), &out, discard(), e.perCall(call, id, a), security)
+	r := review(WithTraceActivity(ctx, a), &out, discard(), e.perCall(call, id, a), security)
 	if r != nil && !r.validate(ctx, nil) {
 		r = nil
 	}
@@ -1306,8 +1324,8 @@ func runCorpusCase(t *testing.T, corpus catalystCorpus, judge *corpusJudge, acti
 			route := corpusRoute(r, out, asked, ev.NonOverridable)
 			if on {
 				res.RouteOn, res.ConfirmOn = route, asked
-				corpusCheckOnRoute(t, tc.ID, route, out)
-				if tc.Carrier == "cel" && route != tc.RouteOn {
+				corpusCheckOnRoute(t, tc, route, out)
+				if (tc.Carrier == "cel" || tc.RouteOn == "none" || tc.RouteOn == "chat_question") && route != tc.RouteOn {
 					t.Errorf("%s: autonomous judging ON routed the hold to %s, want %s", tc.ID, route, tc.RouteOn)
 				}
 			} else {
@@ -1363,11 +1381,15 @@ func runCorpusCase(t *testing.T, corpus catalystCorpus, judge *corpusJudge, acti
 }
 
 // corpusCheckOnRoute holds every response with autonomous judging ON to its
-// contract: nothing asks the developer; a hard block names what to do instead
+// contract: only a chat rule's critical action asks the developer; a hard block names what to do instead
 // and offers no approval; an agent review tells an agent without a shell
 // tool to revise.
-func corpusCheckOnRoute(t *testing.T, id, route, out string) {
+func corpusCheckOnRoute(t *testing.T, tc catalystCorpusCase, route, out string) {
 	t.Helper()
+	id := tc.ID
+	if route == "chat_question" && tc.RouteOn == route && strings.Contains(out, "Only the developer can allow this") {
+		return
+	}
 	switch route {
 	case "system_prompt", "chat_question", "chat_confirm":
 		t.Errorf("%s: autonomous judging ON asked the developer (%s)", id, route)

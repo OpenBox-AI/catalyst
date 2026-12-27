@@ -18,6 +18,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/provider"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/store"
+	"github.com/openbox-ai/openbox-shift-left/internal/telemetry"
 )
 
 // `openbox doctor --json` is doctor for the desktop app: every report row
@@ -152,7 +153,13 @@ func adminPendingFix(osHome, planID string, tools []string, now time.Time) *find
 	if planID != "" {
 		path := filepath.Join(activation.AdminDir(osHome), "plan-"+planID+".json")
 		if p, err := activation.LoadOwnAdminPlan(path, osHome); err == nil && p.CheckFresh(now) == nil {
-			fix.NeedsAdmin, fix.PlanPath = true, path
+			if p.Purpose != activation.AdminPurposeDeactivate {
+				fix.NeedsAdmin, fix.PlanPath = true, path
+			} else if readRelayConsent(osHome) == relayDeclined {
+				// init cannot finish turning the relay off, and the app raises
+				// a removal only for the command that asks for one.
+				fix.NeedsAdmin, fix.Argv = true, []string{"openbox", "relay", "disable", "--json"}
+			}
 		}
 	}
 	if fix.Argv == nil && fix.PlanPath == "" {
@@ -195,12 +202,21 @@ func (a *app) protectionFindings(forStatus bool) []finding {
 	}
 
 	// Approvals are signed with a key the agent cannot read; without it
-	// every allow reply and acknowledgement is refused (nothing else stops).
+	// every allow reply and acknowledgement is refused, the vault takes no
+	// secret, and on macOS Jev is off (its worker signs each score).
 	if len(tools) > 0 {
 		if err := approvalKeyReady(); err != nil {
 			out = append(out, finding{ID: "approvals.key_unavailable", Severity: "warn", Area: "approvals",
 				Summary: "Catalyst can’t check your approvals right now, so it will keep paused actions blocked until this is fixed.",
 				Detail:  err.Error(), Fix: &findingFix{Argv: initFixArgv(tools[0]), NeedsAdmin: true}})
+		}
+	}
+
+	// Only doctor asks the engine: status is polled, and this starts a process.
+	if len(tools) > 0 && !forStatus {
+		if reason := jevKeyProblem(); reason != "" {
+			out = append(out, finding{ID: "jev.key_unavailable", Severity: "warn", Area: "approvals",
+				Summary: jevOffSummary, Detail: reason, Fix: &findingFix{NeedsUser: jevOffFix}})
 		}
 	}
 
@@ -215,6 +231,12 @@ func (a *app) protectionFindings(forStatus bool) []finding {
 					Detail:  fmt.Sprintf("the %s lane is not listening on %s", lane, addr),
 					Fix:     &findingFix{Argv: initFixArgv(tools[0])}})
 			}
+		}
+		// Every tool exports to this one port, whichever settings file says so.
+		if up, _ := portOccupied(telemetry.DefaultAddr); up && telemetryListenerFn(telemetry.DefaultAddr) == listenerForeign {
+			out = append(out, finding{ID: "lanes.telemetry_foreign", Severity: "error", Area: "lanes",
+				Summary: "Another program has taken the place of Catalyst’s telemetry service.",
+				Detail:  foreignTelemetry(telemetry.DefaultAddr)})
 		}
 	}
 
@@ -254,6 +276,14 @@ func (a *app) protectionFindings(forStatus bool) []finding {
 	}
 	return out
 }
+
+// jevKeyProblem is why Jev cannot sign its scores on this machine, or "".
+func jevKeyProblem() string { return lms.JevKeyProblem(context.Background()) }
+
+const (
+	jevOffSummary = "Jev, the on-device safety check, is off because it can’t read the approval key."
+	jevOffFix     = "Unlock your login keychain (sign in at this Mac; a remote session can leave it locked), then run openbox doctor again. If Jev is still off, run openbox init again."
+)
 
 // standaloneTool is the first of tools set up in standalone mode, the ones
 // the resident scanner serves, or "".
@@ -339,14 +369,16 @@ func ownHookEngine(engine, home string) bool {
 	return cachedSameContents(engine, ref)
 }
 
+// inferenceFindings summarize each provider as its name and model alone, which
+// Health shows as the title; the state is the detail and the next step the fix.
 func inferenceFindings(statuses []lms.ProviderStatus) []finding {
 	var fs []finding
 	for _, p := range statuses {
 		if p.State == lms.StateAvailable {
-			fs = append(fs, finding{ID: "inference." + p.Selection.Provider + ".ready", Severity: "ok", Area: "lms", Summary: describeProvider(p)})
+			fs = append(fs, finding{ID: "inference." + p.Selection.Provider + ".ready", Severity: "ok", Area: "lms", Summary: providerName(p), Detail: providerState(p)})
 		} else {
-			f := finding{ID: "inference." + p.Selection.Provider + ".unavailable", Severity: "warn", Area: "lms", Summary: describeProvider(p),
-				Fix: &findingFix{NeedsUser: p.Reason}}
+			f := finding{ID: "inference." + p.Selection.Provider + ".unavailable", Severity: "warn", Area: "lms", Summary: providerName(p), Detail: providerState(p),
+				Fix: &findingFix{NeedsUser: providerReason(p)}}
 			switch {
 			case p.SignIn == lms.SignedOut:
 				f.Fix.SignIn = p.Selection.Provider
@@ -359,4 +391,17 @@ func inferenceFindings(statuses []lms.ProviderStatus) []finding {
 		}
 	}
 	return fs
+}
+
+// statusSummary is f on the one line status has for it. An inference finding
+// names only the model in its summary, so its state and next step are added.
+func (f finding) statusSummary() string {
+	if f.Area != "lms" {
+		return f.Summary
+	}
+	line := f.Summary + ": " + f.Detail
+	if f.Fix != nil && f.Fix.NeedsUser != "" {
+		line += " (" + f.Fix.NeedsUser + ")"
+	}
+	return line
 }

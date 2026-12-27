@@ -148,7 +148,7 @@ func TestProtectedApprovalIntersectionAndCacheReplay(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	p.engine.NonproxyHandler.ServeHTTP(w, httptest.NewRequest("GET", "/proxy.pac", nil))
+	p.engine.NonproxyHandler.ServeHTTP(w, httptest.NewRequest("GET", "http://"+DefaultAddr+"/proxy.pac", nil))
 	body := w.Body.String()
 	if !strings.Contains(body, "api.meta.ai") || !strings.Contains(body, "chatgpt.com") || strings.Contains(body, "dnsDomainIs") || strings.Contains(body, "api.openai.com") {
 		t.Fatal(body)

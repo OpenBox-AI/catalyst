@@ -15,6 +15,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/internal/workcount"
+	"github.com/openbox-ai/openbox-shift-left/internal/shellcomment"
 )
 
 // Reader is the reader to hand a recursive shell parser
@@ -106,6 +107,16 @@ func parseCommandVariant(command string, comments bool) (file *syntax.File, ok, 
 	// parse's answer, handed over once (budgetExceeded), with the grammar
 	// that read it. An 8 KB call otherwise parsed the same text twice in a
 	// row.
+	//
+	// Comments are ended first (endComments), so the measured tree is the
+	// corrected text's too.
+	command, err := endComments(0, command, Reader)
+	if err != nil && !errors.Is(err, shellcomment.ErrTooMany) {
+		command, err = endComments(1, command, Reader)
+	}
+	if err != nil {
+		return nil, false, false
+	}
 	reason, measured, measuredBash := budgetExceeded(command, !comments)
 	if reason != "" {
 		return nil, false, false
@@ -115,7 +126,7 @@ func parseCommandVariant(command string, comments bool) (file *syntax.File, ok, 
 	}
 	for at, variant := range parseVariants {
 		workcount.AddLarge(workcount.LargeParse, len(command))
-		file, err := parseWith(at, comments, command)
+		file, err := parsePooled(at, comments, Reader(command))
 		if err == nil {
 			return file, true, variant == syntax.LangBash
 		}
@@ -273,31 +284,41 @@ var initParserPools = sync.OnceFunc(func() {
 })
 
 // parseWith parses command in parseVariants[at] with a pooled parser and the
-// reading-budget Reader. A parser whose parse panicked is not reused.
+// reading-budget Reader, each comment ended at its newline (endComments).
 func parseWith(at int, comments bool, command string) (*syntax.File, error) {
-	kept := 0
-	if comments {
-		kept = 1
-	}
-	initParserPools()
-	pool := &parserPools[at][kept]
-	parser := pool.Get().(*syntax.Parser)
-	done := false
-	file, err := containParse(nil, func() (*syntax.File, error) {
-		file, err := parser.Parse(Reader(command), "")
-		done = true
-		return file, err
-	})
-	if done {
-		pool.Put(parser)
-	}
-	return file, err
+	return parseEnded(at, comments, command, Reader)
 }
 
-// parseWithRaw parses command in parseVariants[at] with a pooled parser reading
-// directly from strings.NewReader(command) (without Reader budget). A parser
-// whose parse panicked is not reused.
+// parseWithRaw is parseWith reading directly from strings.NewReader(command)
+// (without Reader budget).
 func parseWithRaw(at int, comments bool, command string) (*syntax.File, error) {
+	return parseEnded(at, comments, command, rawReader)
+}
+
+func rawReader(command string) io.Reader { return strings.NewReader(command) }
+
+func parseEnded(at int, comments bool, command string, reader func(string) io.Reader) (*syntax.File, error) {
+	command, err := endComments(at, command, reader)
+	if errors.Is(err, shellcomment.ErrTooMany) {
+		return nil, err
+	}
+	// Any other error is the text's own, which this parse reports.
+	return parsePooled(at, comments, reader(command))
+}
+
+// endComments is shellcomment.End in the grammar parseVariants[at]. Every
+// parse it makes goes through reader, so a text past the reading budget is
+// refused here as it is everywhere else.
+func endComments(at int, command string, reader func(string) io.Reader) (string, error) {
+	return shellcomment.End(command, func(text string) (*syntax.File, error) {
+		workcount.AddLarge(workcount.LargeParse, len(text))
+		return parsePooled(at, true, reader(text))
+	})
+}
+
+// parsePooled parses what reader holds in parseVariants[at] with a pooled
+// parser. A parser whose parse panicked is not reused.
+func parsePooled(at int, comments bool, reader io.Reader) (*syntax.File, error) {
 	kept := 0
 	if comments {
 		kept = 1
@@ -307,7 +328,7 @@ func parseWithRaw(at int, comments bool, command string) (*syntax.File, error) {
 	parser := pool.Get().(*syntax.Parser)
 	done := false
 	file, err := containParse(nil, func() (*syntax.File, error) {
-		file, err := parser.Parse(strings.NewReader(command), "")
+		file, err := parser.Parse(reader, "")
 		done = true
 		return file, err
 	})

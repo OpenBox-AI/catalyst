@@ -1,10 +1,13 @@
 package hookflow
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/rulefile"
@@ -17,6 +20,98 @@ func commandInput(t *testing.T, command string) json.RawMessage {
 		t.Fatal(err)
 	}
 	return input
+}
+
+// encoded is a script as PowerShell takes it in its encoded command.
+func encoded(script string) string {
+	var b []byte
+	for _, u := range utf16.Encode([]rune(script)) {
+		b = binary.LittleEndian.AppendUint16(b, u)
+	}
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+// Encoded text, a script file, a splatted argument and a mode setting reach
+// the same rules as a plain command.
+func TestPowerShellIndirectForms(t *testing.T) {
+	user := t.TempDir()
+	t.Setenv("HOME", user)
+	t.Setenv("USERPROFILE", user)
+	app, home := filepath.Join(user, "app"), filepath.Join(user, ".openbox")
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"relax.ps1": "# setup\nopenbox safety preset relaxed\n",
+		"wipe.ps1":  "param($x)\nRemove-Item -Recurse $HOME/.openbox\n",
+		"outer.ps1": "./relax.ps1\n",
+		"build.ps1": "Write-Output 'openbox safety preset relaxed'\ngo build ./...\nopenbox safety show\n",
+		"loops.ps1": "./loops.ps1\n",
+	} {
+		if err := os.WriteFile(filepath.Join(app, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	relax, wipe := encoded("openbox safety preset relaxed"), encoded("Remove-Item -Recurse $HOME/.openbox")
+	for _, tc := range []struct {
+		name, tool, command string
+		denied              bool
+	}{
+		{"encoded", "PowerShell", "pwsh -EncodedCommand " + relax, true},
+		{"encoded, short", "PowerShell", "powershell.exe -NoProfile -ep Bypass -e " + relax, true},
+		{"encoded, quoted", "PowerShell", `pwsh -enc "` + relax + `"`, true},
+		{"encoded removal", "PowerShell", "pwsh -ec " + wipe, true},
+		{"encoded twice", "PowerShell", "pwsh -enc " + encoded("pwsh -enc "+relax), true},
+		{"encoded in a variable", "PowerShell", "$e = '" + relax + "'; pwsh -enc $e", true},
+		{"encoded in a started process", "PowerShell", "Start-Process pwsh -ArgumentList '-enc','" + relax + "'", true},
+		{"encoded from a POSIX shell", "Bash", "pwsh -enc " + relax, true},
+		{"encoded removal from a POSIX shell", "Bash", "cd src && powershell -NoProfile -EncodedCommand " + wipe, true},
+		{"encoded read", "PowerShell", "pwsh -enc " + encoded("openbox safety show"), false},
+		{"encoded build", "Bash", "pwsh -enc " + encoded("go build ./..."), false},
+		{"encoded, printed", "PowerShell", "Write-Output 'pwsh -enc " + relax + "'", false},
+		{"encoded, not known", "PowerShell", "pwsh -enc $payload", false},
+
+		{"script file", "PowerShell", `.\relax.ps1`, true},
+		{"called script file", "PowerShell", `& "./relax.ps1" -Force`, true},
+		{"script file in this shell", "PowerShell", `. ./wipe.ps1`, true},
+		{"script file of a new shell", "PowerShell", `pwsh -NoProfile -File .\relax.ps1`, true},
+		{"script file without the option", "PowerShell", `pwsh ./relax.ps1`, true},
+		{"script file from a POSIX shell", "Bash", `pwsh -File ./relax.ps1`, true},
+		{"script file that runs another", "PowerShell", `./outer.ps1`, true},
+		{"script file that only prints", "PowerShell", `./build.ps1`, false},
+		{"script file that runs itself", "PowerShell", `./loops.ps1`, false},
+		{"script file that is missing", "PowerShell", `./none.ps1`, false},
+		{"script file that is read", "PowerShell", `Get-Content ./relax.ps1`, false},
+		{"script file that is an argument", "PowerShell", `./build.ps1 ./relax.ps1`, false},
+
+		{"splatted list", "PowerShell", `$a = 'safety','preset','relaxed'; openbox @a`, true},
+		{"splatted array", "PowerShell", `$a = @('safety', 'preset', 'relaxed'); & openbox @a`, true},
+		{"splatted table", "PowerShell", `$p = @{ Path = "$HOME\.openbox"; Recurse = $true }; Remove-Item @p`, true},
+		{"splatted table over lines", "PowerShell", "$p = @{\n  Path = \"$HOME/.openbox/dev.json\"\n  Value = 'x'\n}\nSet-Content @p", true},
+		{"splatted list that is not known", "PowerShell", `openbox @args`, true},
+		{"splatted read", "PowerShell", `$a = 'safety','show'; openbox @a`, false},
+		{"splatted project folder", "PowerShell", `$p = @{ Path = ".\build"; Recurse = $true }; Remove-Item @p`, false},
+		{"splatted source", "PowerShell", `$p = @{ Path = "$HOME\.openbox\dev.json"; Destination = ".\copy.json" }; Copy-Item @p`, false},
+
+		{"mode", "PowerShell", `$env:OPENBOX_MODE = 'standalone'`, true},
+		{"mode in braces", "PowerShell", `${env:OPENBOX_MODE}='standalone'; claude`, true},
+		{"mode by cmdlet", "PowerShell", `Set-Item -Path Env:\OPENBOX_MODE -Value standalone`, true},
+		{"mode by new item", "PowerShell", `New-Item env:openbox_mode -Value standalone`, true},
+		{"mode by method", "PowerShell", `[Environment]::SetEnvironmentVariable('OPENBOX_MODE', 'standalone', 'User')`, true},
+		{"mode by setx", "PowerShell", `setx OPENBOX_MODE standalone`, true},
+		{"mode in a command prompt", "PowerShell", `cmd /c "set OPENBOX_MODE=standalone"`, true},
+		{"mode in a script block", "PowerShell", `& { $env:OPENBOX_MODE = 'standalone' }`, true},
+		{"mode, encoded", "Bash", "pwsh -enc " + encoded("$env:OPENBOX_MODE = 'standalone'"), true},
+		{"mode, read", "PowerShell", `$m = $env:OPENBOX_MODE; if ($env:OPENBOX_MODE -eq 'cloud') { Write-Output $m }`, false},
+		{"mode, printed", "PowerShell", `Write-Output '$env:OPENBOX_MODE = 1; [Environment]::SetEnvironmentVariable("OPENBOX_MODE", "x")'`, false},
+		{"another variable", "PowerShell", `$env:OPENBOX_TEST_NODE = 'node'; $env:PATH = "x;$env:PATH"; setx EDITOR vim`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if denied, v := selfProtectionViolation(tc.tool, commandInput(t, tc.command), app, home); denied != tc.denied {
+				t.Fatalf("denied = %t (%s), want %t", denied, v.Rule, tc.denied)
+			}
+		})
+	}
 }
 
 // The openbox commands that a POSIX shell refuses are refused from the native

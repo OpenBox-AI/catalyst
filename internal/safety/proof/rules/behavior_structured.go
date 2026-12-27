@@ -24,7 +24,10 @@ import (
 // BehaviorContext carries optional non-path call metadata (such as MCP tool
 // resource identity or active agent files) into pure v2 behavioral evaluation.
 type BehaviorContext struct {
-	ExecutionText                            func(string) string
+	ExecutionText func(string) string
+	// Destinations are the other computers that a network command reaches.
+	// known is false when its reader names no destination.
+	Destinations                             func(argv []string) (outside []string, known bool)
 	Connector                                string
 	InspectToolNoCWD                         bool
 	ToolResourceIdentity                     string
@@ -655,7 +658,7 @@ func evalExtendedCommandRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 
 	// 6. Per-command extended rules.
 	for _, pc := range cmds {
-		evalSingleExtendedCmd(pc, res, call, opts, add)
+		evalSingleExtendedCmd(pc, res, call, opts, ctx, add)
 	}
 }
 

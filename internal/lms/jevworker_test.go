@@ -1,9 +1,11 @@
 package lms
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -67,27 +69,29 @@ func TestJevWorkerRejectsWrongPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	got := make(chan int, 1)
+	got := make(chan []byte, 1)
 	go func() {
 		c, err := l.Accept()
 		if err != nil {
-			got <- -1
+			got <- nil
 			return
 		}
 		defer c.Close()
 		_ = c.SetReadDeadline(time.Now().Add(time.Second))
-		var b [1]byte
-		n, _ := c.Read(b[:])
-		got <- n
+		b, _ := io.ReadAll(c)
+		got <- b
 	}()
-	_, err = exchangeJev(t.Context(), dir, dir, false, []byte("{}"), func() error { return fmt.Errorf("unexpected launch") })
+	payload := []byte(`{"state":"evidence"}`)
+	_, err = exchangeJev(t.Context(), dir, dir, false, payload, func() error { return fmt.Errorf("unexpected launch") })
 	if err == nil {
 		t.Fatal("accepted unexpected peer")
 	}
 	select {
-	case n := <-got:
-		if n != 0 {
-			t.Fatalf("unexpected peer read %d bytes", n)
+	case b := <-got:
+		// Where the worker proves itself in the exchange, it is sent the
+		// header and a challenge first; never the request before it proves.
+		if bytes.Contains(b, payload) || (!jevSignedVerdicts && len(b) != 0) {
+			t.Fatalf("unexpected peer read %d bytes", len(b))
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("peer did not close")

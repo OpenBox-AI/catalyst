@@ -63,6 +63,7 @@ var (
 	_ = bounded.Register("facts.maxSQLASTDepth", bounded.Depth, int(maxSQLASTDepth))
 	_ = bounded.Register("facts.maxSQLASTStatements", bounded.Items, int(maxSQLASTStatements))
 	_ = bounded.Register("facts.maxSQLASTTokens", bounded.Items, int(maxSQLASTTokens))
+	_ = bounded.Register("facts.maxSQLClientCommands", bounded.Items, maxSQLClientCommands)
 	_ = bounded.Register("facts.maxSQLQueryChunks", bounded.Items, int(maxSQLQueryChunks))
 	_ = bounded.Register("facts.maxSQLDangerReadings", bounded.Items, maxSQLDangerReadings)
 	_ = bounded.Register("facts.maxSQLUDFBodyBytes", bounded.Bytes, int(maxSQLUDFBodyBytes))

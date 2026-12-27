@@ -940,11 +940,40 @@ func TestUninstallKeepsWhatARetryNeedsWhenALaneRefuses(t *testing.T) {
 		t.Errorf("the report does not say the lane is still routed:\n%s", s)
 	}
 
+	if strings.Contains(s, "There is no activation record for it") {
+		t.Errorf("the report denies the record it just kept:\n%s", s)
+	}
+
 	// And the re-run must not claim a clean machine while that lane is live.
 	b, second := m.app(t)
 	uninstallAtTerminal(b)
 	if strings.Contains(second.String(), "nothing to remove") {
 		t.Errorf("the re-run reported a clean machine with a lane still routed:\n%s", second.String())
+	}
+}
+
+// A changed key is not proof of routing: the value may now name a proxy that is
+// not on this computer, or the settings may not be readable afterwards.
+func TestLaneConflictReportsOnlyVerifiedRouting(t *testing.T) {
+	for _, tc := range []struct{ name, settings, want string }{
+		{"live", `{"env":{"HTTPS_PROXY":"http://127.0.0.1:9999"}}`, "STILL ROUTED"},
+		{"elsewhere", `{"env":{"HTTPS_PROXY":"http://proxy.example.invalid:80"}}`, "no longer routed"},
+		{"unreadable", `{`, "Routing is UNKNOWN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			writeFile(t, gatewayservice.SettingsPath(home), tc.settings)
+			a, out, _ := testApp(nil)
+			a.printUninstallReport(&uninstallState{failed: true, laneConflicts: []activation.Lane{activation.LaneTransport}}, uninstallInventory{home: home})
+			for _, text := range []string{"STILL ROUTED", "no longer routed", "Routing is UNKNOWN"} {
+				if strings.Contains(out.String(), text) != (text == tc.want) {
+					t.Errorf("%q reported = %v:\n%s", text, text != tc.want, out)
+				}
+			}
+			if !strings.Contains(out.String(), "environment key changed") {
+				t.Errorf("the conflict is not named:\n%s", out)
+			}
+		})
 	}
 }
 

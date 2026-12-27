@@ -52,17 +52,37 @@ func catalystConfirmPlace() string {
 	return ConfirmPromptName
 }
 
-// catalystChatAction identifies the exact native call a chat answer binds:
-// the tool name, the working directory the call runs in and its input
-// bytes, duplicate keys and their order included. The directory is part of
-// the action because the same input means another action elsewhere: a
-// relative path or a bare command acts on the directory it runs in, and an
-// agent's shell keeps the directory a separate `cd` call moved it to.
+// catalystChatAction identifies the native call an answer binds: the tool
+// name, the working directory the call runs in and its input without the
+// words that only describe it (undescribedInput). Asking, releasing and
+// declining all use it. The directory is part of the action because the same
+// input means another action elsewhere: a relative path or a bare command
+// acts on the directory it runs in, and an agent's shell keeps the directory
+// a separate `cd` call moved it to.
 func catalystChatAction(tool, cwd string, input json.RawMessage) string {
 	if cwd != "" {
 		cwd = filepath.Clean(cwd)
 	}
-	return constraints.TextHash(tool + "\x00" + cwd + "\x00" + string(input))
+	return constraints.TextHash(tool + "\x00" + cwd + "\x00" + string(undescribedInput(tool, input)))
+}
+
+// undescribedInput is a shell call's input without description and
+// justification. Those two only tell a person what the command is for, on
+// every agent, and agents reword them on a retry. Every other field stays:
+// each may change what runs, or with which permission. An input that repeats
+// a key, and the input of any other tool, is returned as it is.
+func undescribedInput(tool string, input json.RawMessage) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if !observedShell(tool) || !unambiguousToolInput(input) || json.Unmarshal(input, &fields) != nil {
+		return input
+	}
+	delete(fields, "description")
+	delete(fields, "justification")
+	rest, err := json.Marshal(fields)
+	if err != nil {
+		return input
+	}
+	return rest
 }
 
 // catalystCheckCategory is the decision category the timeline reads for a
@@ -149,8 +169,6 @@ func catalystChatRoute(ev CatalystActionEvaluation, security RuntimeATRDecision)
 			add("OpenBox's self-protection, which keeps the agent away from OpenBox's own files, settings, commands and protected paths", "self-protection")
 		case c.Method == "protection":
 			add("the rule that the repository and personal rule files must be verified first", "rule-file check")
-		case c.Method == "extraction":
-			add("the wait for the latest prompt's goal and session rules", "goal wait")
 		case c.Method == "runtime":
 			add("the security check, which returned no verdict", "security check")
 		}
@@ -263,9 +281,12 @@ func catalystChatDenyText(q constraints.CatalystQuestion, reason string, subagen
 // catalystKeepWorking tells the main agent what to do while a held action
 // waits for the developer.
 const catalystKeepWorking = "Keep this action blocked: do not retry it, and do not start work that depends on it. Continue the work that does not depend on it. " +
-	"When that work is done, or if nothing else can be done, stop and show the developer the list of waiting questions. OpenBox gives you the list when you stop."
+	"When that work is done, or if nothing else can be done, stop and show the developer the list of waiting questions."
 
-// catalystWaitingText is the main agent's refusal with guided routing: the
+// catalystListAtStop is added when a Stop message lists the questions.
+const catalystListAtStop = " OpenBox gives you the list when you stop."
+
+// catalystWaitingText is the main agent's refusal: the
 // question waits while the agent continues other work. The instructions come
 // before the longer details, because a provider shortens a refusal from its
 // end.
@@ -289,6 +310,9 @@ func catalystWaitingText(q constraints.CatalystQuestion, reason string, g guidan
 		b.WriteString("If the alternative is enough to finish the task, continue that way. ")
 	}
 	b.WriteString(catalystKeepWorking)
+	if devconfig.GuidedRouting() {
+		b.WriteString(catalystListAtStop)
+	}
 	b.WriteString(" The developer answers with the exact reply \"" + label + ": Allow once\" or \"" + label + ": No\", at any time.")
 	if q.Bypass != "" {
 		b.WriteString(" Because this bypasses a protection, Allow once releases it only after the developer also confirms it in " + catalystConfirmPlace() +
@@ -455,11 +479,11 @@ var errNoCatalystRelease = errors.New("no chat release for this attempt")
 
 // takeCatalystChatRelease spends the developer's Allow once for exactly this
 // attempt, when there is one, given for the protection the hold bypasses now
-// ("" for an ordinary hold) in the current review mode (autonomous). also
+// ("" for an ordinary hold). also
 // runs in the same state update as the spend.
-func takeCatalystChatRelease(ctx context.Context, scope constraints.Scope, action, basis, findings, bypass string, autonomous bool, also func(*constraints.State)) (constraints.CatalystReceipt, bool) {
+func takeCatalystChatRelease(ctx context.Context, scope constraints.Scope, action, basis, findings, bypass string, also func(*constraints.State)) (constraints.CatalystReceipt, bool) {
 	state, err := constraints.Load(scope)
-	if err != nil || state.Recovery != nil || !constraints.HasCatalystRelease(state, action, basis, findings, bypass, autonomous, time.Now()) {
+	if err != nil || state.Recovery != nil || !constraints.HasCatalystRelease(state, action, basis, findings, bypass, time.Now()) {
 		return constraints.CatalystReceipt{}, false
 	}
 	var receipt constraints.CatalystReceipt
@@ -469,7 +493,7 @@ func takeCatalystChatRelease(ctx context.Context, scope constraints.Scope, actio
 		if s.Recovery != nil {
 			return errNoCatalystRelease
 		}
-		r, ok := constraints.TakeCatalystRelease(s, action, basis, findings, bypass, autonomous, time.Now())
+		r, ok := constraints.TakeCatalystRelease(s, action, basis, findings, bypass, time.Now())
 		if !ok {
 			return errNoCatalystRelease
 		}
@@ -482,14 +506,24 @@ func takeCatalystChatRelease(ctx context.Context, scope constraints.Scope, actio
 	return receipt, err == nil && receipt.QuestionID != ""
 }
 
+// catalystUnreadAnswer refuses a retry that the developer allowed, while a
+// message that they wrote after it is unread.
+const catalystUnreadAnswer = " The developer allowed this action and then wrote another message, which OpenBox is still reading. Wait a few seconds and retry the same action. Do not ask the developer again."
+
+func catalystReleaseWaits(scope constraints.Scope, action, basis, findings, bypass string) bool {
+	state, err := constraints.Load(scope)
+	return err == nil && state.Recovery == nil && constraints.CatalystReleaseWaits(state, action, basis, findings, bypass, time.Now())
+}
+
 // takeDeveloperRelease spends the developer's Allow once, given in the chat
-// while autonomous judging is ON, for exactly this attempt. The acting
-// agent's holds of the action in this context close with it, so its hold
-// count starts over and no Proceed once it recorded releases a second run.
+// in either setting, for exactly this attempt while the agent reviews its
+// own holds. The acting agent's holds of the action in this context close
+// with it, so its hold count starts over and no Proceed once it recorded
+// releases a second run.
 func (p *PersonalWarn) takeDeveloperRelease(ctx context.Context, a TraceActivity, tool string, raw json.RawMessage, action, basis, findings string) (constraints.CatalystReceipt, bool) {
 	thread, binding := p.context(a)
-	held := constraints.TextHash(tool + "\x00" + string(raw))
-	return takeCatalystChatRelease(ctx, p.scope, action, basis, findings, "", true, func(s *constraints.State) {
+	held := constraints.TextHash(tool + "\x00" + string(undescribedInput(tool, raw)))
+	return takeCatalystChatRelease(ctx, p.scope, action, basis, findings, "", func(s *constraints.State) {
 		s.PersonalWarn = slices.DeleteFunc(s.PersonalWarn, func(d constraints.PersonalWarnDecision) bool {
 			return d.Thread == thread && d.Context == binding && d.Action == held
 		})
@@ -512,13 +546,13 @@ func askCatalystInChat(ctx context.Context, logger *log.Logger, stdout io.Writer
 	thread := correlationID(in.Activity.Correlation.ThreadID)
 	origin := correlationID(in.Activity.Correlation.ToolCallID)
 	if state, err := constraints.Load(in.Scope); err == nil {
-		if open, ok := constraints.OpenCatalystQuestionFor(state, action, ev.Basis, findings, false); ok && open.Origin != "" &&
+		if open, ok := constraints.OpenCatalystQuestionFor(state, action, ev.approval, findings, false); ok && open.Origin != "" &&
 			open.BypassDigest == constraints.CatalystBypassDigest(bypass) {
 			origin = open.Origin
 		}
 	}
 	refs := in.Activity.catalystChatFindings(ev, bypass != "", origin)
-	q := constraints.CatalystQuestion{Action: action, Basis: ev.Basis, Findings: findings, Bypass: bypass,
+	q := constraints.CatalystQuestion{Action: action, Basis: ev.approval, Findings: findings, Bypass: bypass,
 		Tool: structuralLabel(in.Tool), Summary: catalystChatSummary(in, ev), Reason: ev.questionReason, Held: catalystHeldChecks(ev), Refs: refs, Thread: thread, Origin: origin, Same: ev.same, Act: catalystActText(in, ev)}
 	if bypass != "" {
 		q.Subject, q.Protection = catalystChatSubject(in, ev, security), protection
@@ -548,8 +582,9 @@ func askCatalystInChat(ctx context.Context, logger *log.Logger, stdout io.Writer
 		return false, reason + " The developer declined this exact action in chat. Do not retry it. Choose a different approach or stop."
 	}
 	text := catalystChatDenyText(asked, reason, subagent, g)
-	// A session that keeps no questions has no list for the end of the run.
-	if devconfig.GuidedRouting() && !subagent && !in.Scope.RuleDecisionsOnly {
+	// A hard block's own wording explains the system prompt, so it stays unless
+	// a Stop lists the question.
+	if !subagent && (bypass == "" || devconfig.GuidedRouting()) {
 		text = catalystWaitingText(asked, reason, g)
 	}
 	res := writePersonalWarnDeny(logger, stdout, in.Contract, text)
@@ -578,12 +613,11 @@ func catalystChatAuthorized(a TraceActivity, r constraints.CatalystReceipt) {
 	}
 }
 
-// clearCatalystChatGrants drops the other review mode's open chat questions
-// and unspent answers when a hold is reviewed: an answer given in one mode
-// is never honoured in the other.
-func clearCatalystChatGrants(ctx context.Context, scope constraints.Scope, autonomous bool) {
+// clearOtherModeQuestions drops the other review mode's open chat questions
+// when a hold is reviewed. The developer's answers stay.
+func clearOtherModeQuestions(ctx context.Context, scope constraints.Scope, autonomous bool) {
 	state, err := constraints.Load(scope)
-	if err != nil || !constraints.HasCatalystChatGrants(state, autonomous) {
+	if err != nil || !constraints.HasOtherModeQuestions(state, autonomous) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)

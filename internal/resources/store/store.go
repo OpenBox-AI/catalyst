@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 // Package store keeps the resource lane's state and config on disk.
 //
 // Writes are atomic (temp file, fsync, rename, fsync the directory), so a crash leaves either

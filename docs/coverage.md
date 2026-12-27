@@ -74,7 +74,7 @@ and team presence for the separate boundaries.
 ## Resource lane, vault and storage cleanup coverage
 
 The resource lane, the vault
-run on macOS and Linux. Scratch storage also has a Windows implementation using the scheduled scanner. Native Windows qualification is pending. Every step
+run on macOS and Linux. On Windows, the scheduled scanner runs runaway protection only: the rows below about a refused retry, a stopped command and the reminder apply there, the other lane rows do not. It has not been tested on a real Windows computer yet. Scratch storage also has a Windows implementation using the scheduled scanner. Native Windows qualification is pending. Every step
 fails open: a lane that is absent, slow or of another version lets the call go
 on, and none of these steps decides a governance verdict. A memory hold is
 applied only after the safety check and the local and per-call checks have let
@@ -84,7 +84,7 @@ the call through.
 |---|---|---|---|
 | Lease gate before a heavy shell command | `PreToolUse` on `Bash` | `PreToolUse` on its shell tools (`shell`, `exec_command`, `local_shell`) | `PreToolUse` on its shell tool |
 | Renew leases and pass on the lane's questions | `PostToolUse`, `UserPromptSubmit` (as `additionalContext`) | `PostToolUse`, `UserPromptSubmit` | `UserPromptSubmit`, `PreLLMCall` (its `PostToolUse` is async, so it only renews there) |
-| Run marker and process limit | `SessionStart`, through `CLAUDE_ENV_FILE` | none: it would have to change the command, and saved permission rules would stop matching | none, for the same reason |
+| Run marker and process limit (not on Windows) | `SessionStart`, through `CLAUDE_ENV_FILE` | none: it would have to change the command, and saved permission rules would stop matching | none, for the same reason |
 | Refuse an unchanged retry of a command that ran away | `PreToolUse` | `PreToolUse` | `PreToolUse` |
 | Tell the agent that a command was stopped | `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` | `PostToolUse`, `UserPromptSubmit` | `UserPromptSubmit`, `PreLLMCall` |
 | Remind once of an unfixed runaway | in the `Stop` hold (queued in Personal mode) | same | same |
@@ -123,13 +123,14 @@ built but not tested.
 - A missing hook, model call, tool result or file event does not prove that nothing happened. Catalyst never synthesizes a successful result from silence.
 - Native hooks and model-call lanes cover different surfaces. Compaction signals do not reveal what was discarded. Subagent boundaries do not supply a complete process tree.
 - The macOS relay depends on system proxy participation. A client can bypass it. Filesystem access by other processes running as the developer remains outside this boundary.
+- The local telemetry and Relay ports (8789 and 8790) are fixed, because each tool’s settings and the macOS proxy setting name them. On a computer that several people sign in to, another account can hold a port while the service is down and receive that tool’s telemetry, or serve a different proxy script. Setup, `openbox doctor` and `openbox status` check that the telemetry listener is yours, and `openbox relay` checks the Relay’s certificate. They report a stranger. They cannot stop a tool from sending to it. After a return to a release from before this check, that release’s own service is reported as a stranger too, because it cannot answer; update Catalyst, or delete `telemetry-listener.key` from the Catalyst home. Both ports also refuse requests addressed to any name but this computer’s, so a tool in a container that exports to `host.docker.internal` is not recorded. Use Relay only on a Mac that one person uses.
 - Muse’s gated hooks install a deny-only `onFailure` handler for crashes, timeouts and invalid answers. Missing or rejected hooks, a missing failure handler or oversized events can still leave a gap. Its session-log reconciliation can record this gap after the fact. Recorded fixtures and manual observations do not establish current live parity.
 
 ## 4. Enforcement posture
 
 ### Personal mode
 
-Catalyst checks active rules, goal alignment, protected paths and runtime security before dispatch. A first denial holds the action. For eligible findings Catalyst offers a correction first. Repeating the same action starts the usual review. Claude Code also accepts numbered replies in a background session’s main chat. This exception does not extend to print or SDK runs. Depending on the finding and the **Let my agent decide** setting, the acting agent or developer may authorize a matching retry. Reviewable security findings include an outbound personal-data transfer and a blocking bundled ATR match from a complete scan. The agent cannot release protected-path denials or explicit exact rule blocks. With that setting off, releasing an exact block requires separate system confirmation. Ordinary **Ask Me** rules are eligible for agent review only when it is on. Native permissions still apply. [Agent decisions for Catalyst denials](operations.md#agent-decisions-for-catalyst-denials)
+Catalyst checks active rules, goal alignment, protected paths and runtime security before dispatch. A first denial holds the action. For eligible findings Catalyst offers a correction first. Repeating the same action starts the usual review, or runs with a warning when only a [rule from the chat](operations.md#rules-from-the-chat) without a critical effect held it. Claude Code also accepts numbered replies in a background session’s main chat. This exception does not extend to print or SDK runs. Depending on the finding and the **Let my agent decide** setting, the acting agent or developer may authorize a matching retry. Reviewable security findings include an outbound personal-data transfer and a blocking bundled ATR match from a complete scan. The agent cannot release protected-path denials or explicit exact rule blocks. With that setting off, releasing an exact block requires separate system confirmation. Ordinary **Ask Me** rules are eligible for agent review only when it is on. Native permissions still apply. [Agent decisions for Catalyst denials](operations.md#agent-decisions-for-catalyst-denials)
 
 Claude Code and Codex receive the decision context where supported. Muse
 receives an ALLOW reason on its next context-capable hook when the tool event
@@ -162,6 +163,18 @@ Catalyst runs applicable exact rules locally. Jev evaluates eligible semantic ru
 
 An exact rule set to `warn` never holds a match: the action proceeds with a warning that names the rule. An exact check that cannot evaluate the action holds it whatever the rule's action, because it cannot rule the action out. An exact `block` or asking rule holds a match.
 
+### Rules that read earlier actions
+
+An exact rule can read the session's earlier actions, for example "run the tests before committing". An action counts once the agent reports that it ran. A refused action never counts.
+
+| Agent | Action that ran | Action that failed | Refused action |
+|---|---|---|---|
+| Claude Code | Counted on `PostToolUse` | Counted on `PostToolUseFailure` | Not counted |
+| Codex | Counted on `PostToolUse`, also when a command still runs in the background | Counted: Codex reports it like a success | Not counted |
+| Muse Code | Counted on `PostToolUse` | Counted on `PostToolUseFailure` | Not counted |
+
+No rule can tell whether an earlier command succeeded, so a failed test run satisfies "run the tests". A missing action is never read as proof that it did not happen. The check then cannot be evaluated: Catalyst holds the action, and an organization rule follows its own unavailable policy. This happens when the evidence is gone past the last 200 actions, 128 KiB of text or 24 hours, after a session is resumed, and for text that was not kept. In a long session, a rule of the form "after X, never Y" can hold every Y. Codex sessions excluded from recording keep no text, so such a rule usually cannot be decided there. [Fields and limits](../internal/constraints/checkinput/README.md#earlier-calls) · [What is stored](data-and-privacy.md#earlier-actions-for-rules)
+
 A probation rule records what it would have done without holding the action. Workflow reminders supply context. A background Jev review is advisory. For a live Catalyst security check, an uncertain ATR or Proof finding can request one synchronous Jev decision. A risk result holds under Enforce and warns under Monitor. A safe result clears only the uncertainty. Off skips that check. A timeout, unavailable worker, full queue or inconclusive score records a gap. With a locked check or Lockdown the gap also holds under Enforce or warns under Monitor. Without either, an outage or timeout adds no notice. An inconclusive score warns the agent and lets the action run, except for a match on MCP shell syntax alone, which stays quiet. The answer window is at most eight seconds. A lane without a review channel retains its native enforcement behavior. A deterministic protection or organization policy can still deny the same call. [Rule outcomes](../internal/adapters/common/hookflow/catalyst-action.go) · [Review and retry](operations.md#agent-decisions-for-catalyst-denials)
 
 ### What the Proof readers see
@@ -179,7 +192,9 @@ The readers classify one tool call from its own arguments. Claude Code, Codex an
 
 The home folder comes from the managed runtime. `$HOME` in a POSIX shell command, or a variable set from it, resolves to that folder. The working directory comes from the provider and only resolves relative names. It never makes a target safe. A live check follows links, so a sample folder that links to a credential file is still a credential read. The hosts do not supply an authenticated identity for a database or a cloud account, or a verified list of active agent files. Checks that need them do not run.
 
-Deleting the home folder or one of its main personal folders, such as Documents, is a finding. So is writing a macOS login item. Deleting a folder deeper inside or removing a login item is not. Self-protection denies a change to the Catalyst data folder from a POSIX shell, a file tool or the native PowerShell tool. It also refuses the same `openbox` commands in PowerShell as in a POSIX shell, and changes to a repository rule file under the same conditions. In PowerShell it does not read encoded commands or script files.
+Deleting the home folder or one of its main personal folders, such as Documents, is a finding. So is writing a macOS login item. Deleting a folder deeper inside or removing a login item is not. Self-protection denies a change to the Catalyst data folder from a POSIX shell, a file tool or the native PowerShell tool. It also refuses the same `openbox` commands in PowerShell as in a POSIX shell, and changes to a repository rule file under the same conditions. In PowerShell it also reads a literal encoded command, a script file up to 256 KiB, a list or table that the command splats, and a change to `OPENBOX_MODE`. It cannot read encoded text or a splatted table that is only known when the command runs, a relative script path after a change of folder, or a script file that does not exist yet.
+
+An upload of a certificate file is a finding when the file also holds a private key, whatever its name says. A key in a sample folder of the project, such as `testdata`, is not one, because projects keep throwaway keys for their tests. A real key that is copied there is missed at the upload. Reading it from its own folder is still checked.
 
 A text rule can match a command that does nothing dangerous. For a [short list of closed forms](../internal/safety/proof/assemble/review.go), the readers prove what the whole call does and clear the named matches. Examples are a command that only prints text, a syntax check of a sudo policy and an SSH login. The match stays in the local record. Any other match on the same call still decides, and an organization that blocks the rule keeps its block.
 

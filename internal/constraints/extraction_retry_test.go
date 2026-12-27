@@ -56,6 +56,24 @@ func TestFailedExtractionRetriesWithGrowingDelay(t *testing.T) {
 	}
 }
 
+// A reading that waits for its turn and then uses all of its time is still in
+// flight. One that recorded nothing after that was stopped, so it is retried.
+func TestExtractionIsInFlightUntilItsWaitAndReadingTimePass(t *testing.T) {
+	isolate(t)
+	const sid = "sess-stopped"
+	at := time.Date(2026, 12, 6, 3, 0, 0, 0, time.UTC)
+	pinClock(t, at)
+	rev := mustQueue(t, sid, demoPrompt)
+	pinClock(t, at.Add(lms.ExtractionWait+lms.ExtractionDeadline))
+	if _, ok := ClaimExtractionRetry(sc(sid)); ok {
+		t.Fatal("a reading within its limits was retried")
+	}
+	pinClock(t, at.Add(lms.ExtractionLimit+extractionGrace+time.Second))
+	if got, ok := ClaimExtractionRetry(sc(sid)); !ok || got != rev {
+		t.Fatalf("a stopped reading was not retried: rev=%d ok=%v", got, ok)
+	}
+}
+
 // A retry that succeeds applies the prompt exactly as the first attempt
 // would have.
 func TestRetriedExtractionApplies(t *testing.T) {

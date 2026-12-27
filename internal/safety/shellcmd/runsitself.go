@@ -1,6 +1,7 @@
 package shellcmd
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -53,12 +54,7 @@ func RunsOnlyItself(c Call) bool {
 // script, given on the command line, neither runs a command nor writes a
 // file: sedReadsOnly without its refusal of -i.
 func sedRunsOnlyItself(c Call) bool {
-	script, literal, fromFile, _ := sedParts(c)
-	if !c.Literal || !literal || fromFile {
-		return false
-	}
-	writes, _, runs, ok := sedScript(script)
-	return ok && !runs && len(writes) == 0
+	return c.Literal && !sedRunsUnread(c) && !slices.ContainsFunc(sedReadings(c), func(r sedReading) bool { return len(r.writes) > 0 })
 }
 
 // RunsAsNamed reports a call whose program is the one its name says, with

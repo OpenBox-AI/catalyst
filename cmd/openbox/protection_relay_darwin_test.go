@@ -40,12 +40,12 @@ func TestProtectionManagedRelayResumeWithoutRetiredRoot(t *testing.T) {
 			return nil, nil
 		}
 	}
-	if plan, err := a.resumeProtectionRelay(home, userHome, saved); err == nil || plan != "" {
+	if plan, err := a.resumeProtectionRelay(home, userHome, saved); err == nil || plan.Path != "" {
 		t.Fatal("changed VPN accepted")
 	}
 	url = "(null)"
 	plan, err := a.resumeProtectionRelay(home, userHome, saved)
-	if err != nil || plan == "" {
+	if err != nil || plan.Path == "" {
 		t.Fatalf("plan %q %v", plan, err)
 	}
 	entry, err := activation.LoadSystemEntry(userHome)

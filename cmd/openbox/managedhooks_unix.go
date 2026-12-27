@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -47,10 +48,107 @@ var canAdminister = func() bool {
 	return err == nil && slices.Contains(groups, "80") // admin
 }
 
-// elevateAdminApply runs `openbox admin-apply --plan <plan>` as root with
-// sudo, in the developer's own terminal. Without a terminal on macOS the
-// desktop app's administrator dialog runs it instead.
-func elevateAdminApply(a *app, plan string) (elevation, string) {
+// sudoPaths are where the system keeps sudo. PATH is never asked: a program
+// earlier on it would be given the developer's password.
+var sudoPaths = []string{"/usr/bin/sudo", "/run/wrappers/bin/sudo"}
+
+func sudoPath() (string, error) {
+	for _, path := range sudoPaths {
+		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() {
+			return path, nil
+		}
+	}
+	return "", errors.New("this system has no sudo at " + strings.Join(sudoPaths, " or "))
+}
+
+// adminApplyScript is what root runs from a terminal. The running CLI is
+// usually ~/.local/bin/openbox, which the governed agent can replace while
+// sudo asks for the password, so root copies it into a folder only root can
+// change, checks the copy, and runs that.
+//
+// Arguments: the folder to work in, the CLI, its SHA-256, the code
+// requirement it must meet (empty for none), then the CLI's own arguments.
+const adminApplyScript = `set -eu
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+umask 077
+work=$1 exe=$2 want=$3 requirement=$4
+shift 4
+d=
+# A shell that a signal kills skips its EXIT trap in dash, so a signal exits.
+trap '[ -z "$d" ] || rm -rf "$d"' EXIT
+trap 'exit 1' HUP INT TERM
+d=$(mktemp -d "$work/openbox-admin.XXXXXX")
+cp "$exe" "$d/openbox"
+chmod 700 "$d/openbox"
+if [ -x /usr/bin/shasum ]; then got=$(/usr/bin/shasum -a 256 < "$d/openbox"); else got=$(sha256sum < "$d/openbox"); fi
+if [ "${got%% *}" != "$want" ]; then
+  echo "error: $exe changed after you started it, so it was not run as an administrator" >&2
+  exit 1
+fi
+if [ -n "$requirement" ]; then
+  /usr/bin/codesign --verify --strict -R="$requirement" "$d/openbox"
+fi
+for lib in "${exe%/*}/libopenbox-relay.dylib" "${exe%/*}/../Resources/libopenbox-relay.dylib"; do
+  if [ -f "$lib" ] && [ ! -L "$lib" ]; then cp -P "$lib" "$d/libopenbox-relay.dylib"; break; fi
+done
+"$d/openbox" "$@"
+`
+
+// adminApplyShell is the /bin/sh command line that applies plan as root with a
+// checked copy of the running CLI.
+func adminApplyShell(plan activation.AdminPlanRef) ([]string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	digest, err := runningEngineDigest()
+	if err != nil {
+		return nil, fmt.Errorf("reading the running CLI: %w", err)
+	}
+	work, requirement := "/var/lib", ""
+	if runtime.GOOS == "darwin" {
+		work = "/private/tmp"
+		// A development build has no team to require. Its hash still binds the
+		// copy, and install_engine asks for the administrator's pin.
+		if confirm.TeamIDLinked() {
+			if requirement, err = confirm.EngineRequirement(""); err != nil {
+				return nil, err
+			}
+		}
+	}
+	args := append([]string{"-c", adminApplyScript, "openbox-admin", work, exe, digest, requirement}, adminApplyArgs(plan)...)
+	if plan.Purpose == activation.AdminPurposeUpdateEngine {
+		// Root runs a copy, so it is told which package the plan's engine is from.
+		args = append(args, "--desktop-bundle", exe)
+	}
+	return args, nil
+}
+
+// runningEngineDigest is the SHA-256 of the program this process runs. Linux
+// names the running file itself, whatever has since been put at its path;
+// macOS has only the path.
+func runningEngineDigest() (string, error) {
+	path := "/proc/self/exe"
+	if runtime.GOOS != "linux" {
+		var err error
+		if path, err = os.Executable(); err != nil {
+			return "", err
+		}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	sum, err := fileSum(f)
+	return hex.EncodeToString(sum), err
+}
+
+// elevateAdminApply applies plan as root with sudo, in the developer's own
+// terminal. Without a terminal on macOS the desktop app's administrator
+// dialog runs it instead.
+func elevateAdminApply(a *app, plan activation.AdminPlanRef) (elevation, string) {
 	in, isFile := a.stdin.(*os.File)
 	if a.machine || !isFile || !term.IsTerminal(int(in.Fd())) {
 		// The app's administrator dialog takes any administrator's name and
@@ -65,12 +163,16 @@ func elevateAdminApply(a *app, plan string) (elevation, string) {
 	if !canAdminister() {
 		return elevationNotAdmin, ""
 	}
-	exe, err := os.Executable()
+	sudo, err := sudoPath()
+	if err != nil {
+		return elevationFailed, err.Error()
+	}
+	shell, err := adminApplyShell(plan)
 	if err != nil {
 		return elevationFailed, err.Error()
 	}
 	fmt.Fprintln(a.stderr, "OpenBox installs its hooks in files only an administrator can change. sudo asks for your password:")
-	cmd := exec.Command("sudo", "-p", "Password for %u: ", "--", exe, "admin-apply", "--plan", plan)
+	cmd := exec.Command(sudo, append([]string{"-p", "Password for %u: ", "--", "/bin/sh"}, shell...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, a.stderr, a.stderr
 	if err := cmd.Run(); err != nil {
 		var exit *exec.ExitError
@@ -174,6 +276,42 @@ func checkAdminCopy(f *os.File, fi os.FileInfo) error {
 // copied.
 var verifyEngineCopy = verifyEngineSignature
 
+// verifyEngineCandidate checks an engine copy before it is put in place. On
+// Linux, which has no code signatures, the copy must be the very program root
+// is running, whose hash was taken from the CLI the developer started
+// (adminApplyScript): a file the plan names, or one swapped in its place, is
+// not installed. That does not show who published it. install.sh checks the
+// release attestation when it downloads the CLI, and the install trusts the
+// CLI as far as that.
+var verifyEngineCandidate = func(path string) error {
+	if runtime.GOOS == "linux" {
+		return checkRunningEngine(path)
+	}
+	return verifyEngineCopy(path)
+}
+
+// checkRunningEngine requires the file at path to hold the program this
+// process runs.
+func checkRunningEngine(path string) error {
+	want, err := runningEngineDigest()
+	if err != nil {
+		return fmt.Errorf("reading the running CLI: %w", err)
+	}
+	f, _, err := openEngineFile(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	got, err := fileSum(f)
+	if err != nil {
+		return err
+	}
+	if hex.EncodeToString(got) != want {
+		return errors.New("refusing the engine: it is not the OpenBox CLI the administrator step runs")
+	}
+	return nil
+}
+
 // engineCodesign is the codesign the engine checks run; a seam so a test can
 // stand in for the tool.
 var engineCodesign confirm.Codesign = confirm.ExecCodesign
@@ -190,8 +328,8 @@ const engineCheckTimeout = time.Minute
 // developer's account did to it meanwhile, only an engine OpenBox signed is
 // put where the hooks run it.
 //
-// Linux has no code signatures: the engine is the file the developer's own
-// install put on their PATH, trusted as that install is.
+// Linux has no code signatures, so there it proves nothing; see
+// verifyEngineCandidate for what an install checks instead.
 func verifyEngineSignature(path string) error {
 	if runtime.GOOS != "darwin" {
 		return nil

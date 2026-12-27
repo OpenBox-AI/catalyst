@@ -180,7 +180,7 @@ async fn invoke(
             &crate::argv::Command { argv, mutating },
             input,
             |line| {
-                app.state::<crate::admin::AdminPlans>().record_line(&line);
+                app.state::<crate::admin::AdminPlans>().record_line(MENU_ID, &line);
                 if let Ok(doc) = serde_json::from_str::<Value>(&line) {
                     match doc["event"].as_str() {
                         Some("error") if pausing && doc["code"] == "not_confirmed" => {
@@ -442,7 +442,7 @@ async fn change(
             return Ok(());
         }
         let step = async {
-            crate::admin::apply_protection_plan(app, path).await?;
+            crate::admin::apply_protection_plan(app, path, if is_pause(action) { "deactivate" } else { "activate" }).await?;
             invoke(
                 app,
                 vec![

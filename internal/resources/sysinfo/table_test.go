@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/runaway"
 )
@@ -97,7 +98,11 @@ func TestProcInfoReadsTheRunMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { in.Close(); _ = cmd.Wait() }()
+	// Linux can show a process with no environment for a moment after it starts its program.
 	info, ok := ReadProcInfo(cmd.Process.Pid)
+	for end := time.Now().Add(5 * time.Second); info.Run == "" && time.Now().Before(end); time.Sleep(time.Millisecond) {
+		info, ok = ReadProcInfo(cmd.Process.Pid)
+	}
 	if !ok || info.Run != "s1.42" || info.Env[RunEnv] != "" {
 		t.Errorf("run %q (kept for a restart: %q), ok=%v", info.Run, info.Env[RunEnv], ok)
 	}

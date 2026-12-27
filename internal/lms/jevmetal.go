@@ -38,9 +38,9 @@ func (m *jevMetal) close() {
 
 func (m *jevMetal) promote(g *jevGPU, candidate *jevNativeSession) {
 	m.ready = nil
-	if candidate == nil {
+	if delay := candidate.warmFailure(); delay > 0 {
 		if m.cancel != nil {
-			m.retry = g.now().Add(jevRetryDelay)
+			m.retry = g.now().Add(delay)
 			m.retire()
 		}
 		return
@@ -69,7 +69,9 @@ func (m *jevMetal) prepare(g *jevGPU, pending int) {
 	m.cancel = cancel
 	ready := make(chan *jevNativeSession, 1)
 	m.ready = ready
-	go func() { ready <- g.warm(ctx, g.path, jevWarmTimeout) }()
+	// The primary has already proved this GPU and driver. Repeat only one
+	// reference while it is busy.
+	go func() { ready <- g.warm(ctx, g.path, jevWarmTimeout, jevReferences[:1]) }()
 }
 
 // Give CPU overflow a chance to release its allocation before tearing

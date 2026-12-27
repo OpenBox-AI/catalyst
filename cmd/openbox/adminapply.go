@@ -15,7 +15,8 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/transport"
 )
 
-// `openbox admin-apply --plan <path> --json` is the privileged half of a
+// `openbox admin-apply --plan <path> --plan-sha256 <hash> --purpose <purpose>
+// --json` is the privileged half of a
 // system-proxy or CA-trust change the app could not ask sudo for, and of
 // every install or removal of OpenBox's administrator-owned hooks
 // (applyHooksPlan, which re-derives every entry from code). The app
@@ -51,8 +52,11 @@ func (a *app) runAdminApply(args []string) int {
 	recoverEngine := fs.Bool("desktop-recover", false, "apply the confirmed Desktop protection recovery")
 	devPin := fs.String("desktop-dev-pin", "", "identity of the staged Desktop development engine")
 	planPath := fs.String("plan", "", "the admin plan that openbox init or openbox uninstall wrote (required)")
+	planSHA256 := fs.String("plan-sha256", "", "the SHA-256 of the plan that was approved (required)")
+	purpose := fs.String("purpose", "", "what the approved plan is for (required)")
+	minimum := fs.String("minimum-version", "", "refuse to run as a build older than this")
 	fs.Usage = func() {
-		fmt.Fprintln(a.stderr, "usage: openbox admin-apply --plan <path> --json")
+		fmt.Fprintln(a.stderr, "usage: openbox admin-apply --plan <path> --plan-sha256 <hash> --purpose <purpose> --json")
 		fmt.Fprintln(a.stderr, "Applies the system proxy, CA trust or managed hooks change a plan names. Runs as an administrator; the install or the OpenBox app runs it.")
 		fs.PrintDefaults()
 	}
@@ -68,8 +72,16 @@ func (a *app) runAdminApply(args []string) int {
 	if err := a.adminApplyPrivileged(); err != nil {
 		return a.machineError("not_root", exitUsage, err.Error())
 	}
+	if err := checkMinimumVersion(currentVersionInfo(), *minimum); err != nil {
+		return a.machineError("old_cli", exitError, err.Error())
+	}
 	ap, err := loadRootAdminPlan(*planPath)
 	if err != nil {
+		return a.machineError("bad_plan", exitError, err.Error())
+	}
+	// The file could be rewritten while the system asked for a password: only
+	// the plan that was approved is applied, never one found in its place.
+	if err := ap.CheckRef(activation.AdminPlanRef{Path: *planPath, SHA256: *planSHA256, Purpose: *purpose}); err != nil {
 		return a.machineError("bad_plan", exitError, err.Error())
 	}
 	if *recoverEngine != (ap.Purpose == activation.AdminPurposeRecoverEngine) {
@@ -127,6 +139,24 @@ func (a *app) runAdminApply(args []string) int {
 	}
 	a.setResult("plan", ap.Path)
 	return exitOK
+}
+
+// checkMinimumVersion refuses to act as root in a build older than the one the
+// desktop app carries. An older release is genuinely signed, so the signature
+// check alone would let it back in with whatever a later one fixed.
+func checkMinimumVersion(own versionInfo, minimum string) error {
+	if minimum == "" {
+		return nil
+	}
+	floor, ok := engineVersionOf(minimum, own.BuildChannel)
+	if !ok || floor.sem == nil {
+		return fmt.Errorf("the minimum version %q is not a version", minimum)
+	}
+	self, ok := engineVersionOf(own.Version, own.BuildChannel)
+	if !ok || self.olderThan(floor) {
+		return fmt.Errorf("this OpenBox CLI, version %s, is older than the app that started it (%s); reinstall Catalyst", own.Version, minimum)
+	}
+	return nil
 }
 
 // rootCopyOfCA re-derives the transport CA from the plan owner's home,

@@ -294,7 +294,7 @@ func (a *app) desktopManagedEngineAction(update, recover bool) int {
 	if err != nil {
 		return a.errorf("could not prepare the protection update: %v", err)
 	}
-	outcome, detail := elevateFn(a, plan.Path)
+	outcome, detail := elevateFn(a, plan.Ref())
 	switch outcome {
 	case elevationNeedsApp:
 		return a.printDocument(map[string]any{"event": "result", "ok": true, "plan_path": plan.Path})

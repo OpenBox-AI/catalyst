@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -69,6 +70,12 @@ func (a *app) runDoctorReport() int {
 
 	fmt.Fprintf(a.stdout, "Approvals (what an agent could still forge here)\n")
 	a.reportApprovalLimits()
+	// The JSON report carries this as a finding with its fix instead.
+	if a.doctor == nil && len(installedTools()) > 0 {
+		if reason := jevKeyProblem(); reason != "" {
+			a.wrapRow("Jev", "OFF: %s %s (%s)", jevOffSummary, jevOffFix, reason)
+		}
+	}
 
 	fmt.Fprintf(a.stdout, "Posture (what decides a call on this machine)\n")
 	flags := p.Flags()
@@ -200,6 +207,7 @@ func (a *app) runDoctorReport() int {
 	}
 	a.reportMuse()
 	a.reportLMS()
+	a.reportLocalScorer()
 	if !standalone {
 		a.reportOrgConstraints()
 		a.reportCloudSafety()
@@ -802,6 +810,9 @@ func (a *app) reportLanes() {
 			lane.inPath = pacCommitted || lane.inPath
 		}
 		lane.listening, _ = portOccupied(lane.addr)
+		if lane.name == "telemetry" && lane.listening && telemetryListenerFn(lane.addr) == listenerForeign {
+			lane.listening, lane.foreign = false, true
+		}
 		if !lane.healthy(undecidable) {
 			unhealthy = append(unhealthy, lane)
 			continue
@@ -831,7 +842,11 @@ func (a *app) reportLanes() {
 			}
 		} else if caPath, _ := transport.CAPaths(openboxHome); fileExists(caPath) {
 			a.row("relay CA", "%s", caPath)
-			if ca, err := transport.LoadOrCreateCA(openboxHome); err == nil && transport.CANeedsReissue(ca) {
+			ca, err := transport.LoadOrCreateCA(openboxHome)
+			if errors.Is(err, transport.ErrCAPermissions) {
+				a.row("WARNING", "%v", err)
+			}
+			if err == nil && transport.CANeedsReissue(ca) {
 				a.row("WARNING", "legacy constrained CA: %s tunnelled, not intercepted, until it is "+
 					"re-issued: re-run `openbox init` to re-issue it, then restart the tool",
 					strings.Join(legacyTunnelledHosts(ca), ", "))
@@ -854,6 +869,8 @@ func (a *app) reportLanes() {
 		a.row("configured", "%s", lane.configured(settingsPath, election.Routed))
 		if lane.listening {
 			a.row("reachable", "yes (%s)", lane.addr)
+		} else if lane.foreign {
+			a.row("reachable", "NO; %s", foreignTelemetry(lane.addr))
 		} else {
 			a.row("reachable", "NO; nothing is listening on %s", lane.addr)
 			if lane.routed {
@@ -864,7 +881,7 @@ func (a *app) reportLanes() {
 		// Codex's two lanes are elected from config.toml and the system-PAC record
 		// and reported in their own section below. The literal "claude-code" here
 		// is therefore not a missed provider case.
-		if election.Elected == activation.Lane(lane.name) && !lane.listening {
+		if election.Elected == activation.Lane(lane.name) && !lane.listening && !lane.foreign {
 			a.row("WARNING", "this lane is ELECTED but nothing is listening, so NO lane is emitting")
 			a.row("", "model-call turns on this machine. If you did not install it, something")
 			a.row("", "else set its env keys; the election reads where the tool is routed,")
@@ -990,6 +1007,10 @@ func (a *app) reportCodexLane() {
 		a.row("elected", "%s; %s", election.Elected, election.Reason)
 	}
 	listening, _ := portOccupied(telemetry.DefaultAddr)
+	if listening && telemetryListenerFn(telemetry.DefaultAddr) == listenerForeign {
+		a.row("reachable", "NO; %s", foreignTelemetry(telemetry.DefaultAddr))
+		return
+	}
 	if listening {
 		a.row("reachable", "yes (%s)", telemetry.DefaultAddr)
 		return
@@ -1179,6 +1200,8 @@ type laneCheck struct {
 	routed    bool
 	inPath    bool
 	listening bool
+	// foreign: another program holds the port, so listening is false.
+	foreign bool
 	// usedBy names the tools other than Claude Code that use this lane through
 	// their own config.
 	usedBy []string

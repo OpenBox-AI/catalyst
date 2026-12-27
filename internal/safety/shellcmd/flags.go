@@ -14,6 +14,9 @@ type flagTable struct {
 	// modeOperands: a dash word holding a letter the table does not know is an
 	// operand (`chmod -x file`, `chmod -R go-w dir`).
 	modeOperands bool
+	// operandsLast: the program reads no option after its first operand (BSD
+	// getopt), so every later word is an operand.
+	operandsLast bool
 	// abbrev: the program takes a unique prefix of a long option for the
 	// option (GNU getopt_long, git, Python's optparse and argparse).
 	abbrev bool
@@ -79,6 +82,11 @@ func (t *flagTable) withModeOperands() *flagTable {
 	return t
 }
 
+func (t *flagTable) withOperandsLast() *flagTable {
+	t.operandsLast = true
+	return t
+}
+
 func (t *flagTable) withAbbrev() *flagTable {
 	t.abbrev = true
 	return t
@@ -123,7 +131,7 @@ var tables = map[string]*flagTable{
 	"mkdir":    newTable("p v m", "parents=p verbose=v mode=m", "m"),
 	"touch":    newTable("a m c h t d r f", "date=d reference=r time no-create=c", "t d r time"),
 	"tee":      newTable("a i p", "append=a ignore-interrupts=i", ""),
-	"sed": newTable("i e f E r n s u z l", "in-place=i expression=e file=f regexp-extended=E quiet=n silent=n separate=s null-data=z", "e f l").
+	"sed": newTable("i I=i e f E r n s u z l a b", "in-place=i expression=e file=f regexp-extended=E quiet=n silent=n separate=s null-data=z zero-terminated=z unbuffered=u line-length=l binary=b posix debug sandbox follow-symlinks", "e f l").
 		withAttached("i"),
 	"curl": newTable("F=form d=data T=upload-file o=output H=header X=request u=user A=user-agent e=referer b=cookie c=cookie-jar x=proxy w=write-out m=max-time K=config E=cert r=range Y=speed-limit y=speed-time z=time-cond C=continue-at Q=quote U=proxy-user t=telnet-option s=silent S=show-error L=location f=fail k=insecure v=verbose O=remote-name I=head i=include G=get N=no-buffer g=globoff q j J R B l n p M V h a 0 1 2 3 4 6",
 		"form form-string data data-binary data-raw data-urlencode data-ascii json upload-file output header request user user-agent referer cookie cookie-jar proxy noproxy url write-out max-time config cert key cacert range connect-timeout retry retry-delay retry-max-time resolve connect-to output-dir unix-socket interface limit-rate max-filesize oauth2-bearer proxy-user continue-at quote telnet-option speed-limit speed-time time-cond silent show-error location fail insecure verbose remote-name head include get no-buffer globoff compressed",
@@ -233,6 +241,7 @@ func parseFlags(t *flagTable, words []string, lit []bool, base int, into *flagRe
 		idx := base + i
 		if !lit[i] || endFlags || w == "-" || !strings.HasPrefix(w, "-") {
 			into.addOperand(w, idx)
+			endFlags = endFlags || t != nil && t.operandsLast
 			continue
 		}
 		if w == "--" {

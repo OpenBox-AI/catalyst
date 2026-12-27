@@ -16,7 +16,8 @@ const (
 	IntentUnavailable = "unavailable"
 	IntentMissingPlan = "missing_plan"
 
-	maxRecentIntentTurns = 32
+	maxRecentIntentTurns   = 32
+	maxRecentIntentPrompts = 64
 )
 
 // IntentCapture records the most recent gated developer submission. Only
@@ -26,7 +27,11 @@ type IntentCapture struct {
 	Source         string `json:"source,omitempty"`
 	PromptRevision int    `json:"prompt_revision"`
 
-	RecentTurns      []string `json:"recent_turns,omitempty"`
+	RecentTurns []string `json:"recent_turns,omitempty"`
+	// RecentPrompts are the keys of the submissions already read. A message
+	// typed while the agent works carries the running turn's id, so only the
+	// turn and the text together tell a new message from a repeat.
+	RecentPrompts    []string `json:"recent_prompts,omitempty"`
 	PromptKey        string   `json:"prompt_key,omitempty"`
 	StagedExpansion  string   `json:"staged_expansion,omitempty"`
 	ExpansionMatched bool     `json:"expansion_matched,omitempty"`
@@ -34,7 +39,7 @@ type IntentCapture struct {
 
 // OnlyPromptMatches verifies the one recorded submission without retaining its text.
 func (i *IntentCapture) OnlyPromptMatches(text string) bool {
-	return i != nil && len(i.RecentTurns) == 1 &&
+	return i != nil && len(i.RecentTurns) == 1 && len(i.RecentPrompts) <= 1 &&
 		i.PromptKey == intentKey(i.RecentTurns[0]+strings.TrimSpace(text))
 }
 
@@ -46,23 +51,32 @@ func (i *IntentCapture) Submitted(id string) bool {
 	return i != nil && turn != "" && slices.Contains(i.RecentTurns, turn)
 }
 
+// submitted reports whether the submission with this key was already read. A
+// state written before RecentPrompts existed knows its newest one only.
+func (i *IntentCapture) submitted(key string) bool {
+	return key != "" && (key == i.PromptKey || slices.Contains(i.RecentPrompts, key))
+}
+
 // QueueIntent records an allowed developer submission and queues its redacted
-// extraction input atomically. missingPlan records that the developer asked
-// for a plan OpenBox could not read: input is then the developer's own words,
-// queued like any prompt, and the status says the plan is missing. An empty
-// input queues nothing.
+// extraction input atomically. The same text delivered again in one turn is
+// dropped; another text in that turn is another submission. missingPlan
+// records that the developer asked for a plan OpenBox could not read: input is
+// then the developer's own words, queued like any prompt, and the status says
+// the plan is missing. An empty input queues nothing.
 func QueueIntent(scope Scope, id, original, input, source string, missingPlan bool) (int, error) {
 	var revision int
 	turn := intentKey(id)
 	key := intentPromptKey(id, original)
 	s, err := Update(scope, func(s *State) error {
 		intent := intentCapture(s)
-		if turn != "" && slices.Contains(intent.RecentTurns, turn) {
+		if intent.submitted(key) {
 			return nil
 		}
 		if turn != "" {
-			keep := intent.RecentTurns[max(0, len(intent.RecentTurns)-maxRecentIntentTurns+1):]
-			intent.RecentTurns = append(keep, turn)
+			if !slices.Contains(intent.RecentTurns, turn) {
+				intent.RecentTurns = appendRecent(intent.RecentTurns, turn, maxRecentIntentTurns)
+			}
+			intent.RecentPrompts = appendRecent(intent.RecentPrompts, key, maxRecentIntentPrompts)
 		}
 		intent.PromptKey = key
 		intent.ExpansionMatched = key != "" && key == intent.StagedExpansion
@@ -95,18 +109,25 @@ func ObserveIntentExpansion(scope Scope, id, original string) error {
 	if key == "" || strings.TrimSpace(original) == "" {
 		return nil
 	}
-	turn := intentKey(id)
 	_, err := Update(scope, func(s *State) error {
 		intent := intentCapture(s)
 		switch {
 		case key == intent.PromptKey:
 			intent.ExpansionMatched = true
-		case !slices.Contains(intent.RecentTurns, turn):
+		case !intent.submitted(key):
 			intent.StagedExpansion = key
 		}
 		return nil
 	})
 	return err
+}
+
+// appendRecent adds key to the newest max keys.
+func appendRecent(keys []string, key string, max int) []string {
+	if over := len(keys) - max + 1; over > 0 {
+		keys = keys[over:]
+	}
+	return append(keys, key)
 }
 
 func intentCapture(s *State) *IntentCapture {

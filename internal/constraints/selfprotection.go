@@ -21,6 +21,9 @@ type Violation struct {
 	Why string
 	// Help is what the developer can do, as a sentence.
 	Help string
+	// Unread marks a refusal only because a program could not be read: the
+	// same change made in a form OpenBox reads may be allowed.
+	Unread bool
 }
 
 // String is the violation as one line, for logs and test failures.
@@ -122,6 +125,9 @@ const (
 	whyHomeFolder  = "the command names " + subjectHomeFolder
 )
 
+// unreadHelp is the way forward for a program that could not be read.
+const unreadHelp = "If the change is outside OpenBox's own files, make it with your file-editing tool, such as Edit, or run plain python3 with a plain file path"
+
 // ruleSubjects is what each text rule matched, for a reason that says the
 // match was in program text rather than in the command.
 var ruleSubjects = map[string]string{
@@ -139,12 +145,14 @@ var ruleSubjects = map[string]string{
 // inline program, a script the command runs): the program may write
 // anything its code computes, so the rule still refuses, and says that it
 // could not tell where the program writes rather than that the command
-// runs or names what matched. what names the program.
+// runs or names what matched. what names the program. The help names the ways
+// to make the same change that OpenBox can check.
 func (v Violation) opaque(what string) Violation {
 	subject, ok := ruleSubjects[v.Rule]
 	if !ok {
 		return v.within(what + " would change OpenBox")
 	}
 	v.Why = "could not tell where " + what + " writes: OpenBox cannot read program code, and its text names " + subject
+	v.Help, v.Unread = unreadHelp, true
 	return v
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig"
 	"github.com/openbox-ai/openbox-shift-left/internal/decision"
 )
 
@@ -18,7 +19,8 @@ import (
 // Audit frames can use either installed model. The receipt acknowledges
 // admission only, never the outcome of an inference.
 const jevAuditFrame = 2
-const jevAuditAccepted = 1
+
+var jevAuditAccepted = []byte("accepted\n")
 
 // SecurityAuditContentLimit bounds the action sent to a local spare scorer.
 const SecurityAuditContentLimit = atrEvidenceLimit
@@ -67,9 +69,6 @@ func sendSecurityAudit(ctx context.Context, dir, engine string, job securityAudi
 		return err
 	}
 	defer conn.Close()
-	if !trustedJevPeer(conn, engine) {
-		return jevNativeUnavailable()
-	}
 	deadline, ok := ctx.Deadline()
 	if !ok || conn.SetDeadline(deadline) != nil {
 		return jevNativeUnavailable()
@@ -78,14 +77,11 @@ func sendSecurityAudit(ctx context.Context, dir, engine string, job securityAudi
 	if err != nil || len(b) > jevMaxRequestBytes {
 		return jevNativeUnavailable()
 	}
-	frame := make([]byte, 9, len(b)+10)
+	frame := make([]byte, 9, 10+len(b)+len(approvalsig.Challenge{}))
 	wire.BigEndian.PutUint64(frame, uint64(time.Now().Add(4*time.Second).UnixNano()))
 	frame[8] = jevAuditFrame
-	if _, err = conn.Write(append(append(frame, b...), '\n')); err != nil {
-		return err
-	}
-	var receipt [1]byte
-	if _, err = io.ReadFull(conn, receipt[:]); err != nil || receipt[0] != jevAuditAccepted {
+	receipt, err := askJev(conn, engine, frame, b)
+	if err != nil || !bytes.Equal(receipt, jevAuditAccepted) {
 		return jevNativeUnavailable()
 	}
 	return nil

@@ -310,3 +310,36 @@ func TestInitSetsUpTheApprovalKeyInTheSameStep(t *testing.T) {
 		t.Fatalf("a second install asked again or made a new key: %d steps, %d adds", *prompts, st.adds)
 	}
 }
+
+// A long-lived peer loads the key at start and learns then, not on its first
+// answer, that the item was replaced: readiness alone reports only that an
+// item exists under the pinned account.
+func TestStoreSignerLoadsThePrivateKeyAtStart(t *testing.T) {
+	st := withKeyStore(t)
+	pin := testPin(t)
+	if err := provisionLocal(st, pin); err != nil {
+		t.Fatal(err)
+	}
+	loader, ok := storeSigner(pin.Read).(approvalsig.PrivateLoader)
+	if !ok {
+		t.Fatal("the store signer cannot load its private key without signing")
+	}
+	if err := loader.LoadPrivate(); err != nil {
+		t.Fatalf("load with the provisioned key: %v", err)
+	}
+	pub, err := pin.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Delete(keyAccount(pub)); err != nil {
+		t.Fatal(err)
+	}
+	st.plant(keyAccount(pub), otherKey(t).Seed())
+	replaced := storeSigner(pin.Read)
+	if err := replaced.(approvalsig.Prober).Ready(); err != nil {
+		t.Fatalf("readiness with an item present = %v; this test relies on it reporting ready", err)
+	}
+	if err := replaced.(approvalsig.PrivateLoader).LoadPrivate(); !errors.Is(err, approvalsig.ErrUnavailable) {
+		t.Fatalf("load with the item replaced = %v, want ErrUnavailable", err)
+	}
+}

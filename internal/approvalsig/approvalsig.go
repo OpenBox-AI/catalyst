@@ -127,6 +127,9 @@ func Message(kind string, fields any) ([]byte, error) {
 // Seal signs a record of a kind that is not lasting and returns its
 // signature. A lasting kind is refused: it is sealed only by SealConfirmed.
 func Seal(kind string, fields any) (string, error) {
+	if IsPeerRole(kind) {
+		return "", fmt.Errorf("approvalsig: %s is a peer role; only the exchange that proves the peer signs it (PeerSigner)", kind)
+	}
 	if Lasting(kind) {
 		return "", fmt.Errorf("approvalsig: %s is a lasting kind; it is sealed only after the developer's confirmation (SealConfirmed)", kind)
 	}
@@ -282,18 +285,22 @@ func Ready() error {
 // KeySize is the private key's seed length in bytes.
 const KeySize = ed25519.SeedSize
 
-// PrivateKeySource returns the private key. It is called at most once per
-// successful load; a failure is retried on the next use.
+// PrivateKeySource returns the private key. Once it succeeds it is not called
+// again while the public key stays the same; a failure is retried on the next
+// use.
 type PrivateKeySource func() (ed25519.PrivateKey, error)
 
-// PublicKeySource returns the public key the signatures are checked with.
+// PublicKeySource returns the public key the signatures are checked with. It
+// is called at every use, so it must be cheap and never prompt.
 type PublicKeySource func() (ed25519.PublicKey, error)
 
 // NewEd25519 is a Signer that signs in this process with the private key priv
-// returns and checks with the public key pub returns. Each is loaded on first
-// use and kept for the life of the process, so a store that costs a prompt or
-// a round trip is reached once; a process that only checks never loads the
-// private key. A nil priv makes a checker that cannot sign.
+// returns and checks with the public key pub returns. The private key is
+// loaded on first use and kept while pub still names it, so a store that
+// costs a round trip is reached once, and a process that outlives a new
+// install (the Desktop approval broker, the resource lane) moves to the new
+// key without a restart. A process that only checks never loads the private
+// key. A nil priv makes a checker that cannot sign.
 func NewEd25519(priv PrivateKeySource, pub PublicKeySource) Signer {
 	return &edSigner{priv: priv, pub: pub}
 }
@@ -303,15 +310,9 @@ type edSigner struct {
 	pub  PublicKeySource
 	mu   sync.Mutex
 	sk   ed25519.PrivateKey
-	pk   ed25519.PublicKey
 }
 
 func (e *edSigner) public() (ed25519.PublicKey, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.pk != nil {
-		return e.pk, nil
-	}
 	if e.pub == nil {
 		return nil, ErrUnavailable
 	}
@@ -322,7 +323,6 @@ func (e *edSigner) public() (ed25519.PublicKey, error) {
 	if len(pk) != ed25519.PublicKeySize {
 		return nil, fmt.Errorf("%w: the public key is %d bytes, not %d", ErrUnavailable, len(pk), ed25519.PublicKeySize)
 	}
-	e.pk = pk
 	return pk, nil
 }
 
@@ -333,7 +333,7 @@ func (e *edSigner) private() (ed25519.PrivateKey, error) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.sk != nil {
+	if e.sk != nil && pk.Equal(e.sk.Public()) {
 		return e.sk, nil
 	}
 	if e.priv == nil {
@@ -361,6 +361,13 @@ func (e *edSigner) Sign(msg []byte) (string, error) {
 		return "", err
 	}
 	return SignWith(sk, msg), nil
+}
+
+// LoadPrivate loads the private key and checks it against the pinned public
+// key, signing nothing.
+func (e *edSigner) LoadPrivate() error {
+	_, err := e.private()
+	return err
 }
 
 // Ready loads the public key only: a process that only checks never loads

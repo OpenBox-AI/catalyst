@@ -166,7 +166,8 @@ Use **Rules → Built-in checks → Change…** to review how Catalyst responds.
 Under **Settings → Safety checks**, inspect individual checks. Select an agent
 in **Settings** to review **Goal and chat rules**. If your installation offers
 **Let my agent decide** under **General**, enabling it lets the acting agent
-authorize an eligible retry. It is off by default.
+authorize an eligible retry. It is off by default. [Rules from the chat](operations.md#rules-from-the-chat)
+advise the agent and ask you only about critical effects.
 [Changes that need your confirmation](operations.md#changes-that-lower-protection)
 
 ## Review usage, costs, and delivery lineage

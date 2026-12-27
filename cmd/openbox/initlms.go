@@ -42,12 +42,51 @@ func installedModelProviders() []lms.ProviderStatus {
 	return statuses
 }
 
+// describeProvider is one provider's status on one line of text.
 func describeProvider(p lms.ProviderStatus) string {
-	served := ""
-	if p.Served != "" {
-		served = " · served " + p.Served
+	line := providerName(p) + ": " + providerState(p)
+	if reason := providerReason(p); reason != "" {
+		line += " (" + reason + ")"
 	}
-	return strings.TrimSpace(fmt.Sprintf("%s %s (%s) %s %s", p.Selection.Provider, p.Selection.Model, p.Selection.Effort, p.State, p.Reason)) + served
+	return line
+}
+
+func providerName(p lms.ProviderStatus) string {
+	if p.Selection.Provider == "" {
+		return "inference settings"
+	}
+	return fmt.Sprintf("%s %s (%s)", p.Selection.Provider, p.Selection.Model, p.Selection.Effort)
+}
+
+// providerState words the state for people. JSON output keeps the code.
+func providerState(p lms.ProviderStatus) string {
+	state := "unavailable"
+	switch {
+	case p.State == lms.StateAvailable:
+		state = "available"
+	case p.SignIn == lms.SignedOut:
+		state = "signed out"
+	case p.State == lms.CodeModelNotReady:
+		state = "not ready"
+	case p.State == lms.CodeRateLimited:
+		state = "temporarily unavailable"
+	}
+	if p.Served != "" {
+		state += " · served " + p.Served
+	}
+	return state
+}
+
+// providerReason is why the provider cannot be used, or what to do about it.
+// A failed request that left no message has its code as the reason.
+func providerReason(p lms.ProviderStatus) string {
+	switch {
+	case p.Reason == "" || p.Reason != p.State:
+		return strings.TrimPrefix(p.Reason, p.Selection.Provider+": ")
+	case p.State == lms.CodeRateLimited:
+		return "quota or rate limit reached"
+	}
+	return "the last request to this model failed"
 }
 
 const noInferenceProviders = "no inference providers installed"

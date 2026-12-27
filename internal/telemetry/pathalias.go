@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"io"
 	"maps"
 	"net/http"
 
@@ -38,7 +39,10 @@ var aliasExtensionID = component.NewID(component.MustNewType("openboxpathalias")
 // server looks up by interface): it needs no lifecycle, so Start and Shutdown
 // do nothing.
 type pathAlias struct {
+	addr          string
+	warn          func(string, ...any)
 	launchContext func(context.Context, string) context.Context
+	proof         func(nonce string) string
 }
 
 func (pathAlias) Start(context.Context, component.Host) error { return nil }
@@ -46,7 +50,18 @@ func (pathAlias) Shutdown(context.Context) error              { return nil }
 
 func (p pathAlias) GetHTTPHandler(context.Context) (func(context.Context, http.Handler) (http.Handler, error), error) {
 	return func(_ context.Context, next http.Handler) (http.Handler, error) {
+		var refused refusals
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// First, so a refused request reaches nothing else.
+			if !localRequest(p.addr, r) {
+				refused.log(p.warn, r)
+				http.Error(w, "refused: not a request from this computer", http.StatusForbidden)
+				return
+			}
+			if r.URL.Path == ListenerProofPath && r.Method == http.MethodGet && p.proof != nil {
+				_, _ = io.WriteString(w, p.proof(r.URL.Query().Get("nonce")))
+				return
+			}
 			const header = "X-OpenBox-Launch"
 			values := r.Header.Values(header)
 			if len(values) != 0 {
@@ -73,7 +88,7 @@ func (p pathAlias) GetHTTPHandler(context.Context) (func(context.Context, http.H
 // aliasHost adds the alias middleware to whatever extensions the host has.
 type aliasHost struct {
 	component.Host
-	launchContext func(context.Context, string) context.Context
+	alias pathAlias
 }
 
 func (h aliasHost) GetExtensions() map[component.ID]component.Component {
@@ -81,7 +96,7 @@ func (h aliasHost) GetExtensions() map[component.ID]component.Component {
 	if h.Host != nil {
 		maps.Copy(ext, h.Host.GetExtensions())
 	}
-	ext[aliasExtensionID] = pathAlias{launchContext: h.launchContext}
+	ext[aliasExtensionID] = h.alias
 	return ext
 }
 

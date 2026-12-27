@@ -47,7 +47,7 @@ const (
 	elevationFailed                    // the elevated step ran and failed, or could not start
 )
 
-// elevateFn runs `openbox admin-apply --plan <plan>` as an administrator; a
+// elevateFn runs `openbox admin-apply` on a plan as an administrator; a
 // seam so tests never prompt or touch a system file.
 var elevateFn = elevateAdminApply
 
@@ -169,12 +169,12 @@ func (a *app) runHooksPlan(plan activation.AdminPlan, tools []string) bool {
 	if plan.Purpose == activation.AdminPurposeRemoveHooks {
 		verb, done = "remove", "removed"
 	}
-	switch outcome, detail := elevateFn(a, written.Path); outcome {
+	switch outcome, detail := elevateFn(a, written.Ref()); outcome {
 	case elevationApplied:
 	case elevationNeedsApp:
 		a.adminPending = true
 		fields := map[string]any{"tools": tools}
-		a.hooksAdminStep(fields, written.Path, verb)
+		a.hooksAdminStep(fields, written.Ref(), verb)
 		a.step("managed_hooks", "needs_admin", "needs administrator approval", fields)
 		a.row("hooks", "waiting for an administrator to approve the %s in the OpenBox app", verb)
 		return true
@@ -242,11 +242,9 @@ func stepStatus(status string) string {
 
 // hooksAdminStep adds the hooks plan to the step's fields and to the run's
 // follow-ups, as adminStep does for the system proxy.
-func (a *app) hooksAdminStep(fields map[string]any, plan, verb string) {
+func (a *app) hooksAdminStep(fields map[string]any, plan activation.AdminPlanRef, verb string) {
 	a.adminPlanFields(fields, plan)
-	a.followUp("admin", "approve the "+verb+" of OpenBox's hooks in the administrator-owned settings", map[string]any{
-		"plan": plan, "command": adminCommand(plan),
-	})
+	a.followUp("admin", "approve the "+verb+" of OpenBox's hooks in the administrator-owned settings", adminPlanNames(plan))
 }
 
 // removeManagedHooks takes OpenBox's entries out of every administrator-owned

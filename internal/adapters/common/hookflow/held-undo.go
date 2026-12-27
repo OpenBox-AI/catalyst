@@ -25,6 +25,9 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/snapshot"
 )
 
+// overwritesUnsaved is the reason for a write over content that nothing keeps.
+const overwritesUnsaved = "overwrites a file with no saved copy"
+
 const (
 	heldUndoTime = 2 * time.Second
 	// heldFileMax bounds the file that is compared with Git's copy.
@@ -97,7 +100,7 @@ func heldCannotBeUndone(ctx context.Context, in PerCallInput) (reason string, ba
 			if previousContentKept(ctx, in.Scope.Checkout, in.Cwd, c.Path) {
 				continue
 			}
-			return "overwrites a file with no saved copy", true, true
+			return overwritesUnsaved, true, true
 		}
 		return "deletes files with no snapshot", true, true
 	}

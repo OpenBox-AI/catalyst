@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/conformance"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
@@ -27,7 +28,7 @@ import (
 func TestStandaloneAcceptanceStandIn(t *testing.T) {
 	// The developer confirmed each lasting answer (the confirmation
 	// process itself is covered by cmd/openbox and hookflow tests).
-	t.Run("extracted rules hold the original action and its retry", func(t *testing.T) {
+	t.Run("extracted rules correct the action and its retry runs with a warning", func(t *testing.T) {
 		standaloneHookEnv(t)
 		settingstest.LockAtBlock(t, settingstest.PreviousDefaultBlocks...)
 		armEgressTripwire(t)
@@ -56,9 +57,13 @@ func TestStandaloneAcceptanceStandIn(t *testing.T) {
 		assertDemoBlock(t, ctx)
 		goalScope(t, newSID, w.root)
 
-		for _, id := range []string{"toolu_p1_1", "toolu_p1_2"} {
-			if out := heldHook(t, w.backendEdit(newSID, id)); !conformance.ToolDenialAsksDeveloper(out, "C-2", "C-3") {
-				t.Fatalf("extracted rules did not hold the edit: %s", out)
+		for i, id := range []string{"toolu_p1_1", "toolu_p1_2"} {
+			out := runHookOut(t, "PreToolUse", w.backendEdit(newSID, id))
+			if i == 0 && !conformance.ToolDenial(out, "C-2", "C-3", hookflowtest.OnlyCorrected) {
+				t.Fatalf("extracted rules did not correct the edit: %s", out)
+			}
+			if i > 0 && (!conformance.ContextOnlyToolAllow(out) || !strings.Contains(out, "The action proceeds with this warning.")) {
+				t.Fatalf("the repeated edit did not run with a warning: %s", out)
 			}
 		}
 		assertSpoolEmpty(t, DefaultSpoolDir())
@@ -110,8 +115,8 @@ func TestStandaloneDefaultActionReturnsRuleDenialToCurrentAgent(t *testing.T) {
 	runHookOut(t, "SessionEnd", `{"hook_event_name":"SessionEnd","session_id":"`+oldSID+`","cwd":"`+w.root+`","reason":"clear"}`)
 	runHookOut(t, "SessionStart", `{"hook_event_name":"SessionStart","session_id":"`+newSID+`","cwd":"`+w.root+`","source":"clear"}`)
 
-	out := heldHook(t, w.backendEdit(newSID, "toolu_default_1"))
-	if !conformance.ToolDenialAsksDeveloper(out, "C-2", "C-3") {
+	out := runHookOut(t, "PreToolUse", w.backendEdit(newSID, "toolu_default_1"))
+	if !conformance.ToolDenial(out, "C-2", "C-3", hookflowtest.OnlyCorrected) {
 		t.Fatalf("default Catalyst decision did not name the violated rules: %s", out)
 	}
 	if s, _ := constraints.Load(goalScope(t, newSID, w.root)); len(s.Pending) != 0 {

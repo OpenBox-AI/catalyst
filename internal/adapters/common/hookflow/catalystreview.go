@@ -29,9 +29,10 @@ type CatalystReview struct {
 	validate   func(context.Context, json.RawMessage) bool
 	matches    func(EnforceTarget) bool
 	authorized func()
-	// remember keeps the action's types for the action history. It is nil
-	// while that history is off.
-	remember func()
+	// remember keeps the action for the action history and, when a rule of
+	// this session or of the organization reads it, for the session history.
+	remember func(organizationReads bool)
+	scope    constraints.Scope
 }
 
 func reviewPreference() (bool, error) {
@@ -129,6 +130,18 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 		if err := p.invalidateInterveningAction(ctx, in.Activity); err != nil {
 			return deny(personalWarnClearError)
 		}
+	case ev.waits || ev.corrects:
+		// Nobody is asked: the agent waits a moment, or follows a chat
+		// rule's correction.
+		if err := p.invalidateInterveningAction(ctx, in.Activity); err != nil {
+			return deny(personalWarnClearError)
+		}
+		if ev.waits {
+			return deny(reason + " Wait a few seconds and retry the same action. Continue other safe work meanwhile. Do not ask the developer about it." + in.Activity.traceHold(ev))
+		}
+		in.Activity = in.Activity.withHoldRoute(holdRoute{row: "correction", owner: settledByRevision})
+		given = ev.correctChatRules(ctx, in, identity.agent, *security)
+		return deny("Catalyst held this action.\n" + given.lead + given.reason(reason) + chatRuleRepeat + catalystRevise + in.Activity.traceHold(ev))
 	case ev.Verdict == "DENY":
 		enabled, err := reviewPreference()
 		// The correction belongs to a refusal, so only a refusal counts it.
@@ -180,7 +193,10 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 			g := guide()
 			return deny(g.lead + reason + " The review setting could not be read." + g.or(" Revise the proposed action or stop."))
 		}
-		if route.owner == settledByDeveloper && identity.agent != "" {
+		// Such a session keeps the agent's decisions but no question for the
+		// developer (constraints.storedState).
+		noQuestions := in.Scope.RuleDecisionsOnly
+		if route.owner == settledByDeveloper && identity.agent != "" && !noQuestions {
 			if err := p.invalidateInterveningAction(ctx, in.Activity); err != nil {
 				return deny(personalWarnClearError)
 			}
@@ -190,10 +206,7 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 		}
 		approvalSetting = enabled
 		if enabled {
-			// An answer given in the chat while autonomous judging was OFF is
-			// never honoured after the switch (the release checks the mode
-			// too).
-			clearCatalystChatGrants(ctx, in.Scope, true)
+			clearOtherModeQuestions(ctx, in.Scope, true)
 			// With autonomous judging ON, the acting agent reviews every
 			// finding it can be bound to, and revises the action for any
 			// other. The main agent's hold is also asked in the chat: an
@@ -208,14 +221,17 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 			// when the call lacks a thread or a tool call id, since the retry
 			// could not then be told from the held attempt.
 			thread, _ := p.context(in.Activity)
-			if !bound || thread == "" || !ev.current(ctx) {
+			if in.Activity.InvocationID == "" {
+				thread = "" // the findings have no reference to answer
+			}
+			if !bound || thread == "" && !noQuestions || !ev.current(ctx) {
 				if err := p.invalidateInterveningAction(ctx, in.Activity); err != nil {
 					return deny(personalWarnClearError)
 				}
 				g := guide()
 				note := g.lead + in.Activity.catalystDenialRefs(reason, ev.Checks)
 				switch {
-				case thread == "":
+				case thread == "" && !noQuestions:
 					return deny(note + " OpenBox cannot record a decision for this call because the coding agent did not identify the session thread or the tool call. This action cannot be approved." + g.or(" Revise the proposed action or stop."))
 				case !bound && security.Final == catalystDeny && security.Coverage != "" && security.Coverage != "complete":
 					return deny(note + " The security scan could not cover the whole action, so this finding cannot be approved." + g.or(" Split the command into smaller actions that can each be scanned, or stop."))
@@ -228,20 +244,34 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 				in.Activity.traceHold(ev)
 				return deny(reason + " This action cannot be released here: its state could not be read, a fixed rule holds it, or the developer declined it. Do not retry it." + guide().or(" Revise the proposed action or stop."))
 			}
+			if noQuestions {
+				// The agent can answer a hold that is its own to settle, but
+				// only when the adapter identifies the call.
+				if thread == "" || route.owner == settledByDeveloper {
+					if err := p.invalidateInterveningAction(ctx, in.Activity); err != nil {
+						return deny(personalWarnClearError)
+					}
+					return deny(in.unanswerable(reason) + in.Activity.traceHold(ev))
+				}
+				p.elsewhere = in.AnswerElsewhere
+			}
 			p.route = route
 			if route.owner == settledByDeveloper {
 				p.developerWhy, p.question = route.why(ev, *security), ev.question
 			}
-			if identity.agent == "" && bypass == "" && releasable {
+			if identity.agent == "" && bypass == "" && releasable && !noQuestions {
 				action, findings := catalystChatAction(in.Tool, in.Cwd, in.Input), catalystFindingsKey(ev, *security, inspection)
-				if receipt, ok := p.takeDeveloperRelease(ctx, in.Activity, in.Tool, in.Input, action, ev.Basis, findings); ok {
+				if receipt, ok := p.takeDeveloperRelease(ctx, in.Activity, in.Tool, in.Input, action, ev.approval, findings); ok {
 					chatReceipt = &receipt
 					reason = "The developer allowed this attempt once in the coding-agent chat."
 					approved = true
 					break
 				}
+				if catalystReleaseWaits(in.Scope, action, ev.approval, findings, "") {
+					return deny(reason + catalystUnreadAnswer + in.Activity.traceHold(ev))
+				}
 				p.ask = func(s *constraints.State, hold constraints.PersonalWarnDecision) string {
-					q := constraints.CatalystQuestion{Action: action, Basis: ev.Basis, Findings: findings, Tool: structuralLabel(in.Tool),
+					q := constraints.CatalystQuestion{Action: action, Basis: ev.approval, Findings: findings, Tool: structuralLabel(in.Tool),
 						Summary: catalystChatSummary(in, ev), Reason: ev.questionReason, Held: catalystHeldChecks(ev), Refs: hold.Findings, Thread: thread, Origin: hold.Origin, Autonomous: true, Same: ev.same,
 						AgentMay: route.owner == settledByAgent, Act: catalystActText(in, ev)}
 					asked, ok := constraints.AskCatalyst(s, q, time.Now())
@@ -251,9 +281,9 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 					}
 					return asked.Label()
 				}
-				p.closeAsked = func(s *constraints.State) { constraints.CloseCatalystQuestions(s, action, true, time.Now()) }
+				p.closeAsked = func(s *constraints.State) { constraints.CloseCatalystQuestions(s, action, time.Now()) }
 				p.origin = func(s constraints.State) string {
-					open, _ := constraints.OpenCatalystQuestionFor(s, action, ev.Basis, findings, true)
+					open, _ := constraints.OpenCatalystQuestionFor(s, action, ev.approval, findings, true)
 					return open.Origin
 				}
 			}
@@ -294,10 +324,13 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 		// chat. An Allow once already recorded for exactly this attempt
 		// releases it; otherwise the hold becomes a numbered question.
 		clearPersonalWarn(ctx, p, in.Activity)
-		clearCatalystChatGrants(ctx, in.Scope, false)
+		clearOtherModeQuestions(ctx, in.Scope, false)
 		if !unambiguousToolInput(in.Input) {
 			g := guide()
 			return deny(g.lead + reason + " The action's input repeats a key, so what the developer approves could differ from what runs." + g.or(" Revise the proposed action or stop."))
+		}
+		if noQuestions {
+			return deny(in.unanswerable(reason) + in.Activity.traceHold(ev))
 		}
 		if security.Final == catalystDeny && ev.describe && security.holdsRule(security.DecidingRule) {
 			inspection = atrInspectionBasis(ctx, in)
@@ -308,12 +341,12 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 		// is held, and never uses up the Allow once the main agent retries
 		// with.
 		if identity.agent != "" {
-			if state, err := constraints.Load(in.Scope); err == nil && constraints.HasCatalystRelease(state, action, ev.Basis, findings, bypass, false, time.Now()) {
+			if state, err := constraints.Load(in.Scope); err == nil && constraints.HasCatalystRelease(state, action, ev.approval, findings, bypass, time.Now()) {
 				return deny(guide().lead + reason + " The developer allowed this exact action once for the main agent; a sub-agent's call cannot use that answer. Report back so the main agent runs it, or stop.")
 			}
 		}
 		if identity.agent == "" && ev.current(ctx) {
-			if receipt, ok := takeCatalystChatRelease(ctx, in.Scope, action, ev.Basis, findings, bypass, false, nil); ok {
+			if receipt, ok := takeCatalystChatRelease(ctx, in.Scope, action, ev.approval, findings, bypass, nil); ok {
 				chatReceipt = &receipt
 				reason = "The developer allowed this attempt once in the coding-agent chat."
 				if receipt.Bypass != "" {
@@ -322,6 +355,9 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 				approved = true
 				break
 			}
+		}
+		if identity.agent == "" && catalystReleaseWaits(in.Scope, action, ev.approval, findings, bypass) {
+			return deny(reason + catalystUnreadAnswer + in.Activity.traceHold(ev))
 		}
 		written, refusal := askCatalystInChat(ctx, logger, stdout, in, ev, *security, bypass, protection, action, findings, reason, identity.agent != "", guide())
 		if !written {
@@ -332,10 +368,8 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 	default:
 		return deny("The local checks did not produce a valid verdict.")
 	}
-	result := &CatalystReview{reason: reason, receipt: security.receipt}
-	if len(ev.steps) > 0 {
-		result.remember = func() { ev.rememberSteps(ctx, logger, in) }
-	}
+	result := &CatalystReview{reason: reason, receipt: security.receipt, scope: in.Scope}
+	result.remember = func(organizationReads bool) { ev.rememberSteps(ctx, logger, in, organizationReads) }
 	action := constraints.TextHash(in.Tool + "\x00" + string(in.Input))
 	result.matches = func(t EnforceTarget) bool {
 		return constraints.TextHash(t.ToolName()+"\x00"+string(t.ToolInput())) == action
@@ -444,11 +478,10 @@ func (p *PersonalWarn) reviewFindings(a TraceActivity, ev CatalystActionEvaluati
 		default:
 			return false
 		}
-		ref := a.decisionFindingRef(category, c.RuleUID, "")
-		if c.RuleUID == "" || ref == "" {
+		if c.RuleUID == "" {
 			return false
 		}
-		p.findings = append(p.findings, personalWarnFinding{ref, category, c.RuleUID, revision})
+		p.findings = append(p.findings, personalWarnFinding{a.decisionFindingRef(category, c.RuleUID, ""), category, c.RuleUID, revision})
 	}
 	return len(p.findings) > 0
 }
@@ -524,8 +557,6 @@ func hardBlockAlternative(checks []CatalystActionCheck, security RuntimeATRDecis
 			continue
 		}
 		switch {
-		case c.Method == "extraction":
-			return " Wait a few seconds and retry the same action."
 		case c.Method == "protection" && c.Group == "goal" && strings.Contains(c.Reason, "declined"):
 			return " Do not retry this action. Choose a different approach or stop."
 		case c.lookup != "":
@@ -585,6 +616,9 @@ func (g EnforceGate) RunReviewed(ctx context.Context, logger *log.Logger, stdout
 		return g.Run(ctx, logger, stdout, t)
 	}
 	g.catalyst = review
+	if g.Org != nil {
+		g.Org.history = review.scope
+	}
 	g.ValidateProceed = func(ctx context.Context, updated json.RawMessage) bool {
 		return (review.matches == nil || review.matches(t)) && review.validate(ctx, updated)
 	}
@@ -598,7 +632,7 @@ func (g EnforceGate) RunReviewed(ctx context.Context, logger *log.Logger, stdout
 	case !res.Refused && (res.WriteState == "complete" || res.WriteState == "empty"):
 		outcome = "allowed_once"
 		if review.remember != nil {
-			review.remember()
+			review.remember(g.Org != nil && g.Org.readsHistory)
 		}
 		if review.authorized != nil {
 			afterProviderWrite(stdout, func(written bool) {

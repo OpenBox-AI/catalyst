@@ -47,6 +47,9 @@ type Session struct {
 	// ReadUnprovable is true on a host whose post-tool event carries no
 	// outcome, so a successful read can never be observed there.
 	ReadUnprovable bool
+	// History is the session's earlier calls that ran, Running those that
+	// were allowed and have no result yet. Only a CEL check reads them.
+	History, Running []checkinput.Call
 }
 
 // Input is one tool call to evaluate against a pack.
@@ -451,7 +454,7 @@ func celRule(res result, spec checkSpec, in Input, trigger []string) result {
 	call := celcheck.Call{
 		Input: checkinput.Build(checkinput.Params{Tool: in.Tool, ToolInput: in.ToolInput, RepoRoot: in.RepoRoot,
 			Changes: in.Changes, Session: celSession(in.Session)}),
-		Root: in.RepoRoot, Changes: in.Changes,
+		Root: in.RepoRoot, Changes: in.Changes, Running: in.Session.Running,
 	}
 	kinds := spec.AppliesTo.Kinds
 	if len(kinds) == 0 {
@@ -488,7 +491,7 @@ func celRule(res result, spec checkSpec, in Input, trigger []string) result {
 }
 
 func celSession(s Session) checkinput.Session {
-	out := checkinput.Session{TicketKey: s.TicketKey, FirstChange: s.FirstMutation, ReadUnprovable: s.ReadUnprovable}
+	out := checkinput.Session{TicketKey: s.TicketKey, FirstChange: s.FirstMutation, ReadUnprovable: s.ReadUnprovable, History: s.History}
 	if s.TicketRead && s.TicketKey != "" {
 		out.TicketsRead = []string{s.TicketKey}
 	}

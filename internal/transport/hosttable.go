@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/gateway"
 )
 
 // HostRule is one host a provider's model-call and app surface reach: either
@@ -176,11 +178,13 @@ const pacContentType = "application/x-ns-proxy-autoconfig"
 // adds no port, no goroutine and never touches the CONNECT path a relayed
 // call takes.
 func pacHandler(proxyAddr string, providers []string) http.Handler {
-	return servePAC(PACBody(proxyAddr, providers...))
+	return servePAC(proxyAddr, PACBody(proxyAddr, providers...))
 }
 
-func servePAC(body string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+// servePAC refuses a web page's request (gateway.LocalOnly). Only requests to
+// the relay itself arrive here, never a proxied one.
+func servePAC(proxyAddr, body string) http.Handler {
+	return gateway.LocalOnly(proxyAddr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/proxy.pac" || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 			http.NotFound(w, r)
 			return
@@ -193,5 +197,5 @@ func servePAC(body string) http.Handler {
 			return
 		}
 		_, _ = w.Write([]byte(body))
-	})
+	}))
 }

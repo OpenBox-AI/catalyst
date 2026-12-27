@@ -90,8 +90,12 @@ func guards() []subtreeGuard {
 				"client nor decision, and an entry appearing here is the quarantine breaking",
 		},
 		{
-			name:     "internal/transport",
-			external: map[string]bool{"github.com/elazarl/goproxy": true},
+			name: "internal/transport",
+			external: map[string]bool{
+				"github.com/elazarl/goproxy": true,
+				// Windows access lists only: who can open the CA's key file.
+				"golang.org/x/sys": true,
+			},
 			repoLocal: map[string]bool{
 				// gateway, because this lane reuses the relay rather than forking
 				// it. Serving the existing gateway.Gateway over the hijacked
@@ -190,6 +194,9 @@ func guards() []subtreeGuard {
 				// Grant records are signed and checked (approvalsig is a
 				// leaf: the standard library and nothing else).
 				repoPrefix + "/internal/approvalsig": true,
+				// Ends shell comments at their newline before a parse (a leaf:
+				// the shell parser's syntax package and nothing else).
+				repoPrefix + "/internal/shellcomment": true,
 			},
 			why: "regexp2 is scanner-only (C-06), and the safety subtree reaches the hook and relay through injection. " +
 				"Exact edges give the one-shot scanner its CLI encoding and provider identities.",
@@ -281,6 +288,12 @@ func guards() []subtreeGuard {
 				// FinOps uses only NewRedactor/RedactText: local string redaction,
 				// with no client construction or transport calls.
 				{repoPrefix + "/internal/lms", repoPrefix + "/internal/decision"},
+				// Tests only: the exec-swap impostor that stands in for the Jev
+				// worker. It starts the test binary and touches no model or network.
+				{repoPrefix + "/internal/lms", repoPrefix + "/internal/approvalsig/approvalsigtest"},
+				// The engine and the Jev worker prove each other with the approval
+				// key: local signing and checking, no client or transport.
+				{repoPrefix + "/internal/lms", repoPrefix + "/internal/approvalsig"},
 			},
 			external: map[string]bool{
 				// The CLI runners dispatch the bounded payload; these packages have no network transport.
@@ -389,10 +402,35 @@ func guards() []subtreeGuard {
 				"mvdan.cc/sh/v3": true,
 			},
 			repoLocal: map[string]bool{},
+			exactRepoEdges: []repoEdge{
+				// The classifier ends comments as the safety readers do. The
+				// package only rewrites text (see its own guard below).
+				{repoPrefix + "/internal/resources/commands", repoPrefix + "/internal/shellcomment"},
+				// Tests only: the exec-swap impostor that stands on the lane's
+				// socket. It starts the test binary and reaches no server.
+				{repoPrefix + "/internal/resources/api", repoPrefix + "/internal/approvalsig/approvalsigtest"},
+				// A vault secret goes only sealed to a key the lane signed with the
+				// approval key: the client checks the offer, the lane signs it and
+				// opens the box. Local cryptography only, no client or transport.
+				{repoPrefix + "/internal/resources/api", repoPrefix + "/internal/approvalsig"},
+				{repoPrefix + "/internal/resources/vaultlane", repoPrefix + "/internal/approvalsig"},
+				// Tests only: the test approval key the lane's offers are signed with.
+				{repoPrefix + "/internal/resources/vaultlane", repoPrefix + "/internal/approvalsig/approvalsigtest"},
+			},
 			why: "the resource lane watches memory and the heavy work agents start on this device; " +
-				"it reaches no other OpenBox subtree and no server except the vault's providers (GitHub, AWS STS, " +
+				"beyond one text-only shell helper it reaches no other OpenBox subtree, and no server except the vault's providers (GitHub, AWS STS, " +
 				"and the APIs a developer saved), so nothing it learns leaves the machine except through the CLI " +
 				"that reads its socket",
+		},
+		{
+			name:      "internal/shellcomment",
+			external:  map[string]bool{},
+			repoLocal: map[string]bool{},
+			exactExternalEdges: []repoEdge{
+				{repoPrefix + "/internal/shellcomment", "mvdan.cc/sh/v3/syntax"},
+			},
+			why: "the safety readers and the resource lane share this one text correction; the lane may import it " +
+				"only because it reaches nothing but the shell parser's syntax package",
 		},
 		{
 			name: "internal/storage",

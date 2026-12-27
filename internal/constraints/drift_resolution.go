@@ -443,10 +443,7 @@ func ResolveDrift(s *State, req DriftReply) DriftResolution {
 	}
 	// The caller's fingerprint is an opaque discriminator, never stored raw.
 	fingerprint := driftDigest(req.Fingerprint)
-	event := ""
-	if req.EventID != "" {
-		event = driftDigest(req.EventID)
-	}
+	event := answerEvent(req.EventID, req.QuestionID, req.ExplicitID)
 	for _, prior := range s.Drift.Receipts {
 		if prior.Closed() {
 			continue

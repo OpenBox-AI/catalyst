@@ -29,6 +29,11 @@ type ManagedConfig struct {
 	DevConfig
 	// Locked names the fields the org requires.
 	Locked []string `json:"locked,omitempty"`
+	// AllowEnvironmentOverride lets the environment choose a managed hook's
+	// home, identity and state folders on an enrolled account, for a CI job
+	// that brings its own identity (PinManagedEnvironment). It is not a
+	// DevConfig field, so a developer's own dev.json cannot carry it.
+	AllowEnvironmentOverride bool `json:"allow_environment_override,omitempty"`
 }
 
 // ManagedConfigPath is where the org-controlled config lives.
@@ -407,7 +412,7 @@ func unknownManagedKeys(raw []byte) []string {
 	known := lockableFields()
 	var out []string
 	for k := range all {
-		if strings.HasPrefix(k, "//") || k == "locked" || known[k] {
+		if strings.HasPrefix(k, "//") || k == "locked" || k == "allow_environment_override" || known[k] {
 			continue
 		}
 		out = append(out, k)

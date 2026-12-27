@@ -101,8 +101,9 @@ type GoalEvent struct {
 	// a plan (Claude Code's plan permission mode): "this plan" then names a
 	// plan even without a path.
 	PlanMode bool
-	// PromptID is the provider's per-submit identity where available; it
-	// keeps one prompt delivered twice from being queued twice and links a
+	// PromptID is the provider's turn identity where available. Messages
+	// typed while the agent works share it. With the prompt's text it keeps
+	// one prompt delivered twice from being queued twice and links a
 	// slash-command expansion to its prompt (constraints.QueueIntent).
 	PromptID string
 	// A trusted continuation starts a run but supplies no new goal text.
@@ -236,6 +237,7 @@ func ObserveGoalExpansion(logger *log.Logger, scope constraints.Scope, id, promp
 	if scope.SessionID == "" || id == "" || !localConstraintsOn() {
 		return
 	}
+	prompt = TypedPrompt(prompt)
 	name, _ := splitSlashPrompt(prompt)
 	if name == "" || name != strings.TrimPrefix(command, "/") {
 		return
@@ -378,8 +380,7 @@ func readSelectedPlan(checkout, path string) (string, bool) {
 // quoted after it as data. When the selected plan cannot be read, the
 // prompt's own words are queued like any prompt, the status records the
 // missing plan, and the returned notice tells the developer; nothing is
-// held. constraints.QueueIntent drops a second delivery of the same prompt
-// id.
+// held. constraints.QueueIntent drops a second delivery of the same prompt.
 func queueDeveloperIntent(logger *log.Logger, ev GoalEvent) string {
 	if strings.TrimSpace(ev.Prompt) == "" {
 		return ""
@@ -511,6 +512,26 @@ func promptRunCtx(ctx context.Context, logger *log.Logger, ev GoalEvent) (review
 	return reviewContinues
 }
 
+// withdrawCatalystReleases takes back an Allow once that was not used yet when
+// a later message of the developer's may mean that
+// (constraints.WithdrawCatalystReleases).
+func withdrawCatalystReleases(ctx context.Context, logger *log.Logger, scope constraints.Scope, prompt string) {
+	state, err := constraints.Load(scope)
+	if err != nil || len(state.CatalystChat.Receipts) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, catalystPromptStampWait)
+	defer cancel()
+	if _, err := constraints.UpdateCtx(ctx, scope, func(s *constraints.State) error {
+		if !constraints.WithdrawCatalystReleases(s, prompt) {
+			return errNoCatalystRelease
+		}
+		return nil
+	}); err != nil && !errors.Is(err, errNoCatalystRelease) {
+		logger.Printf("openbox catalyst reply: take back an answer: %v", err)
+	}
+}
+
 // UnreadPromptRun is PromptRun for a prompt the goal memory does not read:
 // one the core gate answered, or whose text is private. It is still the
 // developer's next prompt and starts their next run, unless it comes from a
@@ -525,6 +546,7 @@ func UnreadPromptRun(logger *log.Logger, ev GoalEvent) {
 		logger.Printf("goal memory: the prompt starts no run: %s", why)
 		return
 	}
+	withdrawCatalystReleases(context.Background(), logger, ev.Scope, TypedPrompt(ev.Prompt))
 	ev.Activity.ContentPrivate = true
 	PromptRun(logger, ev)
 }
@@ -881,10 +903,11 @@ type DeveloperPrompt struct {
 // prompt, the same on every agent. An answer to an open drift question in
 // ordinary words is consumed and keeps the run, as an `ack` reply does
 // (consumed). A prompt not known to be typed, or a bare continuation
-// ("continue", "ok"), starts the developer's next run but states no new
-// intent. Every other prompt goes to PromptGoalHooks: run start, review-echo
-// check, intent queued for extraction, re-tell. It reports whether it wrote
-// this run's one stdout line. ctx bounds the drift answer's state write.
+// ("continue", "ok") or answer to a held action (approvalReply), starts the
+// developer's next run but states no new intent. Every other prompt goes to
+// PromptGoalHooks: run start, review-echo check, intent queued for
+// extraction, re-tell. It reports whether it wrote this run's one stdout
+// line. ctx bounds the drift answer's state write.
 //
 // A prompt from a session no person may be attending
 // (unattendedPromptReason: a provider CLI the agent started from its own
@@ -898,6 +921,9 @@ type DeveloperPrompt struct {
 func HandleDeveloperPrompt(ctx context.Context, logger *log.Logger, stdout io.Writer, p DeveloperPrompt) (wrote, consumed bool) {
 	ev := p.Event
 	ev.Activity = TraceActivityFrom(ctx)
+	if p.Typed {
+		ev.Prompt = TypedPrompt(ev.Prompt)
+	}
 	// The adapter vouches for the prompt's shape; only an attended session
 	// may state intent (unattendedPromptReason), and only it or a background
 	// session may answer a held action (untrustedReplyReason), on every agent.
@@ -935,6 +961,9 @@ func HandleDeveloperPrompt(ctx context.Context, logger *log.Logger, stdout io.Wr
 	if !devconfig.Standalone() && p.Typed && !ev.Subagent && ResolveNaturalDrift(ctx, stdout, logger, ev.Scope, ev.PromptID, ev.Prompt, trusted) {
 		return true, true
 	}
+	if p.Typed && !ev.Subagent && !unattended {
+		withdrawCatalystReleases(ctx, logger, ev.Scope, ev.Prompt)
+	}
 	switch {
 	case unattended:
 		// Not the developer's prompt, as far as OpenBox can tell: it starts
@@ -945,7 +974,7 @@ func HandleDeveloperPrompt(ctx context.Context, logger *log.Logger, stdout io.Wr
 		// and marking it delivered would keep it from the developer's
 		// session.
 		return false, false
-	case !p.Typed || ContinuationPrompt(ev.Prompt):
+	case !p.Typed || ContinuationPrompt(ev.Prompt) || approvalReply(ev.Prompt):
 		ev.continuation = trusted && p.Typed && !ev.Activity.ContentPrivate
 		ev.Activity.ContentPrivate = true
 		PromptRun(logger, ev)

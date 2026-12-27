@@ -132,6 +132,9 @@ type CheckpointScan struct {
 	Unavailable bool
 	TimedOut    bool
 	Segmented   bool
+	// Reviewed lists rules whose match in this text the caller proved to be
+	// something else. The match is kept, and it does not decide.
+	Reviewed []string
 }
 
 // ScanCheckpointWithCoverage evaluates the checkpoint and reports gaps even

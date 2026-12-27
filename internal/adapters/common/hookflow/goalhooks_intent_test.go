@@ -179,3 +179,27 @@ func TestExtractionChildThatCannotStartIsAFailure(t *testing.T) {
 		t.Fatalf("the developer was not told: %s", out)
 	}
 }
+
+// The note an app puts in front of a prompt is no part of the developer's
+// request: goal extraction reads what was typed, and the command expansion
+// still matches the prompt that was queued.
+func TestTheAppsNoteDoesNotReachGoalExtraction(t *testing.T) {
+	for name, expansion := range map[string]string{"expansion with the note": linkedSessionsNote, "expansion without it": ""} {
+		t.Run(name, func(t *testing.T) {
+			f := newPerCall(t)
+			const typed = "/ak-fix repair the parser"
+			ObserveGoalExpansion(discard(), f.scope, "p-note", expansion+typed, "ak-fix")
+			submitTyped(t, f.scope, linkedSessionsNote+typed, "p-note")
+			s, err := constraints.Load(f.scope)
+			if err != nil || s.PendingExtraction == nil || s.IntentCapture == nil {
+				t.Fatalf("no prompt was queued: %v", err)
+			}
+			if queued, _ := json.Marshal(s.PendingExtraction); strings.Contains(string(queued), "Linked sessions") || !strings.Contains(string(queued), "repair the parser") {
+				t.Errorf("queued = %s", queued)
+			}
+			if !s.IntentCapture.ExpansionMatched {
+				t.Error("the expansion did not match the queued prompt")
+			}
+		})
+	}
+}

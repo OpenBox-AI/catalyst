@@ -2,6 +2,7 @@ package codex
 
 import (
 	"bytes"
+	"io"
 	"log"
 	"strconv"
 
@@ -48,6 +49,8 @@ func runHook(t *testing.T, sub, payload string) (stdout, stderr string) {
 	var out, errb bytes.Buffer
 	logger := log.New(&errb, "openbox hook: ", 0)
 	RunHook(sub, strings.NewReader(payload), &out, logger)
+	// A server call that ran out of time can still log.
+	logger.SetOutput(io.Discard)
 	return out.String(), errb.String()
 }
 

@@ -14,7 +14,7 @@ func (*writeCloseBuffer) Close() error { return nil }
 
 func TestSCUtilPrefsCommandUsesTheFixedBinaryAndExistingPrivilegeModes(t *testing.T) {
 	name, args := scutilPrefsCommand(false)
-	if name != "sudo" || !reflect.DeepEqual(args, []string{"-n", scutilPath, "--prefs"}) {
+	if name != "/usr/bin/sudo" || !reflect.DeepEqual(args, []string{"-n", scutilPath, "--prefs"}) {
 		t.Fatalf("cached-sudo command = %s %v", name, args)
 	}
 	name, args = scutilPrefsCommand(true)
@@ -96,5 +96,27 @@ func TestSCUtilServiceIDAllowsDottedNamesOnlyWithinOnePathComponent(t *testing.T
 		if err := validateProxyPreferencesPath("/NetworkServices/" + id + "/Proxies"); (err == nil) != want {
 			t.Errorf("proxy path %q: %v", id, err)
 		}
+	}
+}
+
+// sudo looks a bare name up on the caller's PATH, which the governed agent can
+// change, so sudo and the tools it runs are named by their fixed paths.
+func TestToolsRunAsRootAreNamedByTheirFixedPaths(t *testing.T) {
+	given := []string{"-n", "networksetup", "-setautoproxystate", "Wi-Fi", "on"}
+	name, args := systemTools("sudo", given)
+	if name != "/usr/bin/sudo" || !reflect.DeepEqual(args, []string{"-n", "/usr/sbin/networksetup", "-setautoproxystate", "Wi-Fi", "on"}) {
+		t.Errorf("sudo networksetup = %s %q", name, args)
+	}
+	if given[1] != "networksetup" {
+		t.Error("the caller's arguments were changed")
+	}
+	if name, args := systemTools("sudo", []string{"-n", "security", "find-certificate"}); name != "/usr/bin/sudo" || args[1] != "/usr/bin/security" {
+		t.Errorf("sudo security = %s %q", name, args)
+	}
+	if name, args := systemTools("security", []string{"find-certificate"}); name != "/usr/bin/security" || args[0] != "find-certificate" {
+		t.Errorf("security = %s %q", name, args)
+	}
+	if name, args := systemTools("sudo", []string{"-n", "true"}); name != "/usr/bin/sudo" || args[1] != "true" {
+		t.Errorf("sudo true = %s %q", name, args)
 	}
 }

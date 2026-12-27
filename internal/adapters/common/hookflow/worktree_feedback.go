@@ -369,9 +369,10 @@ func observedExact(call celcheck.Call, r constraints.ActiveRule) celcheck.Result
 }
 
 func observedRuleFrame(scope constraints.Scope, s constraints.State, t WorktreeTool, changes []constraints.FileChange, rules []orgconstraints.Rule) perCallFrame {
+	history, running := sessionCalls(s, scope.Checkout, t.ID)
 	call := celcheck.Call{Input: checkinput.Build(checkinput.Params{Tool: t.Tool, ToolInput: t.Input,
-		RepoRoot: scope.Checkout, Changes: changes, Session: checkinput.Session{Goal: s.EffectiveGoal().Text}}),
-		Root: scope.Checkout, Changes: changes}
+		RepoRoot: scope.Checkout, Changes: changes, Session: checkinput.Session{Goal: s.EffectiveGoal().Text, History: history}}),
+		Root: scope.Checkout, Changes: changes, Running: running}
 	// A shell command remains a native shell tool, but these are its actual
 	// file effects. Give path/content checks their change-shaped input.
 	call.Input.Action.Kind = checkinput.KindChange

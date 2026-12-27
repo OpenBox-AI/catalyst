@@ -1,7 +1,6 @@
 package lms
 
 import (
-	"bufio"
 	"context"
 	"crypto/sha256"
 	wire "encoding/binary"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig"
 )
 
 const (
@@ -25,14 +25,10 @@ const (
 // One private rendezvous per user and scorer revision. No prompts, responses,
 // model paths or selectable commands are persisted in the lock directory.
 func jevWorkerDir() (string, error) {
-	root, err := jevRuntimeRoot()
-	if err != nil || len(JevScorerSHA256) != 64 {
-		return "", jevNativeUnavailable()
+	dir, err := jevWorkerPath()
+	if err != nil {
+		return "", err
 	}
-	key := sha256.Sum256([]byte(devconfig.AdminEnginePath() + "\x00" + JevScorerSHA256 + "\x00" + JevGPUScorerSHA256))
-	// Keep upgraded hooks off a still-busy serial worker
-	// after a scheduler upgrade, even when the scorer binaries have not changed.
-	dir := filepath.Join(root, fmt.Sprintf("openbox-jev-v3-%x", key[:12]))
 	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}
@@ -40,6 +36,18 @@ func jevWorkerDir() (string, error) {
 		return "", jevNativeUnavailable()
 	}
 	return dir, nil
+}
+
+func jevWorkerPath() (string, error) {
+	root, err := jevRuntimeRoot()
+	if err != nil || len(JevScorerSHA256) != 64 {
+		return "", jevNativeUnavailable()
+	}
+	key := sha256.Sum256([]byte(devconfig.AdminEnginePath() + "\x00" + JevScorerSHA256 + "\x00" + JevGPUScorerSHA256))
+	// Keep upgraded hooks off a still-busy serial worker
+	// after a scheduler upgrade, even when the scorer binaries have not changed.
+	// v4: the worker proves itself first, which a v3 worker would not do.
+	return filepath.Join(root, fmt.Sprintf("openbox-jev-v4-%x", key[:12])), nil
 }
 
 // LaunchJevWorker starts the protected worker without waiting for inference.
@@ -127,25 +135,18 @@ func exchangeJev(ctx context.Context, dir, engine string, large bool, payload []
 		return nil, err
 	}
 	defer conn.Close()
-	if !trustedJevPeer(conn, engine) {
-		return nil, jevNativeUnavailable()
-	}
 	deadline, _ := ctx.Deadline()
 	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	frame := make([]byte, 9, 10+len(payload))
+	frame := make([]byte, 9, 10+len(payload)+len(approvalsig.Challenge{}))
 	wire.BigEndian.PutUint64(frame, uint64(deadline.UnixNano()))
 	if large {
 		frame[8] = 1
 	}
-	frame = append(frame, payload...)
-	if _, err = conn.Write(append(frame, '\n')); err != nil {
-		return nil, err
-	}
-	return bufio.NewReaderSize(conn, jevMaxResponseBytes+1).ReadSlice('\n')
+	return askJev(conn, engine, frame, payload)
 }
 
 // RunJevWorker is the managed engine's private, on-demand child entry point.
@@ -177,22 +178,13 @@ func serveJev(dir, executable string, idle time.Duration, sinks ...SecurityAudit
 	}
 	defer listener.Close()
 	large := weight.Name == JevLargeFile
-	return serveJevRequests(listener, executable, large, idle, startJevGPU(dir, executable, large), sinks...)
-}
-
-func trustedJevPeer(conn net.Conn, engine string) bool {
-	// A private directory or DACL alone cannot identify the signed engine.
-	pid := jevPeerPID(conn)
-	if pid <= 0 {
-		return false
+	// Without the key the worker still serves: it refuses each caller at the
+	// opening proof, at once and before any request is sent, where a worker
+	// that ended would leave every caller waiting out its launch. It answers
+	// once the key can be read, and loads no GPU model it cannot use.
+	gpu := &jevGPU{}
+	if loadJevKey() == nil {
+		gpu = startJevGPU(dir, executable, large)
 	}
-	peer, err := os.Stat(processExecutable(pid))
-	if err != nil {
-		return false
-	}
-	trusted, err := os.Stat(engine)
-	if err != nil || !os.SameFile(peer, trusted) {
-		return false
-	}
-	return true
+	return serveJevRequests(listener, executable, large, idle, gpu, sinks...)
 }

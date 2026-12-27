@@ -109,13 +109,7 @@ func promptGoal(stdout io.Writer, logger *log.Logger, scope constraints.Scope, e
 		// The prompt's activity traces a chat answer it records.
 		ctx, cancel := context.WithDeadline(hookflow.WithTraceActivity(context.Background(), activity), evaluator.Deadline(hookStart))
 		defer cancel()
-		// A main-session prompt uses the same origin check as Claude Code's
-		// and Codex's: a prompt shaped like one a tool delivers (a task
-		// notification, another session's message, reminders with nothing
-		// typed after them) is not typed, whatever it says, so it neither
-		// answers a held action nor states intent. Folded subagent prompts
-		// never reach here.
-		typed := !ev.folded() && ev.SubagentID == "" && promptorigin.Classify(ev.Prompt) == ""
+		typed := typedPrompt(ev)
 		hookflow.HandleDeveloperPrompt(ctx, logger, w, hookflow.DeveloperPrompt{Hook: string(HookUserPromptSubmit),
 			Event: hookflow.GoalEvent{Scope: scope, Prompt: ev.Prompt, PromptID: ev.TurnID}, Typed: typed, Trusted: typed})
 	})
@@ -190,4 +184,13 @@ func stopGoal(stdout io.Writer, logger *log.Logger, scope constraints.Scope, ev 
 	hookflow.EndOfRunReview(ctx, logger, stdout, hookflow.StopEvent{Scope: scope, Hook: string(HookStop),
 		StopHookActive: ev.StopHookActive, LastAssistantMessage: ev.LastAssistantMessage, NoNativeAsk: true,
 		CaptureContent: m.CaptureContent, Redact: m.RedactContent, MaxLineBytes: maxStdoutBytes, Cleanup: cleanup})
+}
+
+// typedPrompt reports a prompt the developer typed in the main session. It
+// uses the same origin check as Claude Code's and Codex's: a prompt shaped
+// like one a tool delivers (a task notification, another session's message,
+// reminders with nothing typed after them) is not typed, whatever it says, so
+// it neither answers a held action nor states intent.
+func typedPrompt(ev *HookEvent) bool {
+	return !ev.folded() && ev.SubagentID == "" && promptorigin.Classify(ev.Prompt) == ""
 }

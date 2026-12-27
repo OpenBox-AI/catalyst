@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/conformance"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms/lmstest"
@@ -95,8 +96,8 @@ func TestLocalNotifyGoalAndConstraintsThroughHook(t *testing.T) {
 				return "insufficient"
 			})
 			seedModelGoalBreak(t, goalScope(t, sid, w.root), "example-backend/src/auth/login-request.dto.ts")
-			out := heldHook(t, w.backendEdit(sid, "notify-tool"))
-			if !conformance.ToolDenialAsksDeveloper(out, "C-2", "C-3") || srv.Hits() != 0 {
+			out := runHookOut(t, "PreToolUse", w.backendEdit(sid, "notify-tool"))
+			if !conformance.ToolDenial(out, "C-2", "C-3", hookflowtest.OnlyCorrected) || srv.Hits() != 0 {
 				t.Fatalf("local refusal reached Core or lost its reason: %s", out)
 			}
 			state, err := constraints.Load(goalScope(t, sid, w.root))

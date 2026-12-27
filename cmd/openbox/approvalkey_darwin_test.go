@@ -18,6 +18,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/activation"
 	"github.com/openbox-ai/openbox-shift-left/internal/confirm"
+	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 )
 
 // No test runs launchctl or sudo: the provisioning child runs in process, as
@@ -42,6 +43,61 @@ func keyChildInProcess(_ activation.AdminPlan, verb string) ([]byte, error) {
 
 // platformLocalPinPath is unused on macOS: the pin is administrator-owned.
 func platformLocalPinPath() string { return "" }
+
+// Doctor asks the installed engine whether its Jev worker can read the key,
+// and says Jev is off, and why, when it cannot. A key file no one may read
+// stands in for a locked Keychain: the key is still listed. An engine from
+// before the worker signed does not know the question and needs no key.
+func TestDoctorSaysWhyJevIsOff(t *testing.T) {
+	built := buildHookIntegrationCLI(t, "openbox")
+	runStandaloneInit(t, "claude-code")
+	t.Cleanup(devconfig.SetAdminOwnerForTest(func(string) bool { return true }))
+	engine := devconfig.AdminEnginePath()
+	bundle := filepath.Join(filepath.Dir(engine), lms.JevBundleDir)
+	if err := os.MkdirAll(bundle, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"openbox-jev", lms.JevLargeFile} {
+		if err := os.WriteFile(filepath.Join(bundle, name), nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reason := lms.ResolveActionJudge("").Checker.Reason; reason != "" {
+		t.Fatalf("the test's Jev is not selected: %s", reason)
+	}
+	find := func() map[string]any { return findingByID(doctorJSON(t), "jev.key_unavailable") }
+	if f := find(); f != nil {
+		t.Fatalf("an engine that needs no key: %v", f)
+	}
+	if err := os.Remove(engine); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(built, engine); err != nil {
+		t.Fatal(err)
+	}
+	if err := provisionLocal(testFileStore(), testLocalPin()); err != nil {
+		t.Fatal(err)
+	}
+	if f := find(); f != nil {
+		t.Fatalf("with a readable key: %v", f)
+	}
+	keys, err := filepath.Glob(filepath.Join(openboxHomeOrTemp(), "approval-test-keys", "*.key"))
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("keys = %v, %v", keys, err)
+	}
+	if err := os.Chmod(keys[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	f := find()
+	if f == nil || !strings.Contains(f["detail"].(string), "permission denied") || f["fix"] == nil {
+		t.Fatalf("with a key that cannot be read: %v", f)
+	}
+	a, out, _ := testApp(nil)
+	a.run([]string{"doctor"})
+	if !strings.Contains(out.String(), "OFF: Jev") {
+		t.Fatalf("the report does not say Jev is off:\n%s", out)
+	}
+}
 
 // withKeyChild replaces the provisioning child for one test.
 func withKeyChild(t *testing.T, fn func(activation.AdminPlan, string) ([]byte, error)) {

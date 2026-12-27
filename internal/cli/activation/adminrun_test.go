@@ -60,13 +60,13 @@ func machinePlanFixture(t *testing.T, services ...string) (home string, plan Pla
 	if err != nil {
 		t.Fatalf("ActivateSystemPAC: %v", err)
 	}
-	if out.Class != NeedsAdmin || out.AdminPlan == "" || out.Entry == nil {
+	if out.Class != NeedsAdmin || out.AdminPlan.Path == "" || out.Entry == nil {
 		t.Fatalf("outcome = %+v", out)
 	}
 	if out.Entry.CATrust == nil || out.Entry.CATrust.SHA1 != sha1 {
 		t.Fatalf("entry = %+v", out.Entry)
 	}
-	ap, err = LoadAdminPlan(out.AdminPlan)
+	ap, err = LoadAdminPlan(out.AdminPlan.Path)
 	if err != nil {
 		t.Fatalf("LoadAdminPlan: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestMachineAdminRotationPlansTheOldCADeletion(t *testing.T) {
 	if err != nil || out.Class != NeedsAdmin {
 		t.Fatalf("outcome = %+v, %v", out, err)
 	}
-	ap, err := LoadAdminPlan(out.AdminPlan)
+	ap, err := LoadAdminPlan(out.AdminPlan.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,10 +152,10 @@ func TestMachineAdminDeactivationPlansWithoutSudo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Class != NeedsAdmin || rep.AdminPlan == "" || len(rep.Manual) == 0 {
+	if rep.Class != NeedsAdmin || rep.AdminPlan.Path == "" || len(rep.Manual) == 0 {
 		t.Fatalf("report = %+v", rep)
 	}
-	ap, err := LoadAdminPlan(rep.AdminPlan)
+	ap, err := LoadAdminPlan(rep.AdminPlan.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestAdminPlanRenewalKeepsRecordedRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, err := PendingSystemPACPlan(home, base, AdminPurposeActivate, old.CreatedAt.Add(2*AdminPlanMaxAge))
-	if err != nil || next == old.Path {
+	if err != nil || next.Path == old.Path {
 		t.Fatalf("expired plan was not replaced: %s, %v", next, err)
 	}
 	active, err := LoadSystemEntry(home)
@@ -205,7 +205,7 @@ func TestMachineAdminApplyDeactivationUsesTheSharedExactRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ap, err := LoadAdminPlan(rep.AdminPlan)
+	ap, err := LoadAdminPlan(rep.AdminPlan.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +473,7 @@ func TestAdminFinalizeOfADeactivationClearsTheRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ap, err := LoadAdminPlan(rep.AdminPlan)
+	ap, err := LoadAdminPlan(rep.AdminPlan.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +524,7 @@ func TestAdminFinalizeDeactivationRequiresTheExactPriorStateAndServicePresence(t
 			if err != nil {
 				t.Fatal(err)
 			}
-			ap, err := LoadAdminPlan(rep.AdminPlan)
+			ap, err := LoadAdminPlan(rep.AdminPlan.Path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -577,7 +577,7 @@ func TestAdminFinalizeDeactivationRejectsMalformedProxyReadBack(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ap, err := LoadAdminPlan(rep.AdminPlan)
+			ap, err := LoadAdminPlan(rep.AdminPlan.Path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -635,7 +635,7 @@ func TestUninstallRetryWithVPNAndMissingCAFiles(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				ap, err := LoadAdminPlan(rep.AdminPlan)
+				ap, err := LoadAdminPlan(rep.AdminPlan.Path)
 				if err != nil {
 					t.Fatal(err)
 				}

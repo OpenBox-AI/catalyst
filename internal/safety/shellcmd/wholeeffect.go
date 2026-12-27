@@ -143,7 +143,7 @@ var gitForms = map[string][]form{
 	"rm":       {{newTable("r q f n=dry-run", "cached dry-run quiet=q", ""), "cached dry-run", anyOperands}},
 	"mv":       {{newTable("k v n", "verbose=v dry-run=n", ""), "", anyOperands}},
 	"branch": {
-		{newTable("a=all r=remotes l=list v q", "all remotes list verbose=v quiet=q show-current merged no-merged contains no-contains sort format color no-color column no-column",
+		{newTable("a=all r=remotes l=list v q i=ignore-case", "all remotes list verbose=v quiet=q show-current merged no-merged contains no-contains sort format color no-color column no-column points-at ignore-case abbrev no-abbrev",
 			"sort format"), "list merged no-merged contains no-contains", anyOperands},
 		{newTable("a=all r=remotes v q", "all remotes verbose=v quiet=q show-current sort format color no-color", "sort format"), "", names(0, 0)},
 		{newTable("q", "quiet=q no-track", ""), "", names(1, 2)},
@@ -161,10 +161,6 @@ var gitForms = map[string][]form{
 		}},
 	},
 }
-
-// gitUnlisted are the options that make a reading git command write a file,
-// change a setting or run a program. Git takes a prefix of a long option.
-var gitUnlisted = []string{"output", "open-files-in-pager", "ext-diff", "textconv", "filters", "exec", "help"}
 
 // knownForm reports a call that one of the tables names.
 func knownForm(c Call) bool {
@@ -186,20 +182,25 @@ func knownForm(c Call) bool {
 		f := writingForms["chmod"]
 		return c.Literal && f.matches(reread(c, f.options))
 	case ReadsOnly(c):
-		return readsWhateverItsOptions(c)
+		return true
 	}
 	f, ok := writingForms[c.Name]
 	return ok && c.Literal && f.matches(reread(c, f.options))
 }
 
 func (f form) matches(r Call) bool {
+	return f.lists(r) && (f.need == "" || slices.ContainsFunc(strings.Fields(f.need), func(n string) bool { return r.Flags[n] })) && f.operands(r.Operands)
+}
+
+// lists reports that the table names every option of r.
+func (f form) lists(r Call) bool {
 	listed := slices.Concat(slices.Collect(maps.Values(f.options.short)), slices.Collect(maps.Values(f.options.long)))
 	for flag := range r.Flags {
 		if flag != "--" && !slices.Contains(listed, flag) {
 			return false
 		}
 	}
-	return (f.need == "" || slices.ContainsFunc(strings.Fields(f.need), func(n string) bool { return r.Flags[n] })) && f.operands(r.Operands)
+	return true
 }
 
 func knownGit(c Call) bool {
@@ -222,12 +223,7 @@ func knownGit(c Call) bool {
 			return false
 		}
 	}
-	return ReadsOnly(c) && !slices.ContainsFunc(words, func(w string) bool {
-		name, _, _ := strings.Cut(strings.TrimPrefix(w, "--"), "=")
-		return strings.HasPrefix(w, "--") && name != "" && slices.ContainsFunc(gitUnlisted, func(u string) bool {
-			return strings.HasPrefix(u, name) || strings.HasPrefix(name, u)
-		})
-	})
+	return ReadsOnly(c)
 }
 
 // findWords reports a find whose every option and action is listed. CallEffect
@@ -258,26 +254,3 @@ var (
 		return out
 	}()
 )
-
-// readsWhateverItsOptions takes a call that ReadsOnly accepts and leaves out
-// the programs that have an option which runs a program or writes a file.
-func readsWhateverItsOptions(c Call) bool {
-	options := func(words ...string) bool {
-		return !slices.ContainsFunc(c.Argv[1:], func(a string) bool {
-			return strings.HasPrefix(a, "-") && !slices.Contains(words, a)
-		})
-	}
-	switch c.Name {
-	case "file":
-		return c.Literal && options("-b", "-i", "-I", "-L", "-h", "--brief", "--mime", "--mime-type")
-	case "lsof":
-		// -D writes a cache of devices.
-		return c.Literal && !slices.ContainsFunc(c.Argv[1:], func(a string) bool { return strings.HasPrefix(a, "-") && strings.ContainsRune(a, 'D') })
-	case "rg":
-		return !slices.ContainsFunc(c.Argv[1:], func(a string) bool {
-			return strings.HasPrefix(a, "--hostname-bin") || strings.HasPrefix(a, "--search-zip") ||
-				strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsRune(a, 'z')
-		})
-	}
-	return true
-}

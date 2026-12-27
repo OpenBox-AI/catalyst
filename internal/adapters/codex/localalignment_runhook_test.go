@@ -160,7 +160,7 @@ func TestLocalGate_DenyRendersQuotedConstraint_Codex(t *testing.T) {
 	t.Setenv(devconfig.EnvContentCapture, "1")
 	const sid = "thr-align-deny"
 	w := seedAlignment(t, sid)
-	out := heldHook(t, w.backendPatch(sid, "call-1"))
+	out, _ := runHook(t, "PreToolUse", w.backendPatch(sid, "call-1"))
 	if strings.Count(out, "\n") != 1 {
 		t.Fatalf("stdout = %q, want one line", out)
 	}
@@ -168,7 +168,7 @@ func TestLocalGate_DenyRendersQuotedConstraint_Codex(t *testing.T) {
 	if d != codexDecisionDeny || updated != nil {
 		t.Fatalf("decision %q updatedInput %s", d, updated)
 	}
-	for _, want := range []string{"C-2", "do not change example-backend", "C-3", "only work on frontend code", "login-request.dto.ts", "Stop and ask the developer here in chat"} {
+	for _, want := range []string{"C-2", "do not change example-backend", "C-3", "only work on frontend code", "login-request.dto.ts", "make the same action again"} {
 		if !strings.Contains(reason, want) {
 			t.Errorf("deny reason missing %q:\n%s", want, reason)
 		}

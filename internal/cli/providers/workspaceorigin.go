@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 
@@ -26,6 +27,17 @@ func externalReader(tool string) conversationReader {
 		return CodexExternalConversations
 	case provider.Muse:
 		return muse.ExternalConversations
+	}
+	return nil
+}
+
+// DeliveredPrompt is how a provider's own session record says that a prompt
+// was written by the app or another agent, or nil for a provider that keeps no
+// such record. Codex names a subagent in the hook input itself, and Muse
+// records no origin for a prompt.
+func DeliveredPrompt(tool string) func(ctx context.Context, session, id, text string) bool {
+	if provider.Name(tool) == provider.ClaudeCode {
+		return claudecode.DeliveredPrompt
 	}
 	return nil
 }

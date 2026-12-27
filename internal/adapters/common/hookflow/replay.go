@@ -95,7 +95,8 @@ func ReplayRule(rule orgconstraints.Rule, c ReplayCall, setting RuleSetting) (Re
 		}
 	}
 	effect := classifyCall(in.Scope, in.Cwd, in.Tool, in.Input)
-	frame := perCallFrameForState(in, constraints.State{}, perCallChangeForEffect(in.Cwd, in.Tool, in.Input, effect))
+	// A recorded call is replayed without the calls before it.
+	frame := perCallFrameForState(in, constraints.State{Calls: constraints.CallHistory{Lost: true}}, perCallChangeForEffect(in.Cwd, in.Tool, in.Input, effect))
 	active, err := replayRule(rule, frame.kind == constraints.CallCommand && len(frame.call.Changes) > 0)
 	if err != nil {
 		return ReplayResult{}, err

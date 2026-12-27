@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"time"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig"
 )
 
 const jevQueueLimit = 32
@@ -16,7 +18,9 @@ type jevRequest struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	payload []byte
-	audit   *securityAuditJob
+	// challenge is the caller's, which the answer is signed over.
+	challenge approvalsig.Challenge
+	audit     *securityAuditJob
 }
 
 func (r *jevRequest) close() {
@@ -34,13 +38,17 @@ func readJevRequest(conn net.Conn, large bool) *jevRequest {
 	if deadline.Before(time.Now()) || deadline.After(time.Now().Add(DefaultDeadline)) {
 		return nil
 	}
+	challenge, err := proveJev(conn)
+	if err != nil {
+		return nil
+	}
 	_ = conn.SetDeadline(deadline)
 	frame, err := bufio.NewReaderSize(conn, jevMaxRequestBytes+1).ReadSlice('\n')
 	if err != nil || len(frame) < 2 {
 		return nil
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
-	req := &jevRequest{conn: conn, ctx: ctx, cancel: cancel, payload: frame[:len(frame)-1]}
+	req := &jevRequest{conn: conn, ctx: ctx, cancel: cancel, payload: frame[:len(frame)-1], challenge: challenge}
 	if header[8] == jevAuditFrame {
 		// Confirm the submitting home before accepting responsibility for
 		// the observation. A rejected frame counts as a caller-side miss.
@@ -49,7 +57,7 @@ func readJevRequest(conn net.Conn, large bool) *jevRequest {
 			cancel()
 			return nil
 		}
-		if _, err := conn.Write([]byte{jevAuditAccepted}); err != nil {
+		if err := req.answer(jevAuditAccepted); err != nil {
 			cancel()
 			return nil
 		}

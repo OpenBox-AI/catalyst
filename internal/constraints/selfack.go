@@ -134,7 +134,7 @@ func selfAckScript(script, cwd, home string) Violation {
 	userHome, _ := os.UserHomeDir()
 	parsed := shellcmd.Parse(script, cwd, userHome)
 	homes := homesOf(parsed, cwd, home)
-	if v := parsedSelfAck(parsed, homes); v.hit() {
+	if v := parsedSelfAck(parsed, homes, home); v.hit() {
 		return v
 	}
 	if writesUnderHome(shellcmd.Effect(parsed), home) {
@@ -158,11 +158,14 @@ func selfAckScript(script, cwd, home string) Violation {
 			return v
 		}
 	} else if v := textSelfAck(parts.code, sessionText, home); v.hit() {
+		if rest := blankWhereOnly(parts.code, parts.unread); v.Rule == ruleHomeFolder && !textSelfAck(rest, rest, home).hit() {
+			return v.opaque("the inline program")
+		}
 		return v
 	}
 	for _, program := range parts.programs {
 		switch v, seen := programSelfAck(program, home); {
-		case seen:
+		case seen && v.Rule != ruleHomeFolder:
 			return v.within("the command runs an inline program that would change OpenBox")
 		case v.hit():
 			return v.opaque("the inline program")
@@ -774,7 +777,7 @@ var (
 // In throwaway homes (homesOf), a session, safety or rules verb and a mode
 // change act on those homes and are not refused; the install verbs and an
 // unreadable subcommand (which may be one) still are.
-func parsedSelfAck(p shellcmd.Parsed, homes throwaway) Violation {
+func parsedSelfAck(p shellcmd.Parsed, homes throwaway, home string) Violation {
 	for _, name := range p.Assigned {
 		if name == "OPENBOX_MODE" && !homes.homes {
 			return violation(ruleMode, whyModeAssign)
@@ -785,11 +788,11 @@ func parsedSelfAck(p shellcmd.Parsed, homes throwaway) Violation {
 			return violation(ruleHiddenCommands, "the command sets "+name+", which makes a shell run a script nothing in the command shows")
 		}
 	}
-	for _, c := range p.Calls {
+	for i, c := range p.Calls {
 		// A copy, link or move of the openbox binary is a program by another
 		// name: no rule reading the command's text can know what it is
 		// called next.
-		if copiesOpenbox(c) {
+		if copiesOpenbox(p, i, home) {
 			return violation(ruleHiddenCommands, "the command copies, links or moves the openbox binary, which would run under another name")
 		}
 		if setsModeByCommand(c) && !homes.homes {
@@ -818,8 +821,10 @@ func parsedSelfAck(p shellcmd.Parsed, homes throwaway) Violation {
 
 // copiesOpenbox reports a cp, ln, mv, install, rsync or ditto call that takes
 // the openbox binary (a word naming it, or a command substitution that
-// looks it up) as a source.
-func copiesOpenbox(c shellcmd.Call) bool {
+// looks it up) as a source, or that may write over it. i is the call's index
+// in the command.
+func copiesOpenbox(p shellcmd.Parsed, i int, home string) bool {
+	c := p.Calls[i]
 	if !c.NameLiteral() {
 		return false
 	}
@@ -833,6 +838,9 @@ func copiesOpenbox(c shellcmd.Call) bool {
 			continue
 		}
 		if shellcmd.NormalName(a) == "openbox" {
+			if k+2 == len(c.Argv) && copiesIntoFolder(p, i, home) {
+				continue
+			}
 			return true
 		}
 		if !c.OperandLiteral(k) || strings.Contains(a, "$(") || strings.Contains(a, "`") {
@@ -847,6 +855,78 @@ func copiesOpenbox(c shellcmd.Call) bool {
 		}
 	}
 	return false
+}
+
+// copiesIntoFolder reports a cp or mv whose last word is an existing folder
+// that only shares the binary's name, such as a program's source folder: it
+// can neither be the binary nor replace it. The folder is looked up on disk
+// with its links resolved, so the calls must run in the order they are written
+// (Parsed.Flat, and no pipe on this one) and none before it may write.
+// OpenBox's own folders never count, from any folder the command was in: a cd
+// may fail. A pattern may match the binary.
+func copiesIntoFolder(p shellcmd.Parsed, i int, home string) bool {
+	c := p.Calls[i]
+	if !p.Flat || c.PipeFrom != nil || slices.ContainsFunc(p.Calls, func(o shellcmd.Call) bool { return o.PipeFrom == &p.Calls[i] }) {
+		return false
+	}
+	for k := range c.Argv {
+		if _, glob := c.Glob(k); glob {
+			return false
+		}
+	}
+	if c.Name != "cp" && c.Name != "mv" || len(c.Operands) < 2 || !c.Literal {
+		return false
+	}
+	dst := c.Argv[len(c.Argv)-1]
+	if !strings.HasSuffix(dst, "/") {
+		return false
+	}
+	// -t and --target-directory name the destination elsewhere, and -T takes
+	// it as a file. A long option may be shortened, so any t counts.
+	if slices.ContainsFunc(c.Argv[1:], func(a string) bool { return strings.HasPrefix(a, "-") && strings.ContainsAny(a, "tT") }) {
+		return false
+	}
+	at := func(cwd string) string {
+		if filepath.IsAbs(dst) {
+			return Canonical(dst)
+		}
+		return Canonical(filepath.Join(cwd, dst))
+	}
+	for _, b := range p.Calls[:i] {
+		if shellcmd.CallEffect(b).Kind != shellcmd.EffectReadsOnly {
+			return false
+		}
+	}
+	for _, b := range p.Calls[:i+1] {
+		if b.Cwd == "" || underHome(at(b.Cwd), home) || openboxFolder(at(b.Cwd)) {
+			return false
+		}
+	}
+	info, err := os.Stat(at(c.Cwd))
+	return err == nil && info.IsDir()
+}
+
+// openboxFolder reports a path at or in a folder named openbox where OpenBox
+// keeps its programs, settings or locks: under the system's program and
+// settings folders, or the user's.
+func openboxFolder(p string) bool {
+	bases := []string{"/opt", "/etc", "/Library/Application Support", `C:\Program Files`, `C:\ProgramData`,
+		os.Getenv("ProgramFiles"), os.Getenv("ProgramData")}
+	for _, of := range []func() (string, error){os.UserConfigDir, os.UserCacheDir} {
+		if dir, err := of(); err == nil {
+			bases = append(bases, dir)
+		}
+	}
+	if dir, err := os.UserHomeDir(); err == nil {
+		bases = append(bases, filepath.Join(dir, ".config"))
+	}
+	return slices.ContainsFunc(bases, func(base string) bool {
+		if base == "" {
+			return false
+		}
+		own := filepath.Join(base, "openbox")
+		return atOrBelow(filepath.ToSlash(p), filepath.ToSlash(own)) || atOrBelow(filepath.ToSlash(p), filepath.ToSlash(Canonical(own)))
+	})
 }
 
 // binaryLookup is a command substitution that finds the openbox binary: the

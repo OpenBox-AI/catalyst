@@ -245,6 +245,7 @@ strip:
 
 	c := w.newCall(ws, i, wrappers, cwd, cwdKnown, xargs)
 	c.InputScript = xr.feedsCommand(c)
+	c.loaderSet = st.localsOpaque
 	c.Homes = homes
 	c.Vars = append(slices.Clone(st.vars), own...)
 	c.ClearsEnv, c.UnsetVars = clearsEnv, unsets
@@ -260,12 +261,17 @@ strip:
 	switch c.Name {
 	case "cd":
 		w.cd(c, st)
+	case "chdir":
+		// zsh changes the folder; Bash has no such command and stays, so a
+		// relative path still reads from here and PWD is not known.
+		delete(st.locals, "PWD")
 	case "pushd":
 		w.pushd(c, st)
 	case "popd":
 		// The directory popd returns to is whatever an earlier pushd left on
 		// the stack: not readable here.
 		st.cwdKnown = false
+		delete(st.locals, "PWD")
 	case "source", ".":
 		if len(c.Operands) == 0 || !c.OperandLiteral(0) || len(c.Substitutions) > 0 {
 			w.fail(ReasonEval)
@@ -999,6 +1005,7 @@ func (w *walker) wrapperRedirects(redirs []*syntax.Redirect, caller, child *stat
 
 // cd moves the state's directory for the calls joined after it.
 func (w *walker) cd(c *Call, st *state) {
+	delete(st.locals, "PWD")
 	ops := c.Operands
 	switch {
 	case len(ops) == 0:
@@ -1023,6 +1030,7 @@ func (w *walker) cd(c *Call, st *state) {
 // with -n it does not change directory at all: none of those is readable, so
 // the directory is unknown after them.
 func (w *walker) pushd(c *Call, st *state) {
+	delete(st.locals, "PWD")
 	if len(c.Operands) == 0 || len(c.Flags) > 0 {
 		st.cwdKnown = false
 		return

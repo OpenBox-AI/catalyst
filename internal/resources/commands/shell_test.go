@@ -57,6 +57,24 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+// A shell ends a comment at the newline even after a backslash, so the line
+// after it is a command of its own.
+func TestClassifyReadsTheCommandAfterACommentEndingInABackslash(t *testing.T) {
+	for _, newline := range []string{"\n", "\r\n"} {
+		for cmd, want := range map[string]string{
+			"cat a # note \\" + newline + "docker build -t x .":           "docker-build",
+			"# note \\" + newline + "docker build -t x .":                 "docker-build",
+			"bash -c 'cat a # note \\" + newline + "docker build -t x .'": "docker-build",
+			"echo '# a' \\\n docker build -t x .":                         "",
+			"cat a # docker build \\" + newline + "ls":                    "",
+		} {
+			if got := Classify(cmd); got != want {
+				t.Errorf("Classify(%q) = %q, want %q (active: %q)", cmd, got, want, Active(cmd))
+			}
+		}
+	}
+}
+
 func TestExtraPatterns(t *testing.T) {
 	c, bad := NewClassifier(map[string][]string{"compose": {`^\./stack\.sh\s+up`}, "server": {"("}})
 	if len(bad) != 1 {

@@ -392,11 +392,14 @@ type removalRequest struct {
 type removalResult struct {
 	// failed carries each lane and the operation that prevented removal.
 	failed []string
-	// stillRouted is true when a lane is left routed AND running: its
-	// deactivate refused, so removeLane returned before unloading the unit.
-	// That is a different residue from a lane whose unit could not be deleted,
-	// and only this one keeps intercepting model calls.
-	stillRouted bool
+	// conflicts are the lanes whose environment key changed after OpenBox set
+	// it. Their deactivate refused, so removeLane returned before unloading the
+	// unit. Whether model calls still reach the lane is a separate question,
+	// answered from the settings when it is reported.
+	conflicts []activation.Lane
+	// relay is set when Relay cleanup did not finish. It says nothing about
+	// the lanes, which are removed on their own.
+	relay *relayResidue
 }
 
 func (r removalResult) ok() bool { return len(r.failed) == 0 }
@@ -447,8 +450,8 @@ func (a *app) runRemovals(home string, req removalRequest) removalResult {
 	if managedRemoval {
 		keepRelay = a.deactivateSystemPAC(home)
 		if keepRelay && !a.adminPending {
-			res.failed = append(res.failed, a.relayCleanupMessage("removal"))
-			res.stillRouted = true
+			res.relay = a.checkRelayResidue()
+			res.failed = append(res.failed, a.relayCleanupMessage("removal")+" "+res.relay.routingText())
 		}
 	}
 
@@ -486,7 +489,7 @@ func (a *app) runRemovals(home string, req removalRequest) removalResult {
 		fmt.Fprintf(a.stderr, "warning: %s removal did not complete: %v\n", lane.label, err)
 		res.failed = append(res.failed, fmt.Sprintf("%s: %v", lane.label, err))
 		if isActivationConflict(err) {
-			res.stillRouted = true
+			res.conflicts = append(res.conflicts, activation.Lane(lane.label))
 		}
 	}
 	if req.uninstall && res.ok() && listUninstallTasks != nil {
@@ -510,11 +513,8 @@ func (a *app) runRemovals(home string, req removalRequest) removalResult {
 	// a live transport lane into a total TLS failure rather than a removable one.
 	if req.purge {
 		switch {
-		case res.stillRouted:
-			a.row("kept", "the activation record and the CA: a lane is still routed, and")
-			a.row("", "that record is the only thing that can restore its env keys.")
 		case !res.ok():
-			a.row("kept", "the activation record and the CA until lane cleanup is verified.")
+			a.reportKeptLaneEvidence(home)
 		case !req.transport && (req.keepTransport || transportInstalled(home)):
 			// The relay stays, and it signs with this CA and is pointed at by
 			// the system proxy this record restores: purging either breaks it.
@@ -545,8 +545,23 @@ func (a *app) runRemovals(home string, req removalRequest) removalResult {
 	return res
 }
 
-// isActivationConflict distinguishes the one failure that leaves a lane routed
-// and running from every other way a removal can fail.
+// reportKeptLaneEvidence names what a retry works from. Either file may already
+// be gone, and one that is not there was not kept.
+func (a *app) reportKeptLaneEvidence(home string) {
+	paths := []string{activation.RecordPath(home)}
+	if dir, err := devconfig.Home(); err == nil {
+		cert, _ := transport.CAPaths(dir)
+		paths = append(paths, cert)
+	}
+	for _, path := range paths {
+		if fileExists(path) {
+			a.row("kept", "%s until lane cleanup is verified; a retry restores from it.", path)
+		}
+	}
+}
+
+// isActivationConflict distinguishes a refused deactivate, which leaves the
+// lane's unit loaded, from every other way a removal can fail.
 func isActivationConflict(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "refusing to overwrite")
 }
@@ -573,6 +588,7 @@ func (a *app) purgeLaneData(home string, uninstalling, keepRecord bool) {
 	caCert, caKey := transport.CAPaths(openboxHome)
 	paths := []string{
 		caCert, caKey,
+		filepath.Join(openboxHome, telemetryProofKeyFile),
 		laneservice.Telemetry("", "", false).LogPath(home),
 		laneservice.Transport("", "", false).LogPath(home),
 		gatewayservice.LogPath(home),

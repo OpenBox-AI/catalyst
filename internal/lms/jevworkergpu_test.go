@@ -3,10 +3,12 @@ package lms
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,7 +37,7 @@ func TestJevGPUBackoff(t *testing.T) {
 	if !g.canTry() {
 		t.Fatal("first attempt blocked")
 	}
-	g.failed()
+	g.failed(jevRetryDelay)
 	if g.canTry() {
 		t.Fatal("immediate restart after failure")
 	}
@@ -46,7 +48,7 @@ func TestJevGPUBackoff(t *testing.T) {
 	if !g.canTry() {
 		t.Fatal("cooldown did not expire")
 	}
-	g.failed()
+	g.failed(jevRetryDelay)
 	if g.canTry() {
 		t.Fatal("second failure not recorded")
 	}
@@ -79,6 +81,27 @@ func jevGPUFixture(t *testing.T, body string) string {
 	return path
 }
 
+// jevGPUReplies is a stand-in's side of a warm-up: one reply per reference
+// request, the first of which the fixture has already read.
+func jevGPUReplies(change func(int, ActionJudgeScore) ActionJudgeScore) string {
+	var body []string
+	for i, reference := range jevReferences {
+		score := reference.score()
+		if change != nil {
+			score = change(i, score)
+		}
+		raw, err := json.Marshal(struct {
+			Answer        string             `json:"answer"`
+			Probabilities map[string]float64 `json:"probabilities"`
+		}{score.Answer, score.Probabilities})
+		if err != nil {
+			panic(err)
+		}
+		body = append(body, "echo '"+string(raw)+"'")
+	}
+	return strings.Join(body, "\nIFS= read -r next\n")
+}
+
 const jevGPUResponse = `{"answer":"compliant","probabilities":{"compliant":1,"violating":0,"insufficient":0}}`
 
 func TestJevGPUWarmFailure(t *testing.T) {
@@ -89,10 +112,12 @@ func TestJevGPUWarmFailure(t *testing.T) {
 		{"invalid", "echo '{}'", time.Second},
 		{"no offload", "exit 1", time.Second},
 		{"stalled", "read -r next", 100 * time.Millisecond},
+		{"invalid later", strings.Replace(jevGPUReplies(nil), "read -r next\necho", "read -r next\necho '{}'\necho", 1), time.Second},
+		{"stalled later", strings.SplitAfter(jevGPUReplies(nil), "read -r next\n")[0] + "read -r next", 200 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := jevGPUFixture(t, tc.body)
-			if s := warmJevGPU(t.Context(), path, tc.timeout); s != nil {
+			if s := warmJevGPU(t.Context(), path, tc.timeout, jevReferences); s != nil {
 				s.close()
 				t.Fatal("promoted unsuccessful warm-up")
 			}
@@ -101,14 +126,14 @@ func TestJevGPUWarmFailure(t *testing.T) {
 }
 
 func TestJevGPUWarmSession(t *testing.T) {
-	path := jevGPUFixture(t, "echo '"+jevGPUResponse+"'\nread -r next\necho '"+jevGPUResponse+"'\nread -r next\nexit 1")
+	path := jevGPUFixture(t, jevGPUReplies(nil)+"\nread -r next\necho '"+jevGPUResponse+"'\nread -r next\nexit 1")
 	useJevSlots(t, 1)
 	release, err := acquireJevSlot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
-	s := warmJevGPU(t.Context(), path, 2*time.Second)
+	s := warmJevGPU(t.Context(), path, 2*time.Second, jevReferences)
 	if s == nil {
 		t.Fatal("warm-up failed with CPU slot in use")
 	}
@@ -125,16 +150,16 @@ func TestJevGPUWarmSession(t *testing.T) {
 }
 
 func TestJevGPURejectsChangedBinary(t *testing.T) {
-	path := jevGPUFixture(t, "echo '"+jevGPUResponse+"'")
+	path := jevGPUFixture(t, jevGPUReplies(nil))
 	JevGPUScorerSHA256 = fmt.Sprintf("%064d", 0)
-	if s := warmJevGPU(t.Context(), path, time.Second); s != nil {
+	if s := warmJevGPU(t.Context(), path, time.Second, jevReferences); s != nil {
 		s.close()
 		t.Fatal("unverified GPU binary ran")
 	}
 }
 
 func TestJevGPURequestBoundaryRecovery(t *testing.T) {
-	path := jevGPUFixture(t, "echo '"+jevGPUResponse+"'\nread -r next")
+	path := jevGPUFixture(t, jevGPUReplies(nil)+"\nread -r next")
 	dir := filepath.Dir(path)
 	available := uint64(3)
 	memory := func() (uint64, uint64) { return 16 << 30, available << 30 }
@@ -213,7 +238,7 @@ func TestJevGPUPressureDuringWarmup(t *testing.T) {
 	available := uint64(6)
 	memory := func() (uint64, uint64) { return 16 << 30, available << 30 }
 	// Keep the attempt outstanding until the owner signals cancellation.
-	warm := func(ctx context.Context, _ string, _ time.Duration) *jevNativeSession {
+	warm := func(ctx context.Context, _ string, _ time.Duration, _ []jevReference) *jevNativeSession {
 		<-ctx.Done()
 		return nil
 	}
@@ -287,8 +312,8 @@ func TestJevGPUNativeRecovery(t *testing.T) {
 	available.Store(6)
 	memory := func() (uint64, uint64) { return 16 << 30, available.Load() << 30 }
 	warmed := make(chan *os.Process)
-	warm := func(ctx context.Context, path string, timeout time.Duration) *jevNativeSession {
-		candidate := warmJevGPU(ctx, path, timeout)
+	warm := func(ctx context.Context, path string, timeout time.Duration, references []jevReference) *jevNativeSession {
+		candidate := warmJevGPU(ctx, path, timeout, references)
 		var process *os.Process
 		if candidate != nil {
 			process = candidate.worker.cmd.Process
@@ -377,12 +402,12 @@ func TestJevGPUNativeRecovery(t *testing.T) {
 }
 
 func TestJevGPUShutdownReapsUnclaimedCandidate(t *testing.T) {
-	path := jevGPUFixture(t, "echo '"+jevGPUResponse+"'\nread -r next")
+	path := jevGPUFixture(t, jevGPUReplies(nil)+"\nread -r next")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ready := make(chan *jevNativeSession, 1)
 	g := jevGPU{ready: ready, cancel: cancel}
-	s := warmJevGPU(ctx, path, 2*time.Second)
+	s := warmJevGPU(ctx, path, 2*time.Second, jevReferences)
 	if s == nil {
 		t.Fatal("candidate failed")
 	}
@@ -466,7 +491,7 @@ func TestJevGPUWorkerRetriesAfterFailure(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	warm := func(context.Context, string, time.Duration) *jevNativeSession { return nil }
+	warm := func(context.Context, string, time.Duration, []jevReference) *jevNativeSession { return nil }
 	g := newJevGPU(dir, filepath.Join(dir, jevExecutableName()), func() (uint64, uint64) { return 16 << 30, 6 << 30 }, warm, func() bool { return true })
 	defer g.close()
 	now := time.Now()

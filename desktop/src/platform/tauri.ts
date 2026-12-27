@@ -64,7 +64,7 @@ export const tauriPlatform: Platform = {
   } : disabledWorkspace,
   strings: stringsFor(navigator.userAgent),
   upcoming: isTauri() && import.meta.env.TAURI_ENV_PLATFORM === "windows"
-    ? new Set(["resources", "vault", "relay"])
+    ? new Set(["vault", "relay"])
     : undefined,
   bundledSessions: {
     launch: (provider, workspace, external = false) => invoke("launch_bundled_agent", { provider, workspace, external }),

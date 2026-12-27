@@ -16,6 +16,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/client"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/constraints/checkinput"
 	"github.com/openbox-ai/openbox-shift-left/internal/sessionstate"
 )
 
@@ -529,5 +530,27 @@ func TestCELChecksDecideCallsOfTheirKind(t *testing.T) {
 	if r := celResult(t, Input{Pack: judge, RepoRoot: root, Tool: "Edit", Changes: []constraints.FileChange{front}}); r.Result != ResultUnavailable ||
 		r.ReasonCode != ReasonJudgedNotEvaluated {
 		t.Fatalf("judge = %+v", r)
+	}
+}
+
+// A rule of the organization reads the same earlier calls. A gap is
+// unavailable, so the rule's own policy decides, and never a pass.
+func TestCELChecksReadTheSessionHistory(t *testing.T) {
+	pack := celPack(t, map[string]any{"engine": "cel", "input_version": 1,
+		"expr":       `command_matches("^git commit") && !session.history.exists(h, h.target.startsWith("go test"))`,
+		"applies_to": map[string]any{"kinds": []any{"command"}}})
+	commit, _ := json.Marshal(map[string]string{"command": "git commit -m x"})
+	test := []checkinput.Call{{Tool: "Bash", Kind: checkinput.KindCommand, Target: "go test ./..."}}
+	for want, s := range map[string]Session{
+		ResultViolation:   {},
+		ResultPass:        {History: test},
+		ResultUnavailable: {History: []checkinput.Call{checkinput.UnknownCalls()}},
+	} {
+		if r := celResult(t, Input{Pack: pack, RepoRoot: t.TempDir(), Tool: "Bash", ToolInput: commit, Session: s}); r.Result != want {
+			t.Errorf("%+v = %+v, want %s", s, r, want)
+		}
+	}
+	if r := celResult(t, Input{Pack: pack, RepoRoot: t.TempDir(), Tool: "Bash", ToolInput: commit, Session: Session{Running: test}}); r.Result != ResultUnavailable {
+		t.Errorf("a call with no result yet = %+v", r)
 	}
 }

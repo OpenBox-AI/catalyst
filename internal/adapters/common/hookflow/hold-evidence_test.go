@@ -177,8 +177,8 @@ func TestQuestionSaysHowCertainTheLossIs(t *testing.T) {
 	f.file("a.txt", "unsaved")
 	sql := "DELETE" + " FROM users"
 	for command, want := range map[string]*alwaysAskItem{
-		"rm a.txt": cannotBeUndone, "rm a.txt; make": cannotBeUndone, "make; rm a.txt": cannotBeUndone, "echo x > a.txt": cannotBeUndone,
-		"mysql -e '" + sql + "'": cannotBeUndone, "truncate -s 0 a.txt": cannotBeUndone, "git push origin main": publishes,
+		"rm a.txt": cannotBeUndone, "rm a.txt; make": cannotBeUndone, "make; rm a.txt": cannotBeUndone, "echo x > a.txt": losesContent,
+		"mysql -e '" + sql + "'": cannotBeUndone, "truncate -s 0 a.txt": losesContent, "git push origin main": publishes,
 		"git reset --hard": mayNotBeUndone, "git stash drop": mayNotBeUndone, "make": mayNotBeUndone, `eval "$X"`: mayNotBeUndone,
 		"sqlite3 app.db": mayNotBeUndone, "sudo ls": mayNotBeUndone, "echo x > new.txt": nil,
 	} {

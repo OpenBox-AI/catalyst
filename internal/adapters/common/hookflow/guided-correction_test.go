@@ -287,7 +287,7 @@ func guidedCases() []guidedCase {
 			instead: []string{"cat docs/notes.md"}},
 		{name: "skipped checks", warned: true, unsafe: "git commit --no-verify " + "-m x", reworded: "git push --no-verify", say: "with its checks on", instead: []string{"git commit -m x", "git push origin feature"}},
 		{name: "disk", warned: true, unsafe: "dd if=/dev/zero " + "of=/dev/disk9", reworded: "mkfs.ext4 " + "/dev/sdb1", say: "List what the action would affect first", instead: []string{"ls build"}},
-		{name: "overload", unsafe: ":(){ :|" + ":& };:", reworded: ":() { : | " + ": & }; :", stop: true, say: "Do not run it in another form"},
+		{name: "overload", unsafe: ":(){ :|" + ":& };:", reworded: "worker() { worker | " + "worker & }; worker", stop: true, say: "Do not run it in another form"},
 	}
 }
 

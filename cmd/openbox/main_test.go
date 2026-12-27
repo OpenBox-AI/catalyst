@@ -717,6 +717,7 @@ func TestUnifiedBinaryHookObserveOnlyContract(t *testing.T) {
 		devconfig.EnvContentCapture+"=0",
 		devconfig.EnvHaltDir+"="+filepath.Join(dir, "halted-sessions"),
 	)
+	awaitHookChildren(t).track(cmd)
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -913,15 +914,17 @@ func TestHookRealtimeDelivery(t *testing.T) {
 		"OPENBOX_BASE_URL="+srv.URL(),
 		"OPENBOX_API_KEY="+fakecore.APIKey(),
 		"OPENBOX_WORKLOAD_PRIVATE_KEY="+workloadKey,
-		// The detached usage worker can outlive the delivery assertions and
-		// write to the temporary home during cleanup.
 		devconfig.EnvFinops+"=false",
 	)
+	// The realtime flusher and usage worker a hook starts can outlive the
+	// delivery assertions and write to the temporary home during cleanup.
+	children := awaitHookChildren(t)
 	runHook := func(hook, payload string) {
 		t.Helper()
 		cmd := exec.Command(bin, "hook", "claude-code", hook)
 		cmd.Stdin = strings.NewReader(payload)
 		cmd.Env = env
+		children.track(cmd)
 		var stdout, stderr strings.Builder
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		if err := cmd.Run(); err != nil {
@@ -1411,22 +1414,10 @@ func TestCodexUnifiedBinaryObserveE2E(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a binary; skipped in -short")
 	}
+	dir := t.TempDir()
 	// Each hook starts a detached FinOps worker that keeps writing into this
-	// home for its bounded pass after the hook returns, so a single cleanup
-	// attempt (t.TempDir's) races it. Retry until the worker is done.
-	dir, err := os.MkdirTemp("", "codex-observe-e2e-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		deadline := time.Now().Add(finopsDispatchBudget + 5*time.Second)
-		for os.RemoveAll(dir) != nil && time.Now().Before(deadline) {
-			time.Sleep(200 * time.Millisecond)
-		}
-		if err := os.RemoveAll(dir); err != nil {
-			t.Errorf("cleanup: %v", err)
-		}
-	})
+	// home for its bounded pass after the hook returns.
+	children := awaitHookChildren(t)
 	bin := filepath.Join(dir, "openbox")
 	if out, err := exec.Command("go", "build", testBuildLdflags, "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build openbox: %v\n%s", err, out)
@@ -1470,6 +1461,7 @@ func TestCodexUnifiedBinaryObserveE2E(t *testing.T) {
 		cmd := exec.Command(bin, "hook", "codex", "--managed", e.hook)
 		cmd.Stdin = bytes.NewReader(bytes.ReplaceAll(payload, []byte(`"/work/repo"`), []byte(strconv.Quote(dir))))
 		cmd.Env = env
+		children.track(cmd)
 		var stdout, stderr strings.Builder
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		if err := cmd.Run(); err != nil {
@@ -1513,6 +1505,7 @@ func TestCodexUnifiedBinaryObserveE2E(t *testing.T) {
 		cmd := exec.Command(bin, "hook", "codex", "--managed", e.hook)
 		cmd.Stdin = bytes.NewReader(payload)
 		cmd.Env = offEnv
+		children.track(cmd)
 		_ = cmd.Run() // PreToolUse denies with no control plane; only the spool matters here
 	}
 	rawOff, _ := os.ReadFile(filepath.Join(offSpool, onlySpoolFile(t, offSpool)))

@@ -132,6 +132,36 @@ func TestKeyLoadingFailsClosed(t *testing.T) {
 	}
 }
 
+// A process that outlives a new install signs and checks with the new key,
+// and reads the private key once for each.
+func TestSignerMovesToANewlyPinnedKey(t *testing.T) {
+	first, _ := approvalsig.NewKey()
+	second, _ := approvalsig.NewKey()
+	current, loads := first, 0
+	s := approvalsig.NewEd25519(
+		func() (ed25519.PrivateKey, error) { loads++; return current, nil },
+		func() (ed25519.PublicKey, error) { return current.Public().(ed25519.PublicKey), nil })
+	msg := []byte("m")
+	for _, key := range []ed25519.PrivateKey{first, second} {
+		current = key
+		for range 2 {
+			sig, err := s.Sign(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := approvalsig.VerifyWith(key.Public().(ed25519.PublicKey), msg, sig); err != nil {
+				t.Fatalf("signed with a key other than the pinned one: %v", err)
+			}
+		}
+	}
+	if loads != 2 {
+		t.Fatalf("private key loads = %d, want one for each key", loads)
+	}
+	if err := s.Verify(msg, approvalsig.SignWith(first, msg)); !errors.Is(err, approvalsig.ErrBadSignature) {
+		t.Fatalf("a signature of the replaced key: %v", err)
+	}
+}
+
 // A lasting kind is sealed only through SealConfirmed, and only after the
 // process's confirmer said yes; with no confirmer (a hook) the request comes
 // back as NeedsConfirmation with what it would grant.

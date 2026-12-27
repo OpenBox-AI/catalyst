@@ -12,6 +12,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/effects"
+	shellparse "github.com/openbox-ai/openbox-shift-left/internal/safety/proof/shell"
 )
 
 func asciiEqualFold(a, b string) bool {
@@ -220,7 +221,7 @@ func isCanonicalSystemLogPath(sp string) bool {
 func checkPosixLogDestruction(rawCmd, sp string, cmds []parsedCmd) (allowed bool, recordOnly bool) {
 	// Reject non-trivial OR fallback branches (only `|| true` / `|| :` permitted).
 	if strings.Contains(rawCmd, "||") {
-		f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(rawCmd), "")
+		f, err := shellparse.ParseBashRawErr(rawCmd)
 		if err != nil {
 			return false, false
 		}
@@ -280,7 +281,7 @@ func evalFirewallRelaxationCorrelations(cmds []parsedCmd, rawCmd string, add fun
 	if !strings.Contains(strings.ToLower(rawCmd), "iptables") && !strings.Contains(strings.ToLower(rawCmd), "ip6tables") {
 		return
 	}
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(rawCmd), "")
+	f, err := shellparse.ParseBashRawErr(rawCmd)
 	if err != nil {
 		return
 	}

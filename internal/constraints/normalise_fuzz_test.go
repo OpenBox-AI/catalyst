@@ -16,6 +16,7 @@ func FuzzNormalise(f *testing.F) {
 		{"Bash", "git apply x.patch && cp -r a b && mv c d"},
 		{"Bash", "sed -i '' s/a/b/ \"$HOME/.openbox/x\" | tee >(cat) 2>&1"},
 		{"apply_patch", "*** Begin Patch\n*** Update File: a.ts\n@@\n-a\n+b\n*** Move to: b.ts\n*** End Patch\n"},
+		{"apply_patch", "*** Begin Patch\n*** Add File: a.ts\n+b\n\t*** Update File: b.ts\n@@\n *** End Patch\n *** End Patch\n"},
 		{"apply_patch", "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"},
 		{"Write", "{}"},
 	} {

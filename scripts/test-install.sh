@@ -90,8 +90,8 @@ esac
         path.write_text("#!/bin/bash\nset -euo pipefail\n" + body)
         path.chmod(0o755)
 
-    def run_installer(self):
-        return subprocess.run([BASH, str(INSTALLER)], cwd=self.root, env=self.env,
+    def run_installer(self, installer=INSTALLER):
+        return subprocess.run([BASH, str(installer)], cwd=self.root, env=self.env,
                               text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               timeout=20)
 
@@ -116,6 +116,88 @@ esac
         ])
         self.assertIn("https://docs.openbox.ai/", result.stdout)
         self.assertNotIn("openbox-shift-left", result.stdout)
+
+    def administrator_folder(self, swap=":"):
+        """A destination this account cannot write, and a copy of the installer
+        whose sudo is a stand-in that only opens that folder for one command."""
+        self.destination.mkdir()
+        self.destination.chmod(0o555)
+        self.addCleanup(self.destination.chmod, 0o755)
+        stand_in = self.root / "stand-in"
+        stand_in.write_text(f"""#!/bin/bash
+set -euo pipefail
+echo "elevated $1" >> "$TRACE"
+{swap}
+/bin/chmod 0755 "{self.destination}"
+"$@"
+/bin/chmod 0555 "{self.destination}"
+""")
+        stand_in.chmod(0o755)
+        source = INSTALLER.read_text()
+        for name, path, instead in (("SUDO", "/usr/bin/sudo", stand_in),
+                                    ("CODESIGN", "/usr/bin/codesign", self.root / "root-copy-codesign")):
+            line = f"\n{name}={path}\n"
+            self.assertEqual((source.count(line), source.count(path)), (1, 1))
+            source = source.replace(line, f"\n{name}={instead}\n")
+        installer = self.root / "install.sh"
+        installer.write_text(source)
+        # One found on PATH must never be asked.
+        self.script("sudo", 'echo "asked PATH" >> "$TRACE"\nexit 97\n')
+        return installer
+
+    def test_administrator_folder_gets_the_verified_file(self):
+        result = self.run_installer(self.administrator_folder())
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("fixture-executed", (self.destination / "openbox").read_text())
+        self.assertEqual([path.name for path in self.destination.iterdir()], ["openbox"])
+        trace = self.trace.read_text().splitlines()
+        self.assertEqual([line for line in trace if line.startswith("elevated")],
+                         ["elevated /usr/bin/install", "elevated /bin/mv"])
+        self.assertNotIn("asked PATH", trace)
+
+    def test_file_changed_before_the_administrator_copy_is_refused(self):
+        result = self.run_installer(self.administrator_folder(
+            'case "$1" in */install) echo swapped > "$4";; esac'))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("openbox changed after it was verified", result.stdout)
+        self.assertEqual(list(self.destination.iterdir()), [])
+        self.assertNotIn("elevated /bin/mv", self.trace.read_text())
+
+    def test_mac_administrator_copy_carries_the_publisher_signature(self):
+        identifiers = {"openbox": "ai.openbox.cli", "openbox-confirm": "ai.openbox.confirm",
+                       "libopenbox-relay.dylib": "ai.openbox.relaykey"}
+        self.env["TEST_OS"] = "Darwin"
+        payload = b"#!/bin/bash\nexit 0\n"
+        with tarfile.open(self.archive, "w:gz") as archive:
+            for name in identifiers:
+                member = tarfile.TarInfo(name)
+                member.mode, member.size = 0o755, len(payload)
+                archive.addfile(member, io.BytesIO(payload))
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        self.sums.write_text(f"{digest}  {self.asset.replace('linux', 'darwin')}\n")
+        self.script("lipo", "")
+        self.script("codesign", "echo 'CodeDirectory v=20500 flags=0x10000(runtime)'\n")
+        installer = self.administrator_folder()
+        checker = self.root / "root-copy-codesign"
+        checker.write_text('#!/bin/bash\necho "checked $3 ${4##*/}" >> "$TRACE"\n[[ "$3" != *"\\"$REJECT_ID\\""* ]]\n')
+        checker.chmod(0o755)
+
+        self.env["REJECT_ID"] = "ai.openbox.relaykey"
+        result = self.run_installer(installer)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("libopenbox-relay.dylib is not signed by its publisher", result.stdout)
+        self.assertEqual(list(self.destination.iterdir()), [])
+
+        self.env["REJECT_ID"] = "none"
+        self.trace.unlink()
+        result = self.run_installer(installer)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual({path.name for path in self.destination.iterdir()}, set(identifiers))
+        checked = [line for line in self.trace.read_text().splitlines() if line.startswith("checked")]
+        self.assertEqual(len(checked), 3)
+        for name, identifier in identifiers.items():
+            self.assertTrue(any(f'-R=identifier "{identifier}" and anchor apple generic' in line
+                                and f" .{name}.new." in line for line in checked), checked)
 
     def test_requires_pinned_version(self):
         for tag in ("", "--help", "v1.2.3/other"):

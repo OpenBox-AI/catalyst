@@ -65,7 +65,9 @@ func newCodexReviewSession(t *testing.T, sid string) codexReviewSession {
 	t.Helper()
 	core, _ := alignEnv(t)
 	agentDecides(t)
-	return codexReviewSession{t: t, sid: sid, w: seedAlignment(t, sid), core: core}
+	s := codexReviewSession{t: t, sid: sid, w: seedAlignment(t, sid), core: core}
+	hookflowtest.AskRule(t, s.w.root, "example-backend")
+	return s
 }
 
 func (s codexReviewSession) payload(agent, tool, id string, input any) string {

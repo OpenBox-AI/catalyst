@@ -50,7 +50,12 @@ under `$CODEX_HOME/worktrees` (by default `~/.codex/worktrees`) or one of its
 subdirectories follow your normal history, goal extraction and model-call capture
 settings. Other Codex home directories and background suggestion sessions in
 those worktrees stay private. Safety checks still apply. Changing directories
-does not change an existing session’s recording decision.
+does not change an existing session’s recording decision. A private session
+keeps no questions, so you cannot release an action that Catalyst holds there.
+Catalyst gives such a session no record of its calls, so an approval would have
+no call to belong to. Keeping one would mean storing the held action's text.
+Start a new Codex session in a project folder outside the Codex home folder and
+ask for the action there.
 
 ### Local checks and acknowledgements
 

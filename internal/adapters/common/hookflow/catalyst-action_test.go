@@ -1,6 +1,7 @@
 package hookflow
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -385,23 +386,36 @@ func TestCatalystFailedExtractionStillJudgesStatedRestriction(t *testing.T) {
 	}
 }
 
-func TestCatalystExtractionInFlightHoldsTheAction(t *testing.T) {
+func TestCatalystExtractionInFlightAsksNobody(t *testing.T) {
 	f := newPerCall(t)
-	rev, err := constraints.QueuePrompt(f.scope, "Write release notes.")
-	if err != nil {
+	if _, err := constraints.QueuePrompt(f.scope, "Write release notes."); err != nil {
 		t.Fatal(err)
 	}
+	skipExtractionWait(t)
 	in := PerCallInput{Scope: f.scope, Cwd: f.root, Tool: "Write", Input: f.edit(t, "notes.md", "Introduction"), Activity: TraceActivity{ContentPrivate: true}}
 	ev := EvaluateCatalystAction(t.Context(), discard(), in, RuntimeATRDecision{Final: atr.VerdictAllow})
-	if ev.Verdict != catalystDeny || !ev.NonOverridable || !strings.Contains(ev.Reason, "still being processed") {
-		t.Fatalf("revision %d in flight: %+v", rev, ev)
+	if ev.Verdict != catalystAllow || ev.NonOverridable || !slices.ContainsFunc(ev.Checks, func(c CatalystActionCheck) bool {
+		return c.Method == "extraction" && c.Verdict == catalystAllow && strings.Contains(c.Reason, "still being read")
+	}) {
+		t.Fatalf("in flight: %+v", ev)
 	}
-	for _, group := range []string{"goal", constraints.SourceSession} {
-		if !slices.ContainsFunc(ev.Checks, func(c CatalystActionCheck) bool {
-			return c.Group == group && c.Method == "extraction" && c.Verdict == catalystDeny
-		}) {
-			t.Fatalf("missing extraction status for %s: %+v", group, ev.Checks)
+	// A push waits for the prompt. The refusal saves no question.
+	prompts := startedConfirmations(t)
+	for _, on := range []bool{false, true} {
+		cfg := filepath.Join(t.TempDir(), "managed.json")
+		if err := os.WriteFile(cfg, []byte(fmt.Sprintf(`{"local_constraints":{"enabled":true,"autonomous_judging":%t},"locked":["local_constraints"]}`, on)), 0o600); err != nil {
+			t.Fatal(err)
 		}
+		t.Setenv(devconfig.EnvManagedConfig, cfg)
+		var out bytes.Buffer
+		push := PerCallInput{Contract: denyContract{}, Scope: f.scope, Cwd: f.root, Tool: "Bash", Input: bashInput("git push origin HEAD")}
+		r := ReviewCatalystAttempt(t.Context(), &out, discard(), push, &RuntimeATRDecision{Final: atr.VerdictAllow})
+		if r != nil || !strings.Contains(out.String(), "Wait a few seconds and retry the same action") || strings.Contains(out.String(), "Allow once") {
+			t.Fatalf("a push while the prompt is read (agent may decide %t): %v, %s", on, r, out.String())
+		}
+	}
+	if s, err := constraints.Load(f.scope); err != nil || len(s.CatalystChat.Questions) != 0 || len(*prompts) != 0 {
+		t.Fatalf("somebody was asked: %+v, %v, %v", s.CatalystChat.Questions, *prompts, err)
 	}
 }
 

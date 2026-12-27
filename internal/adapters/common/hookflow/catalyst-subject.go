@@ -572,29 +572,11 @@ func catalystInputPaths(input json.RawMessage) []string {
 		}
 	}
 	if body, ok := constraints.PatchBody(input); ok {
-		for _, line := range strings.Split(body, "\n") {
-			if p, _, ok := patchLinePath(line); ok {
-				add(p)
-			}
+		for line := range constraints.PatchLines(body) {
+			add(line.Path)
 		}
 	}
 	return paths
-}
-
-// patchLinePath is the path an apply_patch line names, and whether the line
-// starts a file's section (every header but Move to, which renames the
-// section's file).
-func patchLinePath(line string) (path string, starts, ok bool) {
-	line = strings.TrimRight(line, "\r")
-	for _, prefix := range []string{"*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "} {
-		if v, found := strings.CutPrefix(line, prefix); found {
-			if v = strings.TrimSpace(v); v != "" {
-				return v, prefix != "*** Move to: ", true
-			}
-			return "", false, false
-		}
-	}
-	return "", false, false
 }
 
 // catalystPatchFile is one file's section of an apply_patch: the paths it
@@ -620,22 +602,22 @@ func catalystPatchFiles(input json.RawMessage) []catalystPatchFile {
 		}
 		paths, body = nil, nil
 	}
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimRight(line, "\r")
-		p, starts, ok := patchLinePath(line)
-		switch {
-		case ok && starts:
+	for line := range constraints.PatchLines(text) {
+		switch line.Header {
+		case constraints.PatchAdd, constraints.PatchDelete, constraints.PatchUpdate:
 			flush()
-			paths = []string{p}
-		case strings.TrimSpace(line) == "*** End Patch":
+			paths = []string{line.Path}
+		case constraints.PatchEnd:
 			flush()
 			continue
-		case len(paths) == 0:
-			continue
-		case ok:
-			paths = append(paths, p)
+		case constraints.PatchMove:
+			if len(paths) > 0 {
+				paths = append(paths, line.Path)
+			}
 		}
-		body = append(body, line)
+		if len(paths) > 0 {
+			body = append(body, line.Text)
+		}
 	}
 	flush()
 	return files

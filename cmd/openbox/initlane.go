@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 
@@ -132,6 +133,13 @@ func (a *app) setupLane(in laneInstall) (int, error) {
 		a.rollbackLaneUnit(in)
 		return 0, fmt.Errorf("the %s did not start listening on %s within %s; %s. Check the service logs, "+
 			"or run `openbox %s` in the foreground to see why", in.label, in.addr, gatewayReadyTimeout, in.envNotSet, in.label)
+	}
+	// A program that took the port while ours was down also answers a connect.
+	if in.label == "telemetry" && telemetryListenerFn(in.addr) == listenerForeign {
+		foreignErr := errors.New(foreignTelemetry(in.addr))
+		traceUnit(in.label, "listen-proof", foreignErr, map[string]any{"addr": in.addr})
+		a.rollbackLaneUnit(in)
+		return 0, fmt.Errorf("%w; %s", foreignErr, in.envNotSet)
 	}
 	traceUnit(in.label, "listen-proof", nil, map[string]any{"addr": in.addr})
 	if runtime.GOOS == "windows" && in.label == "telemetry" {

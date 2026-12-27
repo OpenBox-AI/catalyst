@@ -148,13 +148,13 @@ func (e *EffectResult) program(c Call) {
 		e.unreadable(reason)
 	}
 	switch {
-	case strings.Contains(c.Argv[0], "/"):
+	case namedByPath(c.Argv[0]) && !systemPython(c, hostOS):
 		e.unknown(ReasonPath)
 	case modelled[c.Name] && runsUnreadCode(c):
 		e.unknown(ReasonInline)
 	case modelled[c.Name]:
 		e.raise(EffectWrites)
-	case readOnlyPrograms[c.Name]:
+	case readOnlyPrograms[c.Name] && slices.ContainsFunc(c.Wrappers, changesProgram):
 		e.unknown(ReasonWrapped)
 	case inlineScript(c) && ok:
 		// Inline Python whose every write was read: those are its writes.
@@ -297,7 +297,7 @@ func parsedHeredocScript(c Call) bool {
 // (PATH=, LD_PRELOAD=, env). A program whose flags can name an output must
 // have every word literal, since one word may expand to several.
 func ReadsOnly(c Call) bool {
-	if !c.NameLiteral() || strings.Contains(c.Argv[0], "/") || slices.ContainsFunc(c.Wrappers, changesProgram) {
+	if !c.NameLiteral() || namedByPath(c.Argv[0]) || slices.ContainsFunc(c.Wrappers, changesProgram) {
 		return false
 	}
 	switch c.Name {
@@ -321,9 +321,12 @@ func ReadsOnly(c Call) bool {
 	case "find":
 		// Only its actions write or run: -delete, -exec and -ok, -fprint.
 		return c.Literal && !c.Flags["delete"] && !c.Flags["exec"] && !c.Flags["fprint"]
-	case "rg":
-		// --pre and --pre-glob run a program on each file.
-		return c.Literal && !slices.ContainsFunc(c.Argv[1:], func(a string) bool { return strings.HasPrefix(a, "--pre") })
+	case "rg", "file":
+		f := readingForms[c.Name]
+		return c.Literal && f.matches(reread(c, f.options))
+	case "lsof":
+		// -D writes a cache of devices.
+		return c.Literal && !slices.ContainsFunc(c.Argv[1:], lsofWritesCache)
 	case "defaults":
 		return c.Literal && len(c.Operands) > 0 && slices.Contains([]string{"read", "read-type", "domains", "find"}, c.Operands[0])
 	case "launchctl":
@@ -341,6 +344,23 @@ func ReadsOnly(c Call) bool {
 		return !testEvaluatesName(c)
 	}
 	return readOnlyPrograms[c.Name]
+}
+
+// lsofWritesCache reports a word of lsof options with -D among them. The rest
+// of a word is the value of an option such as -i, unless it starts with a sign.
+func lsofWritesCache(word string) bool {
+	if !strings.HasPrefix(word, "-") {
+		return false
+	}
+	for i := 1; i < len(word); i++ {
+		if word[i] == 'D' {
+			return true
+		}
+		if strings.IndexByte("cdiFpu", word[i]) >= 0 && i+1 < len(word) && word[i+1] != '-' && word[i+1] != '+' {
+			return false
+		}
+	}
+	return false
 }
 
 // printfAssigns reports a printf whose first argument is, or may be, the
@@ -403,8 +423,8 @@ func changesProgram(w string) bool {
 
 // gitReadsOnly reports a git subcommand that only reads: one of
 // gitReadOnly, a branch, stash or remote that only lists, with no global
-// option that runs or configures something (-c, --exec-path) and no flag
-// that writes output to a file or runs a pager program.
+// option that runs or configures something (-c, --exec-path, --git-dir) and
+// no option that writes a file or runs a program (gitOptionActs).
 func gitReadsOnly(c Call) bool {
 	if len(c.Argv) > 1 {
 		p := GitInvocation(c.Argv[1:])
@@ -416,25 +436,21 @@ func gitReadsOnly(c Call) bool {
 		return false
 	}
 	for f := range c.Flags {
-		if g, ok := strings.CutPrefix(f, "git:"); ok {
-			if !gitReadGlobals[g] {
-				return false
-			}
-			continue
-		}
-		if strings.HasPrefix(f, "output") || f == "open-files-in-pager" || (f == "O" && c.Operands[0] == "grep") {
+		if g, ok := strings.CutPrefix(f, "git:"); ok && !gitReadGlobals[g] {
 			return false
 		}
 	}
-	sub, rest := c.Operands[0], c.Operands[1:]
+	sub, rest, words := c.Operands[0], c.Operands[1:], c.Argv[c.opIdx[0]+1:]
+	// Every word counts, also one after --, which may be the value of the
+	// option before it.
+	if slices.ContainsFunc(words, func(w string) bool { return gitOptionActs(sub, w) }) {
+		return false
+	}
 	switch sub {
 	case "branch":
-		for _, f := range []string{"delete", "D", "force", "move", "M", "copy", "C", "u", "set-upstream-to", "unset-upstream", "edit-description", "t", "track"} {
-			if c.Flags[f] {
-				return false
-			}
-		}
-		return len(rest) == 0 || c.Flags["list"]
+		listing := gitForms["branch"][0]
+		r := rereadWords(c, listing.options, words, slices.Repeat([]bool{true}, len(words)))
+		return listing.lists(r) && (len(r.Operands) == 0 || r.Flags["list"])
 	case "stash":
 		return len(rest) > 0 && (rest[0] == "list" || rest[0] == "show")
 	case "remote":
@@ -443,16 +459,74 @@ func gitReadsOnly(c Call) bool {
 	return gitReadOnly[sub]
 }
 
-// sedReadsOnly reports a sed that edits nothing in place and whose script
-// (sedScript) neither writes a file nor runs a command: a script read from
-// a file (-f), or one sedScript cannot follow, is not known.
-func sedReadsOnly(c Call) bool {
-	script, literal, fromFile, from := sedParts(c)
-	if c.Flags["i"] || fromFile || !literal || (len(c.FlagArgs["e"]) == 0 && from == 0) {
+// gitActing are the options that make a reading git command write a file or
+// run a program.
+var gitActing = []string{"output", "open-files-in-pager", "ext-diff", "textconv", "filters", "exec", "help"}
+
+// gitGrepPager is git grep's -O, alone or after letters that take no value: it
+// opens the matching files in a program.
+var gitGrepPager = regexp.MustCompile(`^-[^-efmABCO]*O`)
+
+// gitOptionActs reports a word that is, or abbreviates, an option of gitActing
+// to the git subcommand sub: git takes a prefix of a long option. --text and
+// --filter are options of their own, except to cat-file.
+func gitOptionActs(sub, word string) bool {
+	name, long := strings.CutPrefix(word, "--")
+	if !long {
+		return sub == "grep" && gitGrepPager.MatchString(word)
+	}
+	name, _, _ = strings.Cut(name, "=")
+	if name == "" || sub != "cat-file" && (name == "text" || name == "filter") {
 		return false
 	}
-	writes, _, runs, ok := sedScript(script)
-	return ok && !runs && len(writes) == 0
+	return slices.ContainsFunc(gitActing, func(o string) bool {
+		return strings.HasPrefix(o, name) || strings.HasPrefix(name, o)
+	})
+}
+
+// readingForms are the options of rg and file that only choose what is read
+// and how it is shown. Both programs also have options that run a program or
+// write a file (rg --pre, --hostname-bin and -z, file -C and -z), so an option
+// missing here is not known to read.
+var readingForms = map[string]form{
+	"rg": {newTable("e f s E F i v x m U P S a j w L g . d t T u A B b C h n N M 0 o p q r H I c l V",
+		"regexp file case-sensitive crlf dfa-size-limit encoding engine fixed-strings ignore-case invert-match line-regexp max-count mmap multiline "+
+			"multiline-dotall null-data pcre2 regex-size-limit smart-case stop-on-nonmatch text threads word-regexp auto-hybrid-regex binary follow glob "+
+			"glob-case-insensitive hidden iglob ignore-file ignore-file-case-insensitive max-depth maxdepth max-filesize one-file-system type type-not "+
+			"type-add type-clear unrestricted after-context before-context block-buffered byte-offset color colors column context context-separator "+
+			"field-context-separator field-match-separator heading help hyperlink-format include-zero line-buffered line-number max-columns "+
+			"max-columns-preview null only-matching path-separator passthru passthrough pretty quiet replace sort sortr trim vimgrep with-filename "+
+			"sort-files count count-matches files-with-matches files-without-match json debug stats trace files generate pcre2-version type-list version "+
+			"no-unicode no-pcre2-unicode no-ignore no-ignore-dot no-ignore-exclude no-ignore-files no-ignore-global no-ignore-parent no-ignore-vcs "+
+			"no-ignore-messages no-require-git no-context-separator no-line-number no-filename no-messages no-config no-heading no-column no-mmap "+
+			"no-hidden no-follow no-pre no-search-zip",
+		"e f m E j g d t T A B C M r regexp file dfa-size-limit encoding engine max-count regex-size-limit threads glob iglob ignore-file max-depth "+
+			"maxdepth max-filesize type type-not type-add type-clear after-context before-context color colors context context-separator "+
+			"field-context-separator field-match-separator hyperlink-format max-columns path-separator replace sort sortr generate"), "", anyOperands},
+	"file": {newTable("b c d D e f F h i I k l L m M n N P r s v 0",
+		"brief checking-printout debug exclude exclude-quiet files-from separator no-dereference mime mime-type mime-encoding extension apple keep-going "+
+			"list dereference magic-file no-buffer no-pad parameter raw special-files print0 version help",
+		"e f F m M P exclude exclude-quiet files-from separator magic-file parameter"), "", anyOperands},
+}
+
+// sedReadsOnly reports a sed that has only options the table names, edits
+// nothing in place and whose script (sedScript) neither writes a file nor runs
+// a command: a script read from a file (-f), or one sedScript cannot follow, is
+// not known. GNU's -l takes a number and BSD's takes nothing, so any other word
+// read as its value may be options (-lI).
+func sedReadsOnly(c Call) bool {
+	notNumber := func(v string) bool { return v == "" || strings.Trim(v, "0123456789") != "" }
+	if !(form{options: tables["sed"]}).lists(c) || slices.ContainsFunc(c.FlagArgs["l"], notNumber) {
+		return false
+	}
+	scripted := false
+	for _, r := range sedReadings(c) {
+		if r.call.Flags["i"] || r.fromFile || r.unread || r.runs || len(r.writes) > 0 {
+			return false
+		}
+		scripted = scripted || len(r.words) > 0
+	}
+	return scripted
 }
 
 // runsUnreadCode reports a modelled program running code this package does

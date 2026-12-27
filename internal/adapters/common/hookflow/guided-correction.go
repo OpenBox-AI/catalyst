@@ -86,6 +86,9 @@ var corrections = []correction{
 		why:     "The action would overload this computer or destroy its recovery data.",
 		instead: "Do not run it in another form. If code in this project does this, fix that code so that it stops at a limit, and add a test for it. Then continue with the rest of the task."},
 
+	{source: "self-unread",
+		why:     "OpenBox could not read a program that names OpenBox's own files or commands.",
+		instead: "If the change is outside OpenBox's own files, make it with your file-editing tool, such as Edit, or run plain python3 with a plain file path. Leave OpenBox's own files and commands alone."},
 	{source: "proof", families: []string{"cmd/exfil", "cmd/exfiltration", "cmd/chain-file-read", "cmd/curl-upload", "cmd/wget-post", "cmd/page", "cmd/mcp-send", "c2/burp", "c2/canary", "c2/dns", "c2/hookbin", "c2/interactsh", "c2/ngrok", "c2/oast", "c2/pastebin", "c2/pipedream", "c2/requestbin", "c2/webhook"},
 		why:     "The action would send data to another computer.",
 		instead: "Keep the data on this computer and work with it there. Report only a short summary with no secret values."},
@@ -271,6 +274,15 @@ var uncorrected = map[string]string{
 // the finding for the count of offered corrections. It is never shown.
 type correctable struct{ source, class, family, kind, rule string }
 
+// selfCorrectable is a self-protection finding. unread is one made only because
+// a program could not be read, which has a safe alternative.
+func selfCorrectable(rule string, unread bool) correctable {
+	if unread {
+		return correctable{source: "self-unread", rule: rule}
+	}
+	return correctable{source: "self", rule: rule}
+}
+
 func (c correction) matches(f correctable) bool {
 	return c.source == f.source && (c.kind == "" || c.kind == f.kind) &&
 		(len(c.classes) == 0 || slices.Contains(c.classes, f.class)) &&
@@ -356,7 +368,7 @@ func atrFamily(engine *atr.Engine, rule string) string {
 func (d RuntimeATRDecision) correctables() (out []correctable) {
 	switch d.Source {
 	case "self_protection":
-		return []correctable{{source: "self", rule: d.DecidingRule}}
+		return []correctable{selfCorrectable(d.DecidingRule, d.selfUnread)}
 	case "organization_atr":
 		return []correctable{{source: "organization", rule: d.DecidingRule}}
 	case "atr_unavailable":
@@ -419,7 +431,7 @@ func (e CatalystActionEvaluation) correctables(security RuntimeATRDecision) (out
 		case c.Method == methodSequence:
 			out = append(out, correctable{source: methodSequence, class: c.RuleUID, rule: c.RuleUID})
 		case c.Group == "security" && c.Method == "protection":
-			out = append(out, correctable{source: "self", rule: c.RuleUID})
+			out = append(out, selfCorrectable(c.RuleUID, c.selfUnread))
 		case c.Group == "security":
 			out = append(out, security.correctables()...)
 		case c.RuleUID == "" || c.Method == "protection" || c.Method == "extraction":

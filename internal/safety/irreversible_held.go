@@ -3,6 +3,8 @@ package safety
 import (
 	"cmp"
 	"encoding/json"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -52,6 +54,131 @@ func IrreversibilityHeld(tool string, input json.RawMessage, cwd, home string) (
 func LosesRecords(reason string) bool { return reason == destroyedRecords }
 
 const destroyedRecords = "deletes or overwrites database records"
+
+// DiscardsWork reports a shell call that runs a Git command made to throw work
+// away: `git reset --hard`, a forced clean, checkout or switch, a checkout or
+// restore of the whole tree, and `git stash drop` or `clear`. What the work
+// tree holds does not matter. A checkout or restore of named files and
+// `git branch -D` are not on this list. It follows the programs that run
+// another command, and reads only what the text shows: a command that cannot
+// be read is not one of them.
+func DiscardsWork(tool string, input json.RawMessage, cwd, home string) bool {
+	text, shell := goalShellText(tool, input)
+	return shell && text != nil && scriptDiscards(backslashReadings(*text), cwd, home, 0)
+}
+
+// maxDiscardDepth bounds commands that run commands.
+const maxDiscardDepth = 5
+
+func scriptDiscards(readings []string, cwd, home string, depth int) bool {
+	if depth > maxDiscardDepth {
+		return false
+	}
+	for _, reading := range readings {
+		for _, c := range shellcmd.Parse(reading, cwd, home).Calls {
+			if gitDiscards(c) {
+				return true
+			}
+			if script, ok := submoduleScript(c); ok && scriptDiscards([]string{script}, c.Cwd, home, depth+1) {
+				return true
+			}
+			if n, ok := shellcmd.NestedCommand(c); ok && n.Readable {
+				for _, script := range n.Scripts {
+					inner := []string{script}
+					if n.Dialect != shellcmd.DialectSh {
+						inner = backslashReadings(script)
+					}
+					if scriptDiscards(inner, c.Cwd, home, depth+1) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// gitDiscards reads one call. Flags names a short option by its meaning for
+// that subcommand, so -f counts only where it stands for --force.
+func gitDiscards(c shellcmd.Call) bool {
+	if c.Name != "git" || len(c.Operands) == 0 || !c.OperandLiteral(0) || c.Flags["help"] || c.Flags["h"] && !slices.Contains(c.Argv, "--h") {
+		return false
+	}
+	has := func(name string) bool { return c.Flags[name] || startsLongOption(c.Argv, name) }
+	switch c.Operands[0] {
+	case "reset":
+		return has("hard")
+	case "clean":
+		return !has("dry-run") && (has("force") || slices.ContainsFunc(c.FlagArgs["git:c"], cleansWithoutForce))
+	case "checkout":
+		return has("force") || namesWholeTree(c)
+	case "switch":
+		return has("force") || has("discard-changes")
+	case "restore":
+		// Without --worktree, --staged changes only the index.
+		return (!has("staged") || has("worktree")) && namesWholeTree(c)
+	case "stash":
+		// After --, the word is a path to stash.
+		return len(c.Operands) > 1 && (c.Operands[1] == "drop" || c.Operands[1] == "clear") && !c.Flags["--"]
+	}
+	return false
+}
+
+// startsLongOption reports the long option by its name or by the start of it,
+// which Git takes when no other option starts the same way.
+func startsLongOption(argv []string, name string) bool {
+	for _, w := range argv {
+		if w == "--" {
+			return false
+		}
+		if start, long := strings.CutPrefix(w, "--"); long && strings.HasPrefix(name, start) {
+			return true
+		}
+	}
+	return false
+}
+
+// namesWholeTree reports a path of the call that covers the folder it runs in.
+func namesWholeTree(c shellcmd.Call) bool {
+	dir := filepath.ToSlash(c.Cwd)
+	for i, word := range c.Operands {
+		if i == 0 || word == "" || !c.OperandLiteral(i) {
+			continue
+		}
+		p := strings.ReplaceAll(word, `\`, "/")
+		if p == ":" {
+			return true
+		}
+		for _, top := range []string{":/", ":(top)"} {
+			p = strings.TrimPrefix(p, top)
+		}
+		p = path.Clean(p)
+		// ".", "..", "/" and "../..", every name, or a folder above this one.
+		if strings.Trim(p, "./") == "" || p == "*" || p == "**" || dir != "" && strings.HasPrefix(dir+"/", p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// cleansWithoutForce reads a `-c` setting that makes every clean a forced one.
+func cleansWithoutForce(setting string) bool {
+	key, value, _ := strings.Cut(strings.ToLower(setting), "=")
+	return key == "clean.requireforce" && slices.Contains([]string{"", "false", "no", "off", "0"}, value) && strings.Contains(setting, "=")
+}
+
+// submoduleScript is the command that `git submodule foreach` runs in each
+// submodule. Its options belong to that command and not to git.
+func submoduleScript(c shellcmd.Call) (string, bool) {
+	if c.Name != "git" || len(c.Operands) < 2 || c.Operands[0] != "submodule" || c.Operands[1] != "foreach" {
+		return "", false
+	}
+	words := c.Argv[slices.Index(c.Argv, "foreach")+1:]
+	for len(words) > 0 && strings.HasPrefix(words[0], "-") {
+		words = words[1:]
+	}
+	return strings.Join(words, " "), len(words) > 0
+}
 
 // add records what the call does to local files. Whatever the shared tables do
 // not recognise counts as a loss.

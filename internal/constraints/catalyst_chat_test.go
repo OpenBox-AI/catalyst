@@ -60,17 +60,17 @@ func TestCatalystAllowOnceReleasesExactlyOneAttempt(t *testing.T) {
 		t.Fatalf("answer = %+v", res)
 	}
 	for _, other := range [][3]string{{"x", "b", "findings"}, {"a", "x", "findings"}, {"a", "b", "x"}} {
-		if HasCatalystRelease(s, other[0], other[1], other[2], "", false, now) {
+		if HasCatalystRelease(s, other[0], other[1], other[2], "", now) {
 			t.Fatalf("the answer released a different attempt %v", other)
 		}
 	}
-	if HasCatalystRelease(s, "a", "b", "findings", "", false, now.Add(CatalystReceiptLife)) {
+	if HasCatalystRelease(s, "a", "b", "findings", "", now.Add(CatalystReceiptLife)) {
 		t.Fatal("an expired answer released the attempt")
 	}
-	if _, ok := TakeCatalystRelease(&s, "a", "b", "findings", "", false, now); !ok {
+	if _, ok := TakeCatalystRelease(&s, "a", "b", "findings", "", now); !ok {
 		t.Fatal("the answered attempt was not released")
 	}
-	if _, ok := TakeCatalystRelease(&s, "a", "b", "findings", "", false, now); ok {
+	if _, ok := TakeCatalystRelease(&s, "a", "b", "findings", "", now); ok {
 		t.Fatal("one answer released two attempts")
 	}
 	// A redelivered prompt is the same answer; another answer to the same
@@ -81,7 +81,7 @@ func TestCatalystAllowOnceReleasesExactlyOneAttempt(t *testing.T) {
 	if r := AnswerCatalyst(&s, CatalystAnswer{SessionID: s.SessionID, QuestionID: q.ID, Form: CatalystDecline, EventID: "e2"}, now); r.Status != CatalystConflicting {
 		t.Fatalf("contradicting answer = %+v", r)
 	}
-	if _, ok := TakeCatalystRelease(&s, "a", "b", "findings", "", false, now); ok {
+	if _, ok := TakeCatalystRelease(&s, "a", "b", "findings", "", now); ok {
 		t.Fatal("a replayed answer released another attempt")
 	}
 }
@@ -116,7 +116,7 @@ func TestCatalystDeclineBindsActionAndGoal(t *testing.T) {
 	if r := AnswerCatalyst(&s, CatalystAnswer{SessionID: s.SessionID, QuestionID: q.ID, Form: CatalystDecline, EventID: "e"}, now); r.Status != CatalystApplied {
 		t.Fatalf("decline = %+v", r)
 	}
-	if !CatalystDeclined(s, "a") || CatalystDeclined(s, "b") || HasCatalystRelease(s, "a", "b", "findings", "", false, now) {
+	if !CatalystDeclined(s, "a") || CatalystDeclined(s, "b") || HasCatalystRelease(s, "a", "b", "findings", "", now) {
 		t.Fatal("the decline is not bound to the exact action")
 	}
 	if _, ok := AskCatalyst(&s, CatalystQuestion{Action: "a", Basis: "b"}, now); ok {
@@ -128,7 +128,7 @@ func TestCatalystDeclineBindsActionAndGoal(t *testing.T) {
 	}
 }
 
-func TestClearCatalystChatKeepsDeclines(t *testing.T) {
+func TestClearCatalystChatKeepsTheAnswers(t *testing.T) {
 	s := catalystChatState()
 	now := time.Now()
 	once := askFixture(t, &s, "a", "b", now)
@@ -136,10 +136,10 @@ func TestClearCatalystChatKeepsDeclines(t *testing.T) {
 	askFixture(t, &s, "e", "b", now)
 	AnswerCatalyst(&s, CatalystAnswer{SessionID: s.SessionID, QuestionID: once.ID, Form: CatalystOnce, EventID: "1"}, now)
 	AnswerCatalyst(&s, CatalystAnswer{SessionID: s.SessionID, QuestionID: no.ID, Form: CatalystDecline, EventID: "2"}, now)
-	if !HasCatalystChatGrants(s, true) || !ClearCatalystChat(&s, true) {
+	if !HasOtherModeQuestions(s, true) || !ClearCatalystChat(&s, true) {
 		t.Fatal("nothing to clear")
 	}
-	if HasCatalystChatGrants(s, true) || HasCatalystRelease(s, "a", "b", "findings", "", false, now) || !CatalystDeclined(s, "c") || len(OpenCatalystQuestions(s)) != 0 {
+	if HasOtherModeQuestions(s, true) || !HasCatalystRelease(s, "a", "b", "findings", "", now) || !CatalystDeclined(s, "c") || len(OpenCatalystQuestions(s)) != 0 {
 		t.Fatalf("after the mode switch: %+v", s.CatalystChat)
 	}
 	if ClearCatalystChat(&s, true) {
@@ -214,7 +214,7 @@ func TestCatalystPruningKeepsEveryDecline(t *testing.T) {
 			t.Fatalf("the declined %s was asked again", action)
 		}
 	}
-	if HasCatalystRelease(s, "once-", "b", "findings", "", false, now) || !HasCatalystRelease(s, "once-"+strings.Repeat("x", maxCatalystReceipts+7), "b", "findings", "", false, now) {
+	if HasCatalystRelease(s, "once-", "b", "findings", "", now) || !HasCatalystRelease(s, "once-"+strings.Repeat("x", maxCatalystReceipts+7), "b", "findings", "", now) {
 		t.Fatal("pruning kept an older Allow once over a newer one")
 	}
 	// Only declines left above the bound: all of them stay.
@@ -249,8 +249,8 @@ func TestCatalystAllowOnceIsKeptBesideManyDeclines(t *testing.T) {
 	}
 	q := askFixture(t, &s, "allowed", "b", now)
 	r := AnswerCatalyst(&s, CatalystAnswer{SessionID: s.SessionID, QuestionID: q.ID, Form: CatalystOnce, EventID: q.ID}, now)
-	if r.Status != CatalystApplied || !HasCatalystRelease(s, "allowed", "b", "findings", "", false, now) {
-		t.Fatalf("Allow once beside %d declines = %+v, released %v", maxCatalystReceipts+2, r, HasCatalystRelease(s, "allowed", "b", "findings", "", false, now))
+	if r.Status != CatalystApplied || !HasCatalystRelease(s, "allowed", "b", "findings", "", now) {
+		t.Fatalf("Allow once beside %d declines = %+v, released %v", maxCatalystReceipts+2, r, HasCatalystRelease(s, "allowed", "b", "findings", "", now))
 	}
 	if !CatalystDeclined(s, "no-") {
 		t.Fatal("the oldest decline was dropped")
@@ -317,7 +317,7 @@ func TestCatalystHardBlockReleaseNeedsTheOutOfBandConfirmation(t *testing.T) {
 	if r.Status != CatalystNeedsConfirmation || !errors.As(r.Err, &nc) || !strings.Contains(nc.Summary, hard.Label()+`: Bash "rm -rf ~/.openbox" in /work/app. Bypasses OpenBox's self-protection.`) {
 		t.Fatalf("explicit answer in a hook = %+v", r)
 	}
-	if len(s.CatalystChat.Receipts) != 0 || len(OpenCatalystQuestions(s)) != 1 || HasCatalystRelease(s, "h", "b", "f", "OpenBox's self-protection", false, now) {
+	if len(s.CatalystChat.Receipts) != 0 || len(OpenCatalystQuestions(s)) != 1 || HasCatalystRelease(s, "h", "b", "f", "OpenBox's self-protection", now) {
 		t.Fatal("an unconfirmed hard-block release was recorded")
 	}
 
@@ -328,7 +328,7 @@ func TestCatalystHardBlockReleaseNeedsTheOutOfBandConfirmation(t *testing.T) {
 
 	asked := approvalsigtest.Confirmed(t, false)
 	r = AnswerCatalyst(&s, answer, now)
-	if r.Status != CatalystApplied || r.Receipt.Sig == "" || !HasCatalystRelease(s, "h", "b", "f", "OpenBox's self-protection", false, now) {
+	if r.Status != CatalystApplied || r.Receipt.Sig == "" || !HasCatalystRelease(s, "h", "b", "f", "OpenBox's self-protection", now) {
 		t.Fatalf("confirmed answer = %+v", r)
 	}
 	if seen := asked.Seen(); len(seen) != 1 || !strings.HasPrefix(seen[0], sigCatalystBypass+": ") {
@@ -345,16 +345,16 @@ func TestCatalystHardBlockReleaseNeedsTheOutOfBandConfirmation(t *testing.T) {
 		forged.CatalystChat.Receipts = append([]CatalystReceipt(nil), s.CatalystChat.Receipts...)
 		change(&forged.CatalystChat.Receipts[0])
 		action := forged.CatalystChat.Receipts[0].Action
-		if HasCatalystRelease(forged, action, "b", "f", "OpenBox's self-protection", false, now) {
+		if HasCatalystRelease(forged, action, "b", "f", "OpenBox's self-protection", now) {
 			t.Errorf("%s receipt released the attempt", name)
 		}
 	}
 	other := s
 	other.SessionID = "another-session"
-	if HasCatalystRelease(other, "h", "b", "f", "OpenBox's self-protection", false, now) {
+	if HasCatalystRelease(other, "h", "b", "f", "OpenBox's self-protection", now) {
 		t.Error("a receipt copied into another session released the attempt")
 	}
-	if _, ok := TakeCatalystRelease(&s, "h", "b", "f", "OpenBox's self-protection", false, now); !ok || HasCatalystRelease(s, "h", "b", "f", "OpenBox's self-protection", false, now) {
+	if _, ok := TakeCatalystRelease(&s, "h", "b", "f", "OpenBox's self-protection", now); !ok || HasCatalystRelease(s, "h", "b", "f", "OpenBox's self-protection", now) {
 		t.Fatal("the confirmed release was not spent exactly once")
 	}
 }
@@ -379,28 +379,28 @@ func TestCatalystHardBlockReleaseCannotBeReplayed(t *testing.T) {
 	t.Run("a copy beside the receipt", func(t *testing.T) {
 		s, now := confirmed(t)
 		s.CatalystChat.Receipts = append(s.CatalystChat.Receipts, s.CatalystChat.Receipts[0])
-		if HasCatalystRelease(s, "h", "b", "f", bypass, false, now) {
+		if HasCatalystRelease(s, "h", "b", "f", bypass, now) {
 			t.Fatal("a copied receipt released the hard block")
 		}
 	})
 	t.Run("a copy made after the spend", func(t *testing.T) {
 		s, now := confirmed(t)
 		unspent := s.CatalystChat.Receipts[0]
-		if _, ok := TakeCatalystRelease(&s, "h", "b", "f", bypass, false, now); !ok {
+		if _, ok := TakeCatalystRelease(&s, "h", "b", "f", bypass, now); !ok {
 			t.Fatal("the confirmed release was not spent")
 		}
 		s.CatalystChat.Receipts = append(s.CatalystChat.Receipts, unspent)
-		if HasCatalystRelease(s, "h", "b", "f", bypass, false, now) {
+		if HasCatalystRelease(s, "h", "b", "f", bypass, now) {
 			t.Fatal("a copy of the spent receipt released the hard block again")
 		}
 	})
 	t.Run("the spent mark cleared", func(t *testing.T) {
 		s, now := confirmed(t)
-		if _, ok := TakeCatalystRelease(&s, "h", "b", "f", bypass, false, now); !ok {
+		if _, ok := TakeCatalystRelease(&s, "h", "b", "f", bypass, now); !ok {
 			t.Fatal("the confirmed release was not spent")
 		}
 		s.CatalystChat.Receipts[0].Spent = time.Time{}
-		if HasCatalystRelease(s, "h", "b", "f", bypass, false, now) {
+		if HasCatalystRelease(s, "h", "b", "f", bypass, now) {
 			t.Fatal("clearing the spent mark released the hard block again")
 		}
 		// The spend outlives the receipt's pruning, and lapses with it.
@@ -418,7 +418,7 @@ func TestCatalystHardBlockReleaseCannotBeReplayed(t *testing.T) {
 		for _, nonce := range []string{"", NewUID()} {
 			s, now := confirmed(t)
 			s.CatalystChat.Receipts[0].Nonce = nonce
-			if HasCatalystRelease(s, "h", "b", "f", bypass, false, now) {
+			if HasCatalystRelease(s, "h", "b", "f", bypass, now) {
 				t.Fatalf("a receipt with nonce %q released the hard block", nonce)
 			}
 		}
@@ -435,10 +435,10 @@ func TestCatalystReleaseMatchesTheHoldsProtection(t *testing.T) {
 	if r := AnswerCatalyst(&s, CatalystAnswer{SessionID: s.SessionID, QuestionID: q.ID, Form: CatalystOnce}, now); r.Status != CatalystApplied {
 		t.Fatalf("ordinary answer = %+v", r)
 	}
-	if HasCatalystRelease(s, "a", "b", "findings", "a complete security scan", false, now) {
+	if HasCatalystRelease(s, "a", "b", "findings", "a complete security scan", now) {
 		t.Fatal("an ordinary Allow once released a hard block")
 	}
-	if !HasCatalystRelease(s, "a", "b", "findings", "", false, now) {
+	if !HasCatalystRelease(s, "a", "b", "findings", "", now) {
 		t.Fatal("the ordinary Allow once no longer releases its own hold")
 	}
 	hard, _ := AskCatalyst(&s, CatalystQuestion{Action: "h", Basis: "b", Findings: "f", Bypass: "OpenBox's self-protection", Subject: `Bash "rm -rf ~/.openbox"`}, now)
@@ -446,7 +446,7 @@ func TestCatalystReleaseMatchesTheHoldsProtection(t *testing.T) {
 	if r := AnswerCatalyst(&s, CatalystAnswer{SessionID: s.SessionID, QuestionID: hard.ID, Form: CatalystOnce, Explicit: true}, now); r.Status != CatalystApplied {
 		t.Fatalf("hard-block answer = %+v", r)
 	}
-	if HasCatalystRelease(s, "h", "b", "f", "", false, now) || HasCatalystRelease(s, "h", "b", "f", "a complete security scan", false, now) {
+	if HasCatalystRelease(s, "h", "b", "f", "", now) || HasCatalystRelease(s, "h", "b", "f", "a complete security scan", now) {
 		t.Fatal("a hard-block release counted for another hold")
 	}
 }
@@ -471,10 +471,10 @@ func TestCatalystReleaseMatchesALongProtection(t *testing.T) {
 	if r := AnswerCatalyst(&s, CatalystAnswer{SessionID: s.SessionID, QuestionID: hard.ID, Form: CatalystOnce, Explicit: true}, now); r.Status != CatalystApplied {
 		t.Fatalf("confirmed answer = %+v", r)
 	}
-	if HasCatalystRelease(s, "h", "b", "f", bypass[:len(bypass)-1]+"!", false, now) {
+	if HasCatalystRelease(s, "h", "b", "f", bypass[:len(bypass)-1]+"!", now) {
 		t.Fatal("a release counted for a protection that differs past the cut")
 	}
-	if _, ok := TakeCatalystRelease(&s, "h", "b", "f", bypass, false, now); !ok {
+	if _, ok := TakeCatalystRelease(&s, "h", "b", "f", bypass, now); !ok {
 		t.Fatal("the confirmed release of a 244-rune protection was not spent")
 	}
 }
@@ -541,7 +541,7 @@ func TestCatalystHardBlockWithNoSubjectIsRefused(t *testing.T) {
 	}
 	confirm := approvalsigtest.Confirmed(t, false)
 	r := AnswerCatalyst(&s, CatalystAnswer{SessionID: s.SessionID, QuestionID: hard.ID, Form: CatalystOnce, Explicit: true}, now)
-	if r.Status != CatalystUnverified || len(confirm.Seen()) != 0 || len(s.CatalystChat.Receipts) != 0 || HasCatalystRelease(s, "h", "b", "f", "OpenBox's self-protection", false, now) {
+	if r.Status != CatalystUnverified || len(confirm.Seen()) != 0 || len(s.CatalystChat.Receipts) != 0 || HasCatalystRelease(s, "h", "b", "f", "OpenBox's self-protection", now) {
 		t.Fatalf("a hard block with no subject = %+v, shown %q", r, confirm.Seen())
 	}
 	if summary := catalystBypassSummary(hard); strings.Contains(summary, hard.Summary) {
@@ -608,7 +608,7 @@ func TestShellRunDir(t *testing.T) {
 
 // A question asked while autonomous judging is ON is answered only by the
 // developer's explicit "Action N: Allow once", is never a bare in-run
-// question, and its Allow once releases the action only in the same mode.
+// question, and its Allow once releases the action in either mode.
 func TestCatalystAutonomousQuestionMode(t *testing.T) {
 	s := catalystChatState()
 	now := time.Now()
@@ -627,7 +627,7 @@ func TestCatalystAutonomousQuestionMode(t *testing.T) {
 		t.Fatalf("open question = %+v, %v", open, ok)
 	}
 	// The same action asked in the other mode is another question, which
-	// replaces it: an answer to one mode's question cannot release the other.
+	// replaces it.
 	off, _ := AskCatalyst(&s, CatalystQuestion{Action: "a", Basis: "b", Findings: "findings"}, now)
 	if off.ID == q.ID || len(OpenCatalystQuestions(s)) != 1 {
 		t.Fatalf("one question served both modes: %+v", OpenCatalystQuestions(s))
@@ -637,19 +637,13 @@ func TestCatalystAutonomousQuestionMode(t *testing.T) {
 		t.Fatalf("a bare answer released an autonomous question: %+v", r)
 	}
 	r := AnswerCatalyst(&s, CatalystAnswer{SessionID: s.SessionID, QuestionID: q.ID, Form: CatalystOnce, Explicit: true, EventID: "typed"}, now)
-	if r.Status != CatalystApplied || !r.Receipt.Autonomous {
+	if r.Status != CatalystApplied {
 		t.Fatalf("explicit answer = %+v", r)
 	}
-	if HasCatalystRelease(s, "a", "b", "findings", "", false, now) {
-		t.Fatal("an autonomous answer released the action with judging OFF")
-	}
-	if HasCatalystChatGrants(s, true) || !HasCatalystChatGrants(s, false) {
-		t.Fatal("the unspent autonomous Allow once is not counted as a grant of ON mode only")
-	}
-	if _, ok := TakeCatalystRelease(&s, "a", "b", "findings", "", true, now); !ok {
+	if _, ok := TakeCatalystRelease(&s, "a", "b", "findings", "", now); !ok {
 		t.Fatal("the autonomous answer did not release the action")
 	}
-	// Switching modes clears only the other mode's grants.
+	// Switching modes clears only the other mode's questions.
 	AskCatalyst(&s, CatalystQuestion{Action: "d", Basis: "b", Findings: "findings"}, now)
 	kept, _ := AskCatalyst(&s, CatalystQuestion{Action: "e", Basis: "b", Findings: "findings", Autonomous: true}, now)
 	ClearCatalystChat(&s, true)
@@ -658,16 +652,12 @@ func TestCatalystAutonomousQuestionMode(t *testing.T) {
 	}
 }
 
-func TestCloseCatalystQuestionsKeepsTheOtherMode(t *testing.T) {
+func TestCloseCatalystQuestionsSpendsTheAnswer(t *testing.T) {
 	s := catalystChatState()
 	now := time.Now()
 	on, _ := AskCatalyst(&s, CatalystQuestion{Action: "a", Basis: "b", Findings: "f", Autonomous: true}, now)
 	other, _ := AskCatalyst(&s, CatalystQuestion{Action: "c", Basis: "b", Findings: "f", Autonomous: true}, now)
-	CloseCatalystQuestions(&s, "a", false, now)
-	if len(OpenCatalystQuestions(s)) != 2 {
-		t.Fatalf("closing the OFF-mode question closed an autonomous one: %+v", OpenCatalystQuestions(s))
-	}
-	CloseCatalystQuestions(&s, "a", true, now)
+	CloseCatalystQuestions(&s, "a", now)
 	open := OpenCatalystQuestions(s)
 	if len(open) != 1 || open[0].ID != other.ID {
 		t.Fatalf("open after closing %s = %+v", on.ID, open)
@@ -677,8 +667,8 @@ func TestCloseCatalystQuestionsKeepsTheOtherMode(t *testing.T) {
 	if r := AnswerCatalyst(&s, CatalystAnswer{SessionID: s.SessionID, QuestionID: other.ID, Form: CatalystOnce, Explicit: true, EventID: "typed"}, now); r.Status != CatalystApplied {
 		t.Fatalf("answer = %+v", r)
 	}
-	CloseCatalystQuestions(&s, "c", true, now)
-	if HasCatalystRelease(s, "c", "b", "f", "", true, now) {
+	CloseCatalystQuestions(&s, "c", now)
+	if HasCatalystRelease(s, "c", "b", "f", "", now) {
 		t.Fatal("the developer's Allow once survived the agent's decision")
 	}
 }

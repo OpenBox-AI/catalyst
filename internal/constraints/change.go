@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -652,14 +653,74 @@ func (n normaliser) applyPatch(in map[string]any) []FileChange {
 	return out
 }
 
-var patchHeader = regexp.MustCompile(`(?m)^\*\*\* (?:(?:Add|Update|Delete) File|Move to): *(.+?)\s*$`)
+// PatchHeader is what a header line of an apply_patch body starts or ends.
+type PatchHeader string
+
+const (
+	PatchAdd    PatchHeader = "*** Add File:"
+	PatchDelete PatchHeader = "*** Delete File:"
+	PatchUpdate PatchHeader = "*** Update File:"
+	PatchMove   PatchHeader = "*** Move to:"
+	PatchEnd    PatchHeader = "*** End Patch"
+)
+
+// PatchLine is one line of an apply_patch body: a header with the path it
+// names, without the white space around it, or any other line as written,
+// without its line end.
+type PatchLine struct {
+	Header PatchHeader
+	Path   string
+	Text   string
+}
+
+// PatchLines reads the lines of an apply_patch body with the headers Codex
+// finds in them. Codex trims a line before it looks for a header, except in an
+// Update section, where a line with leading white space is never a header: with
+// a space it is text of the file, and with any other white space Codex refuses
+// the patch. An indented End Patch in an Update section therefore ends the
+// patch only as its last line. Every reader that names a patch's files uses
+// this, so none misses a file that another one lists.
+func PatchLines(body string) iter.Seq[PatchLine] {
+	return func(yield func(PatchLine) bool) {
+		update := false
+		for rest, more := body, true; more; {
+			var text string
+			text, rest, more = strings.Cut(rest, "\n")
+			line := PatchLine{Text: strings.TrimSuffix(text, "\r")}
+			trimmed := strings.TrimSpace(text)
+			if trimmed == string(PatchEnd) {
+				if !update || strings.HasPrefix(text, "*") || strings.TrimSpace(rest) == "" {
+					line = PatchLine{Header: PatchEnd, Text: trimmed}
+				}
+			} else if !update || strings.HasPrefix(text, "*") {
+				for _, h := range []PatchHeader{PatchAdd, PatchDelete, PatchUpdate, PatchMove} {
+					path, ok := strings.CutPrefix(trimmed, string(h))
+					if path = strings.TrimSpace(path); !ok || path == "" {
+						continue
+					}
+					line = PatchLine{Header: h, Path: path, Text: trimmed}
+					if h != PatchMove {
+						update = h == PatchUpdate
+					}
+					break
+				}
+			}
+			if !yield(line) {
+				return
+			}
+		}
+	}
+}
 
 // salvagePatchPaths keeps the paths a patch names when its content cannot be
 // read: path_only for each, or one unavailable change when it names none.
 func (n normaliser) salvagePatchPaths(text, reason string) []FileChange {
 	var out []FileChange
-	for _, m := range patchHeader.FindAllStringSubmatch(text, -1) {
-		fc := n.at(OpEdit, m[1], "patch path")
+	for l := range PatchLines(text) {
+		if l.Path == "" {
+			continue
+		}
+		fc := n.at(OpEdit, l.Path, "patch path")
 		if fc.Coverage != CoverageUnavailable {
 			pathOnly(&fc, reason)
 		}
@@ -675,15 +736,7 @@ func (n normaliser) salvagePatchPaths(text, reason string) []FileChange {
 // Add, Delete and Update File sections, an optional Move to after Update,
 // and @@ hunks whose - and + lines are the change.
 func (n normaliser) parseApplyPatch(text string) ([]FileChange, error) {
-	ls := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	i := 0
-	for i < len(ls) && strings.TrimSpace(ls[i]) == "" {
-		i++
-	}
-	if i == len(ls) || strings.TrimSpace(ls[i]) != "*** Begin Patch" {
-		return nil, errors.New("no *** Begin Patch line")
-	}
-	i++
+	begun, number := false, 0
 	var out []FileChange
 	var cur *FileChange
 	section, gap := "", false
@@ -693,57 +746,68 @@ func (n normaliser) parseApplyPatch(text string) ([]FileChange, error) {
 			cur = nil
 		}
 	}
-	for ; i < len(ls); i++ {
-		l := ls[i]
+	for line := range PatchLines(text) {
+		number++
+		l := line.Text
+		if !begun {
+			switch strings.TrimSpace(l) {
+			case "":
+				continue
+			case "*** Begin Patch":
+				begun = true
+				continue
+			}
+			break
+		}
 		switch {
-		case strings.TrimSpace(l) == "*** End Patch":
+		case line.Header == PatchEnd:
 			flush()
 			if len(out) == 0 {
 				return nil, errors.New("the patch changes no file")
 			}
 			return out, nil
-		case strings.HasPrefix(l, "*** Add File: "):
+		case line.Header == PatchAdd:
 			flush()
-			fc := n.at(OpWrite, strings.TrimSpace(strings.TrimPrefix(l, "*** Add File: ")), "patch path")
+			fc := n.at(OpWrite, line.Path, "patch path")
 			cur, section = &fc, "add"
-		case strings.HasPrefix(l, "*** Delete File: "):
+		case line.Header == PatchDelete:
 			flush()
-			fc := n.at(OpDelete, strings.TrimSpace(strings.TrimPrefix(l, "*** Delete File: ")), "patch path")
+			fc := n.at(OpDelete, line.Path, "patch path")
 			if fc.Coverage == CoverageFull {
 				if disk, ok := n.current(&fc); ok {
 					fc.Removed = lines(disk)
 				}
 			}
 			cur, section = &fc, "delete"
-		case strings.HasPrefix(l, "*** Update File: "):
+		case line.Header == PatchUpdate:
 			flush()
-			fc := n.at(OpEdit, strings.TrimSpace(strings.TrimPrefix(l, "*** Update File: ")), "patch path")
+			fc := n.at(OpEdit, line.Path, "patch path")
 			cur, section, gap = &fc, "update", false
-		case strings.HasPrefix(l, "*** Move to: "):
+		case line.Header == PatchMove:
 			if cur == nil || section != "update" || cur.OldPath != "" {
-				return nil, fmt.Errorf("line %d: Move to outside an Update File section", i+1)
+				return nil, fmt.Errorf("line %d: Move to outside an Update File section", number)
 			}
-			dst := n.at(OpRename, strings.TrimSpace(strings.TrimPrefix(l, "*** Move to: ")), "patch path")
+			dst := n.at(OpRename, line.Path, "patch path")
 			if dst.Coverage == CoverageUnavailable || cur.Coverage == CoverageUnavailable {
-				return nil, fmt.Errorf("line %d: a rename with an unknown path", i+1)
+				return nil, fmt.Errorf("line %d: a rename with an unknown path", number)
 			}
 			cur.OldPath, cur.OldCanonicalPath = cur.Path, cur.CanonicalPath
 			cur.Path, cur.CanonicalPath, cur.Op = dst.Path, dst.CanonicalPath, OpRename
 		case l == "*** End of File":
 		case strings.HasPrefix(l, "***"):
-			return nil, fmt.Errorf("line %d: unknown patch directive", i+1)
+			return nil, fmt.Errorf("line %d: unknown patch directive", number)
 		case cur == nil:
 			if strings.TrimSpace(l) != "" {
-				return nil, fmt.Errorf("line %d: content outside a file section", i+1)
+				return nil, fmt.Errorf("line %d: content outside a file section", number)
 			}
 		case section == "add":
 			if !strings.HasPrefix(l, "+") {
-				return nil, fmt.Errorf("line %d: Add File lines must start with +", i+1)
+				return nil, fmt.Errorf("line %d: Add File lines must start with +", number)
 			}
 			cur.Added = append(cur.Added, l[1:])
 		case section == "delete":
 			if strings.TrimSpace(l) != "" {
-				return nil, fmt.Errorf("line %d: content in a Delete File section", i+1)
+				return nil, fmt.Errorf("line %d: content in a Delete File section", number)
 			}
 		default: // update
 			switch {
@@ -759,9 +823,12 @@ func (n normaliser) parseApplyPatch(text string) ([]FileChange, error) {
 				}
 				gap = false
 			default:
-				return nil, fmt.Errorf("line %d: not a hunk line", i+1)
+				return nil, fmt.Errorf("line %d: not a hunk line", number)
 			}
 		}
+	}
+	if !begun {
+		return nil, errors.New("no *** Begin Patch line")
 	}
 	return nil, errors.New("no *** End Patch line")
 }

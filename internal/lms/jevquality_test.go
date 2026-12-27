@@ -190,9 +190,23 @@ func TestJevGPUDecisionParity(t *testing.T) {
 	if err := VerifyStagedJevBundle(assets); err != nil {
 		t.Fatal(err)
 	}
-	candidate := warmJevGPU(t.Context(), gpu.executable, jevWarmTimeout)
-	if candidate == nil {
-		t.Fatal("GPU warm-up failed")
+	// Print the drift on this device, which the warm-up only accepts or rejects.
+	probe := &jevNativeSession{ctx: t.Context(), executable: gpu.executable, large: true}
+	for i, r := range jevReferences {
+		raw, err := probe.score(t.Context(), gpu, []byte(r.payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := decodeJevStyleScore(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("reference %d GPU drift %.4f of %.2f %+v", i, jevDrift(r.score(), got), jevAgreementTolerance, got.Probabilities)
+	}
+	probe.close()
+	candidate := warmJevGPU(t.Context(), gpu.executable, jevWarmTimeout, jevReferences)
+	if delay := candidate.warmFailure(); delay > 0 {
+		t.Fatalf("GPU warm-up failed, next attempt after %v", delay)
 	}
 	defer candidate.close()
 	gpuCtx := context.WithValue(t.Context(), jevNativeSessionKey{}, candidate)

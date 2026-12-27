@@ -92,6 +92,8 @@ func TestEffectReadsOnly(t *testing.T) {
 		`printf '%s\n' x | tr a b`,
 		`ps aux | grep x`,
 		`lsof -i :3233; pgrep -fl node`,
+		`lsof -nP -i :3233`,
+		`lsof -nPiUDP:53 -FpcD`,
 		`rg -n needle src`,
 		`file a.bin`,
 		`defaults read com.example.app`,
@@ -108,6 +110,105 @@ func TestEffectReadsOnly(t *testing.T) {
 	for _, cmd := range []string{`rg --pre cat x`, `defaults write com.example.app k v`, `launchctl bootout gui/501/x`, `set -a`, `command go build`} {
 		if e := effectOf(cmd); e.Kind == EffectReadsOnly {
 			t.Errorf("%s: reads-only, want a write or unknown", cmd)
+		}
+	}
+}
+
+// An option the model does not know is never taken for a harmless one: each
+// of these edits a file or runs a program, spelled in full, abbreviated or
+// grouped with other letters.
+func TestReadsOnlyRefusesWritingAndRunningOptions(t *testing.T) {
+	for _, cmd := range []string{
+		`sed -I '' s/a/b/ file`,
+		`sed -I.bak s/a/b/ file`,
+		`sed -I .bak s/a/b/ file`,
+		`sed -EI '' s/a/b/ file`,
+		`sed -nI.bak p file`,
+		`sed -lI '' s/a/b/ file`,
+		`sed -l -I.bak s/a/b/ file`,
+		`sed --in-pl s/a/b/ file`,
+		`sed --unknown-option s/a/b/ file`,
+		`file -C -m x`,
+		`file -bC -m x`,
+		`file -Cm x`,
+		`file --compile -m x`,
+		`file --comp -m x`,
+		`file -z a.gz`,
+		`file --uncompress a.gz`,
+		`file $OPTIONS a.bin`,
+		`git grep --open-files-in-pager=vi x`,
+		`git grep --open-files=vi x`,
+		`git grep --op x`,
+		`git grep -O x`,
+		`git grep -nOvi x`,
+		`git grep -e -- -Ovi x`,
+		`git log --outp=out.txt`,
+		`git log --grep -- --output=out.txt`,
+		`git diff --ext-d HEAD`,
+		`git cat-file --text HEAD:a`,
+		`git cat-file --filter HEAD:a`,
+		`git branch --unset-up`,
+		`git branch --edit-desc`,
+		`lsof -Db cache -i :3233`,
+		`lsof -nDu`,
+		`lsof -i-Db cache`,
+		`lsof $OPTIONS`,
+		`rg --hostname-bin prog x`,
+		`rg --hostname-bin=prog x`,
+		`rg --pre=prog x`,
+		`rg --pre-glob '*.pdf' --pre prog x`,
+		`rg -z x`,
+		`rg -nz x`,
+		`rg --search-zip x`,
+		`rg --unknown-option x`,
+		`git --git-dir=d --work-tree=. status`,
+		`git --git-dir d status`,
+		`git --work-tree=. status`,
+	} {
+		p := Parse(cmd, testCwd, testHome)
+		if len(p.Calls) != 1 {
+			t.Fatalf("%s: %d calls, want 1", cmd, len(p.Calls))
+		}
+		if ReadsOnly(p.Calls[0]) || Effect(p).Kind == EffectReadsOnly {
+			t.Errorf("%s: reads-only", cmd)
+		}
+	}
+}
+
+func TestReadsOnlyAcceptsOrdinaryOptions(t *testing.T) {
+	for _, cmd := range []string{
+		`sed -n '1,20p' f`,
+		`sed -nE '/a|b/p' f`,
+		`sed -ne 1p -e 3p f`,
+		`sed --quiet --regexp-extended '/a|b/p' f`,
+		`sed --expr=1p -s f g`,
+		`sed -u -l 80 -n l f`,
+		`sed --posix -z s/a/b/ f`,
+		`file -b a.bin`,
+		`file -bI a.bin`,
+		`file --brief --mime-type a.bin`,
+		`file -L -F : -- a.bin`,
+		`git grep -n -e OPTION -- src`,
+		`git grep -eOPTION`,
+		`git grep --only-matching x`,
+		`git log --oneline --no-ext-diff --no-textconv -p`,
+		`git diff --text HEAD`,
+		`git rev-list --filter=blob:none HEAD`,
+		`git branch -vv`,
+		`git branch --show-current`,
+		`git branch -a --sort=-committerdate --format='%(refname)'`,
+		`git branch --list 'fix/*'`,
+		`git -C src --no-pager status --short`,
+		`rg -n needle src`,
+		`rg -uu -tgo -g '!vendor' -A 3 -B3 'a|b' .`,
+		`rg --files --hidden --no-ignore -g '*.go'`,
+		`rg -e -z --color=never -m 5 src`,
+		`rg --json --max-count 2 --type-not js x`,
+		`rg -lF --no-heading -- --pre src`,
+	} {
+		p := Parse(cmd, testCwd, testHome)
+		if len(p.Calls) != 1 || !ReadsOnly(p.Calls[0]) || Effect(p).Kind != EffectReadsOnly {
+			t.Errorf("%s: not reads-only", cmd)
 		}
 	}
 }
@@ -147,6 +248,8 @@ func TestEffectWrites(t *testing.T) {
 	}{
 		{`jq . f > out`, []string{"write:/Users/dev/repo/out"}},
 		{`sed -i 's/a/b/' f`, []string{"write:/Users/dev/repo/f"}},
+		{`sed -I '' 's/a/b/' f`, []string{"write:/Users/dev/repo/f"}},
+		{`sed -EI.bak 's/a/b/' f`, []string{"write:/Users/dev/repo/f", "write:/Users/dev/repo/f.bak"}},
 		{`rm -rf build`, []string{"delete:/Users/dev/repo/build"}},
 		{`cp a b`, []string{"write:/Users/dev/repo/b"}},
 		{`echo x | tee out.log`, []string{"write:/Users/dev/repo/out.log"}},

@@ -312,6 +312,7 @@ type jevNativeSession struct {
 	mu         sync.Mutex
 	worker     *jevNativeWorker
 	legacy     bool
+	disagreed  bool // The warm-up answers differed from the CPU's.
 	err        error
 }
 

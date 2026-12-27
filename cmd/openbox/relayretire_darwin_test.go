@@ -174,3 +174,130 @@ func TestRelayRetirement(t *testing.T) {
 		})
 	}
 }
+
+// trustInventory is a synthetic System keychain and administrator trust domain.
+// lose makes that many removals succeed without an acknowledgement.
+type trustInventory struct {
+	certs, trusted []*x509.Certificate
+	writes, lose   int
+}
+
+func (inv *trustInventory) run(bin string, args ...string) ([]byte, error) {
+	if bin == "/usr/bin/osascript" {
+		return nil, nil
+	}
+	switch args[0] {
+	case "find-certificate":
+		var buf bytes.Buffer
+		for _, c := range inv.certs {
+			if err := pem.Encode(&buf, &pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}); err != nil {
+				return nil, err
+			}
+		}
+		return buf.Bytes(), nil
+	case "trust-settings-export":
+		var entries strings.Builder
+		for _, c := range inv.trusted {
+			fmt.Fprintf(&entries, "<key>%s</key><dict><key>issuerName</key><data>%s</data></dict>", relayTrustID(c), base64.StdEncoding.EncodeToString(c.RawIssuer))
+		}
+		return nil, os.WriteFile(args[2], []byte("<plist><dict><key>trustVersion</key><integer>1</integer><key>trustList</key><dict>"+entries.String()+"</dict></dict></plist>"), 0600)
+	case "remove-trusted-cert":
+		inv.writes++
+		raw, err := os.ReadFile(args[2])
+		if err != nil {
+			return nil, err
+		}
+		parsed, err := relayCertificates(raw)
+		if err != nil {
+			return nil, err
+		}
+		inv.trusted = slices.DeleteFunc(inv.trusted, parsed[0].Equal)
+		if inv.lose > 0 {
+			inv.lose--
+			return nil, errors.New("interrupted")
+		}
+		return nil, nil
+	case "delete-certificate":
+		inv.writes++
+		inv.certs = slices.DeleteFunc(inv.certs, func(c *x509.Certificate) bool { return relayRootID(c) == args[2] })
+		return nil, nil
+	}
+	return nil, fmt.Errorf("unexpected command %q", args)
+}
+
+func TestRelayTrustReviewNamesEveryEntry(t *testing.T) {
+	recorded := retirementFixture(t, nil, 1, activation.CACommonName)
+	hinted := retirementFixture(t, nil, 2, "Renamed")
+	named := retirementFixture(t, nil, 3, activation.CACommonName)
+	lookalike := retirementFixture(t, nil, 4, activation.CACommonName+" lookalike")
+	unrelated := retirementFixture(t, nil, 5, "Corporate")
+	inv := &trustInventory{certs: []*x509.Certificate{unrelated}, trusted: []*x509.Certificate{recorded, hinted, named, lookalike, unrelated}}
+	state, err := readRetirementState(inv.run, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = state.candidates(nil, []*x509.Certificate{recorded}, []string{relayTrustID(hinted)})
+	if err == nil {
+		t.Fatal("orphaned trust passed the safety check")
+	}
+	for c, evidence := range map[*x509.Certificate]string{
+		recorded:  "in the protected Relay history",
+		hinted:    "listed in this account's OpenBox record, ownership not confirmed",
+		named:     "only the issuer name matches, ownership not confirmed",
+		lookalike: "only the issuer name matches, ownership not confirmed",
+	} {
+		if want := relayTrustID(c) + " (" + evidence + ")"; !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), relayTrustID(unrelated)) {
+		t.Errorf("named an unrelated root: %v", err)
+	}
+	for range 10 {
+		if _, again := state.candidates(nil, []*x509.Certificate{recorded}, []string{relayTrustID(hinted)}); again == nil || again.Error() != err.Error() {
+			t.Fatalf("the list changes between runs: %v, then %v", err, again)
+		}
+	}
+}
+
+func TestRelayUserTrustReviewNamesEveryEntry(t *testing.T) {
+	err := relayUserTrustReview(map[string][]byte{"AA": []byte(activation.CACommonName), "BB": []byte(activation.CACommonName), "CC": []byte("Corporate")})
+	if err == nil || !strings.Contains(err.Error(), "AA") || !strings.Contains(err.Error(), "BB") || strings.Contains(err.Error(), "CC") {
+		t.Fatalf("user trust review: %v", err)
+	}
+	if err = relayUserTrustReview(map[string][]byte{"CC": []byte("Corporate")}); err != nil {
+		t.Fatalf("unrelated user trust blocked cleanup: %v", err)
+	}
+}
+
+// The administrator resolves the entries one at a time. Nothing is changed
+// until the last is gone, then an interrupted retirement still converges.
+func TestRelayRetirementConvergesAfterAdministratorReview(t *testing.T) {
+	first := retirementFixture(t, nil, 1, activation.CACommonName)
+	second := retirementFixture(t, nil, 2, activation.CACommonName)
+	old := retirementFixture(t, nil, 3, activation.CACommonName)
+	unrelated := retirementFixture(t, nil, 4, "Corporate")
+	inv := &trustInventory{certs: []*x509.Certificate{old, unrelated}, trusted: []*x509.Certificate{first, second, old, unrelated}, lose: 1}
+	var history []*x509.Certificate
+	save := func(data []byte) (err error) { history, err = relayCertificates(data); return err }
+	apply := func() error {
+		return applyRetirement(inv.run, t.TempDir(), save, nil, history, nil, 501, false)
+	}
+	for _, orphan := range []*x509.Certificate{first, second} {
+		if err := apply(); err == nil || !strings.Contains(err.Error(), relayTrustID(orphan)) || inv.writes != 0 {
+			t.Fatalf("unresolved trust: %v, %d writes", err, inv.writes)
+		}
+		inv.trusted = slices.DeleteFunc(inv.trusted, orphan.Equal)
+	}
+	if err := apply(); err == nil || len(history) != 1 {
+		t.Fatalf("interrupted retirement kept %d record(s): %v", len(history), err)
+	}
+	for range 2 {
+		if err := apply(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []*x509.Certificate{unrelated}; !slices.Equal(inv.certs, want) || !slices.Equal(inv.trusted, want) {
+		t.Fatalf("left %d certificates and %d trust entries", len(inv.certs), len(inv.trusted))
+	}
+}

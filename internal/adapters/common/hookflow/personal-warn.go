@@ -72,6 +72,9 @@ type PersonalWarn struct {
 	// questionsFull is set when no question was recorded because the most
 	// questions already wait.
 	questionsFull bool
+	// elsewhere is how to get the developer's answer when this session keeps
+	// no question (PerCallInput.AnswerElsewhere).
+	elsewhere string
 }
 
 type personalWarnFinding struct {
@@ -190,8 +193,8 @@ func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.
 	thread, binding := p.context(a)
 	action := constraints.NewAttempt(tool, raw, p.cwd, "").Fingerprint
 	if p.catalyst {
-		// Preserve the exact native input, including duplicate keys and their order.
-		action = constraints.TextHash(tool + "\x00" + string(raw))
+		// The native input without the words that only describe a command.
+		action = constraints.TextHash(tool + "\x00" + string(undescribedInput(tool, raw)))
 	}
 	if len(p.findings) == 0 {
 		if err := p.invalidateInterveningAction(ctx, a); err != nil {
@@ -227,7 +230,7 @@ func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.
 			i := slices.IndexFunc(s.PersonalWarn, func(d constraints.PersonalWarnDecision) bool {
 				return d.Thread == thread && (!p.catalyst || d.Action == action && d.Context == binding)
 			})
-			holds, origin, reference := 1, correlationID(a.Correlation.ToolCallID), ""
+			holds, origin, reference, renewed := 1, correlationID(a.Correlation.ToolCallID), "", false
 			if i >= 0 {
 				previous := s.PersonalWarn[i]
 				matches := previous.Action == action && previous.FindingsKey == findings && previous.Context == binding && previous.Basis == basis
@@ -251,6 +254,7 @@ func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.
 					}
 					return nil
 				}
+				renewed = previous.Basis != basis
 				if matches && previous.Choice == "" {
 					holds = previous.Holds + 1
 					// One held action keeps one reference and one set of
@@ -261,7 +265,9 @@ func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.
 				}
 				s.PersonalWarn = slices.Delete(s.PersonalWarn, i, i+1)
 			}
-			if p.catalyst && reference == "" && p.origin != nil {
+			// After a new instruction the agent's hold starts over, also when
+			// the developer's question about the action stays open.
+			if p.catalyst && reference == "" && !renewed && p.origin != nil {
 				origin = cmp.Or(p.origin(*s), origin)
 			}
 			expires := now.Add(personalWarnLifetime)
@@ -374,6 +380,8 @@ func (p *PersonalWarn) apply(ctx context.Context, logger *log.Logger, stdout io.
 		}
 		if p.asked != "" {
 			reason += "\n" + catalystDeveloperRoute(p.asked)
+		} else if p.elsewhere != "" {
+			reason += "\nIf you may not approve this yourself, do not ask for approval here: this session cannot take the developer's answer. " + p.elsewhere
 		}
 		if p.developerWhy != "" {
 			reason = opening + p.route.developerOnly(p.developerWhy, p.asked, p.question)

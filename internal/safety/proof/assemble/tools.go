@@ -72,10 +72,53 @@ func ClientLine(name, command string) (line string, structured bool) {
 
 var namespaceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// ClientCall is a second reading of a structured call, in the exact form that
-// the readers know. A kubectl tool can have any name or argument beside the
-// command, and any tool can have space around it. The reading is only for
-// more findings: the call as it was sent is always read too.
+var serviceName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// joinedLine is the one line that a tool runs from a command and the fields
+// that hold the rest of it: an AWS service before it, and its arguments after
+// it. It is empty when the command stands alone.
+func joinedLine(tool, command string, fields map[string]json.RawMessage) string {
+	joined := command
+	for _, key := range []string{"args", "arguments", "flags", "options", "parameters", "extra_args"} {
+		var line string
+		var words []string
+		if json.Unmarshal(fields[key], &line) == nil {
+			line = strings.TrimSpace(line)
+		} else if json.Unmarshal(fields[key], &words) == nil {
+			for i, w := range words {
+				words[i] = "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
+			}
+			line = strings.Join(words, " ")
+		}
+		if line != "" {
+			joined += " " + line
+		}
+	}
+	name := tool[strings.LastIndex(tool, "__")+1:]
+	name = strings.ToLower(strings.TrimPrefix(name, "_"))
+	var service string
+	if _ = json.Unmarshal(fields["service"], &service); name == "aws" || name == "aws_cli" {
+		if service = strings.ToLower(strings.TrimSpace(service)); serviceName.MatchString(service) && AWSOperation(service+" "+joined) {
+			return "aws " + service + " " + joined
+		}
+	}
+	if joined == command {
+		return ""
+	}
+	line, structured := ClientLine(name, joined)
+	if structured && slices.Contains([]string{"kubectl", "k8s", "kubernetes"}, name) {
+		return "kubectl " + joined
+	} else if structured {
+		return ""
+	}
+	return line
+}
+
+// ClientCall is a second reading of a tool call, in the exact form that the
+// readers know. A command can be split over several fields. A kubectl tool can
+// have any name or argument beside the command, and any tool can have space
+// around it. The reading is only for more findings: the call as it was sent is
+// always read too.
 func ClientCall(c Call) (Call, bool) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(c.Input, &fields) != nil {
@@ -84,6 +127,16 @@ func ClientCall(c Call) (Call, bool) {
 	text := func(key string) (value string) {
 		_ = json.Unmarshal(fields[key], &value)
 		return strings.TrimSpace(value)
+	}
+	if command := cmp.Or(text("command"), text("cmd"), text("command_line")); command != "" {
+		if line := joinedLine(c.Tool, command, fields); line != "" {
+			c.Tool, c.Command, c.Segments = "Bash", line, nil
+			c.Input, _ = json.Marshal(map[string]string{"command": line})
+			return c, true
+		}
+	}
+	if c.Command != "" {
+		return c, false
 	}
 	switch strings.ToLower(c.Tool) {
 	case "kubectl", "k8s", "kubernetes":

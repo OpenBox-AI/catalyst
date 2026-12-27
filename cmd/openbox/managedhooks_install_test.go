@@ -17,7 +17,7 @@ func countElevations(t *testing.T) *int {
 	t.Helper()
 	n := 0
 	prev := elevateFn
-	elevateFn = func(a *app, plan string) (elevation, string) {
+	elevateFn = func(a *app, plan activation.AdminPlanRef) (elevation, string) {
 		n++
 		return prev(a, plan)
 	}
@@ -28,7 +28,7 @@ func countElevations(t *testing.T) *int {
 func withElevation(t *testing.T, e elevation) {
 	t.Helper()
 	prev := elevateFn
-	elevateFn = func(*app, string) (elevation, string) { return e, "refused for the test" }
+	elevateFn = func(*app, activation.AdminPlanRef) (elevation, string) { return e, "refused for the test" }
 	t.Cleanup(func() { elevateFn = prev })
 }
 

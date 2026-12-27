@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -17,12 +18,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig"
+	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig/approvalsigtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/api"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/model"
 )
@@ -73,6 +77,7 @@ type harness struct {
 
 func newHarness(t *testing.T, accts ...model.VaultAccount) *harness {
 	t.Helper()
+	t.Cleanup(approvalsigtest.Use())
 	h := &harness{t: t, clock: &clock{t: time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)}, starts: map[int]uint64{},
 		logs: &bytes.Buffer{}, dir: t.TempDir()}
 	h.k = h.open()
@@ -169,8 +174,37 @@ func (h *harness) answer(a *model.Approval, approve bool, material map[string]st
 		saved = []model.VaultAccount{*p}
 	}
 	h.k.mu.Unlock()
-	_, err := h.do(theApp, "/vault/answer", api.Req{ApprovalID: a.ID, Approve: &approve, Material: material, VaultAccounts: saved, VaultShown: a.Vault})
+	var box []byte
+	// The app answers a request that is not waiting without reading or sending a secret.
+	if approve && h.approval(a.ID).State == "pending" {
+		box = h.sealed(a.ID, material, saved)
+	}
+	_, err := h.do(theApp, "/vault/answer", api.Req{ApprovalID: a.ID, Approve: &approve, Sealed: box, VaultShown: a.Vault})
 	return err
+}
+
+// sealed asks the lane for its key for approval id, as the app does, and seals material and
+// accounts to it.
+func (h *harness) sealed(id string, material map[string]string, accounts []model.VaultAccount) []byte {
+	h.t.Helper()
+	if material == nil && accounts == nil {
+		return nil
+	}
+	c, err := approvalsig.NewChallenge()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	out, err := h.do(theApp, "/vault/offer", api.Req{ApprovalID: id, Challenge: hex.EncodeToString(c[:])})
+	if err != nil {
+		h.t.Fatalf("offer: %v", err)
+	}
+	o := out.(*api.OfferResp)
+	plain, _ := json.Marshal(api.SealedAnswer{Material: material, VaultAccounts: accounts})
+	box, err := approvalsig.SealToProcessOffer(c, id, o.Held, approvalsig.Offer{Key: o.Key, Sig: o.Sig}, plain)
+	if err != nil {
+		h.t.Fatalf("seal: %v", err)
+	}
+	return box
 }
 
 func (h *harness) grantFor(c api.Caller, r api.Req, material map[string]string) *api.VaultResp {
@@ -696,13 +730,13 @@ func TestRefusesAnAccountEditedOutsideTheApp(t *testing.T) {
 	a, _ := h.ask(agent("s1"), api.Req{Account: "openai"})
 	yes := true
 	_, err := h.do(theApp, "/vault/answer", api.Req{ApprovalID: a.ID, Approve: &yes,
-		Material: map[string]string{"key": "sk-real"}, VaultAccounts: []model.VaultAccount{saved}, VaultShown: a.Vault})
+		Sealed: h.sealed(a.ID, map[string]string{"key": "sk-real"}, []model.VaultAccount{saved}), VaultShown: a.Vault})
 	if st := h.approval(a.ID); err == nil || st.State != "failed" || !strings.Contains(st.Error, "not the ones saved") {
 		t.Fatalf("an edited account was used: %v, %+v", err, st)
 	}
 	b, _ := h.ask(agent("s2"), api.Req{Account: "openai"})
 	if _, err := h.do(theApp, "/vault/answer", api.Req{ApprovalID: b.ID, Approve: &yes,
-		Material: map[string]string{"key": "sk-real"}, VaultShown: b.Vault}); err == nil {
+		Sealed: h.sealed(b.ID, map[string]string{"key": "sk-real"}, nil), VaultShown: b.Vault}); err == nil {
 		t.Fatal("approved without the saved copy of the account")
 	}
 }
@@ -749,13 +783,13 @@ func TestApprovalMustMatchWhatWasShown(t *testing.T) {
 	shown.Purpose, shown.Minutes = "read the README", 5
 	yes := true
 	_, err := h.do(theApp, "/vault/answer", api.Req{ApprovalID: a.ID, Approve: &yes,
-		Material: map[string]string{"password": "hunter2"}, VaultAccounts: []model.VaultAccount{loginAcct}, VaultShown: &shown})
+		Sealed: h.sealed(a.ID, map[string]string{"password": "hunter2"}, []model.VaultAccount{loginAcct}), VaultShown: &shown})
 	if err == nil || h.approval(a.ID).State != "failed" {
 		t.Fatalf("approved a request other than the one shown: %v %s", err, h.approval(a.ID).State)
 	}
 	b, _ := h.ask(agent("s2"), api.Req{Account: "staging-admin"})
 	if _, err := h.do(theApp, "/vault/answer", api.Req{ApprovalID: b.ID, Approve: &yes,
-		Material: map[string]string{"password": "hunter2"}, VaultAccounts: []model.VaultAccount{loginAcct}}); err == nil {
+		Sealed: h.sealed(b.ID, map[string]string{"password": "hunter2"}, []model.VaultAccount{loginAcct})}); err == nil {
 		t.Fatal("approved with nothing to say what was shown")
 	}
 }
@@ -766,7 +800,7 @@ func TestAnswerMayShortenTheGrant(t *testing.T) {
 	a, _ := h.ask(agent("s1"), api.Req{Account: "staging-admin", TTLMinutes: 60})
 	yes := true
 	out, err := h.do(theApp, "/vault/answer", api.Req{ApprovalID: a.ID, Approve: &yes, TTLMinutes: 10,
-		Material: map[string]string{"password": "p"}, VaultAccounts: []model.VaultAccount{loginAcct}, VaultShown: a.Vault})
+		Sealed: h.sealed(a.ID, map[string]string{"password": "p"}, []model.VaultAccount{loginAcct}), VaultShown: a.Vault})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -872,4 +906,107 @@ func TestGitHubRevocationIsRecorded(t *testing.T) {
 	if g := next.grant(lost.Grant.ID); g == nil || g.Ended == nil || g.Revocation != model.RevocationUnavailable || g.CredentialExpires == nil {
 		t.Fatalf("grant after a restart = %+v", g)
 	}
+}
+
+// The lane takes a secret only sealed to the key it offered for that approval: never in
+// plaintext, never in a box sealed for another approval. A box that does not open leaves the
+// offer usable, so bytes sent first cannot spend it before the app's answer arrives.
+func TestAnswerTakesASecretOnlySealedForItsApproval(t *testing.T) {
+	h := newHarness(t, loginAcct)
+	a, _ := h.ask(agent("s1"), api.Req{Account: "staging-admin"})
+	b, _ := h.ask(agent("s2"), api.Req{Account: "staging-admin", Purpose: "other"})
+	yes := true
+	// A fresh map each time: the lane wipes a secret it refuses.
+	secret := func() map[string]string { return map[string]string{"password": "hunter2"} }
+	saved := []model.VaultAccount{loginAcct}
+	if _, err := h.do(theApp, "/vault/answer", api.Req{ApprovalID: a.ID, Approve: &yes, Material: secret(), VaultAccounts: saved, VaultShown: a.Vault}); err == nil {
+		t.Fatal("the lane took a secret in plaintext")
+	}
+	_ = h.sealed(b.ID, secret(), saved) // b has a key of its own on offer
+	if _, err := h.do(theApp, "/vault/answer", api.Req{ApprovalID: b.ID, Approve: &yes, Sealed: h.sealed(a.ID, secret(), saved), VaultShown: b.Vault}); err == nil {
+		t.Fatal("the lane opened a box sealed for another approval")
+	}
+	if _, err := h.do(theApp, "/vault/answer", api.Req{ApprovalID: a.ID, Approve: &yes, Sealed: []byte("not a box at all, long enough to look like one................"), VaultShown: a.Vault}); err == nil {
+		t.Fatal("the lane accepted bytes that are not a box")
+	}
+	for _, id := range []string{a.ID, b.ID} {
+		if st := h.approval(id).State; st != "pending" {
+			t.Fatalf("a refused answer changed %s to %s", id, st)
+		}
+	}
+	if err := h.answer(a, true, secret()); err != nil {
+		t.Fatalf("the app's sealed answer after refused ones: %v", err)
+	}
+	if st := h.approval(a.ID).State; st != "approved" {
+		t.Fatalf("state = %s", st)
+	}
+}
+
+// The lane offers a key only for a request that is waiting, and only to the app.
+func TestOfferOnlyForAWaitingRequestFromTheApp(t *testing.T) {
+	h := newHarness(t, loginAcct)
+	a, _ := h.ask(agent("s1"), api.Req{Account: "staging-admin"})
+	c, _ := approvalsig.NewChallenge()
+	ch := hex.EncodeToString(c[:])
+	if _, err := h.do(agent("s1"), "/vault/offer", api.Req{ApprovalID: a.ID, Challenge: ch}); err == nil {
+		t.Fatal("an agent got the lane's key for its own request")
+	}
+	if _, err := h.do(theApp, "/vault/offer", api.Req{ApprovalID: "000000000000", Challenge: ch}); err == nil {
+		t.Fatal("an offer for no request")
+	}
+	if _, err := h.do(theApp, "/vault/offer", api.Req{ApprovalID: a.ID, Challenge: "zz"}); err == nil {
+		t.Fatal("an offer without a challenge")
+	}
+	out, err := h.do(theApp, "/vault/offer", api.Req{ApprovalID: a.ID, Challenge: ch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := out.(*api.OfferResp)
+	var held model.VaultAsk
+	if json.Unmarshal(o.Held, &held) != nil || !reflect.DeepEqual(held, *a.Vault) {
+		t.Fatalf("held = %s, want the waiting request", o.Held)
+	}
+}
+
+// A later offer for the same request does not cancel an earlier one: a caller that asks for a
+// key cannot make the app's answer fail after the developer has approved.
+func TestLaterOfferKeepsTheEarlierOne(t *testing.T) {
+	h := newHarness(t, loginAcct)
+	a, _ := h.ask(agent("s1"), api.Req{Account: "staging-admin"})
+	box := h.sealed(a.ID, map[string]string{"password": "hunter2"}, []model.VaultAccount{loginAcct})
+	_ = h.sealed(a.ID, map[string]string{"password": "other"}, []model.VaultAccount{loginAcct})
+	yes := true
+	if _, err := h.do(theApp, "/vault/answer", api.Req{ApprovalID: a.ID, Approve: &yes, Sealed: box, VaultShown: a.Vault}); err != nil {
+		t.Fatalf("a later offer cancelled the app's answer: %v", err)
+	}
+	if n := h.offerCount(); n != 0 {
+		t.Fatalf("%d offers left after the request was answered", n)
+	}
+}
+
+// Offers go with their request: a denied or expired request keeps no key.
+func TestOffersEndWithTheirRequest(t *testing.T) {
+	h := newHarness(t, loginAcct)
+	a, _ := h.ask(agent("s1"), api.Req{Account: "staging-admin"})
+	_ = h.sealed(a.ID, map[string]string{"password": "x"}, nil)
+	if err := h.answer(a, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := h.ask(agent("s2"), api.Req{Account: "staging-admin", Purpose: "other"})
+	_ = h.sealed(b.ID, map[string]string{"password": "x"}, nil)
+	h.clock.add(approvalTTL + time.Minute)
+	_, _ = h.do(agent("s3"), "/vault/request", api.Req{Account: "staging-admin", Purpose: "third"})
+	if n := h.offerCount(); n != 0 {
+		t.Fatalf("%d offers kept for requests no longer waiting", n)
+	}
+}
+
+func (h *harness) offerCount() int {
+	h.k.mu.Lock()
+	defer h.k.mu.Unlock()
+	n := 0
+	for _, o := range h.k.offers {
+		n += len(o)
+	}
+	return n
 }

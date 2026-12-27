@@ -31,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/api"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/model"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/sysinfo"
@@ -77,6 +78,9 @@ type Keeper struct {
 	teamPlan  bool                           // the organization's plan lacks the Team Vault
 	grants    []*model.VaultGrant
 	approvals map[string]*model.Approval
+	// offers are the keys the lane offered for waiting requests (/vault/offer), newest last
+	// and at most maxOffers each: a secret for one comes only sealed to one of its keys.
+	offers    map[string][]*offered
 	live      map[string]*liveGrant
 	tok       map[string]string // proxy token -> grant ID
 	dirty     bool
@@ -127,6 +131,7 @@ func New(o Options) *Keeper {
 		procStartID: o.ProcStartID, proxyAddr: o.ProxyAddr, team: o.Team,
 		accounts: map[string]*model.VaultAccount{}, teamAccts: map[string]*model.VaultAccount{},
 		approvals: map[string]*model.Approval{},
+		offers:    map[string][]*offered{},
 		live:      map[string]*liveGrant{}, tok: map[string]string{}}
 	if k.now == nil {
 		k.now = time.Now
@@ -319,7 +324,12 @@ const Prefix = "/vault/"
 func (k *Keeper) HandleCtx(ctx context.Context, path string, peer int, r api.Req) (any, error) {
 	c := k.identify(ctx, path, peer, r)
 	if path == "/vault/answer" {
-		return k.answer(ctx, c, r)
+		return k.answer(ctx, c, &r)
+	}
+	if path == "/vault/offer" {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		return k.offer(c, r)
 	}
 	k.mu.Lock()
 	defer func() {
@@ -401,6 +411,9 @@ type StatusResp struct {
 	// ViaApp says whether the caller is the OpenBox app: only it may answer or change accounts,
 	// so the CLI refuses before showing a Touch ID prompt that could not count.
 	ViaApp bool `json:"via_app"`
+	// Offers says this lane takes a secret only sealed to a key it offers (/vault/offer). A
+	// lane from before that leaves it out, and the app sends it no secret.
+	Offers bool `json:"offers,omitempty"`
 	// Team says how the organization's Team Vault stands: "" when this lane has none,
 	// "connected", "needs_plan" when the organization's plan does not include it, or
 	// "unreachable: why" when it could not be listed.
@@ -414,7 +427,7 @@ func (k *Keeper) status(c api.Caller) (*StatusResp, error) {
 	}
 	now := k.now()
 	out := &StatusResp{Accounts: k.allAccounts(), Grants: copyGrants(k.grants),
-		Approvals: []*model.Approval{}, ProxyBase: k.proxyBase, ViaApp: c.ViaApp, Team: k.teamStatus()}
+		Approvals: []*model.Approval{}, ProxyBase: k.proxyBase, ViaApp: c.ViaApp, Offers: true, Team: k.teamStatus()}
 	for _, a := range k.approvals {
 		if a.State == "pending" && !now.Before(a.Expires) {
 			a.State = "expired"
@@ -510,6 +523,16 @@ func (k *Keeper) pruneApprovals(now time.Time) {
 			delete(k.approvals, id)
 		}
 	}
+	k.pruneOffers(now)
+}
+
+// pruneOffers drops the keys offered for requests that are no longer waiting. Must hold mu.
+func (k *Keeper) pruneOffers(now time.Time) {
+	for id := range k.offers {
+		if a := k.approvals[id]; a == nil || a.State != "pending" || !now.Before(a.Expires) {
+			delete(k.offers, id)
+		}
+	}
 }
 
 // approvalStatus: how a request the caller made stands (the agent polls it while it waits).
@@ -527,7 +550,11 @@ func (k *Keeper) approvalStatus(c api.Caller, r api.Req) (*api.ApprovalResp, err
 // answer is the app answering a request. Approving carries the account's secret, read from the
 // Keychain by the signed helper after Touch ID; it is used to mint the credential outside the
 // lock (a network call) and kept only in memory. Only the OpenBox app may answer.
-func (k *Keeper) answer(ctx context.Context, c api.Caller, r api.Req) (any, error) {
+func (k *Keeper) answer(ctx context.Context, c api.Caller, r *api.Req) (any, error) {
+	// On every path, a refused or failed answer included. Read when this runs, not now:
+	// answerCheck puts the opened secret in r.
+	defer func() { clear(r.Material) }()
+	defer func() { k.mu.Lock(); k.pruneOffers(k.now()); k.mu.Unlock() }()
 	k.mu.Lock()
 	a, acct, ask, done, err := k.answerCheck(c, r)
 	if err != nil || done != nil {
@@ -631,7 +658,9 @@ func copyApproval(a *model.Approval) *model.Approval {
 
 // answerCheck finds the request being answered. done is the response when there is nothing to
 // mint (denied, already answered). Must hold mu.
-func (k *Keeper) answerCheck(c api.Caller, r api.Req) (a *model.Approval, acct model.VaultAccount, ask model.VaultAsk, done any, err error) {
+func (k *Keeper) answerCheck(c api.Caller, r *api.Req) (a *model.Approval, acct model.VaultAccount, ask model.VaultAsk, done any, err error) {
+	// ViaApp is a caller class (see sysinfo.AppCaller), not an identity: the secret itself is
+	// protected by the sealed box (unseal), not by this check.
 	if !c.ViaApp {
 		return nil, acct, ask, nil, fmt.Errorf("vault requests are answered only in the OpenBox app, with Touch ID")
 	}
@@ -655,6 +684,11 @@ func (k *Keeper) answerCheck(c api.Caller, r api.Req) (a *model.Approval, acct m
 	if p == nil || p.Kind != a.Vault.Kind {
 		a.State, a.Error = "failed", "the account was removed or changed"
 		return a, acct, ask, nil, errors.New(a.Error)
+	}
+	if p.Team == nil {
+		if err := k.unseal(a.ID, r); err != nil {
+			return a, acct, ask, nil, err
+		}
 	}
 	if p.Team == nil && len(r.Material) == 0 {
 		return a, acct, ask, nil, fmt.Errorf("no secret came with the approval of %s", a.Vault.Account)
@@ -1048,4 +1082,88 @@ func agentTitle(agent string) string {
 		return "An agent"
 	}
 	return strings.ToUpper(agent[:1]) + agent[1:]
+}
+
+// maxOffers is how many keys a request may have on offer at once. A new offer does not cancel
+// the ones before it, so a caller asking for a key cannot make the app's answer fail; past the
+// cap the oldest goes.
+const maxOffers = 4
+
+// offered is a key the lane offered for one waiting request.
+type offered struct {
+	session *approvalsig.Session
+	expires time.Time
+}
+
+// offer makes a fresh key for a waiting vault request and signs it, with the request as the
+// lane holds it, over the app's challenge: the app seals the secret to it, so nothing that
+// stands on the socket in the lane's place can read the secret. Must hold mu.
+func (k *Keeper) offer(c api.Caller, r api.Req) (*api.OfferResp, error) {
+	if !c.ViaApp {
+		return nil, fmt.Errorf("vault requests are answered only in the OpenBox app, with Touch ID")
+	}
+	a := k.approvals[r.ApprovalID]
+	if a == nil || a.Vault == nil || a.State != "pending" || !k.now().Before(a.Expires) {
+		return nil, fmt.Errorf("no waiting vault request %s", r.ApprovalID)
+	}
+	raw, err := hex.DecodeString(r.Challenge)
+	var ch approvalsig.Challenge
+	if err != nil || len(raw) != len(ch) {
+		return nil, errors.New("an offer needs a fresh challenge")
+	}
+	copy(ch[:], raw)
+	held, err := json.Marshal(a.Vault)
+	if err != nil {
+		return nil, err
+	}
+	o, s, err := approvalsig.OfferProcessSession(ch, a.ID, held)
+	if err != nil {
+		return nil, fmt.Errorf("the resource lane cannot reach the approval key (%w); run openbox init again", err)
+	}
+	list := append(k.offers[a.ID], &offered{session: s, expires: a.Expires})
+	if len(list) > maxOffers {
+		list = list[len(list)-maxOffers:]
+	}
+	k.offers[a.ID] = list
+	return &api.OfferResp{Key: o.Key, Sig: o.Sig, Held: held}, nil
+}
+
+// unseal opens r's sealed secret with a key offered for approval id and puts it in r. A secret
+// in plaintext is refused: only a box sealed to the lane's key reaches it alone. A box that
+// does not open leaves the offers in place; one that opens ends them all. Must hold mu.
+func (k *Keeper) unseal(id string, r *api.Req) error {
+	if len(r.Material) > 0 || len(r.VaultAccounts) > 0 {
+		clear(r.Material)
+		return errors.New("a secret is taken only sealed to the resource lane's key; update OpenBox")
+	}
+	if len(r.Sealed) == 0 {
+		return nil
+	}
+	var plain []byte
+	offered := false
+	for _, o := range k.offers[id] {
+		if !k.now().Before(o.expires) {
+			continue
+		}
+		offered = true
+		if p, err := o.session.Open(id, r.Sealed); err == nil {
+			plain = p
+			break
+		}
+	}
+	if !offered {
+		return fmt.Errorf("no key was offered for %s; answer it again in the OpenBox app", id)
+	}
+	if plain == nil {
+		return errors.New("the answer was not sealed for this request; nothing was given")
+	}
+	delete(k.offers, id)
+	var sa api.SealedAnswer
+	err := json.Unmarshal(plain, &sa)
+	clear(plain)
+	if err != nil {
+		return errors.New("the sealed answer is not one the OpenBox app makes")
+	}
+	r.Material, r.VaultAccounts = sa.Material, sa.VaultAccounts
+	return nil
 }

@@ -222,3 +222,82 @@ cd "$S"` + join + "cat > start.mjs <<'EOF'\nhello\nEOF\nnode --input-type=module
 		}
 	}
 }
+
+// Codex reads a file header with the white space around it trimmed, except
+// inside an Update section: there an indented line is text of the file, and
+// so is an indented End Patch that is not the last line. The cases are what
+// the Codex client did with the same patches.
+func TestNormalise_PatchHeadersCodexAccepts(t *testing.T) {
+	const update = "*** Update File: a.ts\n@@\n-one\n+two\n"
+	for _, c := range []struct {
+		name, body string
+		want       []string
+	}{
+		{"space after Add", "*** Add File: new.md\n+hi\n *** Delete File: gone.sql\n", []string{"write new.md", "delete gone.sql"}},
+		{"tab after Add", "*** Add File: new.md\n+hi\n\t*** Delete File: gone.sql\n", []string{"write new.md", "delete gone.sql"}},
+		{"no-break space after Add", "*** Add File: new.md\n+hi\n\u00a0*** Delete File: gone.sql\n", []string{"write new.md", "delete gone.sql"}},
+		{"Update after Add", "*** Add File: new.md\n+hi\n  " + update, []string{"write new.md", "edit a.ts"}},
+		{"Add after Delete", "*** Delete File: gone.sql\n  *** Add File: new.md\n+hi\n", []string{"delete gone.sql", "write new.md"}},
+		{"Update after Delete", "*** Delete File: gone.sql\n\t" + update, []string{"delete gone.sql", "edit a.ts"}},
+		{"first header", "  *** Delete File: gone.sql\n", []string{"delete gone.sql"}},
+		{"CRLF line ends", "*** Add File: new.md\r\n+hi\r\n *** Delete File: gone.sql\r\n", []string{"write new.md", "delete gone.sql"}},
+		{"context after Update", update + " *** Delete File: gone.sql\n", []string{"edit a.ts"}},
+		{"context instead of a move", "*** Update File: a.ts\n *** Move to: b.ts\n@@\n-one\n+two\n", []string{"edit a.ts"}},
+		{"header at the line start after Update", update + "*** Delete File: gone.sql\n", []string{"edit a.ts", "delete gone.sql"}},
+		{"End Patch as context", update + " *** End Patch\n*** Delete File: gone.sql\n", []string{"edit a.ts", "delete gone.sql"}},
+		{"header text in added lines", "*** Add File: new.md\n+*** Delete File: gone.sql\n+ *** Delete File: gone.sql\n", []string{"write new.md"}},
+	} {
+		for _, end := range []string{"*** End Patch", " *** End Patch\n\n"} {
+			t.Run(c.name+strings.TrimRight(end, "\n"), func(t *testing.T) {
+				root, _ := buildTree(t, map[string]string{"a.ts": "one\n", "gone.sql": "x\n"}, nil)
+				input, err := json.Marshal(map[string]string{"command": "*** Begin Patch\n" + c.body + end})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, fc := range Normalise("apply_patch", input, root, nil) {
+					got = append(got, string(fc.Op)+" "+filepath.Base(fc.Path))
+					if fc.Coverage != CoverageFull {
+						t.Errorf("%s: coverage %s: %s", fc.Path, fc.Coverage, fc.Reason)
+					}
+				}
+				if !slices.Equal(got, c.want) {
+					t.Fatalf("changes = %q, want %q", got, c.want)
+				}
+			})
+		}
+	}
+}
+
+// A patch that is not read in full still names every file it may change, and
+// reports none as read.
+func TestNormalise_UnreadPatchNamesIndentedHeaders(t *testing.T) {
+	const update = "*** Update File: a.ts\n@@\n-one\n+two\n"
+	for _, c := range []struct {
+		name, body string
+		want       []string
+	}{
+		{"over the size limit", "*** Add File: new.md\n+" + strings.Repeat("x", 600<<10) + "\n *** Delete File: gone.sql\n", []string{"new.md", "gone.sql"}},
+		{"over the size limit with context", "*** Update File: a.ts\n@@\n+" + strings.Repeat("x", 600<<10) + "\n *** Delete File: other.sql\n", []string{"a.ts"}},
+		{"unknown directive", "*** Add File: new.md\n+hi\n *** Delete File: gone.sql\n*** Other: x\n", []string{"new.md", "gone.sql"}},
+		{"tab after Update, which Codex refuses", update + "\t*** Delete File: gone.sql\n", []string{"a.ts"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, _ := buildTree(t, map[string]string{"a.ts": "one\n", "gone.sql": "x\n"}, nil)
+			input, err := json.Marshal(map[string]string{"command": "*** Begin Patch\n" + c.body + "*** End Patch"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, fc := range Normalise("apply_patch", input, root, nil) {
+				got = append(got, filepath.Base(fc.Path))
+				if fc.Coverage != CoveragePathOnly || fc.Reason == "" {
+					t.Errorf("%s: coverage %s, reason %q", fc.Path, fc.Coverage, fc.Reason)
+				}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("paths = %q, want %q", got, c.want)
+			}
+		})
+	}
+}

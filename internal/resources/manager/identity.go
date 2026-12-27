@@ -12,34 +12,6 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/sysinfo"
 )
 
-// facts is what the process table says about a caller, gathered before taking the lock
-// because reading the table may run ps.
-type facts struct {
-	pid      int
-	agentPID int
-	agent    string
-	gui      bool
-	app      string
-	appPID   int // the GUI app's process, when gui
-	viaApp   bool
-	// procs is the table the facts were read from: it says which agent processes are alive.
-	// nil when unknown.
-	procs map[int]*sysinfo.Proc
-}
-
-func gatherFacts(pid int) facts {
-	f := facts{pid: pid}
-	if pid <= 0 {
-		return f
-	}
-	procs := sysinfo.Procs.Lookup(pid)
-	f.procs = procs
-	f.agentPID, f.agent = sysinfo.AgentAncestor(procs, pid)
-	g := sysinfo.CallerGUI(procs, pid)
-	f.gui, f.app, f.appPID, f.viaApp = g.Found, g.App, g.AppPID, g.ViaApp
-	return f
-}
-
 // sessionOf names an agent process's session: Claude's own session id once a hook has told
 // us, otherwise agent-pid.
 func (m *Manager) sessionOf(agentPID int, kind string) string {
@@ -138,12 +110,6 @@ func (m *Manager) sessionHolder(id string, pid int, procs map[int]*sysinfo.Proc)
 		}
 	}
 	return 0
-}
-
-// reservedSession: names that are never an agent's session. "you" is the person: an agent
-// that took it would be handed what the person was given.
-func reservedSession(id string) bool {
-	return id == "you" || id == "detached"
 }
 
 // refuseClaim reports, once per agent process and session, a hook that named another live

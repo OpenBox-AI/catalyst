@@ -29,7 +29,7 @@ func ToolDenialRequiresRevision(out string, rules ...string) bool {
 // until the developer answers in the chat, which is the default for an action
 // a rule holds.
 func ToolDenialAsksDeveloper(out string, rules ...string) bool {
-	return ToolDenial(out, append(rules, "Stop and ask the developer here in chat")...)
+	return ToolDenial(out, append(rules, "Catalyst held this action until the developer answers in chat")...)
 }
 
 // ToolDenial checks the native refusal and its stated reasons.

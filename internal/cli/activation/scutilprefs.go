@@ -105,7 +105,7 @@ func scutilPrefsCommand(alreadyRoot bool) (string, []string) {
 	if alreadyRoot {
 		return scutilPath, []string{"--prefs"}
 	}
-	return "sudo", []string{"-n", scutilPath, "--prefs"}
+	return systemToolPaths["sudo"], []string{"-n", scutilPath, "--prefs"}
 }
 
 func (s *execSCUtilPrefsSession) list(path string) ([]string, error) {

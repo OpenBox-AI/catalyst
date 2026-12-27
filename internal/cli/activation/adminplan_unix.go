@@ -106,6 +106,6 @@ func loadAdminPlan(path string, resolveHome func(int) (string, error)) (AdminPla
 	if err := p.validate(); err != nil {
 		return AdminPlan{}, err
 	}
-	p.Path, p.Home = path, filepath.Clean(home)
+	p.Path, p.Home, p.SHA256 = path, filepath.Clean(home), planDigest(raw)
 	return p, nil
 }

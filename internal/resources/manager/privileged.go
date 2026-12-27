@@ -21,20 +21,6 @@ import (
 
 const approvalTTL = 2 * time.Minute
 
-// privileged checks that c may do what. It returns errApproval when the app must confirm.
-func (m *Manager) privileged(c api.Caller, what string) error {
-	if !c.Human {
-		return fmt.Errorf("only a person can %s; an agent cannot", what)
-	}
-	if m.cfg.RequireAppApproval && !c.ViaApp {
-		return &errApproval{what: what}
-	}
-	if !c.ViaApp {
-		m.event("OVERRIDE from %s: %s", orDash(c.App), what)
-	}
-	return nil
-}
-
 func (m *Manager) newApproval(path string, req api.Req, c api.Caller, what string) *model.Approval {
 	var asMap map[string]any
 	b, _ := json.Marshal(req)

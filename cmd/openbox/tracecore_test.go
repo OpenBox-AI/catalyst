@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/client/memhttptest"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
@@ -144,6 +146,46 @@ func TestFetchCoreLogsPagesFromZeroOverThreePages(t *testing.T) {
 	}
 }
 
+// The key travels in a header Go keeps on a redirect to another host, so a
+// redirect is an error and the second host is never called.
+func TestFetchCoreLogsNeverFollowsARedirect(t *testing.T) {
+	reached := false
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		_, _ = w.Write([]byte(`{"status":200,"data":{"data":[],"total":0}}`))
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusFound))
+	defer srv.Close()
+
+	_, err := fetchCoreLogs(&http.Client{}, srv.URL, "agent-1", "test-api-key")
+	if reached {
+		t.Error("the request, with its key, followed a redirect to another host")
+	}
+	if err == nil || !strings.Contains(err.Error(), "status 302") {
+		t.Errorf("err = %v, want the redirect's status", err)
+	}
+}
+
+func TestResolveTraceBackendURLTakesOnlyHTTPSOrThisComputer(t *testing.T) {
+	t.Cleanup(devconfig.SetManagedRootForTest(t.TempDir()))
+	for in, want := range map[string]string{
+		"https://backend.example":         "https://backend.example",
+		"https://backend.example/api":     "https://backend.example/api",
+		"http://127.0.0.1:3000":           "http://127.0.0.1:3000",
+		"http://localhost:3000/":          "http://localhost:3000",
+		"http://backend.example":          "",
+		"https://user:pw@backend.example": "",
+		"backend.example":                 "",
+		"ftp://backend.example":           "",
+	} {
+		got, err := resolveTraceBackendURL(in)
+		if got != want || (err == nil) != (want != "") {
+			t.Errorf("--backend %s = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
+
 func TestTraceAgainstCoreFlagsEachIssueExactlyOnce(t *testing.T) {
 	base := time.Date(2026, 9, 27, 0, 0, 0, 0, time.UTC)
 	const runID = "run-xyz"
@@ -244,7 +286,7 @@ func TestResolveTraceAPIKeyPrefersFileOverEnv(t *testing.T) {
 }
 
 func TestResolveTraceBackendURLDefaultsToNodeLat(t *testing.T) {
-	if got := resolveTraceBackendURL(""); got != defaultTraceBackendURL {
+	if got, _ := resolveTraceBackendURL(""); got != defaultTraceBackendURL {
 		// devconfig.ResolveBackendURL may return a non-empty value if this
 		// process happens to have a real dev config/env; skip in that case
 		// rather than asserting a false negative about the fallback.
@@ -252,7 +294,7 @@ func TestResolveTraceBackendURLDefaultsToNodeLat(t *testing.T) {
 			t.Fatalf("resolveTraceBackendURL(\"\") = %q, want fallback %q", got, defaultTraceBackendURL)
 		}
 	}
-	if got := resolveTraceBackendURL("https://example.test"); got != "https://example.test" {
-		t.Fatalf("--backend flag must win outright, got %q", got)
+	if got, err := resolveTraceBackendURL("https://example.test"); err != nil || got != "https://example.test" {
+		t.Fatalf("--backend flag must win outright, got %q, %v", got, err)
 	}
 }

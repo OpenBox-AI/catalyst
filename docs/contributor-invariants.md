@@ -199,6 +199,12 @@ The owners are [`internal/transport`](../internal/transport),
   not add a user-level fallback; the one exception is a tool with no
   administrator-owned hooks location on a system (`MuseNoMacLane`), and only
   that tool keeps the scanner's hook guard.
+- A hook run by the administrator-owned engine takes its home, identity and
+  state folders from the account, through `PinManagedEnvironment` in
+  [`managedenvironment.go`](../internal/adapters/common/devconfig/managedenvironment.go).
+  Add a new variable that moves enforcement state or weakens a check to its
+  list. Leave `HOME` as it came: the checks expand `~` the way the command's
+  shell will.
 - Treat an admin plan as a request to check, never as trusted input: the
   governed agent can write any file in the developer's home. The elevated
   `admin-apply` takes only the tool, the engine binary (checked on disk) and
@@ -210,6 +216,18 @@ The owners are [`internal/transport`](../internal/transport),
   readback. On Windows, elevation also requires the release signer pin and a
   binary under Program Files
   ([`elevation_signature.go`](../cmd/openbox/elevation_signature.go)).
+- Whoever raises an admin plan passes `admin-apply` its SHA-256 and purpose,
+  taken before the password prompt, and `admin-apply` checks both on the bytes
+  it reads. The desktop app reads the plan itself and accepts only the purpose
+  its own caller asked for; the installed CLI is a file the agent can replace,
+  so nothing it prints about a plan is evidence. It also passes its version,
+  so an older signed CLI does not act as root.
+- Root runs only a copy in a folder nobody else can write, checked there: by
+  code signature in a macOS release, and by the hash of the CLI that started
+  the step from a terminal. Name `sudo` and every tool root runs by a fixed
+  path. Linux has no code signatures, so there the installed engine must be
+  that same CLI; this does not prove who published it, which `install.sh`
+  checks at download.
 - Never write `allowManagedHooksOnly`, `allow_managed_hooks_only` or Muse's
   `extensions.hooks.allowed_sources: ["managed"]`: the developer's own hooks
   keep running beside Catalyst's. Keep `--managed` on every managed hook

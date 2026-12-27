@@ -195,7 +195,7 @@ func homesOf(p shellcmd.Parsed, cwd, home string) throwaway {
 		inherited := func(name string) bool { return own[name] || wide[name] }
 		switch {
 		case inherited(devconfig.EnvHome):
-		case inherited(userVar) && os.Getenv(devconfig.EnvHome) == "":
+		case inherited(userVar) && devconfig.SuppliedHome() == "":
 			// OpenBox's home defaults to <the user's home>/.openbox, and the
 			// binary reads the user's home from $HOME (USERPROFILE on Windows).
 		default:

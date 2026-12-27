@@ -535,7 +535,7 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 			typed := developerTypedPrompt(ev)
 			replyScope := goalScope
 			if ruleScope.RuleDecisionsOnly {
-				if _, _, isRuleAnswer := hookflow.ParseAskReply(ev.Prompt); isRuleAnswer {
+				if _, _, isRuleAnswer := hookflow.ParseAskReply(hookflow.TypedPrompt(ev.Prompt)); typed && isRuleAnswer {
 					replyScope = ruleScope
 				}
 			}
@@ -570,7 +570,7 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 			ctx, cancel := context.WithDeadline(lms.WithPrivate(hookCtx, ad.Mapper.SafetyPrivate), evaluator.Deadline(hookStart))
 			review = hookflow.ReviewCatalystAttempt(ctx, stdout, logger, hookflow.PerCallInput{Contract: toolContract,
 				Scope: ruleScope, Cwd: ev.Cwd, Tool: ev.ToolName, Input: ev.ToolInput, ToolUseID: ev.ToolUseID,
-				ReminderTurnID: ev.TurnID, PermissionMode: ev.PermissionMode, RedactReason: ad.Mapper.RedactContent,
+				ReminderTurnID: ev.TurnID, PermissionMode: ev.PermissionMode, RedactReason: ad.Mapper.RedactContent, AnswerElsewhere: answerInRecordedSession,
 				AutonomousRules: hookflow.CatalystRulesFor(orgGate, ruleScope, ev.Cwd, ev.ToolName, ev.ToolInput)}, catalystSecurity)
 			cancel()
 			if review == nil {

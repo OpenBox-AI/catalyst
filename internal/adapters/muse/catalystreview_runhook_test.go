@@ -75,6 +75,7 @@ func newMuseReviewSession(t *testing.T, sid string) museReviewSession {
 		t.Fatal(err)
 	}
 	agentDecides(t)
+	hookflowtest.AskRule(t, root, "src/api")
 	return museReviewSession{t: t, sid: sid, root: root, core: core}
 }
 

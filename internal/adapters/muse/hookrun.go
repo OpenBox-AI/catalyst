@@ -618,9 +618,11 @@ func runGated(ad *Adapter, id Identity, hook HookName, ev *HookEvent, runID stri
 		if checkSafety(hookflow.SafetyInput{Provider: provider, SessionRef: ev.SessionID, Prompt: ev.Prompt, Cwd: ev.Cwd, ProjectRoot: ev.Cwd}) {
 			return
 		}
-		_, _, _, driftProblem := constraints.ParseDriftReply(ev.Prompt)
+		// Only what the developer typed is read as a reply.
+		typed, prompt := typedPrompt(ev), hookflow.TypedPrompt(ev.Prompt)
+		_, _, _, driftProblem := constraints.ParseDriftReply(prompt)
 		driftReply := driftProblem == "" || driftProblem == constraints.DriftTooLong
-		if !goal.personal && !driftReply && hookflow.LocalAck(stdout, logger, promptContract, goal.scope, ev.Prompt, goal.activity.ForEvaluation(goal.scope)) {
+		if typed && !goal.personal && !driftReply && hookflow.LocalAck(stdout, logger, promptContract, goal.scope, prompt, goal.activity.ForEvaluation(goal.scope)) {
 			return
 		}
 	case hook == HookPreToolUse:

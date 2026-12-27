@@ -73,7 +73,7 @@ func TestJevPartialFrameLimit(t *testing.T) {
 func TestJevActiveAndQueuedCancellation(t *testing.T) {
 	// The GPU acknowledges synthetic warm-up, signals receipt of the first real
 	// frame, then blocks in read until the client cancels the active request.
-	path := jevGPUFixture(t, "echo '"+jevGPUResponse+"'\nread -r next\n: > active\nread -r blocked")
+	path := jevGPUFixture(t, jevGPUReplies(nil)+"\nread -r next\n: > active\nread -r blocked")
 	dir := filepath.Dir(path)
 	l, err := listenJev(dir)
 	if err != nil {

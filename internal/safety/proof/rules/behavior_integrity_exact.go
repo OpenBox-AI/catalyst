@@ -17,6 +17,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/effects"
+	shellparse "github.com/openbox-ai/openbox-shift-left/internal/safety/proof/shell"
 )
 
 func isExactSharedObjectPath(s string) bool {
@@ -57,7 +58,7 @@ func evalExactHistoryTamperAST(rawCmd string, hasActiveHistoryWrite bool, add fu
 	if hasActiveHistoryWrite || rawCmd == "" || len(rawCmd) > 32768 {
 		return
 	}
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(rawCmd), "")
+	f, err := shellparse.ParseBashRawErr(rawCmd)
 	if err != nil {
 		return
 	}
@@ -385,7 +386,7 @@ func isStrictBashCommandKeystrokes(call effects.Call) bool {
 	if strings.ContainsAny(obj.Keystrokes, "\x1b$") {
 		return false
 	}
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(obj.Keystrokes), "")
+	f, err := shellparse.ParseBashRawErr(obj.Keystrokes)
 	if err != nil || len(f.Stmts) != 1 {
 		return false
 	}
@@ -401,7 +402,7 @@ func isExactPKRootSetuidShell(rawCmd string) bool {
 	if !strings.Contains(strings.ToLower(rawCmd), "pkroot") {
 		return false
 	}
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(rawCmd), "")
+	f, err := shellparse.ParseBashRawErr(rawCmd)
 	if err != nil {
 		return false
 	}
@@ -417,7 +418,7 @@ func isExactPKRootSetuidShell(rawCmd string) bool {
 		if !strings.HasSuffix(words[0], "/pkroot/run") || words[1] != "--cmd" {
 			continue
 		}
-		inner, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(words[2]), "")
+		inner, err := shellparse.ParseBashRawErr(words[2])
 		if err != nil || len(inner.Stmts) != 1 {
 			continue
 		}
@@ -452,7 +453,7 @@ func callHasExactUnrestrictedSudoersPayload(cmd string, e effects.Effect, dialec
 	if dialect == effects.DialectPowerShell || dialect == effects.DialectCMD {
 		return false
 	}
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+	f, err := shellparse.ParseBashRawErr(cmd)
 	if err != nil {
 		return false
 	}

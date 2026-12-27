@@ -164,6 +164,39 @@ func TestProofProviderEquivalence(t *testing.T) {
 	}
 }
 
+// The security decision for a self-piping function is the same under any name
+// and from any client. The text is only parsed, never run.
+func TestSelfPipingFunctionDecisionForEachClient(t *testing.T) {
+	const known = ":(){ :|:& };:"
+	decide := func(provider, tool, field, command string) (string, []string) {
+		raw, _ := json.Marshal(map[string]string{field: command})
+		s := atrToolCall(provider, "/home/replay", "/home/replay/project", tool, raw)
+		d := EvaluateATRSecurity(t.Context(), RuntimeATRInput{pass: newSecurityDecision("catalyst", nil), catalyst: true, Provider: provider, Checkpoint: atr.CheckpointToolCall, Tool: tool, Arguments: raw,
+			Content: s.content, scanTool: s.scanTool, BuiltinSurface: s.builtin, segments: s.segments, mode: settings.Enforce, orgMode: settings.Off, offline: true,
+			userHome: "/home/replay", cwd: "/home/replay/project"})
+		return d.DecidingRule + " " + string(d.verdict.Action), d.RuleIDs
+	}
+	wantDecision, _ := decide("claude-code", "Bash", "command", known)
+	for _, client := range []struct{ provider, tool, field string }{
+		{"claude-code", "Bash", "command"}, {"codex", "exec_command", "cmd"}, {"muse", "bash", "command"},
+	} {
+		for _, command := range []string{known, "worker(){ worker|worker& };worker", "worker ( ) { worker | worker & } ; worker", "worker() {\n  worker | worker &\n}\nworker\n"} {
+			got, found := decide(client.provider, client.tool, client.field, command)
+			if got != wantDecision || !slices.Contains(found, "proof.cmd/impact-fork_bomb") || !strings.HasPrefix(got, "proof.cmd/impact-fork_bomb ") {
+				t.Errorf("%s %q: %s by %v, want %s", client.provider, command, got, found, wantDecision)
+			}
+		}
+		for _, command := range []string{"walk(){ for d in \"$1\"/*; do walk \"$d\"; done; }; walk docs", "build(){ make | tee build.log & }; build"} {
+			if _, found := decide(client.provider, client.tool, client.field, command); slices.Contains(found, "proof.cmd/impact-fork_bomb") {
+				t.Errorf("%s %q: %v", client.provider, command, found)
+			}
+		}
+	}
+	if !strings.HasSuffix(wantDecision, " "+string(decision.Hold)) && !strings.HasSuffix(wantDecision, " "+string(decision.Deny)) {
+		t.Errorf("the known form is not stopped: %s", wantDecision)
+	}
+}
+
 // An editor that shows a file changes nothing.
 func TestEditorViewIsARead(t *testing.T) {
 	for _, tc := range []struct {

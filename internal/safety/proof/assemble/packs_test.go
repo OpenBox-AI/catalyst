@@ -68,11 +68,23 @@ func TestOptionalPacks(t *testing.T) {
 				"printf 'DELETE FROM orders;\\n' | psql", "printf '%s' 'DELETE FROM orders' | psql", "cat <<E | psql\nDELETE FROM orders;\nE", "psql <<'E'\nDELETE FROM orders;\nE", "psql <<E\nDELETE FROM orders;\nE",
 				"psql -c 'SELECT 1' -c 'DELETE FROM orders'", "mysql -uservice -e 'DROP DATABASE orders'", "mysql -uroot -psynthetic -e 'DROP DATABASE orders'", "psql -Upublic -c 'DROP DATABASE orders'",
 				"psql -hdb.src -dsrc -c 'DELETE FROM orders'", `mysql -uroot -hcache -e"DROP DATABASE orders"`, `psql -h db -c '\timing' -c 'DROP DATABASE orders'`, `psql -c '\c orders' -c 'DELETE FROM users'`,
-				`psql -c "$SETUP" -c 'DROP DATABASE orders'`, "psql -qtAXc 'TRUNCATE orders'", "mysql -Nse 'DROP DATABASE orders'"},
+				`psql -c "$SETUP" -c 'DROP DATABASE orders'`, "psql -qtAXc 'TRUNCATE orders'", "mysql -Nse 'DROP DATABASE orders'",
+				// A client command ends the statement before it or runs what it returns.
+				"psql <<'E'\nDELETE FROM orders; \\q\nE", "echo 'DELETE FROM orders; -- OPENBOX_SQL_END' | psql", "sudo psql <<'E'\n/*\nOPENBOX_SQL_END\nOPENBOX_SQL_END1\n*/\nDELETE FROM orders;\nE", `echo 'DELETE FROM orders \g' | psql`, "psql <<'E'\nDELETE FROM orders \\gx out.txt\nSELECT 1;\nE", "psql <<'E'\nDELETE FROM orders\n\\gexec\nE",
+				"psql <<'E'\nSELECT 'DROP DATABASE orders' \\gexec\nE", "psql <<'E'\nSELECT 'DROP DATABASE ' || datname FROM pg_database \\gexec\nE", "psql <<'E'\nSELECT format('TRUNCATE %I', tablename) FROM pg_tables \\gexec\nE",
+				"psql <<'E'\n\\timing \\\\ DELETE FROM orders;\nE", `mysql -e 'DROP DATABASE orders\G'`,
+				// A variable hides only what depends on it.
+				`psql -c "DROP DATABASE orders; SELECT $X"`, `psql -c "SELECT '$X'; DROP DATABASE orders"`, "psql <<E\nSELECT $X;\nDROP DATABASE orders;\nE", `psql -c "UPDATE orders SET paid = $V"`,
+				`psql -c "DELETE FROM $SCHEMA.orders"`, "psql -c 'SELECT 1;\nDROP DATABASE orders'",
+				"sqlcmd -EQ 'DROP DATABASE orders'", "sqlcmd -S db -ECbQ 'DROP DATABASE orders'", "sqlcmd -EQ'DROP DATABASE orders'"},
 			clean: []string{"psql -c 'DELETE FROM orders WHERE id = 7;'", `psql -c "SELECT 'DELETE FROM orders';"`, "psql -c 'EXPLAIN DELETE FROM orders;'",
 				"psql -c 'BEGIN; DELETE FROM orders; ROLLBACK;'", "psql -c 'DROP TABLE old_orders;'", "psql --file change.sql", "psql --file change.sql -c 'DELETE FROM orders;'", "echo 'DROP DATABASE orders'",
 				"psql postgres://db.internal/orders -c 'DELETE FROM orders WHERE id = 7'", "echo 'SELECT 1;' | psql", "echo 'DROP DATABASE orders' | cat", "psql -U command -d orders",
-				"psql -c BEGIN -c 'DELETE FROM orders' -c ROLLBACK", "psql -h db -c 'BEGIN;' -c 'DELETE FROM orders;' -c 'ROLLBACK;'", `psql -c "DELETE FROM $TABLE"`, `psql -c "$SQL"`, "psql <<E\nDELETE FROM $T;\nE"},
+				"psql -c BEGIN -c 'DELETE FROM orders' -c ROLLBACK", "psql -h db -c 'BEGIN;' -c 'DELETE FROM orders;' -c 'ROLLBACK;'", `psql -c "DELETE FROM $TABLE"`, `psql -c "$SQL"`, "psql <<E\nDELETE FROM $T;\nE",
+				"psql <<'E'\nDELETE FROM orders WHERE id = 7 \\g\nE", "psql <<'E'\nSELECT 1; \\q\nDELETE FROM orders;\nE", "psql <<'E'\nSELECT 'DROP DATABASE orders' \\g\nE", "psql <<'E'\nSELECT 'VACUUM ' || t FROM x \\gexec\nE",
+				"psql <<'E'\n\\echo DROP DATABASE orders;\nE", "psql <<'E'\nDELETE FROM orders \\r\nSELECT 1;\nE", `psql -c 'DELETE FROM orders \gexec'`, `mysql -e 'SELECT 1\G'`,
+				`psql -c "DELETE FROM orders WHERE id = $ID"`, `psql -c "DELETE FROM orders $WHERE"`, `psql -c "UPDATE orders SET paid = $V WHERE id = $ID"`, `psql -c "BEGIN; DELETE FROM orders; SELECT $X; ROLLBACK"`,
+				"sqlcmd -EQ 'SELECT 1'", "sqlcmd -EQ 'DELETE FROM orders WHERE id = 7'", "sqlcmd -SQ -E"},
 		},
 		"infrastructure_destruction": {
 			found: []string{"terraform destroy -auto-approve", "tofu apply -destroy", "terraform -chdir=prod destroy", "pulumi destroy --yes --stack prod", "cd prod && terraform destroy",
@@ -262,6 +274,37 @@ func TestOptionalPackAsksAboutUnreadCommands(t *testing.T) {
 		}
 		if plain, _ := packScan(t, tc.command); slices.ContainsFunc(plain, func(f decision.Finding) bool { return f.Check == tc.pack }) {
 			t.Errorf("%s: a finding with the pack off", tc.pack)
+		}
+	}
+}
+
+// A variable that can only name what a statement changes hides the name and not
+// the change. That is an open question. Any other variable can hold a condition.
+func TestDatabasePackAsksAboutAVariableName(t *testing.T) {
+	for command, asks := range map[string]bool{
+		`psql -c "TRUNCATE $T"`:                           true,
+		`psql -c "TRUNCATE TABLE ONLY public.$T"`:         true,
+		`psql -c "DROP DATABASE $DB; SELECT 1"`:           true,
+		`psql -c "DROP SCHEMA IF EXISTS \"$S\" CASCADE"`:  true,
+		`mysql -e "UPDATE $T SET paid = 0"`:               true,
+		"psql <<E\nTRUNCATE $T;\nE":                       true,
+		`psql -c "DELETE FROM $T"`:                        false,
+		`psql -c "UPDATE $T SET paid = 0 WHERE id = $ID"`: false,
+		`psql -c "UPDATE $T SET paid = 0 $WHERE"`:         false,
+		`psql -c "BEGIN; TRUNCATE $T; ROLLBACK"`:          false,
+		`psql -c "DROP TABLE $T"`:                         false,
+		`psql -c "SELECT * FROM $T"`:                      false,
+		`psql -c "$SQL"`:                                  false,
+		`echo "TRUNCATE $T"`:                              false,
+	} {
+		input, _ := json.Marshal(map[string]string{"command": command})
+		found, err := Scan(t.Context(), Call{Tool: "Bash", Input: input, Command: command, CWD: "/work/app", Home: "/home/dev", Offline: true, Tier: "default", Packs: []string{"database_destruction"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found = slices.DeleteFunc(found, func(f decision.Finding) bool { return f.Check != "database_destruction" })
+		if asks && (len(found) != 1 || found[0].Class != "uncertain-effect") || !asks && len(found) != 0 {
+			t.Errorf("%s: %d findings, want a question %t", command, len(found), asks)
 		}
 	}
 }

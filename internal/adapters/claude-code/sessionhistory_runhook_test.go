@@ -1,0 +1,55 @@
+package claudecode
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
+)
+
+func claudeSessionHistory(t *testing.T, sid, root string, core func(string)) {
+	event := func(hook string, extra map[string]any) string {
+		extra["hook_event_name"], extra["session_id"], extra["cwd"] = hook, sid, root
+		raw, _ := json.Marshal(extra)
+		return string(raw)
+	}
+	hookflowtest.SessionHistory{Scope: goalScope(t, sid, root), Root: root, Failed: "PostToolUseFailure", Core: core,
+		Start: event("SessionStart", map[string]any{"source": "startup"}), End: sessionEndPayload(sid, "other"),
+		Hook: func(hook, payload string) string { return runHookOut(t, hook, payload) },
+		Event: func(hook, id, command string) string {
+			ev := map[string]any{"tool_name": "Bash", "tool_use_id": id, "tool_input": map[string]string{"command": command}}
+			switch hook {
+			case "PostToolUse":
+				ev["tool_response"] = map[string]string{"stdout": "", "stderr": ""}
+			case "PostToolUseFailure":
+				ev["error"] = "exit status 1"
+			}
+			return event(hook, ev)
+		},
+		Denied: func(out string) bool {
+			if strings.TrimSpace(out) == "" {
+				return false
+			}
+			decision, _ := denyOf(t, out)
+			return decision == ccDecisionDeny
+		},
+	}.Run(t)
+}
+
+func TestSessionHistory_Claude(t *testing.T) {
+	s := newClaudeReviewSession(t, "session-history")
+	claudeSessionHistory(t, s.sid, s.w.root, func(verdict string) { url, _ := serveEvaluate(t, verdict, 200, 0); evalCreds(t, url) })
+}
+
+// Personal mode checks the rule a second time, from the developer's own
+// rule files, with the same calls.
+func TestSessionHistoryPersonal_Claude(t *testing.T) {
+	standaloneHookEnv(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeSessionHistory(t, "session-history-personal", root, nil)
+}

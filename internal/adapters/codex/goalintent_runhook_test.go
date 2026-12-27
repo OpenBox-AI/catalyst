@@ -63,8 +63,8 @@ func TestGoalIntentEntryPoints(t *testing.T) {
 
 		command := "cat " + filepath.Join(root, "example-fe/src/login.tsx")
 		out, _ := runHook(t, "PreToolUse", codexPreTool(sid, root, "Bash", "discover", map[string]string{"command": command}))
-		if !strings.Contains(out, `"permissionDecision":"deny"`) || !strings.Contains(out, "latest prompt") {
-			t.Errorf("missing pending-intent refusal on discovery: %q", out)
+		if strings.Contains(out, `"permissionDecision":"deny"`) {
+			t.Errorf("a read waited for the prompt: %q", out)
 		}
 	})
 	// latest checks the newest queued intent, after earlier prompts.
@@ -91,8 +91,8 @@ func TestGoalIntentEntryPoints(t *testing.T) {
 			t.Errorf("intent capture = %+v", s.IntentCapture)
 		}
 	})
-	// Pending extraction holds edits until the new intent is available.
-	t.Run("a new prompt holds edits until its intent is available", func(t *testing.T) {
+	// While the new intent is read, an edit is checked against the last goal.
+	t.Run("a new prompt does not hold edits while its intent is read", func(t *testing.T) {
 		const sid = "0195c7e4-aaaa-7000-8000-000000000005"
 		scope := goalScope(t, sid, root)
 		if _, err := constraints.Update(scope, func(s *constraints.State) error {
@@ -106,8 +106,8 @@ func TestGoalIntentEntryPoints(t *testing.T) {
 		submit(sid, "missing", "/ak-cook implement this plan", "")
 		edit := "*** Begin Patch\n*** Add File: example-fe/new.ts\n+fixture\n*** End Patch"
 		out, _ := runHook(t, "PreToolUse", codexPreTool(sid, root, "apply_patch", "edit", map[string]string{"command": edit}))
-		if scores.Load() != 0 || !strings.Contains(out, `"permissionDecision":"deny"`) || !strings.Contains(out, "latest prompt") || strings.Contains(out, "old login task") {
-			t.Fatalf("incorrect pending-intent refusal: %s (goal scores %d)", out, scores.Load())
+		if scores.Load() != 1 || strings.Contains(out, `"permissionDecision":"deny"`) {
+			t.Fatalf("the edit was not checked against the last goal: %s (goal scores %d)", out, scores.Load())
 		}
 		if s := load(sid); len(constraints.PendingDriftQuestions(s)) != 0 || s.EffectiveGoal().Revision != 1 {
 			t.Fatalf("the new prompt changed the old goal or opened a question: %+v", s)
@@ -122,7 +122,7 @@ func TestGoalIntentEntryPoints(t *testing.T) {
 		}
 		out, _ = runHook(t, "PreToolUse", codexPreTool(sid, root, "apply_patch", "retry", map[string]string{"command": edit}))
 		decision, _, _ := parsePreToolUse(t, []byte(out))
-		if decision != "" || !strings.Contains(out, "ALLOW") || scores.Load() != 1 {
+		if decision != "" || !strings.Contains(out, "ALLOW") || scores.Load() != 2 {
 			t.Fatalf("corrected goal did not permit the edit: %q (goal scores %d)", out, scores.Load())
 		}
 	})

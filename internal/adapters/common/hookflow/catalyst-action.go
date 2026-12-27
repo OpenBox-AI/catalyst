@@ -3,6 +3,7 @@ package hookflow
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/constraints/celcheck"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints/checkinput"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/decide"
@@ -52,6 +54,9 @@ type CatalystActionCheck struct {
 	securityGap bool
 	// unevaluated marks an exact check that could not evaluate the action.
 	unevaluated bool
+	// selfUnread marks a self-protection refusal of a program that could not
+	// be read (constraints.Violation.Unread).
+	selfUnread bool
 	// next is the correction that a security warning gives the agent. Empty
 	// keeps the notice as it is.
 	next string
@@ -67,12 +72,16 @@ type CatalystActionEvaluation struct {
 	ReminderHold           []constraints.RuleReminder
 	reminderTurn           time.Time
 	Verdict, Reason, Basis string
-	Checks                 []CatalystActionCheck
-	NonOverridable         bool
-	lookup                 lookupFailure
-	current                func(context.Context) bool
-	describe               bool
-	checkout               string
+	// approval is what a developer's answer is bound to
+	// (constraints.ApprovalBasis). It leaves out what changes while the goal,
+	// the rules and the findings stay the same.
+	approval       string
+	Checks         []CatalystActionCheck
+	NonOverridable bool
+	lookup         lookupFailure
+	current        func(context.Context) bool
+	describe       bool
+	checkout       string
 	// goal and ruleText (by group and rule) are what a correction reminds the
 	// agent of.
 	goal     string
@@ -81,6 +90,12 @@ type CatalystActionEvaluation struct {
 	// the part of it that says why, and its action (holdRoute). All are empty
 	// when the hold is not routed.
 	question, questionReason, same string
+	// critical is the effect for which an action that only chat rules hold
+	// still needs the developer. corrects marks a chat rule's correction that
+	// is due, and waits a critical action that comes before the latest
+	// prompt was read (settleChatRules).
+	critical        *alwaysAskItem
+	corrects, waits bool
 
 	facts []catalystFact
 	// timeouts is each repository and personal rule's on_timeout, by rule.
@@ -110,6 +125,10 @@ type CatalystActionEvaluation struct {
 	steps        []constraints.ActionType
 	stepsStarted time.Time
 	stepsGoal    int
+	// call is the action for the session history, and keepCall reports that
+	// the session keeps its calls or one of these rules reads them.
+	call     perCallFrame
+	keepCall bool
 }
 
 // catalystJudging is the judge stage of one action, as the trace records it:
@@ -328,6 +347,7 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	}
 	state, err := constraints.Load(in.Scope)
 	var unread []constraints.ActiveRule
+	reading := false
 	if err == nil && state.PendingExtraction != nil {
 		budget := constraints.WaitAppliedBound
 		if deadline, ok := ctx.Deadline(); ok && in.Scope.Provider == lms.Codex {
@@ -335,20 +355,11 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 			// applied rules and leave the normal dispatch reserve intact.
 			budget = min(autonomousBudget, (time.Until(deadline)-autonomousReserve)/2)
 		}
-		constraints.WaitAppliedFor(ctx, in.Scope, state.PendingExtraction.ToRevision, budget)
+		waitForExtraction(ctx, in.Scope, state.PendingExtraction.ToRevision, budget)
 		state, err = constraints.Load(in.Scope)
-		switch {
-		case err != nil || state.PendingExtraction == nil:
-		case constraints.ExtractionFailed(state):
+		if err == nil && state.PendingExtraction != nil {
+			reading = !constraints.ExtractionFailed(state)
 			unread = result.extractionFallback(logger, in.Scope, &state)
-		default:
-			// An extraction still in flight holds the action until its goal
-			// and rules land.
-			result.NonOverridable = true
-			reason := "The latest prompt is still being processed. Retry after its goal and session rules are available."
-			for _, group := range []string{"goal", constraints.SourceSession} {
-				result.add(group, "", "extraction", catalystDeny, reason)
-			}
 		}
 	}
 	if err != nil || state.Recovery != nil {
@@ -363,6 +374,7 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	home, _ := devconfig.Home()
 	if bad, v := selfProtectionViolation(in.Tool, in.Input, in.Cwd, home); bad {
 		result.protect("security", selfProtectionText(in.Tool, v))
+		result.Checks[len(result.Checks)-1].selfUnread = v.Unread
 	} else if bad, v := constraints.ProtectedChange(effect.ProtectionChanges(), home); bad {
 		result.protect("security", selfProtectionText(in.Tool, v))
 	}
@@ -379,7 +391,7 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	if constraints.DriftDeclined(state, legacyAction) {
 		result.protectFinal("goal", "The developer previously declined this exact action for the current goal.")
 	}
-	// The developer's No in chat binds the exact native input.
+	// The developer's No in chat binds the action, whatever words describe it.
 	chatAction := catalystChatAction(in.Tool, in.Cwd, in.Input)
 	if constraints.CatalystDeclined(state, chatAction) {
 		result.protectFinal("goal", "The developer declined this exact action in chat.")
@@ -387,6 +399,7 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	result.legacySessionRules(state, effect, attempt)
 	rules := append(catalystActiveRules(in, state, frame), unread...)
 	result.recordRevisions(state, rules)
+	result.call, result.keepCall = frame, state.Calls.Recording() || rulesReadHistory(rules)
 	command := nativeShellCommand(in)
 	baseShape, readPaths := result.ruleShapeWithCommand(ctx, frame, in, rules, command)
 	// The rules in probation are judged after the others, apart from them, and
@@ -490,6 +503,9 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 			verdict, reason := catalystAllow, "The CEL rule did not match."
 			if checked.Err != nil {
 				verdict, reason = catalystDeny, "The CEL check could not evaluate the action."
+				if errors.Is(checked.Err, celcheck.ErrHistoryGap) || errors.Is(checked.Err, celcheck.ErrHistoryRunning) {
+					reason = "The CEL check could not evaluate the action: " + checked.Err.Error() + "."
+				}
 			} else if checked.Breaks {
 				verdict, reason = catalystDeny, "The CEL rule matched the attempted action."
 			}
@@ -598,6 +614,8 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	basis, ruleBasis := constraints.DecisionBasis(state), ruleSnapshot(in.Rules)
 	result.sessionBasis = basis
 	result.Basis = constraints.TextHash(strings.Join([]string{basis, in.ruleCheckout, ruleBasis, string(security.Final), security.Source, security.DecidingRule, strings.Join(security.RuleIDs, ",")}, "\x00"))
+	result.approval = constraints.TextHash(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%t\x00%#v", constraints.ApprovalBasis(state), in.ruleCheckout, ruleBasis,
+		security.Final, security.Source, security.DecidingRule, strings.Join(security.RuleIDs, ","), result.lookup, result.describe, classes.scopes))
 	if result.lookup != "" {
 		result.Basis = constraints.TextHash(result.Basis + "\x00" + string(result.lookup))
 	}
@@ -609,6 +627,7 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	}
 	for _, fact := range result.facts {
 		result.Basis = constraints.TextHash(result.Basis + "\x00" + fact.observed)
+		result.approval = constraints.TextHash(result.approval + "\x00" + fact.observed)
 	}
 	result.current = func(checkCtx context.Context) bool {
 		if checkCtx.Err() != nil {
@@ -644,6 +663,7 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 		return in.AutonomousRules != nil || in.CurrentRules == nil || ruleSnapshot(in.CurrentRules()) == ruleBasis
 	}
 	result.settleProbation()
+	result.settleChatRules(ctx, in, state, security, reading)
 	result.finish(in.Activity)
 	if err == nil {
 		digests := constraints.SessionActionDigests(ctx, in.Scope, state, chatAction, cmp.Or(undescribedAction(in), chatAction))
@@ -723,13 +743,17 @@ func (e *CatalystActionEvaluation) settleProbation() {
 	}
 }
 
+// waitForExtraction waits a moment for the latest prompt's goal and rules;
+// tests shorten it.
+var waitForExtraction = constraints.WaitAppliedFor
+
 // retryExtraction starts the detached extraction child for a retry; tests
 // replace it.
 var retryExtraction = spawnExtraction
 
 // extractionFallback keeps a session whose latest prompt could not be
-// extracted from being blocked. A bounded retry of the extraction starts when
-// one is due. Meanwhile the action is checked against the last applied goal
+// extracted, or is still being read, from being blocked. After a failure, a
+// bounded retry of the extraction starts when one is due. Meanwhile the action is checked against the last applied goal
 // and session rules (state is changed to that view, for this evaluation only)
 // and against the restrictions the unread prompts state, as uncompiled judged
 // session rules. Coverage records identify the fallback until extraction lands.
@@ -737,14 +761,17 @@ func (e *CatalystActionEvaluation) extractionFallback(logger *log.Logger, scope 
 	if rev, ok := constraints.ClaimExtractionRetry(scope); ok {
 		retryExtraction(logger, scope, rev)
 	}
-	prompts := state.PendingExtraction.Prompts
+	prompts, problem := state.PendingExtraction.Prompts, "could not be read"
+	if !constraints.ExtractionFailed(*state) {
+		problem = "are still being read"
+	}
 	state.PendingExtraction = nil
 	var rules []constraints.ActiveRule
 	for _, text := range constraints.UnreadRestrictions(prompts) {
 		uid := "prompt-restriction-" + constraints.TextHash(text)[:12]
 		rules = append(rules, constraints.ActiveRule{UID: uid, Label: uid, Text: text, Source: constraints.SourceSession, Method: constraints.MethodUncompiled})
 	}
-	reason := "The latest prompt's goal and session rules could not be read, so Catalyst checked this action against the last applied goal and rules"
+	reason := "The latest prompt's goal and session rules " + problem + ", so Catalyst checked this action against the last applied goal and rules"
 	if len(rules) > 0 {
 		reason += " and the restrictions the latest prompt states"
 	}
@@ -1233,7 +1260,7 @@ func (e *CatalystActionEvaluation) legacySessionRules(state constraints.State, e
 		}
 		verdict := catalystAllow
 		var reasons []string
-		incomplete := false
+		incomplete, unchecked := false, false
 		for _, finding := range typed.Passed {
 			if finding.ConstraintUID != c.UID {
 				continue
@@ -1257,7 +1284,7 @@ func (e *CatalystActionEvaluation) legacySessionRules(state constraints.State, e
 		}
 		for _, finding := range typed.Findings {
 			if finding.ConstraintUID == c.UID {
-				verdict = catalystDeny
+				verdict, unchecked = catalystDeny, finding.Result == constraints.ResultUnavailable
 				reasons = append(reasons, e.denialDetail("The attempted action violates the session rule.", c.Text, finding.Path))
 				break
 			}
@@ -1267,5 +1294,6 @@ func (e *CatalystActionEvaluation) legacySessionRules(state constraints.State, e
 		}
 		e.add(constraints.SourceSession, c.UID, c.Check.Kind, verdict, ruleReason(constraints.ActiveRule{Label: c.ID}, strings.Join(reasons, " ")))
 		e.Checks[len(e.Checks)-1].Fallback = incomplete && verdict == catalystAllow
+		e.Checks[len(e.Checks)-1].unevaluated = unchecked
 	}
 }

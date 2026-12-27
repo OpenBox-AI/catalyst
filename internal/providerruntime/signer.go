@@ -2,6 +2,7 @@ package providerruntime
 
 import (
 	"context"
+	"crypto/x509"
 	"debug/macho"
 	"debug/pe"
 	"errors"
@@ -101,7 +102,10 @@ func peMachineFor(machine uint16, target string) bool {
 }
 
 // winVerifyTrust asks Windows whether the file's Authenticode signature is
-// intact and chains to a trusted root. Tests replace it off Windows.
+// intact and chains to a trusted root, and returns the certificate it verified.
+// That certificate decides who the publisher is; authenticodeSigner's own read
+// of the file only refuses another publisher's file early. Tests replace it off
+// Windows.
 var winVerifyTrust = verifyTrust
 
 func verifyWindowsExecutable(path, target, publisher string) error {
@@ -118,7 +122,12 @@ func verifyWindowsExecutable(path, target, publisher string) error {
 	if err != nil || signer != publisher {
 		return ErrWrongSigner
 	}
-	if err := winVerifyTrust(path); err != nil {
+	der, err := winVerifyTrust(path)
+	if err != nil {
+		return ErrWrongSigner
+	}
+	verified, err := x509.ParseCertificate(der)
+	if err != nil || verified.Subject.CommonName != publisher {
 		return ErrWrongSigner
 	}
 	return nil

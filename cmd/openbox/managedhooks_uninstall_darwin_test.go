@@ -56,8 +56,9 @@ func testMacDesktopUninstall(t *testing.T, paused, interruptedResume bool) {
 		return nil
 	}
 	var plan string
-	elevateFn = func(_ *app, path string) (elevation, string) {
-		plan = path
+	var planned activation.AdminPlanRef
+	elevateFn = func(_ *app, path activation.AdminPlanRef) (elevation, string) {
+		plan, planned = path.Path, path
 		return elevationNeedsApp, ""
 	}
 	loadRootAdminPlan = func(path string) (activation.AdminPlan, error) {
@@ -155,7 +156,7 @@ func testMacDesktopUninstall(t *testing.T, paused, interruptedResume bool) {
 	}
 	admin, adminOut := w.app(t)
 	admin.geteuid = func() int { return 0 }
-	if code := admin.transferEntry([]string{"admin-apply", "--plan", plan, "--json"}); code != exitOK {
+	if code := admin.transferEntry(append(adminApplyArgs(planned), "--json")); code != exitOK {
 		t.Fatalf("admin-apply exit %d: %s", code, adminOut)
 	}
 	if paused {

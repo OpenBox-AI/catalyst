@@ -18,6 +18,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/client"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/constraints/checkinput"
 	"github.com/openbox-ai/openbox-shift-left/internal/decision"
 	"github.com/openbox-ai/openbox-shift-left/internal/orgconstraints"
 )
@@ -53,6 +54,11 @@ type OrgGate struct {
 	// session started outside every repository uses them to check a call
 	// against the repository of the files it changes.
 	RemoteAt, BranchAt func(dir string) string
+	// history is the scope whose state keeps the session's earlier calls;
+	// Scope when unset. readsHistory reports that a rule of the pack reads
+	// them.
+	history      constraints.Scope
+	readsHistory bool
 }
 
 // orgAttempt is one evaluation of the call: the facts it sent and what the
@@ -206,6 +212,18 @@ func (o *OrgGate) prepare(ctx context.Context, logger *log.Logger, cl Governor, 
 		}
 		return nil
 	}
+	var earlier, running []checkinput.Call
+	if o.readsHistory = packReadsHistory(cached.Pack.Rules); o.readsHistory {
+		scope := o.history
+		if scope.SessionID == "" {
+			scope = o.Scope
+		}
+		state, err := constraints.Load(scope)
+		if err != nil {
+			state.Calls.Lost = true
+		}
+		earlier, running = sessionCalls(state, root, "")
+	}
 	in := orgconstraints.Input{
 		Pack: cached, RepoRoot: root, Changes: changes, Tool: toolName, ToolInput: input,
 		ActionID: orgconstraints.NewID(), AttemptID: orgconstraints.NewID(),
@@ -213,7 +231,7 @@ func (o *OrgGate) prepare(ctx context.Context, logger *log.Logger, cl Governor, 
 		ManagedSettings: o.ManagedSettings,
 		Session: orgconstraints.Session{Branch: branch, TicketKey: ticket,
 			TicketRead: st.TicketRead && st.TicketKey == ticket, FirstMutation: st.Mutations == 0 && len(changes) > 0,
-			ReadUnprovable: o.ToolOutcomeUnknown},
+			ReadUnprovable: o.ToolOutcomeUnknown, History: earlier, Running: running},
 	}
 	return &orgAttempt{facts: orgconstraints.Evaluate(in), pack: cached, inputKey: inputKey}
 }

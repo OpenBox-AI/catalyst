@@ -222,6 +222,42 @@ func assignment(statement string) (name, value string, ok bool) {
 	return strings.Trim(name[1:], "{}"), value, true
 }
 
+// methodArguments are the arguments of a .NET method that the statement calls.
+// A method named in quoted text does not run.
+func methodArguments(statement, method string) []string {
+	call := "]::" + method + "("
+	at := strings.Index(strings.ToLower(blankQuotes(statement)), call)
+	if at < 0 {
+		return nil
+	}
+	return splitShell(statement[at+len(call):], ",)")
+}
+
+// splatted is the arguments that a variable stands for after an at sign: the
+// items of a list, or an option for each entry of a table.
+func splatted(value string) string {
+	for n := len(value); n > 1 && value[0] == '(' && value[n-1] == ')'; n = len(value) {
+		value = strings.TrimSpace(value[1 : n-1])
+	}
+	inner, table := strings.CutPrefix(value, "@{")
+	if !table {
+		inner = strings.TrimPrefix(value, "@(")
+		return strings.Join(splitShell(strings.TrimSuffix(inner, ")"), ",\n"), " ")
+	}
+	var words []string
+	for _, entry := range splitShell(strings.TrimSuffix(inner, "}"), ";\r\n") {
+		key, text, ok := strings.Cut(entry, "=")
+		if text = strings.TrimSpace(text); !ok || strings.EqualFold(text, "$false") {
+			continue
+		}
+		words = append(words, "-"+unquoted(strings.TrimSpace(key)))
+		if !strings.EqualFold(text, "$true") {
+			words = append(words, text)
+		}
+	}
+	return strings.Join(words, " ")
+}
+
 // expandVars puts the text of each known variable in its place.
 func expandVars(statement string, vars map[string]string) string {
 	if len(vars) == 0 {
@@ -229,7 +265,8 @@ func expandVars(statement string, vars map[string]string) string {
 	}
 	var b strings.Builder
 	for i := 0; i < len(statement); i++ {
-		if statement[i] != '$' {
+		splat := statement[i] == '@' && i > 0 && strings.IndexByte(" \t", statement[i-1]) >= 0
+		if statement[i] != '$' && !splat {
 			b.WriteByte(statement[i])
 			continue
 		}
@@ -249,8 +286,11 @@ func expandVars(statement string, vars map[string]string) string {
 		}
 		// An assignment names its variable, and does not read it.
 		if !ok || strings.TrimSpace(b.String()) == "" && strings.HasPrefix(strings.TrimSpace(statement[min(end, len(statement)):]), "=") {
-			b.WriteByte('$')
+			b.WriteByte(statement[i])
 			continue
+		}
+		if splat {
+			value = splatted(value)
 		}
 		b.WriteString(value)
 		i = end - 1

@@ -173,8 +173,9 @@ func runCatalystEgressSession(t *testing.T, capture bool) catalystEgress {
 		return runHookStdin(t, "UserPromptSubmit", string(raw))
 	}
 
-	// A judged session rule holds the action, and with autonomous judging off
-	// the agent asks the developer in chat.
+	// A judged session rule holds the action. The write would lose content that
+	// nothing keeps, so the agent asks the developer in chat.
+	writeAcceptanceFixture(t, filepath.Join(repo, "notes.txt"), "unsaved\n", 0o600)
 	write := map[string]string{"command": "printf '%s\\n' '" + catalystEgressSentinel + "' > notes.txt"}
 	if first := preToolUse("toolu_corrected", "Bash", write); !strings.Contains(first, hookflowtest.OnlyCorrected) {
 		t.Fatalf("the first hold is not a correction: %s", first)

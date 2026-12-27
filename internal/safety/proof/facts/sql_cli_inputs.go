@@ -5,8 +5,11 @@
 package facts
 
 import (
+	"regexp"
 	"slices"
+	"strings"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/internal/awkprog"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/internal/bounded"
 )
 
@@ -201,4 +204,198 @@ func sqlImplicitCommit(engine string, words []string) bool {
 		return next == "PASSWORD"
 	}
 	return false
+}
+
+// maxSQLClientCommands bounds the client commands read in one script. One past
+// it leaves the rest of the script as it was written, which no exact reader
+// accepts.
+const maxSQLClientCommands = 256
+
+// sqlClientScript is the SQL that psql or mysql runs from a script. A
+// backslash outside a quote starts a command to the client. Some of them send
+// the statement before them, and \gexec also runs the text that it returns.
+func sqlClientScript(engine, script string) string {
+	if engine != "postgresql" && engine != "mysql" {
+		return script
+	}
+	var out string
+	for range maxSQLClientCommands {
+		at := bareBackslash(engine, script)
+		if at < 0 {
+			return out + script
+		}
+		out += script[:at]
+		script = script[at+1:]
+		n := 0
+		if engine == "postgresql" {
+			for n < len(script) && (script[n] >= 'a' && script[n] <= 'z' || script[n] == '_') {
+				n++
+			}
+		}
+		if n == 0 {
+			n = min(1, len(script))
+		}
+		name := script[:n]
+		script = script[n:]
+		if engine == "mysql" {
+			name = map[string]string{"g": ";", "G": ";", "q": "q", "c": "r"}[name]
+		}
+		switch name {
+		case ";":
+			out += ";"
+			continue
+		case `\`, "":
+			// Two backslashes only end the words of the command before them.
+			if engine == "postgresql" {
+				continue
+			}
+		case "q", "quit":
+			return out
+		case "r", "reset":
+			out = out[:lastSQLStatement(engine, out)]
+		case "g", "gx", "gset", "watch", "crosstabview":
+			out += ";"
+		case "gexec":
+			returned := sqlReturnedText(engine, out[lastSQLStatement(engine, out):])
+			out += ";" + returned
+		}
+		// The words of the command are not SQL.
+		end := "\n\\"
+		if name == "!" || name == "copy" || engine == "mysql" {
+			end = "\n"
+		}
+		if i := strings.IndexAny(script, end); i >= 0 {
+			script = script[i:]
+		} else {
+			script = ""
+		}
+	}
+	return out + `\` + script
+}
+
+func bareBackslash(engine, text string) int {
+	at := -1
+	sqlSpans(engine, text, func(kind sqlSpanKind, start, end int) {
+		if at < 0 && kind == sqlSpanByte {
+			if i := strings.IndexByte(text[start:end], '\\'); i >= 0 {
+				at = start + i
+			}
+		}
+	})
+	return at
+}
+
+// lastSQLStatement is the offset of the statement that is not yet ended.
+func lastSQLStatement(engine, text string) int {
+	last := 0
+	sqlSpans(engine, text, func(kind sqlSpanKind, _, end int) {
+		if kind == sqlSpanEnd {
+			last = end
+		}
+	})
+	return last
+}
+
+var sqlFormatHole = lazyMustCompile(`%(?:\d+\$)?[ILs]`)
+
+// sqlReturnedText is the text that a SELECT returns, as far as its literals
+// show it. Each column is a statement of its own. A name that the database
+// fills in is x.
+func sqlReturnedText(engine, statement string) string {
+	var columns []string
+	var column strings.Builder
+	depth, filled := 0, false
+	flush := func() {
+		text := column.String()
+		if strings.HasSuffix(text, " ") {
+			text += "x"
+		}
+		columns = append(columns, text)
+		column.Reset()
+		filled = false
+	}
+	sqlSpans(engine, statement, func(kind sqlSpanKind, start, end int) {
+		part := statement[start:end]
+		switch {
+		case kind == sqlSpanQuoted && len(part) > 1 && part[0] == '\'':
+			if column.Len() > 0 && filled {
+				column.WriteByte('x')
+			}
+			column.WriteString(sqlFormatHole.ReplaceAllString(strings.ReplaceAll(part[1:len(part)-1], "''", "'"), "x"))
+			filled = false
+		case kind != sqlSpanByte:
+		case part == "(":
+			depth++
+		case part == ")":
+			depth--
+		case part == "," && depth == 0:
+			flush()
+		case part != "|" && strings.TrimSpace(part) != "":
+			filled = true
+		}
+	})
+	flush()
+	return strings.Join(columns, ";") + ";"
+}
+
+// sqlTargetNext matches the start of a statement whose next word names what it
+// changes. DELETE is not one, because its last value can hold the condition.
+var sqlTargetNext = regexp.MustCompile(`(?i)^\s*(?:truncate(?:\s+table)?(?:\s+only)?|drop\s+(?:schema|database)(?:\s+if\s+exists)?|update(?:\s+only)?)\s+(?:[\w"` + "`" + `]+\.)?$`)
+
+// sqlWithoutHoles is script with every value that the shell fills in replaced
+// by a plain one. A statement whose command, target or condition is filled in
+// is not known, so a harmless one takes its place and the others keep theirs.
+// With targets, a value that can only name what the statement changes gets a
+// name of its own.
+func sqlWithoutHoles(engine, script string, targets bool) string {
+	if !strings.Contains(script, awkprog.Hole) {
+		return script
+	}
+	const mark = "\x01"
+	script = strings.ReplaceAll(script, awkprog.Hole, mark)
+	var out, statement strings.Builder
+	last, known := byte(0), true
+	names := func() bool {
+		return targets && sqlTargetNext.MatchString(statement.String())
+	}
+	end := func() {
+		if known {
+			out.WriteString(statement.String())
+		} else {
+			out.WriteString("SELECT 1")
+		}
+		statement.Reset()
+		last, known = 0, true
+	}
+	sqlSpans(engine, script, func(kind sqlSpanKind, start, stop int) {
+		part := script[start:stop]
+		switch {
+		case kind == sqlSpanEnd:
+			end()
+			out.WriteString(part)
+			return
+		case kind == sqlSpanComment:
+			statement.WriteByte(' ')
+			return
+		case kind == sqlSpanQuoted:
+			if strings.Contains(part, mark) && part[0] != '\'' && (part[0] != '"' || engine != "mysql") {
+				known = known && names()
+			}
+			part = strings.ReplaceAll(part, mark, "x")
+		case part == mark:
+			// A value follows one of these. A schema name stands before a dot.
+			if strings.IndexByte("=(,", last) >= 0 && last != 0 {
+				part = "0"
+			} else {
+				part = "x"
+				known = known && (stop < len(script) && script[stop] == '.' || names())
+			}
+		}
+		statement.WriteString(part)
+		if text := strings.TrimSpace(part); text != "" {
+			last = text[len(text)-1]
+		}
+	})
+	end()
+	return out.String()
 }

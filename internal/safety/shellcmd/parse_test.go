@@ -261,7 +261,7 @@ func TestParse_WritesRedirectTeeCpDdLn(t *testing.T) {
 		{`dd if=/dev/zero of=disk.img bs=1M`, []string{"write:/Users/dev/repo/disk.img"}},
 		{`ln -sf /etc/passwd link`, []string{"write:/Users/dev/repo/link"}},
 		{`sed -i '' 's/a/b/' conf.ini`, []string{"write:/Users/dev/repo/conf.ini"}},
-		{`sed -i.bak -e 's/a/b/' x.cfg y.cfg`, []string{"write:/Users/dev/repo/x.cfg", "write:/Users/dev/repo/y.cfg"}},
+		{`sed -i.bak -e 's/a/b/' x.cfg y.cfg`, []string{"write:/Users/dev/repo/x.cfg", "write:/Users/dev/repo/y.cfg", "write:/Users/dev/repo/x.cfg.bak", "write:/Users/dev/repo/y.cfg.bak"}},
 		{`touch a && truncate -s 0 b`, []string{"write:/Users/dev/repo/a", "write:/Users/dev/repo/b"}},
 		{`rm -f old.log`, []string{"delete:/Users/dev/repo/old.log"}},
 		{`chmod 600 ~/.ssh/id_ed25519`, []string{"write:/Users/dev/.ssh/id_ed25519"}},

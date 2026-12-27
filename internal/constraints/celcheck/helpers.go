@@ -108,10 +108,18 @@ func (c Call) bindings() []*functions.Overload {
 		}},
 		{Operator: ovHistoryHas, Binary: func(k, g ref.Val) ref.Val {
 			kind, glob := str(k), str(g)
+			unknown := false
 			for _, h := range c.Input.Session.History {
-				if (kind == "" || h.Kind == kind) && constraints.Match(glob, h.Target) {
+				switch {
+				case h.KindKnown() && kind != "" && h.Kind != kind:
+				case !h.Known():
+					unknown = true
+				case constraints.Match(glob, h.Target):
 					return types.True
 				}
+			}
+			if unknown {
+				return types.WrapErr(ErrHistoryGap)
 			}
 			return types.False
 		}},

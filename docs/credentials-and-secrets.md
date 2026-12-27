@@ -44,9 +44,12 @@ addresses before confirming. If an enrollment is missing or no longer verifies,
 follow the [re-enrollment steps](../deployments/managed/README.md#organization-destinations).
 Existing credentials stay offline until the deployment can be verified.
 
-Exporting a URL alone cannot redirect a stored identity. A complete CI identity
-provides its own agent ID, API key and workload signing key. It can affect
-**every** connected tool. Keep it scoped to the intended job. The saved
+Exporting a URL alone cannot redirect a stored identity. On an enrolled
+account, managed hooks also ignore an exported identity, a moved
+`OPENBOX_HOME` and moved state folders. An administrator can
+[allow them](../deployments/managed/README.md#environment-overrides). Without a stored
+enrollment, a complete CI identity provides its own agent ID, API key and
+workload signing key. It can affect **every** connected tool. Keep it scoped to the intended job. The saved
 login is read only from the organization-level file. Never paste its value into a
 command, issue, transcript or diagnostic report.
 
@@ -96,6 +99,11 @@ installation. Removing the file alone leaves any copies useful wherever the old
 root is trusted. Run `openbox relay disable` to retire old trust without enabling
 Relay. Review any remaining user or managed trust with your administrator.
 See [Relay recovery](operations.md#the-relay-is-optional-macos).
+
+On Windows and Linux no setup trusts or routes to the relay. A developer who runs
+`openbox transport` by hand gets a certificate valid for two years with no limit on
+host names, so its private key can impersonate any site to a program that trusts
+it. Catalyst refuses the key when another account can read it.
 
 ## Secret detection stays local
 

@@ -19,7 +19,7 @@ func TestQueueAcrossProcesses(t *testing.T) {
 		call := 0
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		name := SchemaSessionGoal
+		name := SchemaConstraintCheck
 		if role == "judge" {
 			name = "criterion"
 		}
@@ -35,7 +35,7 @@ func TestQueueAcrossProcesses(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(home, fmt.Sprintf("%s-%d", role, call)), nil, 0600); err != nil {
 				return nil, err
 			}
-			if role == "extract" && call == 1 {
+			if role == "classify" && call == 1 {
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}
@@ -57,16 +57,16 @@ func TestQueueAcrossProcesses(t *testing.T) {
 		}
 		return cmd
 	}
-	extraction := start("extract")
+	classification := start("classify")
 	until := time.Now().Add(5 * time.Second)
 	for {
-		if _, err := os.Stat(filepath.Join(home, "extract-1")); err == nil {
+		if _, err := os.Stat(filepath.Join(home, "classify-1")); err == nil {
 			break
 		}
 		if time.Now().After(until) {
-			extraction.Process.Kill()
-			extraction.Wait()
-			t.Fatal("extraction never started")
+			classification.Process.Kill()
+			classification.Wait()
+			t.Fatal("classification never started")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -74,10 +74,10 @@ func TestQueueAcrossProcesses(t *testing.T) {
 	if err := judge.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	if err := extraction.Wait(); err != nil {
+	if err := classification.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"judge-1", "extract-2"} {
+	for _, name := range []string{"judge-1", "classify-2"} {
 		if _, err := os.Stat(filepath.Join(home, name)); err != nil {
 			t.Fatal(err)
 		}
@@ -98,13 +98,21 @@ func TestQueueCapAndCoalescing(t *testing.T) {
 	t.Setenv("OPENBOX_HOME", t.TempDir())
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	hold, release := make(chan struct{}), make(chan struct{})
-	done := make(chan error, pendingLimit+2)
-	go func() {
-		_, err := schedule(ctx, testSession("owner"), &Operation{Name: "batch"}, func(context.Context, func(int) error) (Result, error) { close(hold); <-release; return nil, nil })
-		done <- err
-	}()
-	<-hold
+	hold, release := make(chan struct{}, maxGoalReadings), make(chan struct{})
+	done := make(chan error, maxGoalReadings+pendingLimit+1)
+	for i := range maxGoalReadings {
+		go func() {
+			_, err := schedule(ctx, testSession(fmt.Sprint("owner-", i)), &Operation{Name: SchemaSessionGoal}, func(context.Context, func(int) error) (Result, error) {
+				hold <- struct{}{}
+				<-release
+				return nil, nil
+			})
+			done <- err
+		}()
+	}
+	for range maxGoalReadings {
+		<-hold
+	}
 	var once sync.Once
 	releaseOwner := func() { once.Do(func() { close(release) }) }
 	defer releaseOwner()
@@ -130,7 +138,7 @@ func TestQueueCapAndCoalescing(t *testing.T) {
 	first := testSession("coalesce")
 	first.PromptRevision = 1
 	queue(first)
-	waitDepth(2)
+	waitDepth(maxGoalReadings + 1)
 	newer := first
 	newer.PromptRevision = 2
 	queue(newer)
@@ -141,14 +149,18 @@ func TestQueueCapAndCoalescing(t *testing.T) {
 	for i := 1; i < pendingLimit; i++ {
 		queue(testSession(fmt.Sprint(i)))
 	}
-	waitDepth(pendingLimit + 1)
-	_, err := schedule(ctx, testSession("overflow"), &Operation{Name: "drift"}, func(context.Context, func(int) error) (Result, error) { return nil, nil })
+	waitDepth(maxGoalReadings + pendingLimit)
+	answer := func(context.Context, func(int) error) (Result, error) { return nil, nil }
+	if _, err := schedule(ctx, testSession("check"), &Operation{Name: "drift"}, answer); err != nil {
+		t.Fatalf("waiting goal readings refused another call: %v", err)
+	}
+	_, err := schedule(ctx, testSession("overflow"), &Operation{Name: SchemaSessionGoal}, answer)
 	if !errors.As(err, &e) || e.Code != CodeQueuePressure {
 		t.Fatalf("full queue: %v", err)
 	}
 	cancel()
 	releaseOwner()
-	for range pendingLimit + 1 {
+	for range maxGoalReadings + pendingLimit {
 		<-done
 	}
 }

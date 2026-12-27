@@ -13,8 +13,11 @@ import (
 // way the developer's own process does and applies it here. The ownership
 // checks run against the test user (adminOwner is widened in the Unix test
 // setup), so the plan, the engine and the managed files are still checked.
-func elevateInProcessForTest(a *app, plan string) (elevation, string) {
-	ap, err := activation.LoadOwnAdminPlan(plan, a.homeDir())
+func elevateInProcessForTest(a *app, plan activation.AdminPlanRef) (elevation, string) {
+	ap, err := activation.LoadOwnAdminPlan(plan.Path, a.homeDir())
+	if err == nil {
+		err = ap.CheckRef(plan)
+	}
 	if err != nil {
 		return elevationFailed, err.Error()
 	}

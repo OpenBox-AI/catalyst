@@ -88,6 +88,9 @@ func statefulBuiltin(name string) bool {
 	switch name {
 	case "cd", "echo", "pwd", "true", "false", ":":
 		return false
+	case "print", "vared", "strftime", "sysread", "sysopen", "zparseopts", "zstyle", "zstat", "zselect", "zsocket", "ztcp", "ztie",
+		"zformat", "zregexparse", "zpty", "zcurses", "zmodload", "autoload", "functions", "emulate", "setopt", "unsetopt", "integer", "float":
+		return true // zsh's own, which may set a variable or define a function
 	default:
 		return interp.IsBuiltin(name)
 	}

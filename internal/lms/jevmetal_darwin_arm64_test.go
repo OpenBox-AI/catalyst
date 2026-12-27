@@ -23,7 +23,10 @@ func TestJevMetalBurstLifecycle(t *testing.T) {
 		path: path, original: info, now: func() time.Time { return now },
 		cancel: func() {}, memory: func() (uint64, uint64) { return 32 << 30, available },
 		overflowSafe: func() bool { return safe },
-		warm: func(ctx context.Context, path string, _ time.Duration) *jevNativeSession {
+		warm: func(ctx context.Context, path string, _ time.Duration, references []jevReference) *jevNativeSession {
+			if len(references) != 1 {
+				t.Errorf("the second stream repeats %d references on a busy GPU", len(references))
+			}
 			return &jevNativeSession{ctx: ctx, executable: path, large: true}
 		},
 	}

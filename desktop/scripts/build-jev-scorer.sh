@@ -73,11 +73,7 @@ scorer_key() {
   tools="$(toolchain)" || { echo "build-jev-scorer: cannot identify the compiler for $target" >&2; return 1; }
   {
     printf '%s\n' "$target" "$kind" "$tools"
-    if [ "$kind" = gpu ]; then
-      # CMakeLists.txt compiles this list in, and treats unset and empty differently.
-      printf '%s\n' "devices ${OPENBOX_JEV_VULKAN_DEVICES-unset}"
-      cat "$here/setup-jev-vulkan.ps1"
-    fi
+    if [ "$kind" = gpu ]; then cat "$here/setup-jev-vulkan.ps1"; fi
     cat "$here/build-jev-scorer.sh" "$here/jev-target.sh" "$here"/../native/jev-style/{stage.sh,CMakeLists.txt,scorer.cpp}
   } | "${sum[@]}" | cut -d' ' -f1
 }

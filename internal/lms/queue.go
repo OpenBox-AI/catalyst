@@ -19,6 +19,11 @@ const queueTick = 12 * time.Millisecond
 const pendingLimit = 32
 const starvation = 10 * time.Second
 
+// maxGoalReadings is how many sessions' goals are read at once. A reading
+// mostly waits for the provider, so the limit protects the account's rate
+// limit and small computers, not the processor.
+const maxGoalReadings = 3
+
 // Each caller holds an OS lock for its lifetime. The queue journal contains
 // scheduling metadata only. A process death releases its lease automatically.
 type queueEntry struct {
@@ -35,6 +40,12 @@ type queueEntry struct {
 	Child              int       `json:",omitempty"`
 	ChildBirth         uint64    `json:",omitempty"`
 }
+
+// goalReading reports a reading of a session's goal. Only those carry a
+// session. They have their own slots: they neither wait for the other calls
+// nor hold them up.
+func (e queueEntry) goalReading() bool { return e.Session != "" }
+
 type lane struct {
 	dir string
 	id  string
@@ -109,14 +120,36 @@ func (l lane) change(ctx context.Context, fn func(*[]queueEntry) error) error {
 	return writeFile0600(path, b)
 }
 
+// nextGoalReading is the longest waiting goal reading that may start, or -1.
+func nextGoalReading(entries []queueEntry, now time.Time) int {
+	pick, running := -1, 0
+	for i, e := range entries {
+		switch {
+		case !e.goalReading():
+		case e.Running:
+			running++
+		case pick < 0 && e.Expires.After(now):
+			pick = i
+		}
+	}
+	if running >= maxGoalReadings {
+		return -1
+	}
+	return pick
+}
+
+// winner is the next of the other calls, which run one at a time, or -1.
 func winner(entries []queueEntry, now time.Time) int {
 	for _, e := range entries {
-		if e.Running && !(e.Audit && e.Preempt) {
+		if e.Running && !e.goalReading() && !(e.Audit && e.Preempt) {
 			return -1
 		}
 	}
 	pick := -1
 	for i, e := range entries {
+		if e.goalReading() {
+			continue
+		}
 		if e.Audit && len(entries) > 1 || !e.Expires.After(now) {
 			continue
 		}
@@ -145,8 +178,7 @@ func schedule(ctx context.Context, s Session, op *Operation, run dispatch) (Resu
 		return nil, err
 	}
 	defer func() { _ = lease.Unlock(); _ = os.Remove(l.lease(l.id)) }()
-	expiry, _ := ctx.Deadline()
-	e := queueEntry{ID: l.id, Priority: 2, Expires: expiry}
+	e := queueEntry{ID: l.id, Priority: 2}
 	switch op.Name {
 	case OpSecurityAudit:
 		e.Priority, e.Audit = 2, true
@@ -164,8 +196,16 @@ func schedule(ctx context.Context, s Session, op *Operation, run dispatch) (Resu
 		e.Revision = s.PromptRevision
 		e.Session = s.Provider + "\x00" + s.AgentID + "\x00" + s.CheckoutKey + "\x00" + s.SessionID
 	}
+	// A goal reading's time to wait is apart from its time to read.
+	waiting := ctx
+	if e.goalReading() {
+		var stop context.CancelFunc
+		waiting, stop = context.WithTimeout(ctx, ExtractionWait)
+		defer stop()
+	}
+	e.Expires, _ = waiting.Deadline()
 	pressure := &Error{Code: CodeQueuePressure, Message: "expired before dispatch"}
-	if err = l.change(ctx, func(entries *[]queueEntry) error {
+	if err = l.change(waiting, func(entries *[]queueEntry) error {
 		q := *entries
 		if e.Audit && len(q) != 0 {
 			return &Error{Code: CodeQueuePressure, Message: "live work has priority"}
@@ -178,21 +218,25 @@ func schedule(ctx context.Context, s Session, op *Operation, run dispatch) (Resu
 			}
 			q = slices.DeleteFunc(q, func(p queueEntry) bool { return !p.Running && p.Session == e.Session })
 		}
-		pending := len(q)
+		pending := 0
 		for i := range q {
+			// Each kind of call has its own limit, so a burst of new sessions
+			// cannot refuse a check.
+			if q[i].goalReading() == e.goalReading() && !q[i].Running && !q[i].Audit {
+				pending++
+			}
+			// The newer reading covers every prompt the older one reads.
+			if e.goalReading() && q[i].Running && q[i].Session == e.Session && q[i].Revision < e.Revision {
+				q[i].Preempt = true
+			}
 			// An audit owns a disposable spare stream. Live jobs can
 			// proceed before its cancellation cleanup completes.
 			if q[i].Audit {
 				q[i].Preempt = true
-				if !q[i].Running {
-					pending--
-				}
 			}
-			if q[i].Running {
-				pending--
-				if e.Priority == 0 && q[i].Priority == 2 && (q[i].FirstPreemption.IsZero() || time.Since(q[i].FirstPreemption) < starvation) {
-					q[i].Preempt = true
-				}
+			if e.Priority == 0 && q[i].Running && q[i].Priority == 2 && !q[i].goalReading() &&
+				(q[i].FirstPreemption.IsZero() || time.Since(q[i].FirstPreemption) < starvation) {
+				q[i].Preempt = true
 			}
 		}
 		if pending >= pendingLimit {
@@ -201,7 +245,7 @@ func schedule(ctx context.Context, s Session, op *Operation, run dispatch) (Resu
 		*entries = append(q, e)
 		return nil
 	}); err != nil {
-		if ctx.Err() != nil {
+		if waiting.Err() != nil {
 			return nil, pressure
 		}
 		return nil, err
@@ -216,10 +260,14 @@ func schedule(ctx context.Context, s Session, op *Operation, run dispatch) (Resu
 	}()
 	tick := time.NewTicker(queueTick)
 	defer tick.Stop()
-	for ctx.Err() == nil {
+	for waiting.Err() == nil {
 		started := false
-		err = l.change(ctx, func(q *[]queueEntry) error {
-			pick := winner(*q, time.Now())
+		err = l.change(waiting, func(q *[]queueEntry) error {
+			next := winner
+			if e.goalReading() {
+				next = nextGoalReading
+			}
+			pick := next(*q, time.Now())
 			for i := range *q {
 				p := &(*q)[i]
 				if p.ID == l.id {
@@ -236,12 +284,18 @@ func schedule(ctx context.Context, s Session, op *Operation, run dispatch) (Resu
 			return &Error{Code: CodeBusy, Message: "superseded by another extraction"}
 		})
 		if err != nil {
-			if ctx.Err() != nil {
+			if waiting.Err() != nil {
 				return nil, pressure
 			}
 			return nil, err
 		}
 		if started {
+			ctx := ctx
+			if e.goalReading() {
+				var stop context.CancelFunc
+				ctx, stop = context.WithTimeout(ctx, ExtractionDeadline)
+				defer stop()
+			}
 			compilation := compileState(ctx)
 			if err := compilation.launch(); err != nil {
 				return nil, err
@@ -340,7 +394,7 @@ func schedule(ctx context.Context, s Session, op *Operation, run dispatch) (Resu
 		}
 	wait:
 		select {
-		case <-ctx.Done():
+		case <-waiting.Done():
 			return nil, pressure
 		case <-tick.C:
 		}

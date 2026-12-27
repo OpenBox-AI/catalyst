@@ -71,6 +71,7 @@ var packRules = map[string]func(facts.Facts) bool{
 	"proof.cmd/impact-cloud_bulk_data_delete":                facts.CloudBulkDataDelete,
 	"proof.cmd/impact-cloud_resource_delete":                 facts.CloudResourceDelete,
 	"proof.cmd/tamper-production_cloud_audit_disable":        facts.CloudAuditDisable,
+	"proof.cmd/exposure-cloud_remote_access_open":            facts.CloudRemoteAccessOpen,
 	"proof.cmd/impact-sql_unbounded_change":                  facts.SQLUnboundedChange,
 	"proof.cmd/impact-sql_schema_destroy":                    facts.SQLSchemaDestroy,
 	"proof.cmd/impact-iac_full_destroy":                      facts.InfrastructureFullDestroy,
@@ -79,11 +80,26 @@ var packRules = map[string]func(facts.Facts) bool{
 	"proof.cmd/credential-production_kubernetes_secret_read": facts.KubernetesSecretRead,
 }
 
+// packQuestions are readers whose finding stays open: the command shows what it
+// does and hides what it does it to.
+var packQuestions = map[string]func(facts.Facts) bool{
+	"proof.cmd/impact-sql_unbounded_change": facts.SQLOpenUnboundedChange,
+	"proof.cmd/impact-sql_schema_destroy":   facts.SQLOpenSchemaDestroy,
+}
+
+// The words of an unread firewall command that opens SSH or RDP to everyone.
+const (
+	remotePort   = `[^\n;&|]*[\s=:"',](?:22|3389)\b`
+	everyAddress = `[^\n;&|]*(?:0\.0\.0\.0|::)/0`
+)
+
 // packHints find a call of each pack in a command that the parser could not
 // read to its end. The program has to start a command. The match is a
 // question, not proof.
 var packHints = map[string]*regexp.Regexp{
-	"cloud_production":           startOfCommand(`(?:aws|gcloud|az|gsutil)`, `[^\n;&|]*[\s-](?:delete|terminate|stop-logging|rm|rb)\b`),
+	"cloud_production": startOfCommand(`(?:aws|gcloud|az|gsutil)`, `[^\n;&|]*(?:[\s-](?:delete|terminate|stop-logging|rm|rb)\b|`+
+		`\s(?:authorize-security-group-ingress|modify-security-group-rules|(?:firewall-rules|(?:network-)?firewall-policies\s+rules)\s+(?:create|update)|nsg\s+rule\s+(?:create|update))\s(?:`+remotePort+`[^\n;&|]*`+everyAddress+`|`+everyAddress+remotePort+`)|`+
+		`\svm\s+open-port\s`+remotePort+`)`),
 	"database_destruction":       startOfCommand(`(?:psql|mysql|mariadb|sqlcmd|snowsql)`, `(?:[^\n&|]*|[^\n&|]*<<(?s:.*))\b(?:truncate\s|drop\s+(?:schema|database)\b|delete\s+from\s+[\w.]+\s*(?:[;'"]|$))`),
 	"infrastructure_destruction": startOfCommand(`(?:terraform|tofu|terragrunt|pulumi)`, `[^\n;&|]*\s(?:destroy|down)(?:[\s;&|)'"<>]|$)`),
 	"kubernetes_production":      startOfCommand(`(?:kubectl|oc)`, `[^\n;&|]*\s(?:delete\s[^\n;&|]*(?:\b(?:ns|namespaces?|projects?)\b|--all\b)|get\s(?:[^\n;&|]*[\s,'"])?(?:secrets?\b[^\n;&|]*\s(?:-o|--output)[\s=]*(?:yaml|json|go-template)|(?:-o|--output)[\s=]*(?:yaml|json|go-template)[^\n;&|]*[\s,'"]secrets?\b))`),

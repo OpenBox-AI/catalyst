@@ -11,11 +11,16 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/common/ast"
+	"github.com/google/cel-go/common/operators"
+	"github.com/google/cel-go/common/types"
+	"github.com/google/cel-go/common/types/ref"
+	"github.com/google/cel-go/common/types/traits"
 	"github.com/google/cel-go/ext"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints/checkinput"
@@ -37,6 +42,7 @@ const (
 	actionType  = "checkinput.Action"
 	sessionType = "checkinput.Session"
 	repoType    = "checkinput.Repo"
+	callType    = "checkinput.Call"
 )
 
 var (
@@ -62,10 +68,54 @@ func env() (*cel.Env, error) {
 			cel.Macros(cel.AllMacro, cel.ExistsMacro, cel.ExistsOneMacro, cel.FilterMacro, cel.MapMacro),
 		}
 		opts = append(opts, helperDecls()...)
+		// Last, so that it wraps the provider NativeTypes installs.
+		opts = append(opts, func(e *cel.Env) (*cel.Env, error) {
+			return cel.CustomTypeProvider(historyProvider{e.CELTypeProvider()})(e)
+		})
 		theEnv, envErr = cel.NewEnv(opts...)
 	})
 	return theEnv, envErr
 }
+
+// ErrHistoryGap is a check that needs an earlier call that was not kept.
+var ErrHistoryGap = errors.New("the check needs an earlier action of this session that OpenBox did not keep")
+
+// ErrHistoryRunning is a check whose answer depends on a call with no result.
+var ErrHistoryRunning = errors.New("the check depends on an earlier action of this session that has not reported a result")
+
+// historyProvider makes a check an error where it reads a part of an earlier
+// call that was not kept, or counts a history that lost calls. CEL then
+// decides from the calls that are known where they are enough (exists with a
+// match, all with a mismatch), so a gap never reads as proof that nothing
+// happened.
+type historyProvider struct{ types.Provider }
+
+func (p historyProvider) FindStructFieldType(structType, field string) (*types.FieldType, bool) {
+	ft, ok := p.Provider.FindStructFieldType(structType, field)
+	if !ok || structType != callType && (structType != sessionType || field != "history") {
+		return ft, ok
+	}
+	get, guarded := ft.GetFrom, *ft
+	guarded.GetFrom = func(obj any) (any, error) {
+		switch o := obj.(type) {
+		case checkinput.Call:
+			if !o.KindKnown() || field == "target" && !o.Known() {
+				return nil, ErrHistoryGap
+			}
+		case checkinput.Session:
+			if slices.ContainsFunc(o.History, func(c checkinput.Call) bool { return !c.KindKnown() }) {
+				return uncountedList{types.NewDynamicList(theEnv.CELTypeAdapter(), o.History).(traits.Lister)}, nil
+			}
+		}
+		return get(obj)
+	}
+	return &guarded, true
+}
+
+// uncountedList is a history whose length is not known.
+type uncountedList struct{ traits.Lister }
+
+func (uncountedList) Size() ref.Val { return types.WrapErr(ErrHistoryGap) }
 
 // Checked is a parsed and type-checked expression, shared by every
 // evaluation of the same expression in this process.
@@ -86,6 +136,29 @@ func (c *Checked) ReadsCommand() bool {
 		}
 	}))
 	return reads
+}
+
+// ReadsHistory reports whether an expression may read the session's earlier
+// calls. It can report one that does not, never miss one that does, and it
+// needs no compile, so a hook can ask it about every rule.
+func ReadsHistory(expr string) bool { return strings.Contains(expr, "history") }
+
+// comparesCalls reports whether the check compares whole calls, which no
+// field read guards.
+func (c *Checked) comparesCalls() bool {
+	compares := false
+	ast.PreOrderVisit(c.ast.NativeRep().Expr(), ast.NewExprVisitor(func(e ast.Expr) {
+		if e.Kind() != ast.CallKind {
+			return
+		}
+		switch e.AsCall().FunctionName() {
+		case operators.Equals, operators.NotEquals, operators.In:
+			for _, arg := range e.AsCall().Args() {
+				compares = compares || strings.Contains(c.ast.NativeRep().GetType(arg.ID()).String(), callType)
+			}
+		}
+	}))
+	return compares
 }
 
 // forbiddenOverloads are standard functions an exact check may not call:

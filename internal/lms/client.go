@@ -21,6 +21,13 @@ const DefaultDeadline = 15 * time.Second
 // ExtractionDeadline allows background goal and constraint extraction more time.
 const ExtractionDeadline = 60 * time.Second
 
+// ExtractionWait is how long a goal reading may wait for its turn. Its
+// ExtractionDeadline starts only when it does, so ExtractionLimit bounds both.
+const (
+	ExtractionWait  = 30 * time.Second
+	ExtractionLimit = ExtractionWait + ExtractionDeadline
+)
+
 type Client struct {
 	Logger    *log.Logger
 	Selection Selection

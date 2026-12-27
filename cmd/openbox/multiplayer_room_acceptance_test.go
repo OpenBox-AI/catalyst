@@ -36,6 +36,8 @@ func TestMultiplayerRoomRealBinary(t *testing.T) {
 	}
 
 	home := filepath.Join(root, "home")
+	// Registered after the folders, so it runs before they are removed.
+	awaitHookChildrenOf(t, home)
 	config := filepath.Join(root, "dev.json")
 	disabled := false
 	if err := devconfig.WriteConfig(config, devconfig.Update{

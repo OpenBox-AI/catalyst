@@ -99,10 +99,19 @@ sha256_of() { # $1=file → prints hex digest
   fi
 }
 
+# The digest of each file as it was unpacked and verified, or built. An install
+# that needs an administrator checks what root copied against it.
+DIGEST_CLI=""
+DIGEST_CONFIRM=""
+DIGEST_RELAY=""
+
+mac_requirement() { # $1=identifier
+  printf 'identifier "%s" and anchor apple generic and certificate leaf[subject.OU] = "WN56UQT96S"' "$1"
+}
+
 verify_mac_executable() {
-  local file="$1" identifier="$2" requirement
-  requirement="identifier \"$identifier\" and anchor apple generic and certificate leaf[subject.OU] = \"WN56UQT96S\""
-  codesign --verify --strict -R="$requirement" "$file" || die "invalid publisher or identifier for $identifier"
+  local file="$1" identifier="$2"
+  codesign --verify --strict -R="$(mac_requirement "$identifier")" "$file" || die "invalid publisher or identifier for $identifier"
   codesign -dv --verbose=2 "$file" 2>&1 | grep -E '^CodeDirectory .*flags=0x[0-9a-fA-F]+\(([^,]+,)*runtime(,[^,]+)*\)' >/dev/null ||
     die "missing hardened runtime for $identifier"
   lipo -verify_arch "$(uname -m)" "$file" || die "wrong architecture for $identifier"
@@ -148,6 +157,7 @@ install_prebuilt() {
 
   tar -xzf "$tarball" -C "$WORK" || die "failed to unpack $asset"
   [ -f "$WORK/$BIN_NAME" ] && [ ! -L "$WORK/$BIN_NAME" ] && [ -x "$WORK/$BIN_NAME" ] || die "invalid CLI in archive"
+  DIGEST_CLI="$(sha256_of "$WORK/$BIN_NAME")" || die "could not compute SHA-256 for $BIN_NAME"
 
   if [ "$OS" = darwin ] && [ ! -x "$WORK/openbox-confirm" ]; then
     die "missing signed openbox-confirm in the macOS archive — refusing to install this release.
@@ -158,11 +168,14 @@ install_prebuilt() {
   fi
   if [ "$OS" = darwin ]; then
     [ -f "$WORK/openbox-confirm" ] && [ ! -L "$WORK/openbox-confirm" ] || die "invalid helper in archive"
+    DIGEST_CONFIRM="$(sha256_of "$WORK/openbox-confirm")" || die "could not compute SHA-256 for openbox-confirm"
     verify_mac_executable "$WORK/$BIN_NAME" ai.openbox.cli
     verify_mac_executable "$WORK/openbox-confirm" ai.openbox.confirm
     [ -f "$WORK/libopenbox-relay.dylib" ] && [ ! -L "$WORK/libopenbox-relay.dylib" ] || die "missing or invalid Relay library in archive"
+    DIGEST_RELAY="$(sha256_of "$WORK/libopenbox-relay.dylib")" || die "could not compute SHA-256 for the Relay library"
     verify_mac_executable "$WORK/libopenbox-relay.dylib" ai.openbox.relaykey
     RELAY_LIBRARY="$WORK/libopenbox-relay.dylib"
+    SIGNED=1
   fi
   BUILT="$WORK/$BIN_NAME"
   return 0
@@ -248,7 +261,9 @@ build_from_source() {
       || die "could not sign $OUT with the hardened runtime"
     DEV_CDHASH="$(codesign -d --verbose=4 "$OUT" 2>&1 | sed -n 's/^CDHash=//p' | head -1)"
     [[ "$DEV_CDHASH" =~ ^[0-9a-f]{40}$ ]] || die "could not read the code directory hash of $OUT"
+    DIGEST_CONFIRM="$(sha256_of "$WORK/openbox-confirm")" || die "could not compute SHA-256 for openbox-confirm"
   fi
+  DIGEST_CLI="$(sha256_of "$OUT")" || die "could not compute SHA-256 for $BIN_NAME"
   BUILT="$OUT"
 }
 
@@ -257,6 +272,7 @@ build_from_source() {
 # ----------------------------------------------------------------------------- #
 BUILT=""
 RELAY_LIBRARY=""
+SIGNED=""   # set for a macOS release, whose files carry the publisher's signature
 DEV_CDHASH=""
 detect_platform
 if [ -n "${OPENBOX_SRC:-}" ] || [ "${OPENBOX_FROM_SOURCE:-0}" = "1" ]; then
@@ -284,17 +300,37 @@ if [ -e "$DEST" ] || [ -L "$DEST" ]; then
 fi
 mkdir -p "$INSTALL_DIR" || die "cannot create install dir $INSTALL_DIR"
 
-install_binary() {
-  local artifact="$1" name="$2" temp="$INSTALL_DIR/.$2.new.$$"
+# Named by fixed paths: root must not run, nor the password reach, a program
+# someone put earlier on PATH.
+SUDO=/usr/bin/sudo
+CODESIGN=/usr/bin/codesign
+install_binary() { # $4=code identifier, for a signed macOS release
+  local artifact="$1" name="$2" digest="$3" identifier="${4:-}" temp="$INSTALL_DIR/.$2.new.$$" staged
   if cp "$artifact" "$temp" && chmod 0755 "$temp" && mv -f "$temp" "$INSTALL_DIR/$name"; then return; fi
-  sudo install -m 0755 "$artifact" "$temp" && sudo mv -f "$temp" "$INSTALL_DIR/$name" || die "failed to install $name"
+  "$SUDO" /usr/bin/install -m 0755 "$artifact" "$temp" || die "failed to install $name"
+  # The work folder is this account's own, so another of its programs could
+  # have changed the file since it was verified. Only root can change the copy.
+  # The digest was itself read from that folder. On macOS the publisher's
+  # signature on the copy settles it. Linux has no such signature, and a
+  # program that can win that race can as well replace gh, or this script,
+  # before the password is asked, so it is not defended against there.
+  staged="$(sha256_of "$temp")" || staged=""
+  if [ -z "$digest" ] || [ "$staged" != "$digest" ]; then
+    "$SUDO" /bin/rm -f "$temp"
+    die "$name changed after it was verified — refusing to install."
+  fi
+  if [ -n "$identifier" ] && ! "$CODESIGN" --verify --strict -R="$(mac_requirement "$identifier")" "$temp"; then
+    "$SUDO" /bin/rm -f "$temp"
+    die "$name is not signed by its publisher — refusing to install."
+  fi
+  "$SUDO" /bin/mv -f "$temp" "$INSTALL_DIR/$name" || die "failed to install $name"
 }
 if [ "$OS" = darwin ]; then
   codesign --verify --strict "$WORK/openbox-confirm" || die "invalid confirmation helper"
-  if [ -n "$RELAY_LIBRARY" ]; then install_binary "$RELAY_LIBRARY" libopenbox-relay.dylib; fi
-  install_binary "$WORK/openbox-confirm" openbox-confirm
+  if [ -n "$RELAY_LIBRARY" ]; then install_binary "$RELAY_LIBRARY" libopenbox-relay.dylib "$DIGEST_RELAY" "${SIGNED:+ai.openbox.relaykey}"; fi
+  install_binary "$WORK/openbox-confirm" openbox-confirm "$DIGEST_CONFIRM" "${SIGNED:+ai.openbox.confirm}"
 fi
-install_binary "$BUILT" "$BIN_NAME"
+install_binary "$BUILT" "$BIN_NAME" "$DIGEST_CLI" "${SIGNED:+ai.openbox.cli}"
 if [ "$OS" = darwin ]; then "$DEST" lms migrate || die "could not finish the inference upgrade; retry this installer"; fi
 ok "Installed → $DEST"
 

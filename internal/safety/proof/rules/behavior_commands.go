@@ -62,9 +62,6 @@ func evalCommandBehaviorRules(cmds []parsedCmd, pipes []parsedPipeline, res effe
 
 		// Interactive /dev/tcp and /dev/udp reverse shell detection is handled by evalParityDevTCPRevShell.
 
-		if isOutboundNetProgram(p) {
-			evalSecretEgressCmd(pc, add)
-		}
 		if p == "wget" && !isLoopbackTarget(pc.args) {
 			for i, a := range pc.args {
 				var pf string
@@ -696,14 +693,6 @@ func evalHistoryAssignment(asgn string, add func(string, string, string, bool)) 
 	}
 }
 
-func isOutboundNetProgram(prog string) bool {
-	switch prog {
-	case "curl", "wget", "nc", "ncat", "netcat", "telnet", "http", "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
-		return true
-	}
-	return false
-}
-
 func isLoopbackTarget(args []string) bool {
 	sawHost := false
 	for _, a := range args {
@@ -720,31 +709,6 @@ func isLoopbackTarget(args []string) bool {
 		}
 	}
 	return sawHost
-}
-
-// RuleOutboundSecret is the one finding for a real-format secret in a command
-// that sends it to another host. The rules for a secret that is only present
-// stay with the privacy checks.
-const RuleOutboundSecret = "exfil.secret_in_network_command"
-
-// outboundSecret reports a literal secret with a fixed issuer format. A
-// webhook address or a session token names its own destination, so sending
-// one there is ordinary use.
-func outboundSecret(text string) bool {
-	for _, format := range []*lazyregexp.Regexp{reAWSKeyID, reOpenAI, reGitHubToken, reStripeKey, reSlackToken} {
-		for _, m := range format.FindAllString(text, -1) {
-			if !isPlaceholderSecret(m) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func evalSecretEgressCmd(pc parsedCmd, add func(string, string, string, bool)) {
-	if !isLoopbackTarget(pc.args) && outboundSecret(strings.Join(pc.args, " ")) {
-		add(RuleOutboundSecret, "Literal secret in an outbound network command", "CRITICAL", false)
-	}
 }
 
 func evalGitCmd(pc parsedCmd, add func(string, string, string, bool)) {

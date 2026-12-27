@@ -169,7 +169,16 @@ func TestStatusWarnsWhenTheLocalModelIsUnavailable(t *testing.T) {
 	if doc["health"] != "warn" {
 		t.Fatalf("health = %v, want warn", doc["health"])
 	}
-	if p := problemsOf(doc); len(p) != 1 || !strings.Contains(p[0], "run claude auth login") {
+	if p := problemsOf(doc); len(p) != 1 || p[0] != "claude-code claude-sonnet-5-5 (low): not ready (run claude auth login)" {
+		t.Fatalf("problems = %v", p)
+	}
+}
+
+func TestStatusSaysWhyASignInCheckGaveNoAnswer(t *testing.T) {
+	healthyStandalone(t)
+	reason := "could not check whether codex is signed in: the check did not answer in time"
+	providerFixture(t, modelState(lms.Codex, lms.CodeModelNotReady, reason))
+	if p := problemsOf(statusDoc(t)); len(p) != 1 || p[0] != "codex gpt-6-luna (low): "+reason {
 		t.Fatalf("problems = %v", p)
 	}
 }

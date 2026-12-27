@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 
@@ -20,6 +22,40 @@ import (
 // fails on it.
 func releaseKeyBroken() bool {
 	return blocklist.ReleaseKeyError(devconfig.ReleaseBuild(), blocklist.ReleaseKeyStatus()) != nil
+}
+
+// settingsHookVariables names the variables a Claude Code settings file sets
+// for its hooks that would move a managed hook off its enrollment. Doctor's
+// own environment never shows them. Values are left out: some are credentials.
+func settingsHookVariables() []string {
+	var out []string
+	for _, level := range hookSettingsLevels() {
+		raw, err := os.ReadFile(level.path)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Env map[string]any `json:"env"`
+		}
+		if json.Unmarshal(raw, &doc) != nil {
+			continue
+		}
+		var names []string
+		for _, name := range devconfig.ManagedHookVariables() {
+			if _, set := doc.Env[name]; set {
+				names = append(names, name)
+			}
+		}
+		for _, name := range []string{"HTTPS_PROXY", "https_proxy"} {
+			if _, set := doc.Env[name]; set {
+				out = append(out, fmt.Sprintf("Claude Code %s settings %s set %s; managed hooks follow it, and it can stop their policy checks, which then deny, but not read them", level.label, level.path, name))
+			}
+		}
+		if len(names) > 0 {
+			out = append(out, fmt.Sprintf("Claude Code %s settings %s set %s; managed hooks on an enrolled account ignore them unless the managed config allows it", level.label, level.path, strings.Join(names, ", ")))
+		}
+	}
+	return out
 }
 
 // reportLoosening names every input on this machine that turns a check off,
@@ -56,6 +92,7 @@ func (a *app) reportLoosening() {
 			}
 		}
 	}
+	sources = append(sources, settingsHookVariables()...)
 	if releaseKeyBroken() {
 		sources = append(sources, "this release build embeds the development block-list key")
 	}

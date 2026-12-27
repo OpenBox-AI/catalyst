@@ -148,6 +148,17 @@ func (s storeKeySigner) Ready() error {
 	return nil
 }
 
+// LoadPrivate reads the private key and checks it against the pin, signing
+// nothing: a long-lived peer (the Desktop approval broker, the resource
+// lane) calls it at start, because Ready reports only that an item exists
+// and stays ready after a stranger replaces the item.
+func (s storeKeySigner) LoadPrivate() error {
+	if l, ok := s.Signer.(approvalsig.PrivateLoader); ok {
+		return l.LoadPrivate()
+	}
+	return approvalsig.ErrUnavailable
+}
+
 // storedPrivateKey is the private key under pub's account whose public key
 // is pub.
 func storedPrivateKey(st secretStore, pub ed25519.PublicKey) (ed25519.PrivateKey, error) {

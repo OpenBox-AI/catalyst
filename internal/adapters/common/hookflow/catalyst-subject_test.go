@@ -265,6 +265,45 @@ func TestCatalystSubjectReadsThePatchTheProtectionsRead(t *testing.T) {
 	}
 }
 
+// The files shown to the developer, and the lines scanned for each, are split
+// where the classifier splits the patch: at an indented header after an Add or
+// Delete section, and never at an indented line of an Update section.
+func TestPatchReadersSplitAtTheHeadersTheClassifierReads(t *testing.T) {
+	patch := "*** Begin Patch\n*** Add File: docs/new.md\n+hi\n *** Delete File: migrations/001.sql\n" +
+		"\t*** Update File: src/a.go\n@@\n *** Delete File: src/context.go\n+two\n *** End Patch\n*** Add File: src/b.go\n+three\n*** End Patch\n"
+	input := mustJSON(t, map[string]string{"command": patch})
+	want := []string{"docs/new.md", "migrations/001.sql", "src/a.go", "src/b.go"}
+	if got := catalystInputPaths(input); !slices.Equal(got, want) {
+		t.Errorf("paths = %q, want %q", got, want)
+	}
+	sections := catalystPatchFiles(input)
+	var got []string
+	for _, f := range sections {
+		got = append(got, f.paths...)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("sections = %q, want %q", got, want)
+	}
+	// Sections are checked in another order, where an indented header kept as
+	// written would become text of an Update section before it.
+	slices.Reverse(sections)
+	slices.Reverse(want)
+	if again := catalystInputPaths(catalystPatchInput(sections)); !slices.Equal(again, want) {
+		t.Errorf("reordered patch names %q, want %q", again, want)
+	}
+	slices.Reverse(want)
+	files := patchFiles(patch)
+	added := []string{"hi", "", "two", "three"}
+	if len(files) != len(want) {
+		t.Fatalf("%d scanned files, want %d: %+v", len(files), len(want), files)
+	}
+	for i, f := range files {
+		if !slices.Equal(f.targets, want[i:i+1]) || f.text != added[i] {
+			t.Errorf("scanned file %d = %q with %q, want %q with %q", i, f.targets, f.text, want[i], added[i])
+		}
+	}
+}
+
 // A shell workdir that cannot be resolved is shown as written and marked
 // unresolved, never as if it were the folder the command runs in; the
 // private-session labels mark it too.

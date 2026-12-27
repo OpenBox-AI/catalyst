@@ -1199,6 +1199,8 @@ fn windows_bundled_command(argv: &[String]) -> bool {
             | ("session", "goal", "set" | "release")
             | ("session", "constraint" | "protection", "remove")
             | ("vault", "answer", _)
+            // Runaway protection takes the developer's answer only from this program.
+            | ("resources", "config" | "incident", _)
     )
 }
 
@@ -1499,6 +1501,9 @@ mod tests {
             (vec!["config", "get"], true),
             (vec!["rules", "set"], true),
             (vec!["safety", "show"], true),
+            (vec!["resources", "incident", "ra07", "allow"], true),
+            (vec!["resources", "config", "--runaway-stop=false"], true),
+            (vec!["resources", "status"], false),
             (vec!["session", "list"], false),
             (vec!["timeline", "--session-ref", &session], false),
             (vec!["finops", "summary", "--query-stdin"], false),

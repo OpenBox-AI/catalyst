@@ -13,20 +13,6 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/model"
 )
 
-// Effect is an action on a resource decided under the lock and carried out outside it.
-type Effect struct {
-	Op  string // pause, resume, stop, restore, restart
-	Res model.Resource
-	Why string
-	By  string // who asked: "openbox" or a session
-	// Stopped is the record a restore was taken from: put back if the restore fails, so that
-	// what was stopped can still be found and restored.
-	Stopped *model.Stopped
-	// Prepared is the prediction a pause or resume is made for (its ID), when it is one: a pause
-	// ahead of a likely request, or undoing one (prepare.go).
-	Prepared string
-}
-
 type EffectResult struct {
 	Effect
 	Err error

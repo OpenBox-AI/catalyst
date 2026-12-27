@@ -171,8 +171,11 @@ func runGitInput(ctx context.Context, dir, input string, args ...string) ([]byte
 	return runGitIn(ctx, dir, nil, strings.NewReader(input), args...)
 }
 
+// runGitIn is the one place this package starts git. core.fsmonitor is always
+// off: the checkout's own configuration names that program, and git starts it
+// on most reads of the index.
 func runGitIn(ctx context.Context, dir string, env []string, stdin io.Reader, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false"}, args...)...)
 	cmd.Stdin = stdin
 	cmd.Dir = dir
 	cmd.Env = append(cleanGitEnv(os.Environ()), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")

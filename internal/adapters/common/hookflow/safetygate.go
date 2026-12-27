@@ -421,7 +421,7 @@ func safetyGate(ctx context.Context, stdout io.Writer, logger *log.Logger, in Sa
 			traceCheckDecision(&in.Activity, "", "", builtin.CheckSelfProtection, mode, outcome, v.Rule)
 			switch {
 			case outcome == outcomeBlock && in.DeferCatalystVerdict:
-				protected = &RuntimeATRDecision{Baseline: atr.VerdictDeny, Final: atr.VerdictDeny, Source: "self_protection", DecidingRule: v.Rule, Reason: selfProtectionText(in.Tool, v), NonOverridable: true}
+				protected = &RuntimeATRDecision{Baseline: atr.VerdictDeny, Final: atr.VerdictDeny, Source: "self_protection", DecidingRule: v.Rule, Reason: selfProtectionText(in.Tool, v), NonOverridable: true, selfUnread: v.Unread}
 				in.Activity.ContentPrivate = true
 			case outcome == outcomeBlock:
 				trace.Emit(trace.Record{SessionID: in.SessionRef, Stage: trace.StageGateVerdict, Outcome: "local_deny",
@@ -432,7 +432,7 @@ func safetyGate(ctx context.Context, stdout io.Writer, logger *log.Logger, in Sa
 			case outcome == outcomeWarn && in.DeferCatalystVerdict:
 				in.Activity.ContentPrivate = true
 				protectedWarning = &CatalystActionCheck{Group: "security", RuleUID: v.Rule, Method: "protection", Verdict: catalystAllow, Advisory: true,
-					Reason: selfProtectionWarnReason, next: guidedNext(correctable{source: "self", rule: v.Rule})}
+					Reason: selfProtectionWarnReason, next: guidedNext(selfCorrectable(v.Rule, v.Unread))}
 			case outcome == outcomeWarn:
 				o := constraints.CheckOccurrence{ID: constraints.NewCheckOccurrenceID(), Provider: in.Provider,
 					SessionID: in.SessionRef, Check: constraints.LabelCheckSafety, Rule: v.Rule, Action: "note", Stage: "pre_tool"}
@@ -440,7 +440,7 @@ func safetyGate(ctx context.Context, stdout io.Writer, logger *log.Logger, in Sa
 				ref := in.Activity.decisionFindingRef("security", v.Rule, "self_protection")
 				in.Activity.decisionFinding(ref, "security", v.Rule)
 				note := in.Activity.DeliverAgentNotices(findingNotice("security", v.Rule, in.Tool, selfProtectionWarnReason,
-					cmp.Or(guidedNext(correctable{source: "self", rule: v.Rule}),
+					cmp.Or(guidedNext(selfCorrectable(v.Rule, v.Unread)),
 						"Verify the target and its effect. Keep changes outside OpenBox's protected configuration and use the documented commands for intentional settings changes.")))
 				return SafetyResult{Private: true, Warning: decisionRefNote(note, ref)}
 			}
@@ -467,7 +467,7 @@ func safetyGate(ctx context.Context, stdout io.Writer, logger *log.Logger, in Sa
 	res := run.enforceATR(ctx, stdout)
 	if protected != nil {
 		protected.receipt = res.CatalystSecurity.receipt
-		protected.checks = append(res.CatalystSecurity.checks, CatalystActionCheck{Group: "security", RuleUID: protected.DecidingRule, Method: "protection", Verdict: catalystDeny, Reason: protected.Reason})
+		protected.checks = append(res.CatalystSecurity.checks, CatalystActionCheck{Group: "security", RuleUID: protected.DecidingRule, Method: "protection", Verdict: catalystDeny, Reason: protected.Reason, selfUnread: protected.selfUnread})
 		res.CatalystSecurity = protected
 	}
 	if protectedWarning != nil && res.CatalystSecurity != nil {

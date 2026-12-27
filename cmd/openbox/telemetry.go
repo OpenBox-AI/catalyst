@@ -240,8 +240,15 @@ func (a *app) runTelemetry(args []string) int {
 		}
 	}
 
+	// Without the key the receiver still records; `doctor` then cannot say
+	// whose it is.
+	prove, saveProof, err := telemetryProof(cfg.Addr)
+	if err != nil {
+		logger.Printf("openbox telemetry: cannot prove whose receiver this is: %v", err)
+	}
 	rec, err := telemetry.New(cfg,
 		telemetry.WithEmitter(em),
+		telemetry.WithListenerProof(prove),
 		telemetry.WithLaunchContext(launchcontext.ResolveContext),
 		telemetry.WithWarnFunc(logger.Printf),
 	)
@@ -273,6 +280,11 @@ func (a *app) runTelemetry(args []string) int {
 
 	if err := rec.StartStandalone(ctx); err != nil {
 		return a.errorf("starting the telemetry receiver: %v", err)
+	}
+	if saveProof != nil {
+		if err := saveProof(); err != nil {
+			logger.Printf("openbox telemetry: cannot save the key that proves whose receiver this is: %v", err)
+		}
 	}
 	logger.Printf("openbox telemetry: listening on %s", rec.Addr())
 	if a.telemetryReady != nil {

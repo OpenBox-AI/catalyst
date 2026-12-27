@@ -27,6 +27,8 @@ use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+#[cfg(any(windows, test))]
+mod installer;
 mod releases;
 
 pub const UPDATE_EVENT: &str = "openbox://update";
@@ -242,10 +244,6 @@ async fn find(
     feed: Option<tauri::Url>,
 ) -> Result<Option<Update>, tauri_plugin_updater::Error> {
     let builder = app.updater_builder();
-    // The Windows NSIS updater forwards additional arguments after its /ARGS
-    // marker and launches the new app itself.
-    #[cfg(windows)]
-    let builder = builder.installer_arg(crate::AUTOMATED_RELAUNCH_FLAG);
     if let Some(url) = feed {
         return builder.endpoints(vec![url])?.build()?.check().await;
     }
@@ -570,6 +568,18 @@ pub fn update_close(app: AppHandle) {
     set_phase(&app, Phase::Idle);
 }
 
+/// Installs the download, checking its signature again first. On Windows this
+/// starts the installer and ends the app.
+fn install(update: &Update, bytes: &[u8]) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        update.verify(bytes).map_err(|e| e.to_string())?;
+        installer::start(bytes).map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    update.install(bytes).map_err(|e| e.to_string())
+}
+
 /// "Install and Relaunch": replaces the app with the verified download and restarts it.
 #[tauri::command]
 pub async fn update_install(app: AppHandle) -> Result<(), String> {
@@ -590,10 +600,10 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         set_phase(&app, Phase::Installing { version });
         (update, bytes)
     };
-    let installed = tauri::async_runtime::spawn_blocking(move || update.install(bytes))
+    let installed = tauri::async_runtime::spawn_blocking(move || install(&update, &bytes))
         .await
         .map_err(|e| e.to_string())
-        .and_then(|r| r.map_err(|e| e.to_string()));
+        .and_then(|r| r);
     if installed.is_ok() {
         workspace.installed();
     }

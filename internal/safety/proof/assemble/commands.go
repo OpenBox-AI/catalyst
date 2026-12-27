@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/pwshscript"
 )
 
 // The PowerShell commands that run their arguments: as script text, or as a
@@ -47,6 +49,32 @@ type programReader struct {
 	names   []string // aliases of the program that the script makes
 	vars    map[string]string
 	calls   []string
+	facts   ScriptFacts
+}
+
+// ScriptFacts is what a PowerShell script runs or sets beside its commands.
+type ScriptFacts struct {
+	// Files are the script files it runs, as it names them.
+	Files []string
+	// Encoded are its encoded commands, decoded.
+	Encoded []string
+	// Env names the environment variables it sets, in capital letters.
+	Env []string
+}
+
+// ReadScript lists what a PowerShell script runs from a file or from encoded
+// text, and the environment variables that it sets. It opens no file. Encoded
+// text that is only known when the script runs is not listed.
+func ReadScript(script string) ScriptFacts {
+	r := programReader{vars: map[string]string{}}
+	r.read(joinedLines(script), 0)
+	return r.facts
+}
+
+// joinedLines is the script with its comments, continued lines and escapes
+// removed.
+func joinedLines(script string) string {
+	return withoutComments(strings.NewReplacer("`\r\n", " ", "`\n", " ", "`", "").Replace(script))
 }
 
 // ProgramCalls lists each call of program in a PowerShell script, as the
@@ -54,18 +82,21 @@ type programReader struct {
 // commands that run text. A program named in text that is only printed,
 // searched or written is not a call.
 func ProgramCalls(script, program string) []string {
-	script = strings.NewReplacer("`\r\n", " ", "`\n", " ", "`", "").Replace(script)
+	script = joinedLines(script)
 	if !strings.Contains(strings.ToLower(script), program) {
 		return nil
 	}
 	r := programReader{program: program, vars: map[string]string{}}
-	r.read(withoutComments(script), 0)
+	r.read(script, 0)
 	slices.Sort(r.calls)
 	return slices.Compact(r.calls)
 }
 
 func (r *programReader) read(script string, depth int) {
 	if depth > maxCommandDepth {
+		if r.program == "" {
+			return
+		}
 		// Text this deep is read as a call wherever it names the program.
 		if at := strings.Index(strings.ToLower(script), r.program); at >= 0 {
 			r.calls = append(r.calls, r.program+script[at+len(r.program):])
@@ -89,9 +120,15 @@ func (r *programReader) read(script string, depth int) {
 				if len(text) <= maxVariableText {
 					r.vars[name] = text
 				}
+				if env, ok := strings.CutPrefix(name, "env:"); ok {
+					r.sets(env)
+				}
 				_, assigned, _ := strings.Cut(part, "=")
 				_, statement, _ = strings.Cut(statement, "=")
 				value = isValue(assigned)
+			}
+			if args := methodArguments(statement, "setenvironmentvariable"); len(args) > 1 {
+				r.sets(unquoted(args[0]))
 			}
 			words := splitShell(statement, " \t\r")
 			for _, w := range words {
@@ -136,8 +173,16 @@ func (r *programReader) command(words []string, depth int) {
 		return
 	}
 	name, args := programName(words[0]), words[1:]
+	if strings.HasSuffix(name, ".ps1") {
+		r.facts.Files = append(r.facts.Files, unquoted(words[0]))
+	}
+	r.setting(name, args)
 	switch {
 	case r.runs(words[0]):
+		if len(args) > 0 && args[0][0] == '@' {
+			// The list is not known, so its first word is an open one.
+			args = append([]string{"$" + args[0][1:]}, args[1:]...)
+		}
 		r.calls = append(r.calls, strings.Join(append([]string{r.program}, withoutRedirects(args)...), " "))
 	case slices.Contains(aliasers, name):
 		var pair []string
@@ -150,12 +195,77 @@ func (r *programReader) command(words []string, depth int) {
 			r.names = append(r.names, pair[0])
 		}
 	case slices.Contains(evaluators, name):
-		if code := evaluated(name, args); code != "" {
-			r.read(code, depth+1)
-		}
+		r.evaluates(name, args, depth)
 	case slices.Contains(starters, name):
-		r.started(args)
+		r.started(args, depth)
 	}
+}
+
+func (r *programReader) evaluates(name string, args []string, depth int) {
+	if text, ok := encodedCommand(name, args); ok {
+		r.facts.Encoded = append(r.facts.Encoded, text)
+	} else if code := evaluated(name, args); code != "" {
+		r.read(code, depth+1)
+	}
+}
+
+func (r *programReader) sets(name string) {
+	r.facts.Env = append(r.facts.Env, strings.ToUpper(name))
+}
+
+// setting reads a command that sets an environment variable: a cmdlet on the
+// env: drive, setx, or set in the command prompt.
+func (r *programReader) setting(name string, args []string) {
+	var words []string
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			words = append(words, unquoted(a))
+		}
+	}
+	if len(words) == 0 {
+		return
+	}
+	switch name {
+	case "set-item", "si", "new-item", "ni", "set-content", "sc":
+		for _, w := range words {
+			if len(w) > 4 && strings.EqualFold(w[:4], "env:") {
+				r.sets(strings.TrimLeft(w[4:], `\/`))
+				return
+			}
+		}
+	case "setx":
+		r.sets(words[0])
+	case "set":
+		if key, _, ok := strings.Cut(words[0], "="); ok {
+			r.sets(key)
+		}
+	}
+}
+
+// isPowerShell reports the program name of a PowerShell host.
+func isPowerShell(name string) bool { return name == "powershell" || name == "pwsh" }
+
+// hostOption reports a PowerShell host option. The host takes any start of its
+// name, with a dash or a slash.
+func hostOption(word, option string) bool {
+	return len(word) > 1 && strings.IndexByte("-/", word[0]) >= 0 && strings.HasPrefix(option, strings.ToLower(word[1:]))
+}
+
+// encodedCommand is the decoded text of the encoded command that the host
+// runs. An option before it can take a value, which is not an option itself.
+func encodedCommand(name string, args []string) (string, bool) {
+	if !isPowerShell(name) {
+		return "", false
+	}
+	for i := 0; i+1 < len(args); i++ {
+		if hostOption(args[i], "command") || hostOption(args[i], "file") {
+			break
+		}
+		if hostOption(args[i], "encodedcommand") || hostOption(args[i], "ec") {
+			return pwshscript.DecodeEncodedCommand(unquoted(args[i+1]))
+		}
+	}
+	return "", false
 }
 
 // evaluated is the script text that an evaluator's arguments hold. It starts
@@ -165,7 +275,10 @@ func evaluated(name string, args []string) string {
 	for i := 0; i < len(args); i++ {
 		w := strings.ToLower(args[i])
 		switch {
-		case w == "-file" || w == "-f":
+		case isPowerShell(name) && hostOption(w, "file"):
+			if i+1 < len(args) {
+				return "& " + args[i+1] // its arguments are data
+			}
 			return ""
 		case slices.Contains([]string{"-executionpolicy", "-ep", "-ex", "-windowstyle", "-w", "-version", "-workingdirectory", "-wd", "-inputformat", "-outputformat", "-configurationname"}, w):
 			i++
@@ -186,7 +299,7 @@ func evaluated(name string, args []string) string {
 }
 
 // started reads Start-Process, whose arguments can be one text or a list.
-func (r *programReader) started(args []string) {
+func (r *programReader) started(args []string, depth int) {
 	var words []string
 	for i := 0; i < len(args); i++ {
 		switch w := strings.ToLower(args[i]); {
@@ -199,14 +312,23 @@ func (r *programReader) started(args []string) {
 			}
 		}
 	}
-	if len(words) > 0 && r.runs(words[0]) {
+	if len(words) == 0 {
+		return
+	}
+	if name := programName(words[0]); r.runs(words[0]) {
 		words[0] = r.program
 		r.calls = append(r.calls, strings.Join(words, " "))
+	} else if isPowerShell(name) {
+		// A list of arguments reaches the host as one line.
+		r.evaluates(name, splitShell(strings.Join(words[1:], " "), " \t\r"), depth)
 	}
 }
 
 // runs reports a command word that starts the program.
 func (r *programReader) runs(word string) bool {
+	if r.program == "" {
+		return false
+	}
 	name := programName(word)
 	if name == r.program || slices.Contains(r.names, name) {
 		return true

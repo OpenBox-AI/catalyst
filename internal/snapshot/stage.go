@@ -18,11 +18,11 @@ import (
 )
 
 // stageCfg is what every git call on a snapshot's temporary index carries: no
-// end-of-line conversion or filesystem monitor, and no split index, which would
-// write a shared index file into the real repository's git directory.
+// end-of-line conversion, and no split index, which would write a shared index
+// file into the real repository's git directory.
 var stageCfg = []string{
 	"-c", "core.autocrlf=false", "-c", "core.safecrlf=false",
-	"-c", "core.fsmonitor=false", "-c", "core.splitIndex=false",
+	"-c", "core.splitIndex=false",
 }
 
 // stager builds one snapshot's tree.

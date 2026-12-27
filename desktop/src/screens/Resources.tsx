@@ -113,7 +113,7 @@ const LOAD_ERROR = "Catalyst couldn’t read this right now. Try again.";
 export default function Resources({ embedded = false }: { /** Shown as Settings › Resources: the body only, without a window of its own. */ embedded?: boolean }) {
   const { resourcesUnavailable } = useApp().platform.strings;
   const status = useDocument(RESOURCES_STATUS_ARGS, isResourcesStatus, undefined, POLL_MS);
-  const review = useDocument(RESOURCES_REVIEW_ARGS, isResourcesReview);
+  const review = useDocument(resourcesUnavailable === null ? RESOURCES_REVIEW_ARGS : null, isResourcesReview);
   const cli = useCli();
   const [ask, setAsk] = useState<Ask | null>(null);
   const reload = () => { status.reload(); review.reload(); };
@@ -134,8 +134,8 @@ export default function Resources({ embedded = false }: { /** Shown as Settings 
     <div className="flex flex-col gap-7" aria-busy={status.loading || cli.busy}>
       <ErrorNote message={cli.error} />
       {notRunning && (
-        <Callout tone="neutral" title="Resource management isn’t running">
-          {resourcesUnavailable ?? "It’s set up with Catalyst. Open Protection › Diagnostics to fix it, then come back."}
+        <Callout tone="neutral" title={resourcesUnavailable === null ? "Resource management isn’t running" : "Runaway protection isn’t running"}>
+          It’s set up with Catalyst. Open Protection › Diagnostics to fix it, then come back.
         </Callout>
       )}
       {!st && !notRunning && status.error && <PanelError message={LOAD_ERROR} onRetry={reload} />}
@@ -240,10 +240,11 @@ function Body({ st, now, review, reviewError, busy, act, confirmThen }: {
         </SettingsSection>
       )}
 
-      {st.config.runaway_stop !== undefined && resourcesUnavailable === null && (
+      {st.config.runaway_stop !== undefined && (
         <Runaways config={st.config} incidents={st.incidents ?? []} now={now} busy={busy} act={act} confirmThen={confirmThen} />
       )}
 
+      {resourcesUnavailable !== null ? <Note>{resourcesUnavailable}</Note> : <>
       <SettingsSection title="What’s using memory" data-tour="resources-holders"
         right={<>{press.tone === "warn" || press.tone === "err" ? <Badge tone={press.tone} dot>{press.label}</Badge> : null}<span data-tour="resources-memory">{gb(mem.available_mb)} free</span></>}>
         {rows.length === 0 && <SettingsBlock>No agent processes are running.</SettingsBlock>}
@@ -286,6 +287,7 @@ function Body({ st, now, review, reviewError, busy, act, confirmThen }: {
           </SettingsItem>
         ))}
       </SettingsSection>
+      </>}
     </>
   );
 }

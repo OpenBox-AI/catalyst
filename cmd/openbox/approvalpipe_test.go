@@ -172,6 +172,25 @@ func TestApprovalPipeRefusesMalformedRequests(t *testing.T) {
 	}
 }
 
+// The service signs no peer role: a client that can ask it to sign is not
+// thereby a Desktop approval broker, a lane or a Jev worker.
+func TestApprovalPipeRefusesPeerRoles(t *testing.T) {
+	for _, role := range []approvalsig.Role{approvalsig.RoleBroker, approvalsig.RoleHook, approvalsig.RoleLaneSession, approvalsig.RoleJevVerdict} {
+		msg, err := approvalsig.Message(string(role), struct{}{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, req := range map[string]approvalRequest{
+			"sign":   {Op: approvalOpSign, Msg: msg},
+			"reseal": {Op: approvalOpReseal, Msg: msg, Prev: msg, PrevSig: "v2.x"},
+		} {
+			if rep := checkApprovalRequest(req); rep == nil || rep.Sig != "" {
+				t.Errorf("%s of %s: reply %+v, want a refusal", name, role, rep)
+			}
+		}
+	}
+}
+
 func TestApprovalPipeRefusesMalformedFrames(t *testing.T) {
 	sk := approvalPipeTestKey()
 	frame := func(body string) []byte {

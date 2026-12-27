@@ -225,15 +225,22 @@ describe("Resources", () => {
       expect(within(section).queryByRole("group")).toBeNull();
     });
 
-    it("is hidden with an older CLI, and on Windows", async () => {
+    it("is hidden with an older CLI", async () => {
       setup({}, statusWith((st) => { delete st.incidents; for (const key of ["runaway_stop", "run_processes", "trial_processes"]) delete st.config[key]; }));
       await screen.findByRole("region", { name: "What’s using memory" });
       expect(screen.queryByRole("region", { name: "Runaway protection" })).toBeNull();
-      cleanup();
-      const cli = fakeCli({ "resources status": STATUS, "resources review --all": REVIEW });
+    });
+
+    it("is all that Windows shows, with its cases and their answers", async () => {
+      const cli = fakeCli({ "resources status": STATUS, "resources incident ra07 allow": done });
       renderWith(<Resources />, cli, fakePlatform(cli, { strings: windowsStrings }));
-      await screen.findByRole("region", { name: "What’s using memory" });
-      expect(screen.queryByRole("region", { name: "Runaway protection" })).toBeNull();
+      const section = await screen.findByRole("region", { name: "Runaway protection" });
+      expect(within(section).getByText("bash shard.sh")).toBeTruthy();
+      fireEvent.click(within(section).getByRole("button", { name: "Allow one run: bash shard.sh" }));
+      await waitFor(() => expect(cli.calls.some(({ args }) => args.join(" ") === "resources incident ra07 allow")).toBe(true));
+      expect(screen.getByText(/stops runaway commands but doesn’t manage memory/)).toBeTruthy();
+      for (const name of ["What’s using memory", "Recently stopped", "Decisions", "Auto-stop"]) expect(screen.queryByRole("region", { name })).toBeNull();
+      expect(cli.calls.some(({ args }) => args[1] === "review")).toBe(false);
     });
   });
 
@@ -250,10 +257,10 @@ describe("Resources", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
-  it("explains the Windows limit instead of suggesting a repair", async () => {
+  it("says on Windows that runaway protection isn’t running, and how to fix it", async () => {
     const cli = fakeCli({ "resources status": { lines: [], code: 1, stderr: "openbox resources: the resource lane is not running" }, "resources review --all": REVIEW });
     renderWith(<Resources />, cli, fakePlatform(cli, { strings: windowsStrings }));
-    expect(await screen.findByText("Resource management isn’t available on Windows.")).toBeTruthy();
-    expect(screen.queryByText(/Diagnostics to fix it/)).toBeNull();
+    expect(await screen.findByText("Runaway protection isn’t running")).toBeTruthy();
+    expect(screen.getByText(/Diagnostics to fix it/)).toBeTruthy();
   });
 });

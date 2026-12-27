@@ -151,7 +151,7 @@ func (a *app) runGateway(args []string) int {
 	}
 
 	srv := &http.Server{
-		Handler:           handler,
+		Handler:           gateway.LocalOnly(cfg.Addr, handler),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

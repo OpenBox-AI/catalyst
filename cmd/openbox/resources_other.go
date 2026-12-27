@@ -10,10 +10,10 @@ import (
 
 var errResourcesUnsupported = errors.New("the resource lane runs on macOS and Linux only")
 
-// The resource lane watches processes with macOS and Linux interfaces; there
-// is no Windows lane, the same as every other resident lane.
-func (a *app) runResources([]string) int {
-	fmt.Fprintln(a.stderr, "openbox resources: not supported on this platform (macOS and Linux only)")
+// There is no unit of its own for the lane here. On Windows the scanner's task
+// runs the part that ends runaway commands (runawaylane.go).
+func (a *app) serveResources([]string) int {
+	fmt.Fprintln(a.stderr, "openbox resources: the scanner task runs runaway protection on this platform")
 	return exitError
 }
 

@@ -303,8 +303,12 @@ func resolveConfigPath(name string) (string, error) {
 	return newPath, nil
 }
 
-// userConfigDir is os.UserConfigDir with the $HOME/.config fallback.
+// userConfigDir is os.UserConfigDir with the $HOME/.config fallback, or the
+// account's own folder in a pinned managed hook (PinManagedEnvironment).
 func userConfigDir() string {
+	if accountPin.configBase != "" {
+		return accountPin.configBase
+	}
 	dir, err := os.UserConfigDir()
 	if err != nil || dir == "" {
 		return filepath.Join(os.Getenv("HOME"), ".config")

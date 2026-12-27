@@ -9,15 +9,6 @@ import (
 	"time"
 )
 
-// SelfUsage is what the daemon itself costs the machine.
-type SelfUsage struct {
-	RSSMB      float64 `json:"rss_mb"`      // peak resident memory
-	HeapMB     float64 `json:"heap_mb"`     // live Go heap
-	CPUPercent float64 `json:"cpu_percent"` // average over the last minute or so
-	Goroutines int     `json:"goroutines"`
-	SweepMS    float64 `json:"sweep_ms"` // duration of the last sweep
-}
-
 var selfState struct {
 	sync.Mutex
 	lastCPU time.Duration

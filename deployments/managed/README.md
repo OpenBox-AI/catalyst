@@ -16,7 +16,7 @@ The [path resolver](../../internal/adapters/common/devconfig/managedpaths.go) ow
 
 1. Back up existing managed files. Merge other owners' entries and retain stricter settings. A commented example does not set policy.
 2. Choose the provider template. Replace the engine placeholder in every handler. Keep the engine and its parent directory writable only by administrators. Preserve the `--managed` marker.
-3. For Codex, keep the managed block markers, enable hooks, and allow the gated hook at least 30 seconds to respond. For Claude Code, verify the deployed version supports the template's failure policy. For Muse, follow the [platform-specific checks](muse/README-mdm.md).
+3. For Codex, keep the managed block markers, enable hooks, and allow the gated hook at least 30 seconds to respond. For Claude Code, deploy version 2.1.295 or later. Setup does not check the version, and an older one can let an action through when a hook times out or cannot start. For Muse, follow the [platform-specific checks](muse/README-mdm.md).
 4. Deploy to a test machine first. Use the normal device-management channel to distribute the validated configuration.
 
 ## Organization destinations
@@ -45,6 +45,50 @@ Stored identities ignore `OPENBOX_BASE_URL` and `OPENBOX_BACKEND_URL`.
 For CI, supply `OPENBOX_API_KEY`, `OPENBOX_WORKLOAD_PRIVATE_KEY` and
 `OPENBOX_AGENT_ID` together. Only a complete environment identity selects
 deployment addresses from the environment. Managed locks still apply.
+
+## Environment overrides
+
+A project's settings can set variables for the hooks it runs. On an enrolled
+account, hooks that run the administrator-owned engine therefore ignore
+`OPENBOX_HOME`, an identity or address in the environment, `OPENBOX_MODE`,
+`OPENBOX_SNAPSHOTS`, `OPENBOX_CHECK_READS`, `SSL_CERT_FILE`, `SSL_CERT_DIR` and
+the variables that move halts, approvals, sessions, traces and audit files. They use the home folder the
+operating system records for the account.
+
+The certificate variables would otherwise replace the system's trusted
+certificates on macOS, Windows and Linux. Install a company certificate
+authority in the system store. The checks that run a coding tool as a judge get
+no certificate variables either. Hooks still use `HTTPS_PROXY`: a proxy without
+a trusted certificate can stop a policy check, which then denies, but cannot
+read or answer it. `openbox doctor` reports both.
+
+An account counts as enrolled when any tool is enrolled in that folder. A
+saved login alone does not count. A managed hook that finds no identity on such an account, or under
+a policy that locks `mode` to `cloud`, denies gated actions. An account with
+neither keeps only the local safety check.
+
+For CI runners that keep an enrollment but bring a job identity, add this to the
+[managed Catalyst policy](openbox/dev.json) and lock `base_url` and `backend_url`:
+
+```json
+"allow_environment_override": true
+```
+
+It has no effect in a developer's own `dev.json`. Do not deploy it to developer
+machines.
+
+Limits:
+
+- An enrollment kept only in a custom `OPENBOX_HOME` is not recognized, so
+  hooks follow the environment. Lock `mode`, `base_url` and `backend_url` there.
+- Muse on macOS and Linux runs user-level hooks, which this does not cover.
+- On Linux, hooks look the account up in `/etc/passwd`, then with `getent`. If
+  neither knows it, hooks follow the environment and deny when they find no
+  identity. Lock `mode` where accounts come from a directory service.
+- On Linux, `openbox init` records a config folder moved with
+  `XDG_CONFIG_HOME`, and hooks use the record. After an upgrade without `init`,
+  halts are still shared with that folder, but commits and services can miss
+  sessions until you run `openbox init` again.
 
 ## Verify
 

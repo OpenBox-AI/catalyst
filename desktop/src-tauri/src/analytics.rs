@@ -5,7 +5,7 @@
 //! the terminal included, stops the next send and drops what was waiting.
 //!
 //! Events go to `plugins.analytics.endpoint` in `tauri.conf.json`
-//! (`OPENBOX_ANALYTICS_URL` overrides it when testing). With no endpoint the
+//! (`OPENBOX_ANALYTICS_URL` overrides it in a debug build). With no endpoint the
 //! desktop sender keeps no UI events and makes no requests.
 //!
 //! The CLI can leave three content-free counters for the next desktop flush.

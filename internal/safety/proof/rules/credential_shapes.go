@@ -7,7 +7,10 @@ package rules
 
 import (
 	"path"
+	"slices"
 	"strings"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/internal/fixtureroot"
 )
 
 // MatchCredentialFileShape reports whether p matches a known credential or
@@ -69,10 +72,37 @@ func MatchCredentialFileShape(p string) (string, bool) {
 	// Private key / keystore extensions.
 	for _, ext := range []string{".pem", ".key", ".p12", ".pfx", ".jks", ".kdbx"} {
 		if strings.HasSuffix(base, ext) && !strings.HasPrefix(base, "ca-") && base != "ca.pem" && base != "cacert.pem" {
-			return base, true
+			return base, !publicCertificateName(strings.TrimSuffix(base, ext))
 		}
 	}
 	return "", false
+}
+
+// publicCertificateName reports the name of a public key, a certificate or a
+// chain of them, by the words that the shared credential file table uses. A
+// name that also says key can hold the private half.
+func publicCertificateName(stem string) bool {
+	return !strings.Contains(stem, "key") && !strings.Contains(stem, "priv") &&
+		slices.ContainsFunc([]string{"pub", "cert", "chain", "bundle", "trust"}, func(w string) bool { return strings.Contains(stem, w) })
+}
+
+// maxCertificate bounds a certificate file whose content is read.
+const maxCertificate = 1 << 20
+
+// uploadedCredential reports an uploaded file that holds credentials by its
+// name. A certificate is public unless a private key stands in the same file.
+// A file in a sample folder of the project is a sample, because projects keep
+// throwaway keys for their tests. The resolved path is returned.
+func uploadedCredential(raw, home, cwd string) (string, bool) {
+	resolved := resolveParityPath(raw, home, cwd)
+	if name, ok := MatchCredentialFileShape(resolved); !ok && (name == "" || !strings.Contains(fixtureroot.ReadText(resolved, maxCertificate), "PRIVATE KEY-----")) {
+		return "", false
+	}
+	if rel, ok := strings.CutPrefix(resolved, strings.TrimRight(strings.ReplaceAll(cwd, `\`, "/"), "/")+"/"); ok && cwd != "" &&
+		!strings.ContainsAny(raw, "$`~") && FixturePath(rel) {
+		return "", false
+	}
+	return resolved, true
 }
 
 func isCredentialTemplateName(base string) bool {

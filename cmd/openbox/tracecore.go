@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/client/workloadauth"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/identity"
 	"github.com/openbox-ai/openbox-shift-left/internal/readindex"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
@@ -67,7 +68,10 @@ func (a *app) traceAgainstCore(dir string, db *readindex.DB, target, agentID, ba
 	if err != nil {
 		return a.traceCoreErrorf("%v", err)
 	}
-	backendURL := resolveTraceBackendURL(backendFlag)
+	backendURL, err := resolveTraceBackendURL(backendFlag)
+	if err != nil {
+		return a.traceCoreErrorf("--backend: %v", err)
+	}
 
 	client := &http.Client{Timeout: 30 * time.Second}
 	rows, err := fetchCoreLogs(client, backendURL, agentID, apiKey)
@@ -143,20 +147,25 @@ func resolveTraceAPIKey(getenv func(string) string, apiKeyFile string) (string, 
 
 // resolveTraceBackendURL: --backend wins when set; else devconfig's own
 // resolver (env OPENBOX_BACKEND_URL, then the org dev config); else
-// defaultTraceBackendURL.
-func resolveTraceBackendURL(flagURL string) string {
+// defaultTraceBackendURL. The flag gets the same check as a configured
+// endpoint, because the API key is sent there: HTTPS, or plain HTTP to this
+// computer, and an administrator's locked address wins.
+func resolveTraceBackendURL(flagURL string) (string, error) {
 	if flagURL != "" {
-		return flagURL
+		dest, err := devconfig.EnrollmentEndpoints(devconfig.DevConfig{BackendURL: flagURL})
+		return dest.Backend, err
 	}
 	if u := devconfig.ResolveBackendURL(); u != "" {
-		return u
+		return u, nil
 	}
-	return defaultTraceBackendURL
+	return defaultTraceBackendURL, nil
 }
 
 // fetchCoreLogs pages GET /agent/{id}/logs?page=N&perPage=100 from page 0
-// until every row total reports has been fetched.
+// until every row total reports has been fetched. It follows no redirect:
+// X-API-Key would go along to whatever host it named.
 func fetchCoreLogs(client *http.Client, backendURL, agentID, apiKey string) ([]coreLogRow, error) {
+	client = workloadauth.NoRedirects(client)
 	var all []coreLogRow
 	base := strings.TrimRight(backendURL, "/")
 	seenRow := map[string]bool{}

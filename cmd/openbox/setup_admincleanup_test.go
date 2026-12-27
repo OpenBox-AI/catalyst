@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/activation"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/providers"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/setuptransaction"
 )
@@ -19,7 +20,7 @@ import (
 func elevateOutsideSetupJournal(t *testing.T) {
 	t.Helper()
 	prev := elevateFn
-	elevateFn = func(a *app, plan string) (elevation, string) {
+	elevateFn = func(a *app, plan activation.AdminPlanRef) (elevation, string) {
 		journal := os.Getenv(setuptransaction.Env)
 		_ = os.Unsetenv(setuptransaction.Env)
 		defer os.Setenv(setuptransaction.Env, journal)

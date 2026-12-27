@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/client/workloadauth"
 )
 
 // TeamSyncEvery is how often the lane shares and fetches: well inside the
@@ -219,7 +221,7 @@ func (c *HTTPTeamClient) do(ctx context.Context, method, path string, body, out 
 	if hc == nil {
 		hc = &http.Client{Timeout: 15 * time.Second}
 	}
-	resp, err := hc.Do(req)
+	resp, err := workloadauth.NoRedirects(hc).Do(req)
 	if err != nil {
 		return err
 	}

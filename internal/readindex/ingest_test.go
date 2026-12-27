@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -75,9 +76,15 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+// ingest runs passes until every source is read: a slow machine can spend a
+// pass's trace budget before the last file, and the next pass continues it.
 func (f *fixture) ingest(t *testing.T) {
 	t.Helper()
 	ran, err := f.db.Ingest(f.src, testNow)
+	var sources *SourceErrors
+	for errors.As(err, &sources) && OnlyTraceIncomplete(sources.Err) {
+		ran, err = f.db.Ingest(f.src, testNow)
+	}
 	if err != nil || !ran {
 		t.Fatalf("ingest: ran=%v err=%v", ran, err)
 	}

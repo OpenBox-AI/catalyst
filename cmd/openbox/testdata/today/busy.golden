@@ -16,5 +16,5 @@ Acknowledged (1)
   14:01  no-backend  exception  the generated client is rebuilt by make gen
 
 scanner: not running
-model service: claude-code claude-sonnet-5-5 (low) model_not_ready run claude auth login, codex gpt-6-luna (low) model_not_ready run codex login
+model service: claude-code claude-sonnet-5-5 (low): not ready (run claude auth login), codex gpt-6-luna (low): not ready (run codex login)
 rules: no rules apply here

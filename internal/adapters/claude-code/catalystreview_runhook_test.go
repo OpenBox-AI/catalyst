@@ -68,7 +68,9 @@ func newClaudeReviewSession(t *testing.T, sid string) claudeReviewSession {
 	t.Cleanup(devconfig.SetManagedRootForTest(t.TempDir()))
 	core, _ := alignEnv(t)
 	agentDecides(t)
-	return claudeReviewSession{t: t, sid: sid, w: seedAlignment(t, sid), core: core}
+	s := claudeReviewSession{t: t, sid: sid, w: seedAlignment(t, sid), core: core}
+	hookflowtest.AskRule(t, s.w.root, "example-backend")
+	return s
 }
 
 func (s claudeReviewSession) payload(agent, tool, id string, input any) string {

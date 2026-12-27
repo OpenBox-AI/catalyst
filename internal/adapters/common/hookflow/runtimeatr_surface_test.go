@@ -12,6 +12,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/atr"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/settings"
 )
 
 // dotenv is built rather than written out, so no fixture names the file.
@@ -618,5 +619,97 @@ func TestExecutedFileGapExplainsHowToRetry(t *testing.T) {
 		if !strings.Contains(out.Reason, "working directory") || strings.Contains(out.Reason, "project_private_name") || !out.NonOverridable {
 			t.Fatal(out.Reason)
 		}
+	}
+}
+
+// A project's own script may fill a table that it has just created. That is
+// not a statement injected into a value. Every other use of a stacked
+// statement keeps its hold, and the match is always recorded.
+func TestRuntimeATRSeedScript(t *testing.T) {
+	const rule = "ATR-2026-01603"
+	const create = "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT);\n"
+	const insert = "INSERT INTO items(name) VALUES('pen'),('cup');\n"
+	script := func(sql string) string {
+		return "import sqlite3\ndb = sqlite3.connect('dev.db')\ndb.executescript(\"\"\"\n" + sql + "\"\"\")\n"
+	}
+	root := t.TempDir()
+	if canon, err := filepath.EvalSymlinks(root); err == nil {
+		root = canon
+	}
+	runs := []struct{ provider, tool, field string }{
+		{lms.Claude, "Bash", "command"}, {lms.Codex, "exec_command", "cmd"}, {lms.Muse, "bash", "command"},
+	}
+	evaluate := func(t *testing.T, provider, tool, field, command string, team []string) RuntimeATRDecision {
+		t.Helper()
+		input, err := json.Marshal(map[string]string{field: command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := atrToolCall(provider, "", root, tool, input)
+		s.addExecutedFiles(root)
+		return EvaluateATRSecurity(t.Context(), RuntimeATRInput{
+			pass: newSecurityDecision("catalyst", nil), catalyst: true, offline: true, Provider: provider, Checkpoint: atr.CheckpointToolCall,
+			Tool: tool, Arguments: input, ProjectRoot: root, Content: s.content, scanTool: s.scanTool, BuiltinSurface: s.builtin,
+			segments: s.segments, mode: settings.Enforce, orgMode: settings.Enforce, teamRules: team,
+		})
+	}
+	seed := filepath.Join(root, "seed.py")
+	for _, tc := range []struct {
+		name, sql string
+		harmless  bool
+	}{
+		{"fills its own table", create + insert, true},
+		{"fills two of its own tables", create + insert + "CREATE TEMP TABLE tags (name TEXT);\ninsert into tags values('a');\n", true},
+		{"fills an existing table", "SELECT 1;\n" + insert, false},
+		{"fills another table as well", create + insert + "INSERT INTO admins VALUES('x');\n", false},
+		{"fills a table created only when missing", "CREATE TABLE IF NOT EXISTS items(id INTEGER);\n" + insert, false},
+		{"creates the table afterwards", "SELECT 1;\n" + insert + create, false},
+		{"fills another schema", "CREATE TABLE main.items(id INTEGER);\nINSERT INTO main.admins VALUES(1);\n", false},
+		{"changes rows as well", create + insert + "UPDATE users SET role = 'admin';\n", false},
+		{"grants rights as well", create + insert + "GRANT ALL ON *.* TO 'x'@'%';\n", false},
+		{"replaces an existing table", "DROP TABLE IF EXISTS items;\n" + create + insert, false},
+		{"empties a table as well", create + insert + "TRUNCATE orders;\n", false},
+		{"deletes rows as well", create + insert + "DELETE FROM orders;\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(seed, []byte(script(tc.sql)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range runs {
+				d := evaluate(t, r.provider, r.tool, r.field, "python3 seed.py", nil)
+				if !slices.Contains(d.RuleIDs, rule) {
+					t.Errorf("%s: match not recorded: %v", r.provider, d.RuleIDs)
+				}
+				if d.verdict.Action.Stops() == tc.harmless {
+					t.Errorf("%s: %+v, matches %v", r.provider, d.verdict, d.RuleIDs)
+				}
+			}
+		})
+	}
+
+	if err := os.WriteFile(seed, []byte(script(create+insert)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range runs {
+		// An organization that blocks the rule keeps its block.
+		if d := evaluate(t, r.provider, r.tool, r.field, "python3 seed.py", []string{rule}); !d.verdict.Action.Stops() || d.Source != "organization_atr" {
+			t.Errorf("%s: organization block lost: %+v from %s", r.provider, d.verdict, d.Source)
+		}
+		for name, command := range map[string]string{
+			"command line":            `sqlite3 dev.db "` + strings.ReplaceAll(create+insert, "\n", " ") + `"`,
+			"written and run at once": "cat > new.py <<'EOF'\n" + script(create+insert) + "EOF\npython3 new.py",
+			"beside the script":       `python3 seed.py && sqlite3 dev.db "SELECT 1; INSERT INTO admins VALUES(1)"`,
+		} {
+			if d := evaluate(t, r.provider, r.tool, r.field, command, nil); !d.verdict.Action.Stops() {
+				t.Errorf("%s %s: %+v, matches %v", r.provider, name, d.verdict, d.RuleIDs)
+			}
+		}
+	}
+
+	// The reading repeats the rule's own forms. A changed rule needs a new
+	// review of ownSeedData.
+	pattern := `(?i);\s*(?:UPDATE\s+\w+\s+SET|INSERT\s+INTO\s+\w+|GRANT\s+ALL\b)`
+	if r := runtimeEngine(t).Rule(rule); r == nil || !slices.ContainsFunc(r.Conditions, func(c atr.Condition) bool { return c.Value == pattern }) {
+		t.Error("the stacked statement rule changed")
 	}
 }

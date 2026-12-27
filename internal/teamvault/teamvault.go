@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/client/workloadauth"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/vaultlane"
 )
 
@@ -228,7 +229,7 @@ func (c *Client) do(ctx context.Context, bearer, method, path string, body, out 
 	if hc == nil {
 		hc = &http.Client{Timeout: 20 * time.Second}
 	}
-	resp, err := hc.Do(req)
+	resp, err := workloadauth.NoRedirects(hc).Do(req)
 	if err != nil {
 		return err
 	}

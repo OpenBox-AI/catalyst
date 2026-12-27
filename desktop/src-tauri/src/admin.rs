@@ -5,40 +5,117 @@
 //! CLI. Every path is checked against a closed character set before it is
 //! placed in the script (fail closed).
 
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 /// The team that signs the app, stamped at compile time (`OPENBOX_TEAM_ID`).
 const TEAM_ID: Option<&str> = option_env!("OPENBOX_TEAM_ID");
 
-/// Admin plan paths the CLI returned in this app session; `run_admin` accepts no other.
+/// The largest plan `admin-apply` reads.
+const MAX_PLAN: u64 = 64 << 10;
+
+/// Every purpose `admin-apply` knows.
+const PURPOSES: [&str; 6] = [
+    "activate", "deactivate", "install_hooks", "remove_hooks", "update_engine", "recover_engine",
+];
+
+/// A plan as it was when the CLI named it. It lies in the developer's home,
+/// where the governed agent can rewrite it while the password prompt is open,
+/// so the root script carries its hash and purpose and `admin-apply` checks
+/// the bytes it reads against both. The app reads them itself: the installed
+/// CLI is a file the agent can replace, so its word for them proves nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AdminPlan {
+    path: String,
+    sha256: String,
+    purpose: &'static str,
+    /// The CLI command whose output named the plan, as `command_name` gives it.
+    verb: String,
+}
+
+impl AdminPlan {
+    fn read(path: &str, verb: &str) -> Option<Self> {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let file = options.open(path).ok()?;
+        if !file.metadata().ok()?.is_file() {
+            return None;
+        }
+        let mut raw = Vec::new();
+        file.take(MAX_PLAN + 1).read_to_end(&mut raw).ok()?;
+        if raw.len() as u64 > MAX_PLAN {
+            return None;
+        }
+        let doc: Value = serde_json::from_slice(&raw).ok()?;
+        let purpose = doc.get("purpose")?.as_str()?;
+        Some(Self {
+            path: path.into(),
+            sha256: format!("{:x}", Sha256::digest(&raw)),
+            purpose: PURPOSES.into_iter().find(|known| *known == purpose)?,
+            verb: verb.into(),
+        })
+    }
+
+    /// Whether the page may raise this plan. Only an uninstall may take the
+    /// hooks away, only it or turning the relay off may take the relay's
+    /// routing away, and the app raises an engine change itself.
+    fn page_may_raise(&self) -> bool {
+        match self.purpose {
+            "remove_hooks" => self.verb == "uninstall",
+            "install_hooks" => self.verb != "uninstall",
+            "activate" => true,
+            "deactivate" => matches!(self.verb.as_str(), "uninstall" | "relay disable"),
+            _ => false,
+        }
+    }
+}
+
+/// The command `argv` runs, without its flags: `relay disable`, `init`.
+pub fn command_name(argv: &[String]) -> String {
+    argv.iter().map(String::as_str).take_while(|arg| !arg.starts_with('-')).collect::<Vec<_>>().join(" ")
+}
+
+/// Admin plans the CLI returned in this app session; `run_admin` accepts no other.
 #[derive(Default)]
-pub struct AdminPlans(Mutex<HashSet<String>>);
+pub struct AdminPlans(Mutex<HashMap<String, AdminPlan>>);
 
 impl AdminPlans {
-    /// Records every `plan` / `plan_path` value in one CLI output line.
-    pub fn record_line(&self, line: &str) {
+    /// Records every `plan` / `plan_path` value in one line that the CLI
+    /// command `verb` printed.
+    pub fn record_line(&self, verb: &str, line: &str) {
         let Ok(doc) = serde_json::from_str::<Value>(line) else {
             return;
         };
         let mut found = Vec::new();
         collect_plans(&doc, &mut found);
-        if !found.is_empty() {
-            self.0
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .extend(found);
+        for path in found {
+            let Some(plan) = AdminPlan::read(&path, verb) else {
+                continue;
+            };
+            let mut plans = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            // A later command that names the same plan is not the one that asked for it.
+            if plans.get(&path).is_none_or(|known| known.sha256 != plan.sha256) {
+                plans.insert(path, plan);
+            }
         }
     }
 
-    pub fn contains(&self, path: &str) -> bool {
+    fn get(&self, path: &str) -> Option<AdminPlan> {
         self.0
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .contains(path)
+            .get(path)
+            .cloned()
     }
 }
 
@@ -62,9 +139,12 @@ fn collect_plans(v: &Value, out: &mut Vec<String>) {
 #[derive(Debug, PartialEq, Eq)]
 pub enum AdminError {
     UnknownPlan,
+    /// The plan is not for what the app was asked to do.
+    WrongPurpose,
     UnsafePath(String),
     NoTeamId,
     BadTeamId,
+    BadVersion,
     MissingDevPin,
     /// The bundled CLI does not satisfy the team's signature requirement.
     UnsignedCli(String),
@@ -74,9 +154,11 @@ impl std::fmt::Display for AdminError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             AdminError::UnknownPlan => write!(f, "this administrator plan did not come from Catalyst in this session"),
+            AdminError::WrongPurpose => write!(f, "this administrator plan is not for the change you asked for, so it was not run"),
             AdminError::UnsafePath(p) => write!(f, "refusing a path with unexpected characters: {p:?}"),
             AdminError::NoTeamId => write!(f, "this build of the app has no signing team, so it cannot verify the Catalyst CLI it would run as an administrator"),
             AdminError::BadTeamId => write!(f, "the app's signing team ID is malformed"),
+            AdminError::BadVersion => write!(f, "the app's version is malformed"),
             AdminError::MissingDevPin => write!(f, "the bundled Catalyst CLI has no valid development signing identity"),
             AdminError::UnsignedCli(why) => write!(f, "the Catalyst CLI inside this app is not signed by the app's team, so it will not be run as an administrator ({why})"),
         }
@@ -118,7 +200,7 @@ pub fn signing_requirement(
                     .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) =>
         {
             Ok(Some(format!(
-                "anchor apple generic and certificate leaf[subject.OU] = \"{t}\""
+                "anchor apple generic and certificate leaf[subject.OU] = \"{t}\" and identifier \"ai.openbox.cli\""
             )))
         }
         Some(_) => Err(AdminError::BadTeamId),
@@ -282,7 +364,7 @@ pub fn admin_script(
     team: Option<&str>,
     require_signature: bool,
 ) -> Result<String, AdminError> {
-    admin_script_for_action(bundled_cli, plan, uid, team, require_signature, EngineAdminAction::Setup)
+    admin_script_for_action(bundled_cli, &tests::plan(plan), uid, team, require_signature, tests::VERSION, EngineAdminAction::Setup)
 }
 
 #[cfg(test)]
@@ -295,24 +377,27 @@ fn admin_script_for(
     update_engine: bool,
 ) -> Result<String, AdminError> {
     let action = if update_engine { EngineAdminAction::Update } else { EngineAdminAction::Setup };
-    admin_script_for_action(bundled_cli, plan, uid, team, require_signature, action)
+    admin_script_for_action(bundled_cli, &tests::plan(plan), uid, team, require_signature, tests::VERSION, action)
 }
 
 fn admin_script_for_action(
     bundled_cli: &str,
-    plan: &str,
+    plan: &AdminPlan,
     uid: u32,
     team: Option<&str>,
     require_signature: bool,
+    version: &str,
     action: EngineAdminAction<'_>,
 ) -> Result<String, AdminError> {
     let cli = safe_path(bundled_cli, true)?;
-    let plan = safe_path(plan, false)?;
+    let AdminPlan { path, sha256, purpose, .. } = plan;
+    let path = safe_path(path, false)?;
+    // An older CLI is genuinely signed too, holes and all. The CLI was built
+    // with this app, so one of a lower version is not the one it carries; a
+    // CLI from before these checks stops at the arguments it does not know.
+    let version = semver::Version::parse(version).map_err(|_| AdminError::BadVersion)?;
     let mut pin_arg = "";
     let verify = match (signing_requirement(team, require_signature)?, action) {
-        (Some(req), EngineAdminAction::Recover { .. }) => format!(
-            "/usr/bin/codesign --verify --strict -R='{req} and identifier \"ai.openbox.cli\"' \"$d/openbox\"\n"
-        ),
         (Some(req), _) => format!("/usr/bin/codesign --verify --strict -R='{req}' \"$d/openbox\"\n"),
         (None, EngineAdminAction::Recover { dev_pin }) => {
             let hash = dev_pin.filter(|pin| valid_dev_pin(pin)).ok_or(AdminError::MissingDevPin)?;
@@ -385,11 +470,13 @@ fn admin_script_for_action(
     };
     Ok(format!(
         "set -eu\n\
+         d=\n\
+         trap '[ -z \"$d\" ] || /bin/rm -rf \"$d\"' EXIT\n\
+         trap 'exit 1' HUP INT TERM\n\
          d=$(/usr/bin/mktemp -d /private/tmp/openbox-admin.XXXXXX)\n\
-         trap '/bin/rm -rf \"$d\"' EXIT\n\
          /bin/cp '{cli}' \"$d/openbox\"\n\
          {verify}{relay}\
-         /bin/launchctl asuser {uid} \"$d/openbox\" admin-apply --plan '{plan}'{pin_arg}{bundle_arg}{recover_arg} --json\n"
+         /bin/launchctl asuser {uid} \"$d/openbox\" admin-apply --plan '{path}' --plan-sha256 {sha256} --purpose {purpose} --minimum-version '{version}'{pin_arg}{bundle_arg}{recover_arg} --json\n"
     ))
 }
 
@@ -416,18 +503,18 @@ fn bundled_cli() -> Result<PathBuf, String> {
         .join(crate::install::CLI_NAME))
 }
 
-fn plan_script(plans: &AdminPlans, plan: &str) -> Result<String, String> {
-    if !plans.contains(plan) {
-        return Err(AdminError::UnknownPlan.to_string());
+/// The plan recorded for `path`, when it is for `purpose`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn plan_for(plans: &AdminPlans, path: &str, purpose: &str) -> Result<AdminPlan, AdminError> {
+    let plan = plans.get(path).ok_or(AdminError::UnknownPlan)?;
+    if plan.purpose != purpose {
+        return Err(AdminError::WrongPurpose);
     }
-    script_for_plan(plan, false)
+    Ok(plan)
 }
 
-fn script_for_plan(plan: &str, update_engine: bool) -> Result<String, String> {
-    script_for_plan_action(plan, update_engine, false)
-}
-
-fn script_for_plan_action(plan: &str, update_engine: bool, recover_engine: bool) -> Result<String, String> {
+fn script_for_plan(app: &tauri::AppHandle, plan: &AdminPlan) -> Result<String, String> {
+    let (update_engine, recover_engine) = (plan.purpose == "update_engine", plan.purpose == "recover_engine");
     let cli = bundled_cli()?;
     #[cfg(unix)]
     let uid = unsafe { libc::getuid() };
@@ -451,6 +538,7 @@ fn script_for_plan_action(plan: &str, update_engine: bool, recover_engine: bool)
         uid,
         TEAM_ID,
         !cfg!(debug_assertions),
+        &app.package_info().version.to_string(),
         action,
     )
     .map_err(|e| e.to_string())?;
@@ -462,9 +550,11 @@ fn script_for_plan_action(plan: &str, update_engine: bool, recover_engine: bool)
 pub(crate) async fn apply_protection_plan(
     app: &tauri::AppHandle,
     plan: &str,
+    purpose: &str,
 ) -> Result<(), String> {
     use tauri::Manager;
-    let script = plan_script(&app.state::<AdminPlans>(), plan)?;
+    let plan = plan_for(&app.state::<AdminPlans>(), plan, purpose).map_err(|e| e.to_string())?;
+    let script = script_for_plan(app, &plan)?;
     let outcome = request_osascript(&script).await?;
     if !outcome.status.success() {
         return Err(
@@ -475,7 +565,7 @@ pub(crate) async fn apply_protection_plan(
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) async fn apply_protection_plan(_: &tauri::AppHandle, _: &str) -> Result<(), String> {
+pub(crate) async fn apply_protection_plan(_: &tauri::AppHandle, _: &str, _: &str) -> Result<(), String> {
     Err("This platform has no Catalyst relay administrator step.".into())
 }
 
@@ -540,11 +630,14 @@ pub(crate) fn failure_kind(permission_denied: bool, message: &str) -> &'static s
 pub(crate) async fn apply_hooks_plan(
     app: &tauri::AppHandle,
     plan: &str,
+    purpose: &str,
     cancel: impl std::future::Future<Output = ()>,
 ) -> Result<(), AdminStepError> {
     use tauri::Manager;
-    let script =
-        plan_script(&app.state::<AdminPlans>(), plan).map_err(AdminStepError::unchanged)?;
+    let script = plan_for(&app.state::<AdminPlans>(), plan, purpose)
+        .map_err(|e| e.to_string())
+        .and_then(|plan| script_for_plan(app, &plan))
+        .map_err(AdminStepError::unchanged)?;
     let out = request_osascript_until(&script, cancel)
         .await
         .map_err(AdminStepError::unchanged)?
@@ -564,16 +657,23 @@ pub(crate) async fn apply_hooks_plan(
 pub(crate) async fn apply_hooks_plan(
     _: &tauri::AppHandle,
     _: &str,
+    _: &str,
     _: impl std::future::Future<Output = ()>,
 ) -> Result<(), AdminStepError> {
     Err(AdminStepError::unchanged("Catalyst can’t finish setup here on its own. Technical details: run `openbox init` in a terminal to finish it."))
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) async fn apply_engine_update(plan: &str, recover_engine: bool) -> Result<(), AdminStepError> {
+pub(crate) async fn apply_engine_update(app: &tauri::AppHandle, plan: &str, recover_engine: bool) -> Result<(), AdminStepError> {
     // The native setup coordinator gets this path directly from the bundled
     // CLI. Do not register it for the webview's generic administrator route.
-    let script = script_for_plan_action(plan, true, recover_engine).map_err(AdminStepError::unchanged)?;
+    let purpose = if recover_engine { "recover_engine" } else { "update_engine" };
+    let script = AdminPlan::read(plan, "setup")
+        .ok_or(AdminError::UnknownPlan)
+        .and_then(|plan| if plan.purpose == purpose { Ok(plan) } else { Err(AdminError::WrongPurpose) })
+        .map_err(|e| e.to_string())
+        .and_then(|plan| script_for_plan(app, &plan))
+        .map_err(AdminStepError::unchanged)?;
     let out = request_osascript(&script)
         .await
         .map_err(AdminStepError::unchanged)?;
@@ -635,7 +735,11 @@ pub async fn run_admin(
     let [plan] = args.as_slice() else {
         return Err("run_admin takes one plan path".into());
     };
-    let script = plan_script(&plans, plan)?;
+    let plan = plans.get(plan).ok_or_else(|| AdminError::UnknownPlan.to_string())?;
+    if !plan.page_may_raise() {
+        return Err(AdminError::WrongPurpose.to_string());
+    }
+    let script = script_for_plan(&app, &plan)?;
     run_osascript(&script, &on_event).await
 }
 
@@ -722,6 +826,12 @@ mod tests {
 
     const CLI: &str = "/Applications/Catalyst.app/Contents/MacOS/openbox";
     const PLAN: &str = "/Users/dev/.openbox/admin/plan-1.json";
+    const SHA: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    pub(super) const VERSION: &str = "1.2.3";
+
+    pub(super) fn plan(path: &str) -> AdminPlan {
+        AdminPlan { path: path.into(), sha256: SHA.into(), purpose: "install_hooks", verb: "init".into() }
+    }
 
     #[test]
     fn failure_kind_words_each_known_failure() {
@@ -802,18 +912,113 @@ mod tests {
         assert!(gone, "the child outlived its dropped wait");
     }
 
+    fn write_plan(dir: &Path, name: &str, purpose: &str) -> String {
+        let path = dir.join(name);
+        std::fs::write(&path, format!(r#"{{"purpose":"{purpose}"}}"#)).unwrap();
+        path.to_str().unwrap().to_owned()
+    }
+
     #[test]
     fn unknown_plan_paths_are_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let (step, fix) = (write_plan(dir.path(), "p1.json", "activate"), write_plan(dir.path(), "p2.json", "deactivate"));
+        let odd = write_plan(dir.path(), "p3.json", "run_anything");
         let plans = AdminPlans::default();
-        assert!(!plans.contains(PLAN));
-        plans.record_line(r#"{"schema_version":1,"event":"step","status":"needs_admin","plan":"/Users/dev/.openbox/admin/plan-1.json"}"#);
-        plans.record_line(r#"{"schema_version":1,"findings":[{"id":"x","fix":{"needs_admin":true,"plan_path":"/Users/dev/.openbox/admin/p2.json"}}]}"#);
-        plans.record_line(r#"{"plan":"relative/plan.json"}"#);
-        plans.record_line("not json");
-        assert!(plans.contains(PLAN));
-        assert!(plans.contains("/Users/dev/.openbox/admin/p2.json"));
-        assert!(!plans.contains("relative/plan.json"));
-        assert!(!plans.contains("/tmp/evil.json"));
+        assert!(plans.get(&step).is_none());
+        let event = serde_json::json!({"schema_version":1,"event":"step","status":"needs_admin","plan":step});
+        plans.record_line("init", &event.to_string());
+        let doc = serde_json::json!({"schema_version":1,"findings":[{"id":"x","fix":{"needs_admin":true,"plan_path":fix}}]});
+        plans.record_line("doctor", &doc.to_string());
+        plans.record_line("init", &serde_json::json!({"plan":odd}).to_string());
+        plans.record_line("init", r#"{"plan":"relative/plan.json"}"#);
+        plans.record_line("init", r#"{"plan":"/nonexistent/plan.json"}"#);
+        plans.record_line("init", "not json");
+        assert_eq!(plans.get(&step).unwrap().purpose, "activate");
+        assert_eq!(plans.get(&fix).unwrap().purpose, "deactivate");
+        for path in [odd.as_str(), "relative/plan.json", "/nonexistent/plan.json", "/tmp/evil.json"] {
+            assert!(plans.get(path).is_none(), "{path}");
+        }
+    }
+
+    /// The hash is the one taken when the CLI named the plan, so a file
+    /// rewritten before or during the password prompt no longer matches it.
+    #[test]
+    fn a_plan_rewritten_later_keeps_the_hash_it_was_named_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_plan(dir.path(), "plan.json", "install_hooks");
+        let approved = format!("{:x}", Sha256::digest(std::fs::read(&path).unwrap()));
+        let plans = AdminPlans::default();
+        plans.record_line("init", &serde_json::json!({"plan":path}).to_string());
+        write_plan(dir.path(), "plan.json", "remove_hooks");
+        let plan = plan_for(&plans, &path, "install_hooks").unwrap();
+        assert_eq!((plan.sha256.as_str(), plan.purpose), (approved.as_str(), "install_hooks"));
+        let script = admin_script_for_action(CLI, &AdminPlan { path: PLAN.into(), ..plan }, 501, Some("ABCDE12345"), true, VERSION, EngineAdminAction::Setup).unwrap();
+        assert!(script.contains(&format!("--plan '{PLAN}' --plan-sha256 {approved} --purpose install_hooks --minimum-version '1.2.3' --json")), "{script}");
+    }
+
+    #[test]
+    fn a_plan_runs_only_for_what_was_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let removal = write_plan(dir.path(), "removal.json", "remove_hooks");
+        let named = serde_json::json!({"plan":removal}).to_string();
+        // A replaced CLI answers an install with a removal.
+        let plans = AdminPlans::default();
+        plans.record_line("init", &named);
+        assert!(!plans.get(&removal).unwrap().page_may_raise());
+        assert_eq!(plan_for(&plans, &removal, "install_hooks"), Err(AdminError::WrongPurpose));
+        assert_eq!(plan_for(&plans, "/tmp/other.json", "install_hooks"), Err(AdminError::UnknownPlan));
+        // An uninstall may remove, and stays the command that asked.
+        let plans = AdminPlans::default();
+        plans.record_line("uninstall", &named);
+        plans.record_line("admin-finalize", &named);
+        assert!(plans.get(&removal).unwrap().page_may_raise());
+        for (purpose, verb, allowed) in [
+            ("install_hooks", "init", true),
+            ("install_hooks", "uninstall", false),
+            ("activate", "relay enable", true),
+            ("deactivate", "uninstall", true),
+            ("deactivate", "relay disable", true),
+            ("deactivate", "relay enable", false),
+            ("deactivate", "init", false),
+            ("deactivate", "doctor", false),
+            ("deactivate", crate::protection::MENU_ID, false),
+            ("update_engine", "init", false),
+            ("recover_engine", "init", false),
+        ] {
+            assert_eq!(AdminPlan { purpose, verb: verb.into(), ..plan(PLAN) }.page_may_raise(), allowed, "{verb} {purpose}");
+        }
+        for (args, name) in [
+            (&["relay", "disable"][..], "relay disable"),
+            (&["relay", "enable"], "relay enable"),
+            (&["init", "--provider", "codex"], "init"),
+            (&["uninstall", "--purge-home"], "uninstall"),
+        ] {
+            assert_eq!(command_name(&crate::argv::validate(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>()).unwrap().argv), name);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_plan_that_is_a_link_is_not_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = write_plan(dir.path(), "real.json", "activate");
+        let link = dir.path().join("link.json");
+        std::os::unix::fs::symlink(real, &link).unwrap();
+        assert!(AdminPlan::read(link.to_str().unwrap(), "init").is_none());
+        assert!(AdminPlan::read(dir.path().to_str().unwrap(), "init").is_none());
+    }
+
+    #[test]
+    fn every_release_script_names_the_cli_and_its_oldest_version() {
+        for action in [EngineAdminAction::Setup, EngineAdminAction::Update, EngineAdminAction::Recover { dev_pin: None }] {
+            let script = admin_script_for_action(CLI, &plan(PLAN), 501, Some("ABCDE12345"), true, VERSION, action).unwrap();
+            assert!(script.contains(r#"subject.OU] = "ABCDE12345" and identifier "ai.openbox.cli"' "$d/openbox""#), "{script}");
+            assert!(script.contains("--minimum-version '1.2.3'"), "{script}");
+        }
+        assert_eq!(
+            admin_script_for_action(CLI, &plan(PLAN), 501, None, false, "1'; id; '", EngineAdminAction::Setup),
+            Err(AdminError::BadVersion)
+        );
     }
 
     #[test]
@@ -849,9 +1054,9 @@ mod tests {
     #[test]
     fn release_script_verifies_the_signature_first() {
         let s = admin_script(CLI, PLAN, 501, Some("ABCDE12345"), true).unwrap();
-        let codesign = s.find("/usr/bin/codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"'").expect("codesign line");
+        let codesign = s.find("/usr/bin/codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\" and identifier \"ai.openbox.cli\"'").expect("codesign line");
         let apply = s
-            .find("admin-apply --plan '/Users/dev/.openbox/admin/plan-1.json' --json")
+            .find("admin-apply --plan '/Users/dev/.openbox/admin/plan-1.json' --plan-sha256 ")
             .expect("apply line");
         let stage = s.find("/bin/cp -P \"$lib\" \"$d/libopenbox-relay.dylib\"").unwrap();
         assert!(s.contains("lib='/Applications/Catalyst.app/Contents/Resources/libopenbox-relay.dylib'"));
@@ -893,10 +1098,10 @@ mod tests {
     fn protection_recovery_verifies_the_staged_identity_before_elevation() {
         let hash = "826737359c674e1b150aff29c2a42514407d918b";
         let signed = admin_script_for_action(
-            CLI, PLAN, 501, Some("ABCDE12345"), true, EngineAdminAction::Recover { dev_pin: None },
+            CLI, &plan(PLAN), 501, Some("ABCDE12345"), true, VERSION, EngineAdminAction::Recover { dev_pin: None },
         ).unwrap();
         let exact = admin_script_for_action(
-            CLI, PLAN, 501, None, false, EngineAdminAction::Recover { dev_pin: Some(hash) },
+            CLI, &plan(PLAN), 501, None, false, VERSION, EngineAdminAction::Recover { dev_pin: Some(hash) },
         ).unwrap();
         for script in [&signed, &exact] {
             assert!(script.contains("--desktop-recover"));
@@ -915,7 +1120,7 @@ mod tests {
         for dev_pin in [None, Some("untrusted 'text'")] {
             assert_eq!(
                 admin_script_for_action(
-                    CLI, PLAN, 501, None, false, EngineAdminAction::Recover { dev_pin },
+                    CLI, &plan(PLAN), 501, None, false, VERSION, EngineAdminAction::Recover { dev_pin },
                 ),
                 Err(AdminError::MissingDevPin)
             );

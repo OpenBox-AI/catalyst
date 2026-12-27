@@ -38,11 +38,33 @@ type Runner func(ctx context.Context, name string, args ...string) ([]byte, erro
 // fails the test if a real privileged binary would run -- so `go test` here
 // never shells out to sudo, networksetup or security.
 func ExecRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
+	name, args = systemTools(name, args)
 	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 	if detail := strings.TrimSpace(string(out)); err != nil && detail != "" {
 		return out, fmt.Errorf("%w: %.2000s", err, detail)
 	}
 	return out, err
+}
+
+// systemToolPaths are the tools this package runs as root, where macOS keeps
+// them. sudo looks a bare name up on the caller's PATH, so root would run
+// whatever the developer's account put there first.
+var systemToolPaths = map[string]string{
+	"sudo":         "/usr/bin/sudo",
+	"security":     "/usr/bin/security",
+	"networksetup": "/usr/sbin/networksetup",
+}
+
+// systemTools names sudo, and the tool it is given, by their fixed paths.
+func systemTools(name string, args []string) (string, []string) {
+	if name == "sudo" && len(args) > 1 && args[0] == "-n" && systemToolPaths[args[1]] != "" {
+		args = slices.Clone(args)
+		args[1] = systemToolPaths[args[1]]
+	}
+	if path := systemToolPaths[name]; path != "" {
+		name = path
+	}
+	return name, args
 }
 
 // OutcomeClass is one of the four shapes a privileged system-PAC step can
@@ -171,8 +193,8 @@ type Outcome struct {
 	// Entry is the record written for this outcome; nil only when nothing
 	// was persisted (the unsupported-OS arm, which touches no file either).
 	Entry *SystemEntry
-	// AdminPlan is the plan file to apply, for NeedsAdmin.
-	AdminPlan string
+	// AdminPlan is the plan to apply, for NeedsAdmin.
+	AdminPlan AdminPlanRef
 }
 
 // Report is DeactivateSystemPAC's result.
@@ -188,8 +210,8 @@ type Report struct {
 	// Drift names a scope whose LIVE URL was not ours; left untouched rather
 	// than overwritten, and reported so a developer can see it.
 	Drift []string
-	// AdminPlan is the plan file to apply, for NeedsAdmin.
-	AdminPlan string
+	// AdminPlan is the plan to apply, for NeedsAdmin.
+	AdminPlan AdminPlanRef
 }
 
 // currentGOOS is a seam: sysmacos.go's and sysunsupported.go's logic are

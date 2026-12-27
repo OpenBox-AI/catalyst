@@ -65,7 +65,7 @@ func TestPathAliasRewritesOnlyMusePaths(t *testing.T) {
 		"/muse-code/telemetry/metrics": "/muse-code/telemetry/metrics",
 		"/muse-code/telemetry/logs/x":  "/muse-code/telemetry/logs/x",
 	} {
-		req := httptest.NewRequest(http.MethodPost, in, nil)
+		req := httptest.NewRequest(http.MethodPost, "http://"+DefaultAddr+in, nil)
 		h.ServeHTTP(httptest.NewRecorder(), req)
 		if seen != want {
 			t.Errorf("%s served as %s, want %s", in, seen, want)

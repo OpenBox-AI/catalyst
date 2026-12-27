@@ -37,6 +37,8 @@ cd "$(git rev-parse --show-toplevel)"
 # to `go list`, so a cached result could pass while the closure has changed.
 flags=(-race -count=1 -timeout 30m)
 by_test=(./cmd/openbox ./internal/adapters/common/hookflow ./internal/safety/atr)
+# Its tests allow five seconds to end a command that runs away, so nothing runs beside it.
+alone=internal/resources/manager
 
 # Seconds a test or package takes with -race, longest first. Only the balance
 # depends on these numbers: a name that is not listed still runs and counts as
@@ -239,6 +241,19 @@ echo "$group shard $index of $count: ${#mine[@]} of $(wc -l <<< "$all") entries"
 if [ -n "$pkg" ]; then
   go test "${flags[@]}" -run "^($(IFS='|'; echo "${mine[*]}"))\$" "$pkg"
 else
+  # Compile first: a branch that changes much compiles for minutes, and that would
+  # take the processor from tests that check how fast something happens.
+  go test "${flags[@]}" -c -o /dev/null "${mine[@]/#/./}"
+  failed=0
+  others=()
+  for p in "${mine[@]}"; do
+    if [ "$p" = "$alone" ]; then
+      go test "${flags[@]}" "./$p" || failed=1
+    else
+      others+=("./$p")
+    fi
+  done
   # go test starts packages in this order, so the long ones overlap.
-  go test "${flags[@]}" -p 2 "${mine[@]/#/./}"
+  [ ${#others[@]} -eq 0 ] || go test "${flags[@]}" -p 2 "${others[@]}" || failed=1
+  exit "$failed"
 fi

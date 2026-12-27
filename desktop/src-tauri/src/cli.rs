@@ -699,10 +699,11 @@ async fn run_cli_program(
     on_event: tauri::ipc::Channel<RunnerMessage>,
 ) -> Result<(), String> {
     let lines = on_event.clone();
+    let verb = crate::admin::command_name(&cmd.argv);
     let exit = runner
         .run(program, cmd, stdin, move |line| {
             // The only admin plans run_admin will accept are ones the CLI named.
-            plans.record_line(&line);
+            plans.record_line(&verb, &line);
             let _ = lines.send(RunnerMessage::Line { line });
         })
         .await

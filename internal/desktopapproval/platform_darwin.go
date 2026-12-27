@@ -1,7 +1,6 @@
 package desktopapproval
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"net"
@@ -41,42 +40,6 @@ func dynamicRequirement(ctx context.Context, pid int, requirement string) bool {
 		"-R="+requirement, strconv.Itoa(pid)).Run() == nil
 }
 
-func ownCDHash(ctx context.Context) string {
-	data, err := exec.CommandContext(ctx, "/usr/bin/codesign", "--display", "--verbose=4",
-		"+"+strconv.Itoa(os.Getpid())).CombinedOutput()
-	if err != nil {
-		return ""
-	}
-	lines := bufio.NewScanner(strings.NewReader(string(data)))
-	for lines.Scan() {
-		if hash, ok := strings.CutPrefix(lines.Text(), "CDHash="); ok && cdhashPattern.MatchString(hash) {
-			return hash
-		}
-	}
-	return ""
-}
-
-func trustedPeer(ctx context.Context, c *net.UnixConn, hash string) bool {
-	if !cdhashPattern.MatchString(hash) {
-		return false
-	}
-	raw, err := c.SyscallConn()
-	if err != nil {
-		return false
-	}
-	pid := 0
-	err = raw.Control(func(fd uintptr) {
-		cred, err := unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
-		if err == nil && cred.Uid == uint32(os.Getuid()) {
-			pid, _ = unix.GetsockoptInt(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERPID)
-		}
-	})
-	if err != nil || pid <= 0 {
-		return false
-	}
-	return dynamicRequirement(ctx, pid, `cdhash H"`+hash+`"`)
-}
-
 func showDialog(ctx context.Context, helper string, r request) bool {
 	requirement := DialogSigningRequirement()
 	// Validate the running process as well as the file so a path replacement
@@ -93,6 +56,11 @@ func showDialog(ctx context.Context, helper string, r request) bool {
 	if err := cmd.Start(); err != nil {
 		return false
 	}
+	// Checking the dialog by its pid is sound here, unlike checking a socket
+	// peer: the broker started this child and has not reaped it, so its pid
+	// cannot be reused until Wait, and nothing else can exec in its place.
+	// The check still catches a helper replaced on disk after the file
+	// check above.
 	trusted := dynamicRequirement(ctx, cmd.Process.Pid, requirement)
 	if !trusted {
 		_ = cmd.Process.Kill()

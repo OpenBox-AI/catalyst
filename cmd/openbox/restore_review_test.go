@@ -195,6 +195,34 @@ func TestRestoreInTheTerminalLeavesChangedFilesWhenDeclined(t *testing.T) {
 	}
 }
 
+// The desktop app starts the command with the null device as its input. That is
+// a character device but not a terminal: nobody can answer a question there, so
+// the digest is the developer's answer, and without one nothing is written.
+func TestRestoreWithTheNullDeviceAsInputDoesNotAsk(t *testing.T) {
+	work, _, snap := restoreFixture(t)
+	writeWork(t, work, "a.txt", "newer\n")
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { null.Close() })
+
+	var out, stderr bytes.Buffer
+	code := restoreMain([]string{snap.ID, "--overwrite-changed", "--json"}, null, &out, &stderr)
+	if code != exitUsage || !strings.Contains(stderr.String(), "--conflicts-digest") || readWork(t, work, "a.txt") != "newer\n" {
+		t.Fatalf("without a digest: %d %q %q", code, out.String(), stderr.String())
+	}
+
+	digest := previewDigest(t, snap.ID)
+	out.Reset()
+	stderr.Reset()
+	code = restoreMain([]string{snap.ID, "--overwrite-changed", "--conflicts-digest", digest, "--json"}, null, &out, &stderr)
+	d := decodeRestore(t, out.String())
+	if code != exitOK || stderr.Len() != 0 || d.Result == nil || d.Result.Safety == "" || readWork(t, work, "a.txt") != "one edited\n" {
+		t.Fatalf("with the digest: %d %q %q", code, out.String(), stderr.String())
+	}
+}
+
 // The text form says what it did: a dry run "would", a run "did", and a file
 // the snapshot did not have is "removed", not "restored".
 func TestRestorePrintsWhatItWouldDoAndWhatItDid(t *testing.T) {

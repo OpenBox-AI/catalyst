@@ -260,7 +260,11 @@ func appendProofs(ctx context.Context, in RuntimeATRInput, out *RuntimeATRDecisi
 	}
 	c.ReviewEffects = out.Coverage == "complete" && reviewNativeEffects(in, c)
 	findings, err := assemble.Scan(ctx, c)
-	if _, _, mcp := check.SplitMCP(in.Tool); err == nil && read == proofReadStructured && (mcp || in.pass.input.Lane == "mcp") {
+	if err != nil {
+		findings = nil
+	} else if _, _, mcp := check.SplitMCP(in.Tool); mcp || in.pass.input.Lane == "mcp" {
+		// The second reading only adds findings. When it fails, what the
+		// first one found still stands beside the failure.
 		if exact, ok := assemble.ClientCall(c); ok {
 			var more []decision.Finding
 			more, err = assemble.Scan(ctx, exact)
@@ -271,12 +275,16 @@ func appendProofs(ctx context.Context, in RuntimeATRInput, out *RuntimeATRDecisi
 			}
 		}
 	}
+	out.proofModes = make(map[string]string)
 	if err != nil {
-		out.proofModes = map[string]string{failed: in.pass.input.Modes[failed].Mode}
+		out.proofGap = true
+		out.proofModes[failed] = in.pass.input.Modes[failed].Mode
 		in.pass.add(decision.Finding{Source: "evaluation_failed", Check: failed, Class: "proof", Final: true})
-		return
+		if len(findings) == 0 {
+			return
+		}
 	}
-	out.proofMode, out.proofModes = devconfig.FirstNonEmpty(in.mode, settings.Enforce), make(map[string]string)
+	out.proofMode = devconfig.FirstNonEmpty(in.mode, settings.Enforce)
 	for _, f := range findings {
 		if threatOff && !slices.Contains(c.Packs, f.Check) {
 			continue

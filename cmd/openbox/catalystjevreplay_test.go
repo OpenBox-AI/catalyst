@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -466,14 +467,26 @@ type catalystReplayFixture struct {
 // blockPreviousDefaults locks at Block, in the fixture's managed
 // configuration, the checks that blocked by default before every check
 // defaulted to Warn, for a case about what a blocking check does.
-func (f catalystReplayFixture) blockPreviousDefaults(t *testing.T) {
+func (f catalystReplayFixture) blockPreviousDefaults(t *testing.T, more ...string) {
 	t.Helper()
 	managed := filepath.Join(f.root, "managed.json")
 	doc, err := os.ReadFile(managed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeAcceptanceFixture(t, managed, settingstest.WithLockedAtBlock(t, string(doc), settingstest.PreviousDefaultBlocks...), 0o600)
+	writeAcceptanceFixture(t, managed, settingstest.WithLockedAtBlock(t, string(doc), slices.Concat(settingstest.PreviousDefaultBlocks, more)...), 0o600)
+}
+
+// nativeShellPayload is a shell call as each client sends it. Muse's recorded
+// payload carries the working directory and a description.
+func nativeShellPayload(provider, command, dir string) map[string]any {
+	switch provider {
+	case "codex":
+		return map[string]any{"tool_name": "exec_command", "tool_input": map[string]any{"cmd": command, "workdir": dir}}
+	case "muse":
+		return map[string]any{"tool_name": "bash", "tool_input": map[string]any{"command": command, "description": "Run a command", "workdir": dir}}
+	}
+	return map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": command, "description": "Run a command"}}
 }
 
 func newCatalystReplayFixture(t *testing.T, bin, provider string, autonomous bool) catalystReplayFixture {

@@ -494,7 +494,7 @@ fn command(verb: &str, transaction: Option<&str>) -> crate::argv::Command {
     }
 }
 fn observe(app: &tauri::AppHandle, line: &str) {
-    app.state::<crate::admin::AdminPlans>().record_line(line);
+    app.state::<crate::admin::AdminPlans>().record_line("setup", line);
     let Ok(event) = serde_json::from_str::<Value>(line) else {
         return;
     };
@@ -692,7 +692,7 @@ pub(crate) async fn update_managed_engine(
     }
     #[cfg(target_os = "macos")]
     if let Some(plan) = result["plan_path"].as_str() {
-        match crate::admin::apply_engine_update(plan, recover).await {
+        match crate::admin::apply_engine_update(app, plan, recover).await {
             Ok(()) => finalize_plan(app, &runner, &program, plan, false).await?,
             Err(error) if !error.may_have_applied => {
                 let _ = std::fs::remove_file(plan);
@@ -1605,7 +1605,7 @@ async fn remove_admin_hooks(app: &tauri::AppHandle) -> Result<(), String> {
             setup_wording(std::env::consts::OS).hooks_approval
         ),
     );
-    let step = crate::admin::apply_hooks_plan(app, &plan, prompt_cancelled(app)).await;
+    let step = crate::admin::apply_hooks_plan(app, &plan, "remove_hooks", prompt_cancelled(app)).await;
     if matches!(&step, Err(e) if !e.may_have_applied) {
         return step.map_err(|e| e.message);
     }
@@ -1726,7 +1726,7 @@ async fn admin_step(
     let mut planned = PlannedAdminStep::default();
     let exit = runner
         .run(program, &plan_command, Some(phase.input().to_string()), |line| {
-            plans.record_line(&line);
+            plans.record_line("setup", &line);
             planned.read(&line);
         })
         .await;
@@ -1757,7 +1757,7 @@ async fn admin_step(
     if ask_before_admin_prompt(app, &phase).await != Some(true) {
         return AdminStepOutcome::failed("cancelled", "Administrator access was not given.", false);
     }
-    let step = crate::admin::apply_hooks_plan(app, &plan, prompt_cancelled(app)).await;
+    let step = crate::admin::apply_hooks_plan(app, &plan, "install_hooks", prompt_cancelled(app)).await;
     if let Err(e) = &step {
         if !e.may_have_applied {
             let mut out = AdminStepOutcome::failed(e.kind(), e.message.clone(), false);

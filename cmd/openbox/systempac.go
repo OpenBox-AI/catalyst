@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -93,12 +95,12 @@ func managedRootPEM() string {
 	return filepath.Join(filepath.Dir(devconfig.AdminEnginePath()), "relay", "root.pem")
 }
 
-func (a *app) finishRelayPlan(path string) error {
-	result, reason := elevateAdminApply(a, path)
+func (a *app) finishRelayPlan(plan activation.AdminPlanRef) error {
+	result, reason := elevateAdminApply(a, plan)
 	if result != elevationApplied {
 		return fmt.Errorf("Relay needs administrator approval. Retry from OpenBox. %s", reason)
 	}
-	if a.runAdminFinalize([]string{"--plan", path}) != exitOK {
+	if a.runAdminFinalize([]string{"--plan", plan.Path}) != exitOK {
 		return fmt.Errorf("Relay administrator step not confirmed")
 	}
 	return nil
@@ -263,6 +265,56 @@ func (a *app) deactivateSystemPAC(home string) (keepRecord bool) {
 			fmt.Fprintf(a.stderr, "warning: could not clear the system PAC record: %v\n", err)
 		}
 		return false
+	}
+}
+
+// errRelayStillRouted is live routing at the Relay, as opposed to a proxy state
+// that could not be read: an administrator step can clear the first.
+var errRelayStillRouted = errors.New("Relay still owns active routing. Restore proxy settings before stopping it")
+
+func relayRoutingClear(ctx context.Context) error {
+	states, err := activation.LiveSystemPAC(ctx, systemPACRunner)
+	if err != nil {
+		return err
+	}
+	for _, state := range states {
+		if state.Enabled && state.URL == systemPACURL(transport.DefaultAddr) {
+			return errRelayStillRouted
+		}
+	}
+	return nil
+}
+
+// relayTrustError lists every certificate and trust entry that needs a person
+// to establish who owns it before Relay cleanup may continue.
+type relayTrustError struct{ entries []string }
+
+func (e *relayTrustError) Error() string { return strings.Join(e.entries, "; ") }
+
+// relayResidue is what was checked about a Relay whose cleanup did not finish.
+type relayResidue struct {
+	// trust means certificate trust stopped the cleanup.
+	trust bool
+	// routing is nil when no proxy setting names Relay, errRelayStillRouted when
+	// one does, and any other error when the settings could not be read.
+	routing error
+}
+
+func (a *app) checkRelayResidue() *relayResidue {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var trust *relayTrustError
+	return &relayResidue{trust: errors.As(a.relayCleanupErr, &trust), routing: relayRoutingClear(ctx)}
+}
+
+func (r relayResidue) routingText() string {
+	switch {
+	case r.routing == nil:
+		return "The macOS system proxy does not point at Relay."
+	case errors.Is(r.routing, errRelayStillRouted):
+		return "The macOS system proxy is STILL ROUTED to Relay."
+	default:
+		return fmt.Sprintf("Proxy routing is UNKNOWN because the macOS proxy settings could not be read (%v).", r.routing)
 	}
 }
 
@@ -526,28 +578,38 @@ func manualOrFingerprint(entry *activation.SystemEntry, manual []string) []strin
 
 // adminCommand is the step the app runs as root, through the administrator
 // dialog, to apply plan; admin-finalize closes it afterwards.
-func adminCommand(plan string) []string {
-	return []string{"openbox", "admin-apply", "--plan", plan}
+func adminCommand(plan activation.AdminPlanRef) []string {
+	return append([]string{"openbox"}, adminApplyArgs(plan)...)
+}
+
+// adminApplyArgs is the admin-apply command line that applies plan and
+// nothing found in its place.
+func adminApplyArgs(plan activation.AdminPlanRef) []string {
+	return []string{"admin-apply", "--plan", plan.Path, "--plan-sha256", plan.SHA256, "--purpose", plan.Purpose}
+}
+
+// adminPlanNames is how the machine protocol names a plan to raise. The app
+// reads the plan itself: what a program in the developer's home says of it is
+// no evidence.
+func adminPlanNames(plan activation.AdminPlanRef) map[string]any {
+	return map[string]any{"plan": plan.Path, "command": adminCommand(plan)}
 }
 
 // Desktop runs the first named step, verifies it, then retries uninstall to
 // inventory what remains. Only that step may proceed under the lifecycle lock.
-func (a *app) adminPlanFields(fields map[string]any, plan string) {
+func (a *app) adminPlanFields(fields map[string]any, plan activation.AdminPlanRef) {
 	if s := a.protection; s != nil && s.Phase == "uninstalling" && s.AdminPlan == "" {
-		s.AdminPlan = plan
+		s.AdminPlan = plan.Path
 	}
-	fields["plan"] = plan
-	fields["command"] = adminCommand(plan)
-	fields["finalize"] = []string{"openbox", "admin-finalize", "--plan", plan}
+	maps.Copy(fields, adminPlanNames(plan))
+	fields["finalize"] = []string{"openbox", "admin-finalize", "--plan", plan.Path}
 }
 
 // adminStep adds the admin plan to a needs_admin step's fields and to the
 // run's follow-ups.
-func (a *app) adminStep(fields map[string]any, plan string) {
+func (a *app) adminStep(fields map[string]any, plan activation.AdminPlanRef) {
 	a.adminPlanFields(fields, plan)
-	a.followUp("admin", "approve the system proxy and CA trust change as an administrator", map[string]any{
-		"plan": plan, "command": adminCommand(plan),
-	})
+	a.followUp("admin", "approve the system proxy and CA trust change as an administrator", adminPlanNames(plan))
 }
 
 // planSystemPACDeactivation is deactivateSystemPAC without a terminal: the

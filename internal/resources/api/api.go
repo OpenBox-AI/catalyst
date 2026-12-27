@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 // Package api is the contract between the daemon and its clients: the CLI, the Claude Code
 // hook, the PATH shim, the MCP server and (through the CLI) the app.
 package api
@@ -14,7 +12,10 @@ import (
 
 // Version of the wire protocol. A client and a daemon with different versions refuse to talk
 // (the daemon answers 409), so an app update that has not restarted the daemon gets a clear
-// message instead of half-understood requests. Hooks fail open on it.
+// message instead of half-understood requests. Hooks fail open on it, and the hooks' engine is
+// replaced by an administrator step that can come long after the app's own update: raising this
+// for a change the hooks do not use would leave resource protection off until then. A lane
+// announces such a change in an answer instead (vaultlane.StatusResp.Offers).
 const Version = 2
 
 const VersionHeader = "X-OpenBox-Resources-API"
@@ -103,9 +104,32 @@ type Req struct {
 	// VaultShown is the request as the app showed it to you when you approved: the daemon
 	// gives nothing unless it is the request it holds.
 	VaultShown *model.VaultAsk `json:"vault_shown,omitempty"`
+	// Challenge is a fresh hex challenge for /vault/offer: the lane signs its offer over it.
+	Challenge string `json:"challenge,omitempty"`
+	// Sealed is an approval's secret (Material and VaultAccounts), sealed to the key the
+	// lane offered for that approval (see OfferFor). The lane takes a secret only sealed.
+	Sealed []byte `json:"sealed,omitempty"`
 }
 
-// Caller is who is really on the other end, as established from the peer PID.
+// SealedAnswer is the plaintext of Req.Sealed: the account's secret and the account as saved
+// beside it in the Keychain.
+type SealedAnswer struct {
+	Material      map[string]string    `json:"material,omitempty"`
+	VaultAccounts []model.VaultAccount `json:"vault_accounts,omitempty"`
+}
+
+// OfferResp is the lane's key for one held vault request: Key and Sig are the
+// approvalsig offer, signed over the client's challenge, the approval id, Key and Held.
+// Held is the request as the lane holds it (a model.VaultAsk), what the prompt shows.
+type OfferResp struct {
+	Key  []byte `json:"key"`
+	Sig  string `json:"sig"`
+	Held []byte `json:"held"`
+}
+
+// Caller is what the process table says about the other end. It is not an identity: on
+// macOS a socket's peer pid names whichever process last used the socket, as it is now. A
+// secret goes only sealed to a key the lane signed (OfferFor), never on the strength of it.
 type Caller struct {
 	PID      int    `json:"pid"`
 	AgentPID int    `json:"agent_pid,omitempty"`

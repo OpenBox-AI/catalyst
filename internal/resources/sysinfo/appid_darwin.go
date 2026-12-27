@@ -34,6 +34,12 @@ const (
 //     Catalyst; an install updated in place keeps it) or the bundle this daemon itself runs from;
 //   - both executables are validly signed by the team that signed this daemon. An unsigned
 //     daemon (a development build) cannot check this, and trusts the paths alone.
+//
+// This is a caller class, not an identity: the peer pid names whichever process last used the
+// socket, and anything the app starts as a direct child (an agent CLI) passes. It keeps agents
+// from using the app's routes by mistake; nothing secret goes to or comes from a caller on its
+// strength alone. Vault secrets go only sealed to a key the lane signs (api.OfferFor); the
+// resource manager's privileged actions are a named exception, to be signed in a follow-up.
 func AppCaller(procs map[int]*Proc, pid int) bool {
 	p := procs[pid]
 	if p == nil || p.Path == "" {

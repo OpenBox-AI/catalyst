@@ -653,6 +653,9 @@ func (a *app) verifySetup(selected []string) error {
 			if up, _ := portOccupied(telemetry.DefaultAddr); !up {
 				return errors.New("required telemetry service is not ready")
 			}
+			if telemetryListenerFn(telemetry.DefaultAddr) == listenerForeign {
+				return errors.New(foreignTelemetry(telemetry.DefaultAddr))
+			}
 		}
 	}
 	if entry, e := activation.LoadSystemEntry(a.homeDir()); e != nil {

@@ -106,8 +106,8 @@ func recordPlans(t *testing.T) *[][]string {
 	t.Helper()
 	var plans [][]string
 	prev := elevateFn
-	elevateFn = func(a *app, plan string) (elevation, string) {
-		ap, err := activation.LoadOwnAdminPlan(plan, a.homeDir())
+	elevateFn = func(a *app, plan activation.AdminPlanRef) (elevation, string) {
+		ap, err := activation.LoadOwnAdminPlan(plan.Path, a.homeDir())
 		if err != nil {
 			t.Fatalf("loading the plan: %v", err)
 		}

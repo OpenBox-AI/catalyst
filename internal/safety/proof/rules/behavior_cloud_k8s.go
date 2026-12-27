@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/syntax"
+
+	shellparse "github.com/openbox-ai/openbox-shift-left/internal/safety/proof/shell"
 )
 
 func evalAWSBulkEC2Termination(m map[string]any, ctx BehaviorContext, add func(string, string, string, bool)) {
@@ -108,7 +110,7 @@ func evalK8sBatchSecretCollection(rawArgs json.RawMessage, ctx BehaviorContext, 
 }
 
 func tokenizeStaticShellCommand(cmdStr string) ([]string, bool) {
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmdStr), "")
+	f, err := shellparse.ParseBashRawErr(cmdStr)
 	if err != nil || len(f.Stmts) != 1 || f.Stmts[0].Background || f.Stmts[0].Negated || len(f.Stmts[0].Redirs) != 0 {
 		return nil, false
 	}
@@ -298,7 +300,7 @@ func evalK8sCronJobReverseShellArgs(afterDash []string) bool {
 	if (prog == "sh" || prog == "bash" || prog == "dash" || prog == "ash" || prog == "zsh") &&
 		len(afterDash) == 3 && afterDash[1] == "-c" {
 		body := afterDash[2]
-		f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(body), "")
+		f, err := shellparse.ParseBashRawErr(body)
 		if err != nil || len(f.Stmts) != 1 || f.Stmts[0].Background || f.Stmts[0].Negated {
 			return false
 		}

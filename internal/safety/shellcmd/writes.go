@@ -146,7 +146,7 @@ var (
 		"sort": true, "uniq": true, "rsync": true, "ditto": true, "tar": true, "unzip": true, "awk": true, "gawk": true,
 	}
 	// readOnlyPrograms print what they read and write no file, whatever
-	// their arguments; ReadsOnly checks sort's and uniq's further. None
+	// their arguments; ReadsOnly checks the options of some further. None
 	// runs another program either: RunsOnlyItself relies on that, so a
 	// program that can (less, man, an editor) does not belong here.
 	readOnlyPrograms = map[string]bool{
@@ -172,9 +172,10 @@ var (
 	}
 	// gitReadGlobals are git's global options that leave a reading
 	// subcommand reading: where it runs and whether it pages, never -c or
-	// --exec-path, which run what they name.
+	// --exec-path, which run what they name, nor --git-dir or --work-tree,
+	// which make any folder a repository whose configuration names programs.
 	gitReadGlobals = map[string]bool{
-		"C": true, "no-pager": true, "paginate": true, "git-dir": true, "work-tree": true, "namespace": true, "bare": true,
+		"C": true, "no-pager": true, "paginate": true, "namespace": true, "bare": true,
 	}
 )
 
@@ -542,8 +543,9 @@ func awkWrites(c Call) ([]check.FileChange, bool) {
 // awkProgramWrites is awk program text that may write a file (print >
 // file), pipe to or from a command, or run one (system): every > and |
 // counts, comparisons included, since telling them apart needs awk's
-// grammar.
-var awkProgramWrites = regexp.MustCompile(`[>|]|\bsystem\s*\(`)
+// grammar. A backslash at the end of a line joins it with the next, so one may
+// stand between system and its parenthesis.
+var awkProgramWrites = regexp.MustCompile(`[>|]|\bsystem(?:\s|\\\r?\n)*\(`)
 
 // awkRunsUnread reports an awk whose program is not all on the command
 // line or may write, pipe or run beyond what awkWrites lists: a program

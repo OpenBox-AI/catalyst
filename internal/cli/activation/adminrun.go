@@ -115,7 +115,7 @@ func planSystemPACActivationDarwin(ctx context.Context, run Runner, plan Plan) (
 		return Outcome{}, err
 	}
 	return Outcome{Class: NeedsAdmin, Reason: "needs administrator approval", Manual: manualCommandsDarwin(),
-		Entry: entry, AdminPlan: written.Path}, nil
+		Entry: entry, AdminPlan: written.Ref()}, nil
 }
 
 // PlanSystemPACDeactivation is DeactivateSystemPAC without a terminal: the
@@ -160,20 +160,20 @@ func PlanSystemPACDeactivation(homeDir string, entry SystemEntry) (Report, error
 	if err != nil {
 		return Report{}, err
 	}
-	return Report{Class: NeedsAdmin, Reason: "needs administrator approval", Manual: manual, AdminPlan: written.Path}, nil
+	return Report{Class: NeedsAdmin, Reason: "needs administrator approval", Manual: manual, AdminPlan: written.Ref()}, nil
 }
 
 // PendingSystemPACPlan returns the live administrator plan or replaces an
 // expired or missing lifecycle plan from the same recorded routing facts.
-func PendingSystemPACPlan(homeDir string, entry SystemEntry, purpose string, now time.Time) (string, error) {
+func PendingSystemPACPlan(homeDir string, entry SystemEntry, purpose string, now time.Time) (AdminPlanRef, error) {
 	if _, err := hex.DecodeString(entry.AdminPlan); err != nil || len(entry.AdminPlan) != 32 {
-		return "", errors.New("activation: no pending administrator plan")
+		return AdminPlanRef{}, errors.New("activation: no pending administrator plan")
 	}
 	path := filepath.Join(AdminDir(homeDir), "plan-"+entry.AdminPlan+".json")
 	if plan, err := LoadOwnAdminPlan(path, homeDir); err == nil &&
 		plan.ID == entry.AdminPlan && plan.Purpose == purpose && plan.CheckFresh(now) == nil &&
 		(!entry.ManagedRelay || purpose != AdminPurposeActivate || ValidateManagedActivation(entry, plan) == nil) {
-		return path, nil
+		return plan.Ref(), nil
 	}
 	if purpose == AdminPurposeDeactivate {
 		report, err := PlanSystemPACDeactivation(homeDir, entry)
@@ -181,19 +181,19 @@ func PendingSystemPACPlan(homeDir string, entry SystemEntry, purpose string, now
 	}
 	if purpose != AdminPurposeActivate || !entry.Pending || (!entry.ManagedRelay && entry.CATrust == nil) ||
 		ValidateLoopbackPACURL(entry.PACURL) != nil || len(entry.Scopes) == 0 {
-		return "", errors.New("activation: cannot renew this administrator plan")
+		return AdminPlanRef{}, errors.New("activation: cannot renew this administrator plan")
 	}
 	// Keep the exact original PAC states while renewing the request.
 	ops := activationOps(entry)
 	plan, err := writeAdminPlanFn(homeDir, AdminPlan{Purpose: purpose, Ops: ops})
 	if err != nil {
-		return "", err
+		return AdminPlanRef{}, err
 	}
 	entry.AdminPlan = plan.ID
 	if err := persistSystemEntry(homeDir, &entry); err != nil {
-		return "", err
+		return AdminPlanRef{}, err
 	}
-	return plan.Path, nil
+	return plan.Ref(), nil
 }
 
 func activationOps(entry SystemEntry) []AdminOp {

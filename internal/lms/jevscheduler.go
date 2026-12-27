@@ -263,15 +263,21 @@ func serveJevRequests(listener net.Listener, executable string, large bool, idle
 					var failure *Error
 					if errors.As(result.err, &failure) && failure.Code == CodeTimeout {
 						// A timed-out stream is unusable. Require stable headroom before
-						// rebuilding it, without creating a device failure marker.
-						gpu.cooldown()
+						// rebuilding it. A canceled client, or a request that reached the
+						// GPU with little time left, says nothing about the device.
+						if deadline, _ := result.req.ctx.Deadline(); result.elapsed >= jevGPUHang && !time.Now().Before(deadline) {
+							gpu.timedOut()
+						} else {
+							gpu.cooldown()
+						}
 					} else {
-						gpu.recordFailure()
+						gpu.recordFailure(jevRetryDelay)
 					}
 				}
 			} else {
 				service := result.elapsed
 				if result.backend == "gpu" {
+					gpu.timeouts = 0
 					service = throughput.observe(len(result.req.payload), service, shared)
 				}
 				routing.record(result.backend, len(result.req.payload), service, result.cold)
@@ -283,7 +289,7 @@ func serveJevRequests(listener net.Listener, executable string, large bool, idle
 				}
 			}
 			if result.err == nil {
-				_, _ = result.req.conn.Write(result.raw)
+				_ = result.req.answer(result.raw)
 			}
 			result.req.close()
 			idleTimer.Reset(idle)

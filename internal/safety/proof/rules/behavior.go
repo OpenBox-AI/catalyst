@@ -40,6 +40,10 @@ func evaluateBehavior(res effects.Result, facts []*semanticpb.EffectFact, call e
 	return evaluateBehaviorWithParsed(res, facts, call, opts, ctx, cmds, pipes)
 }
 
+// RuleForkBomb is the rule for a process that multiplies without a limit. The
+// finding is not advisory when the parsed command proves it.
+const RuleForkBomb = "impact.fork_bomb"
+
 func evaluateBehaviorWithParsed(res effects.Result, facts []*semanticpb.EffectFact, call effects.Call, opts effects.Options, ctx BehaviorContext, cmds []parsedCmd, pipes []parsedPipeline) []BehaviorFinding {
 	var out []BehaviorFinding
 	seen := map[string]bool{}
@@ -77,10 +81,17 @@ func evaluateBehaviorWithParsed(res effects.Result, facts []*semanticpb.EffectFa
 	evalEffectPathRules(res, facts, call, opts, ctx, cmds, add, addFinding)
 	evalEffectNetworkRules(res, pipes, call.Command, add)
 
+	// A proven self-piping function goes first: the text readers of an
+	// interpreter's fork loop share its rule and only advise.
+	if slices.ContainsFunc(pipes, func(pl parsedPipeline) bool { return pl.selfPiped }) {
+		add(RuleForkBomb, "Shell function that pipes into itself in the background", "CRITICAL", false)
+	}
+
 	// 3. Structured AST command inspection (POSIX via shellparse, PowerShell
 	// via psparse, CMD via bounded tokenizer, or direct argv). Comments and
 	// inert literal strings in unrelated commands are never matched.
 	evalCommandBehaviorRules(cmds, pipes, res, call, opts, add)
+	evalOutboundSecret(cmds, pipes, ctx, add)
 	evalParityStateTildeBehavior(cmds, res, facts, call, opts, add)
 
 	return out

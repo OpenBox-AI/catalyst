@@ -22,9 +22,6 @@ import (
 func TestPersonalWarningsAndOrganizationBlocksRealBinary(t *testing.T) {
 	memhttptest.RequireBind(t)
 	dir := t.TempDir()
-	// The production CLI intentionally does not detach FinOps workers from a
-	// binary ending in .test. Keep this real process-boundary fixture on that
-	// supported test seam so no child can outlive a subtest's isolated home.
 	bin := filepath.Join(dir, "openbox-acceptance.test")
 	if out, err := exec.Command("go", "build", testBuildLdflags, "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build openbox: %v\n%s", err, out)
@@ -76,6 +73,8 @@ rules:
 `, 0o600)
 
 			home := filepath.Join(root, "home")
+			// Registered after the folder, so it runs before that is removed.
+			awaitHookChildrenOf(t, home)
 			config := filepath.Join(root, "dev.json")
 			enabled, disabled := true, false
 			if err := devconfig.WriteConfig(config, devconfig.Update{
@@ -186,6 +185,7 @@ rules:
 			fake := fakecore.NewReal(t, fakecore.Script{Verdicts: map[string]string{"org-call": blockVerdict}})
 			evalEnv(t, fake, root, filepath.Join(root, "spool"), fakecore.Posture{})
 			t.Setenv(devconfig.EnvFinops, "0")
+			awaitHookChildrenOf(t, os.Getenv(devconfig.EnvHome))
 			session := "organization-mixed-" + provider.name
 			start := fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"cwd":%q,"source":"startup"}`, session, root)
 			invokeAcceptanceHook(t, bin, provider.name, "SessionStart", start, nil, true)
@@ -213,6 +213,7 @@ func verifyPersonalVerdictTimeline(t *testing.T, bin, traceDir string, env map[s
 		argv := append([]string{"timeline", "--session-ref", findings[0].SessionRef, "--json"}, args...)
 		cmd := exec.CommandContext(t.Context(), bin, argv...)
 		cmd.Env = acceptanceEnv(env)
+		trackHookChildren(t, cmd)
 		data, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("read Timeline: %v (%s)", err, data)
@@ -254,6 +255,8 @@ func writeAcceptanceFixture(t *testing.T, path, body string, mode os.FileMode) {
 	}
 }
 
+// invokeAcceptanceHook runs one hook. The fixture must wait for the background
+// processes the hook starts (awaitHookChildrenOf).
 func invokeAcceptanceHook(t *testing.T, bin, provider, event, payload string, overrides map[string]string, managed bool) string {
 	t.Helper()
 	args := []string{"hook", provider}
@@ -264,6 +267,7 @@ func invokeAcceptanceHook(t *testing.T, bin, provider, event, payload string, ov
 	cmd := exec.CommandContext(t.Context(), bin, args...)
 	cmd.Env = acceptanceEnv(overrides)
 	cmd.Stdin = strings.NewReader(payload)
+	trackHookChildren(t, cmd)
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

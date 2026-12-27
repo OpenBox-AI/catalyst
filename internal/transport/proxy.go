@@ -105,7 +105,7 @@ func New(cfg Config, ca *CA, emitter gateway.Emitter, opts ...Option) (*Proxy, e
 	if ca.policy != nil {
 		rules := ca.policy.union(cfg.Providers)
 		p.cfg.Allowlist = NewAllowlistFromRules(rules...)
-		p.engine.NonproxyHandler = servePAC(pacBody(cfg.Addr, rules))
+		p.engine.NonproxyHandler = servePAC(cfg.Addr, pacBody(cfg.Addr, rules))
 	} else {
 		p.engine.NonproxyHandler = pacHandler(cfg.Addr, cfg.Providers)
 	}

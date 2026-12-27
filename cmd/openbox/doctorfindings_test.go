@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,31 @@ func TestAdminPendingFixNeverOffersAnExpiredPlan(t *testing.T) {
 
 	if got := adminPendingFix(home, "p1", nil, time.Now().Add(activation.AdminPlanMaxAge+time.Minute)); got != nil {
 		t.Fatalf("expired plan, no tool: fix = %+v, want none", got)
+	}
+}
+
+// Turning the relay off is finished by the command that asked for it. The app
+// raises a removal for no other, so doctor never hands it the plan itself.
+func TestAdminPendingFixFinishesARelayThatIsBeingTurnedOff(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("OPENBOX_HOME", filepath.Join(home, ".openbox"))
+	if _, err := activation.WriteAdminPlan(home, activation.AdminPlan{ID: "p1", Purpose: activation.AdminPurposeDeactivate,
+		Ops: []activation.AdminOp{{Kind: activation.AdminOpRestoreScope, Args: map[string]string{"service": "Wi-Fi"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	// A pause or an uninstall has its own way to finish.
+	if got := adminPendingFix(home, "p1", nil, time.Now()); got != nil {
+		t.Fatalf("relay not turned off: fix = %+v, want none", got)
+	}
+	if err := writeRelayConsent(relayDeclined); err != nil {
+		t.Fatal(err)
+	}
+	for _, tools := range [][]string{nil, {"claude-code"}} {
+		got := adminPendingFix(home, "p1", tools, time.Now())
+		if got == nil || got.PlanPath != "" || !got.NeedsAdmin || strings.Join(got.Argv, " ") != "openbox relay disable --json" {
+			t.Fatalf("tools %v: fix = %+v, want relay disable and no plan", tools, got)
+		}
 	}
 }
 

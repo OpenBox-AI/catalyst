@@ -30,11 +30,11 @@ var sidRE = regexp.MustCompile(`^S-1-[0-9]+(-[0-9]+)+$`)
 const maxGenerationsFile = 1 << 20
 
 // serveGenerations answers a generations request from the client process
-// pid, which the caller already checked is the signed engine: the state is
+// p, which the caller already checked is the signed engine: the state is
 // that process's Windows account's own, in a file beside the service key
 // that only the system account can open.
-func serveGenerations(pid uint32, req approvalRequest) approvalReply {
-	sid, err := processUserSID(pid)
+func serveGenerations(p windows.Handle, req approvalRequest) approvalReply {
+	sid, err := processUserSID(p)
 	if err != nil {
 		return approvalReply{Error: approvalErrUnavailable, Detail: "the client's account cannot be identified"}
 	}
@@ -76,13 +76,8 @@ func serveGenerations(pid uint32, req approvalRequest) approvalReply {
 	return answerGenerations(req, load, save)
 }
 
-// processUserSID is the account SID of process pid's token.
-func processUserSID(pid uint32) (string, error) {
-	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-	if err != nil {
-		return "", fmt.Errorf("cannot open the client process: %w", err)
-	}
-	defer windows.CloseHandle(p)
+// processUserSID is the account SID of process p's token.
+func processUserSID(p windows.Handle) (string, error) {
 	var tok windows.Token
 	if err := windows.OpenProcessToken(p, windows.TOKEN_QUERY, &tok); err != nil {
 		return "", fmt.Errorf("cannot open the client's token: %w", err)

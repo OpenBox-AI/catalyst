@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/conformance"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
@@ -43,8 +44,8 @@ func TestStandaloneDefaultActionReturnsRuleDenialToCurrentAgent(t *testing.T) {
 	runHook(t, "SessionEnd", `{"hook_event_name":"SessionEnd","session_id":"`+oldSID+`","cwd":"`+root+`","reason":"other"}`)
 	runHook(t, "SessionStart", `{"hook_event_name":"SessionStart","session_id":"`+newSID+`","cwd":"`+root+`","source":"clear"}`)
 
-	out := heldHook(t, standInBackendPatch(newSID, root, "call-default-1"))
-	if !conformance.ToolDenialAsksDeveloper(out, "C-2", "C-3") {
+	out, _ := runHook(t, "PreToolUse", standInBackendPatch(newSID, root, "call-default-1"))
+	if !conformance.ToolDenial(out, "C-2", "C-3", hookflowtest.OnlyCorrected) {
 		t.Fatalf("default Catalyst decision did not name the violated rules: %s", out)
 	}
 	if s, _ := constraints.Load(goalScope(t, newSID, root)); len(s.Pending) != 0 {
@@ -66,7 +67,7 @@ func TestStandaloneDefaultActionReturnsRuleDenialToCurrentAgent(t *testing.T) {
 // the real path. Codex has no file-read tool, so the credential read is the
 // shell read Codex would run.
 func TestStandaloneAcceptanceStandIn(t *testing.T) {
-	t.Run("pillar 1 demo: legacy rules hold each matched action", func(t *testing.T) {
+	t.Run("pillar 1 demo: legacy rules correct a matched action once", func(t *testing.T) {
 		standaloneHookEnv(t)
 		settingstest.LockAtBlock(t, settingstest.PreviousDefaultBlocks...)
 		armEgressTripwire(t)
@@ -94,10 +95,13 @@ func TestStandaloneAcceptanceStandIn(t *testing.T) {
 		}
 		goalScope(t, newSID, root)
 
-		for _, call := range []string{"call-p1-1", "call-p1-2"} {
-			out := heldHook(t, standInBackendPatch(newSID, root, call))
-			if !conformance.ToolDenialAsksDeveloper(out, "C-2", "C-3") {
-				t.Fatalf("extracted rules did not hold the edit: %s", out)
+		for i, call := range []string{"call-p1-1", "call-p1-2"} {
+			out, _ := runHook(t, "PreToolUse", standInBackendPatch(newSID, root, call))
+			if i == 0 && !conformance.ToolDenial(out, "C-2", "C-3", hookflowtest.OnlyCorrected) {
+				t.Fatalf("extracted rules did not correct the edit: %s", out)
+			}
+			if i > 0 && (!conformance.ContextOnlyToolAllow(out) || !strings.Contains(out, "The action proceeds with this warning.")) {
+				t.Fatalf("the repeated edit did not run with a warning: %s", out)
 			}
 		}
 		if state, _ := constraints.Load(goalScope(t, newSID, root)); len(state.Pending) != 0 {

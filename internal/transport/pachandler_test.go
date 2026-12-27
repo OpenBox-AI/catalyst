@@ -163,3 +163,21 @@ func TestNonproxyHandlerServesPACWithoutTouchingConnectOrRelay(t *testing.T) {
 	clientConn.Close()
 	<-done
 }
+
+// A name rebound to this computer must not read the proxy script.
+func TestPACHandlerRefusesAnotherHost(t *testing.T) {
+	h := pacHandler(DefaultAddr, []string{"claude-code"})
+	for host, want := range map[string]int{
+		DefaultAddr:            http.StatusOK,
+		"localhost:8790":       http.StatusOK,
+		"rebound.example:8790": http.StatusForbidden,
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/proxy.pac", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("Host %s = %d, want %d", host, rec.Code, want)
+		}
+	}
+}

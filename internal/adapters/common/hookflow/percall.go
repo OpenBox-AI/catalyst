@@ -109,6 +109,9 @@ type PerCallInput struct {
 	ruleCheckout string
 	// ReminderTurnID distinguishes parallel native turns sharing a Codex session.
 	ReminderTurnID string
+	// AnswerElsewhere is the adapter's text on how to get an answer for a
+	// held action when Scope keeps no question.
+	AnswerElsewhere string
 	// Only the native review path can deliver a reminder hold.
 	claimReminders bool
 }
@@ -1190,10 +1193,11 @@ func perCallFrameForState(in PerCallInput, s constraints.State, pc PerCallChange
 	if in.ruleCheckout != "" {
 		root = in.ruleCheckout
 	}
+	history, running := sessionCalls(s, root, in.ToolUseID)
 	call := celcheck.Call{
 		Input: checkinput.Build(checkinput.Params{Tool: in.Tool, ToolInput: in.Input, RepoRoot: root, Changes: changes,
-			Session: checkinput.Session{Goal: s.EffectiveGoal().Text}}),
-		Root: root, Changes: changes,
+			Session: checkinput.Session{Goal: s.EffectiveGoal().Text, History: history}}),
+		Root: root, Changes: changes, Running: running,
 	}
 	shape := callShape(call)
 	shape.MCP = in.MCP

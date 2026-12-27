@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -63,7 +64,7 @@ func startVaultLaneWithClient(t *testing.T, client *http.Client, team ...vaultla
 				return c
 			}
 			switch path { // what the desktop runs comes from the app; the rest from the agent
-			case "/vault/status", "/vault/answer", "/vault/accounts":
+			case "/vault/status", "/vault/offer", "/vault/answer", "/vault/accounts":
 				return vaultTestApp
 			}
 			return vaultTestAgent
@@ -358,4 +359,75 @@ type vaultTestNoDefault struct{}
 
 func (vaultTestNoDefault) HandleCtx(_ context.Context, path string, _ int, _ api.Req) (any, error) {
 	return nil, fmt.Errorf("vault test lane: no handler for %s", path)
+}
+
+// A lane still running from before the app's update does not say it offers
+// keys: the app asks for its restart, and prompts for and sends nothing.
+func TestVaultAnswerAsksForARestartOfAnOldLane(t *testing.T) {
+	v := startVaultLane(t)
+	real := vaultCall
+	t.Cleanup(func() { vaultCall = real })
+	vaultCall = func(path string, _ api.Req, out any, _ bool) error {
+		if path != "/vault/status" {
+			t.Errorf("called %s on an old lane", path)
+			return nil
+		}
+		return json.Unmarshal([]byte(`{"via_app":true,"approvals":[{"id":"a1","state":"pending","vault":{"account":"openai","kind":"api_key"}}]}`), out)
+	}
+	_, err := vaultAnswer(io.Discard, "a1", true, 0)
+	if !errors.Is(err, api.ErrVersion) || !strings.Contains(err.Error(), "restart the lane") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(v.prompts) != 0 {
+		t.Fatalf("prompted %d times", len(v.prompts))
+	}
+}
+
+// The app approves the request it listed. If the lane signed a different one (something on the
+// socket listed a narrower request), nothing is prompted for, read or sent.
+func TestVaultAnswerStopsWhenTheSignedRequestIsNotTheListedOne(t *testing.T) {
+	v := startVaultLaneWithClient(t, http.DefaultClient)
+	acct := model.VaultAccount{Name: "openai", Kind: model.VaultAPIKey, APIURL: "https://api.openai.com/v1", Scopes: []string{"full"}}
+	in, _ := json.Marshal(vaultSaved{Account: &acct, Material: map[string]string{"key": "k"}})
+	if code, out, errOut := runVaultCLI(t, string(in), "account", "save", "--json"); code != 0 {
+		t.Fatalf("save: %d %s %s", code, out, errOut)
+	}
+	// Without a wait the request stays open and nothing polls it while the test replaces vaultCall.
+	var waiting *stillWaiting
+	if _, err := vaultAsk(io.Discard, api.Req{Via: "cli", Account: "openai", Purpose: "delete every model"}, 0); !errors.As(err, &waiting) {
+		t.Fatalf("ask: %v", err)
+	}
+	var st vaultlane.StatusResp
+	if err := vaultCall("/vault/status", api.Req{}, &st, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Approvals) != 1 {
+		t.Fatalf("status %+v", st)
+	}
+	id := st.Approvals[0].ID
+	real := vaultCall
+	vaultCall = func(path string, req api.Req, out any, long bool) error {
+		err := real(path, req, out, long)
+		if s, ok := out.(*vaultlane.StatusResp); ok && path == "/vault/status" {
+			for _, a := range s.Approvals {
+				if a.Vault != nil {
+					a.Vault.Purpose = "list the models"
+				}
+			}
+		}
+		return err
+	}
+	t.Cleanup(func() { vaultCall = real })
+	v.mu.Lock()
+	before := len(v.prompts)
+	v.mu.Unlock()
+	if _, err := vaultAnswer(io.Discard, id, true, 0); err == nil || !strings.Contains(err.Error(), "not the one listed") {
+		t.Fatalf("answered a request other than the one listed: %v", err)
+	}
+	v.mu.Lock()
+	prompts := len(v.prompts) - before
+	v.mu.Unlock()
+	if prompts != 0 {
+		t.Fatalf("prompted %d times for a request other than the one listed", prompts)
+	}
 }

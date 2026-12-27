@@ -93,6 +93,22 @@ session state and is not sent to your organization or a model. It holds at most 
 entries. Entries expire after 24 hours or when the session ends. An allowed
 action that has not finished waits under a digest of the tool call's identifier.
 No setting turns the list off.
+Commands and paths are kept only for [rules that read them](#earlier-actions-for-rules).
+
+## Earlier actions for rules
+
+An exact rule can read earlier actions of the session, such as "run the tests
+before committing". Only a session with such an active rule keeps them, from
+the first action that is allowed while the rule is active until the session ends.
+An entry has the tool, the kind of action and its target: the command, file
+path, URL or search pattern. The text is kept only when no secret is found in it
+and it is at most 4 KiB. A private action, an action with content capture off and
+one in a session excluded from recording keep the tool and kind without the text.
+Secret detection can miss a value. The entries stay on this machine in the
+plaintext session state and are not sent to your organization or a model. The state holds at
+most 200 of them and 128 KiB of text. Entries expire after 24 hours or when the
+session ends. To stop keeping them, remove the rule and start a new session.
+Design record
 
 ## Rule follow-through records
 

@@ -5,6 +5,7 @@
 package facts
 
 import (
+	"net/netip"
 	"strings"
 	"sync"
 
@@ -366,4 +367,64 @@ func staticOperands(words []string) []string {
 		}
 	}
 	return out
+}
+
+// OutsideDestinations are the other computers that one network command reaches,
+// by the destinations and the route that its own reader found. known is false
+// when no reader names a destination.
+func OutsideDestinations(argv []string) (hosts []string, known bool) {
+	if len(argv) == 0 {
+		return nil, false
+	}
+	read := Analyze(Input{Tool: "bash", Argv: cloneSlice(argv)})
+	for _, network := range read.Network {
+		known = true
+		if host := firstNonEmpty(network.NormalizedHost, network.Host); network.Scope != NetworkScopeLoopback && !localHostName(host) {
+			hosts = appendHost(hosts, host)
+		}
+	}
+	if known && isCurlProgram(argv[0]) {
+		for _, option := range parseCurlArgv(argv).Options {
+			if host := curlRouteHost(option.Canonical, option.Value); option.Role == curlOptionNetworkOverride && !localHostName(host) {
+				hosts = appendHost(hosts, host)
+			}
+		}
+	}
+	return hosts, known
+}
+
+// curlRouteHost is the host that a curl route option sends the request to, or
+// localhost for an option that names none.
+func curlRouteHost(option, value string) string {
+	switch option {
+	case "--proxy", "--preproxy", "--proxy1.0", "--socks4", "--socks4a", "--socks5", "--socks5-hostname":
+		if !strings.Contains(value, "://") {
+			value = "http://" + value
+		}
+		if host, ok := urlOperandHost(value); ok {
+			return host
+		}
+	case "--resolve", "--connect-to":
+		// Both name the host after the first two fields.
+		if fields := strings.SplitN(value, ":", 3); len(fields) == 3 && fields[2] != "" {
+			host := fields[2]
+			if strings.HasPrefix(host, "[") {
+				host, _, _ = strings.Cut(host, "]")
+			} else if strings.Count(host, ":") == 1 {
+				host, _, _ = strings.Cut(host, ":")
+			}
+			return host
+		}
+	}
+	return "localhost"
+}
+
+// localHostName reports a name or an address of this computer.
+func localHostName(host string) bool {
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && (addr.Unmap().IsLoopback() || addr.IsUnspecified())
 }

@@ -8,6 +8,7 @@
 #endif
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <iterator>
@@ -57,6 +58,37 @@ bool observe_gpu(ggml_tensor *tensor, bool ask, void *) {
     return false; // Observe only. Never request a synchronization or tensor readback.
 }
 #endif
+
+// A Windows PC can have several adapters. Use exactly one, because llama.cpp
+// otherwise splits the model across all of them. Integrated graphics share
+// system memory with the CPU scorer, and their speed is not measured.
+struct Adapter {
+    bool discrete;
+    uint64_t free, total;
+};
+constexpr uint64_t adapter_memory = 3ull << 30; // Weights, context and compute buffers.
+
+// The discrete adapter with the most memory, or count when none has room.
+constexpr size_t choose_adapter(const Adapter *adapters, size_t count) {
+    size_t best = count;
+    for (size_t i = 0; i < count; ++i) {
+        if (adapters[i].discrete && adapters[i].free >= adapter_memory &&
+            (best == count || adapters[i].total > adapters[best].total)) {
+            best = i;
+        }
+    }
+    return best;
+}
+
+// Every build of every target checks the choice.
+constexpr uint64_t gib = 1ull << 30;
+constexpr Adapter several[] = {{false, 32 * gib, 32 * gib}, {true, 7 * gib, 8 * gib}, {true, 15 * gib, 16 * gib}, {true, 15 * gib, 16 * gib}};
+constexpr Adapter busy[] = {{true, 2 * gib, 24 * gib}, {true, 3 * gib, 4 * gib}};
+static_assert(choose_adapter(several, 4) == 2, "use the first discrete adapter with the most memory");
+static_assert(choose_adapter(several, 1) == 1, "leave integrated graphics to the CPU scorer");
+static_assert(choose_adapter(busy, 2) == 1, "skip an adapter without free memory");
+static_assert(choose_adapter(busy, 1) == 1, "use the CPU scorer when no adapter has room");
+static_assert(choose_adapter(nullptr, 0) == 0, "use the CPU scorer without an adapter");
 
 Context new_context(llama_model *model, bool large, bool gpu, bool overflow) {
     auto params = llama_context_default_params();
@@ -203,22 +235,18 @@ int main(int argc, char **argv) {
         auto params = llama_model_default_params();
 #ifdef OPENBOX_JEV_GPU
         if (!large || !llama_supports_gpu_offload()) return 1;
-#ifdef OPENBOX_JEV_DEVICES
-        // Never split a model across a qualified adapter and an untested one.
-        const std::string allowed = std::string(",") + OPENBOX_JEV_DEVICES + ",";
-        ggml_backend_dev_t selected[] = {nullptr, nullptr};
-        for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+#ifdef OPENBOX_JEV_VULKAN
+        // The engine then checks this adapter's answers before trusting it.
+        std::vector<Adapter> adapters(ggml_backend_dev_count());
+        for (size_t i = 0; i < adapters.size(); ++i) {
             auto device = ggml_backend_dev_get(i);
-            auto type = ggml_backend_dev_type(device);
-            if (type != GGML_BACKEND_DEVICE_TYPE_GPU && type != GGML_BACKEND_DEVICE_TYPE_IGPU) continue;
-            const std::string name = ggml_backend_dev_description(device);
-            if (!name.empty() && name.find(',') == std::string::npos &&
-                allowed.find("," + name + ",") != std::string::npos) {
-                selected[0] = device;
-                break;
-            }
+            size_t free = 0, total = 0;
+            ggml_backend_dev_memory(device, &free, &total);
+            adapters[i] = {ggml_backend_dev_type(device) == GGML_BACKEND_DEVICE_TYPE_GPU, free, total};
         }
-        if (!selected[0]) return 1;
+        const auto chosen = choose_adapter(adapters.data(), adapters.size());
+        if (chosen == adapters.size()) return 1;
+        ggml_backend_dev_t selected[] = {ggml_backend_dev_get(chosen), nullptr};
         params.devices = selected;
 #endif
         params.n_gpu_layers = 999;

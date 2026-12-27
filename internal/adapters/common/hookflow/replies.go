@@ -12,6 +12,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/orgconstraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/promptorigin"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/allow"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/check"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/store"
@@ -42,6 +43,24 @@ type ReplyInput struct {
 	Start time.Time
 }
 
+// reminderTag is an opening or closing system-reminder tag.
+var reminderTag = regexp.MustCompile(`(?i)</?system-reminder\b`)
+
+// TypedPrompt is what the developer typed in a prompt the adapter reported
+// as typed: the prompt without the notes an app put in front of it. Every
+// reader of a reply or a goal uses it. The safety scan, content capture and
+// the origin check read the raw prompt, since the model reads it too. When a
+// reminder tag is left, a note may have closed itself early and what follows
+// it may be the note's own text, so the raw prompt is returned: it starts
+// with the note and is no reply.
+func TypedPrompt(prompt string) string {
+	typed := promptorigin.TypedText(prompt)
+	if reminderTag.MatchString(typed) {
+		return prompt
+	}
+	return typed
+}
+
 // RouteReply consumes the developer's replies in one place, in this order:
 // a local acknowledgement (`ack C-n`, `ack drift`, `ack reuse`), an org
 // acknowledgement (`ack|feedback O-n`), then a safety reply (`allow S-n`).
@@ -57,6 +76,7 @@ func RouteReply(stdout io.Writer, logger *log.Logger, in ReplyInput) (handled bo
 	if !in.DeveloperTyped {
 		return false
 	}
+	in.Prompt = TypedPrompt(in.Prompt)
 	// Drift confirmations continue through prompt gates, then reach the agent.
 	_, _, _, driftProblem := constraints.ParseDriftReply(in.Prompt)
 	driftReply := driftProblem == "" || driftProblem == constraints.DriftTooLong
@@ -174,6 +194,7 @@ func normaliseNumber(digits string) string {
 // instead of transmitting. Keep its content private in OpenBox's evidence
 // without consuming the developer's native prompt or applying a grant.
 func IsLegacyApprovalReply(prompt string) bool {
+	prompt = TypedPrompt(prompt)
 	if _, _, ok := ParseAskReply(prompt); ok || constraints.LooksLikeAck(prompt) {
 		return true
 	}

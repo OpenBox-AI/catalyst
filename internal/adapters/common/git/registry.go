@@ -90,6 +90,16 @@ type RunRecord struct {
 	UpdatedAt     int64  `json:"updated_at"` // unix nanoseconds; the bump's own clock read
 }
 
+func init() {
+	hookflow.RunIDIn = func(sessionDir, sessionID string) string {
+		rec, err := RunStore{Dir: RunDir(sessionDir)}.Read(sessionID)
+		if err != nil {
+			return ""
+		}
+		return rec.RunID
+	}
+}
+
 // RunDir is where run records live: a SUBDIRECTORY of the session registry,
 // never a flat sibling. SessionResolver.resolveFromRegistry (session.go:139)
 // scans every *.json directly under DefaultSessionDir() and unmarshals each

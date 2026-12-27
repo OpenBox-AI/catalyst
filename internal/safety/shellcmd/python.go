@@ -15,9 +15,10 @@ import (
 // when
 //   - it imports only the modules pyModules lists, and uses of os, shutil,
 //     sys, io and pathlib only the attributes listed there;
-//   - it uses none of pyBanned (exec, eval, getattr, ...), no dunder name but
-//     the harmless ones, and no module or write function except by calling
-//     it (a module or open bound to another name could be called unseen);
+//   - every builtin it names is one pyKnown lists, and every attribute is
+//     one pyAttrs lists or one it defines: any other may do anything;
+//   - it uses no module or write function except by calling it (a module or
+//     open bound to another name could be called unseen);
 //   - every write it makes (open in a write mode, a pathlib write method,
 //     os and shutil writes) has a target the reading resolves to literal
 //     paths: a string, a name every binding of which resolves, Path(...),
@@ -55,23 +56,22 @@ func pythonProgram(c Call) (code string, ok bool) {
 	return "", false
 }
 
-// pythonArgv is sys.argv of the inline program: "-c" or "-", then the
-// call's operands after the program; "" stands for a word that is not
+// pythonArgv is sys.argv of the inline program: "-c" or "-", then every
+// word after the program, options too; "" stands for a word that is not
 // literal.
 func pythonArgv(c Call) []string {
-	argv := []string{"-"}
-	ops := c.Operands
-	if len(c.FlagArgs["c"]) > 0 {
-		argv[0] = "-c"
-	} else if len(ops) > 0 && ops[0] == "-" {
-		ops = ops[1:]
+	argv, program := []string{"-"}, len(c.Argv)
+	if idx := c.FlagArgIndexes("c"); len(idx) > 0 {
+		argv[0], program = "-c", idx[0]
+	} else if len(c.opIdx) > 0 {
+		program = c.opIdx[0]
 	}
-	first := len(c.Operands) - len(ops)
-	for i, op := range ops {
-		if !c.OperandLiteral(first + i) {
-			op = ""
+	for i := program + 1; i < len(c.Argv); i++ {
+		word := c.Argv[i]
+		if c.nonLit[i] {
+			word = ""
 		}
-		argv = append(argv, op)
+		argv = append(argv, word)
 	}
 	return argv
 }
@@ -128,62 +128,6 @@ func InlineReads(c Call) (paths []string, placed bool) {
 	return paths, true
 }
 
-// pyModules are the modules a readable program may import. A module with a
-// nil table is pure (no attribute writes a file or runs anything); the
-// others list the attributes a program may use, by what each does.
-var pyModules = map[string]map[string]pyAPI{
-	"os":           pyOS,
-	"os.path":      nil,
-	"posixpath":    nil,
-	"shutil":       pyShutil,
-	"sys":          pySys,
-	"io":           {"open": {kind: pyOpen}, "StringIO": {}, "BytesIO": {}, "TextIOWrapper": {}, "SEEK_SET": {}, "SEEK_END": {}, "SEEK_CUR": {}},
-	"pathlib":      {"Path": {kind: pyPathType}, "PurePath": {kind: pyPathType}, "PosixPath": {kind: pyPathType}, "PurePosixPath": {kind: pyPathType}},
-	"json":         nil,
-	"re":           nil,
-	"collections":  nil,
-	"itertools":    nil,
-	"functools":    nil,
-	"textwrap":     nil,
-	"glob":         nil,
-	"fnmatch":      nil,
-	"hashlib":      nil,
-	"base64":       nil,
-	"binascii":     nil,
-	"datetime":     nil,
-	"time":         nil,
-	"math":         nil,
-	"statistics":   nil,
-	"string":       nil,
-	"difflib":      nil,
-	"pprint":       nil,
-	"typing":       nil,
-	"dataclasses":  nil,
-	"enum":         nil,
-	"random":       nil,
-	"uuid":         nil,
-	"struct":       nil,
-	"copy":         nil,
-	"operator":     nil,
-	"heapq":        nil,
-	"bisect":       nil,
-	"decimal":      nil,
-	"fractions":    nil,
-	"unicodedata":  nil,
-	"html":         nil,
-	"csv":          nil,
-	"shlex":        nil,
-	"tomllib":      nil,
-	"zlib":         nil,
-	"hmac":         nil,
-	"secrets":      nil,
-	"calendar":     nil,
-	"keyword":      nil,
-	"traceback":    nil,
-	"urllib.parse": nil,
-	"__future__":   nil,
-}
-
 // pyKind is what an attribute of a listed module does.
 type pyKind uint8
 
@@ -232,16 +176,6 @@ var pySys = map[string]pyAPI{
 	"setrecursionlimit": {}, "flags": {}, "float_info": {}, "implementation": {},
 }
 
-// pyBanned are builtins that run code, reach any attribute or module, or
-// hand out the interpreter's namespaces.
-var pyBanned = map[string]bool{
-	"exec": true, "eval": true, "compile": true, "__import__": true, "getattr": true, "setattr": true, "delattr": true,
-	"globals": true, "locals": true, "vars": true, "breakpoint": true, "help": true,
-}
-
-// pyDunders are the dunder names a readable program may use.
-var pyDunders = map[string]bool{"__name__": true, "__main__": true, "__file__": true, "__doc__": true, "__init__": true, "__version__": true}
-
 // pyPathWrites are the pathlib methods that write their receiver: the
 // methods of the same name on other types (str.replace) take a different
 // number of arguments (pathWriteCall).
@@ -270,6 +204,8 @@ type pyReader struct {
 	// were bound some way the reader does not follow.
 	binds map[string][][]pyTok
 	loose map[string]bool
+	// attrs are the attributes the program itself assigns or declares.
+	attrs map[string]bool
 	// params lists, per name, each function parameter it is: its value is
 	// what every call of the function passes there.
 	params map[string][]pyParam
@@ -301,11 +237,12 @@ func readPython(code, home string, argv []string) (*pyReader, bool) {
 		return nil, false
 	}
 	r := &pyReader{toks: toks, home: home, mods: map[string]string{}, funcs: map[string]string{},
-		binds: map[string][][]pyTok{}, loose: map[string]bool{}, imports: make([]bool, len(toks)),
+		binds: map[string][][]pyTok{}, loose: map[string]bool{}, attrs: map[string]bool{}, imports: make([]bool, len(toks)),
 		params: map[string][]pyParam{}, argv: argv}
 	if !r.statements() {
 		return nil, false
 	}
+	r.innerBindings()
 	// A module or imported function bound again (os = ..., def Path(...))
 	// is no longer what the table says it is.
 	for _, names := range []map[string]string{r.mods, r.funcs} {
@@ -371,9 +308,26 @@ func (r *pyReader) statement(s []pyTok) bool {
 		return true
 	}
 	if s[0].is(pyName, "async") {
-		s = s[1:]
+		if s = s[1:]; len(s) == 0 {
+			return false
+		}
+	}
+	if bindsLate(s) {
+		return false
 	}
 	switch {
+	case (s[0].is(pyName, "match") || s[0].is(pyName, "case")) && topLevelIndex(s, ":") > 1:
+		return false // a pattern binds names this reader does not follow
+	case s[0].is(pyName, "class"):
+		end := min(len(s), 2)
+		if len(s) > 2 && s[2].is(pyOp, "[") { // class C[T]
+			end = matchForward(s, 2) + 1
+		}
+		if end < 2 {
+			return false
+		}
+		r.looseNames(s[1:end])
+		return true
 	case s[0].is(pyName, "import"):
 		return r.importNames(s[1:])
 	case s[0].is(pyName, "from"):
@@ -408,7 +362,9 @@ func (r *pyReader) statement(s []pyTok) bool {
 	// but each name in it is loose.
 	parts := splitTop(s, "=")
 	if len(parts) < 2 {
-		r.walrus(s)
+		if len(s) > 1 && s[0].kind == pyName && s[1].is(pyOp, ":") { // x: str
+			r.attrs[s[0].val] = true
+		}
 		return true
 	}
 	value := parts[len(parts)-1]
@@ -422,8 +378,64 @@ func (r *pyReader) statement(s []pyTok) bool {
 		}
 		r.looseTargets(target)
 	}
-	r.walrus(s)
 	return true
+}
+
+// innerBindings marks loose each name an expression binds: a comprehension's
+// targets, a lambda's parameters and a name before :=. It also collects the
+// attributes the program assigns (x.y = ...).
+func (r *pyReader) innerBindings() {
+	depth := 0
+	for i, t := range r.toks {
+		switch {
+		case t.kind == pyOp && strings.Contains("([{", t.val):
+			depth++
+		case t.kind == pyOp && strings.Contains(")]}", t.val):
+			depth--
+		case t.is(pyOp, ":=") && i > 0:
+			r.looseTargets(r.toks[i-1 : i])
+		case t.is(pyName, "for") && depth > 0:
+			if n := slices.IndexFunc(r.toks[i:], func(t pyTok) bool { return t.is(pyName, "in") }); n > 0 {
+				r.looseTargets(r.toks[i+1 : i+n])
+			}
+		case t.is(pyName, "lambda"):
+			if end := topLevelIndex(r.toks[i+1:], ":"); end > 0 {
+				for _, param := range splitTop(r.toks[i+1:i+1+end], ",") {
+					for len(param) > 0 && param[0].kind == pyOp { // *args, **kw
+						param = param[1:]
+					}
+					if len(param) > 0 {
+						r.looseNames(param[:1])
+					}
+				}
+			}
+		case t.kind == pyName && i > 0 && r.toks[i-1].is(pyOp, ".") && i+1 < len(r.toks) &&
+			r.toks[i+1].kind == pyOp && strings.HasSuffix(r.toks[i+1].val, "=") && !pyCompare[r.toks[i+1].val]:
+			r.attrs[t.val] = true
+		}
+	}
+}
+
+// topLevelIndex is the index of the first operator op outside any bracket of
+// s, or -1.
+func topLevelIndex(s []pyTok, op string) int {
+	if head := splitTop(s, op)[0]; len(head) < len(s) {
+		return len(head)
+	}
+	return -1
+}
+
+// bindsLate reports a statement with a keyword that binds names after its
+// start, where the reader does not look for it: a form of Python it does not
+// know (lazy import x). A name it missed would pass for an undefined one.
+func bindsLate(s []pyTok) bool {
+	for _, word := range []string{"import", "def", "class", "for", "with", "except", "global", "nonlocal"} {
+		if topLevel(s[1:], pyName, word) && !(word == "import" && s[0].is(pyName, "from")) {
+			return true
+		}
+	}
+	return topLevel(s[1:], pyName, "as") && !slices.ContainsFunc([]string{"import", "from", "with", "except"},
+		func(word string) bool { return s[0].is(pyName, word) })
 }
 
 // pyCompare are the operators ending in = that assign nothing.
@@ -556,22 +568,18 @@ func (r *pyReader) looseNames(s []pyTok) {
 	}
 }
 
-// walrus marks each name bound with := loose.
-func (r *pyReader) walrus(s []pyTok) {
-	for i := 1; i < len(s); i++ {
-		if s[i].is(pyOp, ":=") && s[i-1].kind == pyName {
-			r.loose[s[i-1].val] = true
-		}
-	}
-}
-
 // asNames marks each name after as loose: a with's handle or an
 // exception, never a path.
 func (r *pyReader) asNames(s []pyTok) {
 	for i := 0; i+1 < len(s); i++ {
-		if s[i].is(pyName, "as") {
-			r.looseTargets(s[i+1 : i+2])
+		if !s[i].is(pyName, "as") {
+			continue
 		}
+		end := i + 2
+		if s[i+1].is(pyOp, "(") || s[i+1].is(pyOp, "[") { // as (a, b)
+			end = max(end, matchForward(s, i+1)+1)
+		}
+		r.looseTargets(s[i+1 : end])
 	}
 }
 
@@ -753,15 +761,38 @@ func (r *pyReader) importNames(s []pyTok) bool {
 		}
 		switch {
 		case as != "":
-			r.mods[as] = name
+			if !r.importAs(as, as == name, name, r.mods) {
+				return false
+			}
 		default:
 			top, _, _ := strings.Cut(name, ".")
 			if _, ok := pyModules[top]; !ok {
 				return false
 			}
-			r.mods[top] = top
+			if !r.importAs(top, true, top, r.mods) {
+				return false
+			}
 		}
 	}
+	return true
+}
+
+// importAs records in names, r.mods or r.funcs, that an import binds name to
+// what full names. A name has one meaning in the whole program here, so an
+// import cannot take one that means something else before it runs: another
+// import's, a builtin's that the reader follows, or, under an alias (own is
+// false), any builtin's.
+func (r *pyReader) importAs(name string, own bool, full string, names map[string]string) bool {
+	followed := name == "open" && full != "io.open" || name == "type" || pyBanned[name] || pyOld[name]
+	if followed || pyKnown[name] && !own {
+		return false
+	}
+	for _, had := range []string{r.mods[name], r.funcs[name]} {
+		if had != "" && had != full {
+			return false
+		}
+	}
+	names[name] = full
 	return true
 }
 
@@ -795,15 +826,17 @@ func (r *pyReader) fromImport(s []pyTok) bool {
 			alias = attr
 		}
 		if _, sub := pyModules[mod+"."+attr]; sub {
-			r.mods[alias] = mod + "." + attr
-			continue
-		}
-		if table != nil {
-			if _, ok := table[attr]; !ok {
+			if !r.importAs(alias, alias == attr, mod+"."+attr, r.mods) {
 				return false
 			}
+			continue
 		}
-		r.funcs[alias] = mod + "." + attr
+		if _, ok := table[attr]; !ok {
+			return false
+		}
+		if !r.importAs(alias, alias == attr, mod+"."+attr, r.funcs) {
+			return false
+		}
 	}
 	return true
 }
@@ -832,25 +865,52 @@ func dotted(s []pyTok) (name, as string) {
 	return b.String(), ""
 }
 
+// bound reports a name the program itself binds.
+func (r *pyReader) bound(name string) bool {
+	return r.loose[name] || r.binds[name] != nil || r.params[name] != nil
+}
+
+// dunder reports a name Python keeps for itself (__builtins__, __class__).
+func dunder(name string) bool {
+	return strings.HasPrefix(name, "__") && strings.HasSuffix(name, "__")
+}
+
+// undefined reports a name that no builtin has and nothing in the program
+// binds. Python stops where it is used, with a NameError: it is never called
+// and has no attributes.
+func (r *pyReader) undefined(name string) bool {
+	return !r.bound(name) && r.mods[name] == "" && r.funcs[name] == "" && !pyKnown[name] && !pyBanned[name] && !pyOld[name] &&
+		name != "open" && name != "type"
+}
+
 // uses checks every name the program uses and collects its writes.
 func (r *pyReader) uses() bool {
+	depth := 0
 	for i := 0; i < len(r.toks); i++ {
 		t := r.toks[i]
+		switch {
+		case t.kind == pyOp && strings.Contains("([{", t.val):
+			depth++
+		case t.kind == pyOp && strings.Contains(")]}", t.val):
+			depth--
+		}
 		if t.kind != pyName || r.imports[i] {
 			continue
 		}
-		attr := i > 0 && r.toks[i-1].is(pyOp, ".")
-		if strings.HasPrefix(t.val, "__") && strings.HasSuffix(t.val, "__") && !pyDunders[t.val] {
-			return false
-		}
-		if attr {
-			if !r.method(i) {
+		if i > 0 && r.toks[i-1].is(pyOp, ".") {
+			if !r.attribute(i) {
 				return false
 			}
 			continue
 		}
+		if depth > 0 && i+1 < len(r.toks) && r.toks[i+1].is(pyOp, "=") && (r.toks[i-1].is(pyOp, "(") || r.toks[i-1].is(pyOp, ",")) {
+			continue // a keyword argument's name
+		}
 		if pyBanned[t.val] {
 			return false
+		}
+		if dunder(t.val) && !pyKnown[t.val] && !(i > 0 && r.toks[i-1].is(pyName, "def")) && !(i+1 < len(r.toks) && r.toks[i+1].is(pyOp, "=")) {
+			return false // more than a class's own method or setting
 		}
 		called := i+1 < len(r.toks) && r.toks[i+1].is(pyOp, "(")
 		switch mod, isMod := r.mods[t.val]; {
@@ -868,9 +928,84 @@ func (r *pyReader) uses() bool {
 			if !called || !r.openCall(i+1, nil) {
 				return false
 			}
+		case t.val == "type" && (called || !r.bound("type")):
+			if !called || !r.typeCall(i) {
+				return false
+			}
+		case pyOld[t.val] && !r.bound(t.val):
+			return false
 		}
 	}
 	return true
+}
+
+// typeCall reports a type(x) at i whose result is only shown, named or
+// compared. The class of an open file opens another when it is called, so one
+// that goes anywhere else cannot be followed.
+func (r *pyReader) typeCall(i int) bool {
+	end := matchForward(r.toks, i+1)
+	if end < 0 {
+		return false
+	}
+	at := func(k int) pyTok {
+		if k < 0 || k >= len(r.toks) {
+			return pyTok{kind: pyNewline}
+		}
+		return r.toks[k]
+	}
+	compares := func(t pyTok) bool {
+		return t.is(pyOp, "==") || t.is(pyOp, "!=") || t.is(pyName, "is") || t.is(pyName, "in") || t.is(pyName, "not")
+	}
+	before, after := at(i-1), at(end+1)
+	switch {
+	case after.is(pyOp, "."):
+		return at(end+2).is(pyName, "__name__")
+	case compares(after):
+		return true
+	case !after.is(pyOp, ")") && !after.is(pyOp, ",") && after.kind != pyNewline:
+		return false
+	case compares(before):
+		return true
+	case !before.is(pyOp, "(") && !before.is(pyOp, ","):
+		return false
+	}
+	depth := 0
+	for k := i - 1; k > 0; k-- {
+		switch {
+		case r.toks[k].kind == pyOp && strings.Contains(")]}", r.toks[k].val):
+			depth++
+		case r.toks[k].kind == pyOp && strings.Contains("([{", r.toks[k].val):
+			if depth--; depth < 0 {
+				fn := r.toks[k-1]
+				return r.toks[k].val == "(" && fn.kind == pyName && slices.Contains([]string{"print", "repr", "str", "format"}, fn.val) &&
+					!r.bound(fn.val) && !at(k-2).is(pyOp, ".")
+			}
+		}
+	}
+	return false
+}
+
+// attribute reads the attribute name at i on a receiver that is not a module.
+// One that is neither known (pyAttrs, pyPathWrites) nor the program's own, on
+// a value that exists, leaves the program unreadable, and so does __init__ on
+// anything but super(): called on an open file, it opens another.
+func (r *pyReader) attribute(i int) bool {
+	name := r.toks[i].val
+	if name == "__init__" {
+		if i < 2 || !r.toks[i-2].is(pyOp, ")") {
+			return false
+		}
+		open := matchBack(r.toks, i-2)
+		return open > 0 && r.toks[open-1].is(pyName, "super")
+	}
+	_, writes := pyPathWrites[name]
+	own := (r.attrs[name] || r.bound(name)) && !pyUnsafeAttrs[name] && !dunder(name)
+	if !pyAttrs[name] && !writes && !own {
+		// Not one that leads to the interpreter, in case the name does exist.
+		recv := receiver(r.toks, i-1)
+		return !dunder(name) && !pyUnsafeAttrs[name] && len(recv) > 0 && recv[0].kind == pyName && r.undefined(recv[0].val)
+	}
+	return r.method(i)
 }
 
 // moduleUse reads mod.attr[.attr...] at i: the attribute chain must stay in
@@ -888,11 +1023,7 @@ func (r *pyReader) moduleUse(i int, mod string) (int, bool) {
 			mod += "." + attr
 			continue
 		}
-		table := pyModules[mod]
-		if table == nil {
-			return j, true // a pure module: any attribute
-		}
-		if _, ok := table[attr]; !ok {
+		if _, ok := pyModules[mod][attr]; !ok {
 			return j, false
 		}
 		return j, r.apiUse(j, mod+"."+attr)
@@ -980,9 +1111,15 @@ func (r *pyReader) openCall(open int, recv []pyTok) bool {
 		}
 		modeAt = 1
 	}
-	mode := kw["mode"]
+	mode, buffering := kw["mode"], kw["buffering"]
 	if mode == nil && len(args) > modeAt {
 		mode = args[modeAt]
+	}
+	if buffering == nil && len(args) > modeAt+1 {
+		buffering = args[modeAt+1]
+	}
+	if buffering != nil && (len(buffering) != 1 || buffering[0].kind != pyNum || strings.Trim(buffering[0].val, "0_") == "") {
+		return false // an unbuffered file is of the class that opens files by name
 	}
 	if mode == nil || len(mode) == 1 && mode[0].kind == pyStr && mode[0].literal && !strings.ContainsAny(mode[0].val, "wax+") {
 		// A read.
@@ -1008,8 +1145,9 @@ func (r *pyReader) openCall(open int, recv []pyTok) bool {
 
 // method reads the attribute name at i on a receiver that is not a module:
 // a pathlib write writes its receiver (and a rename's or replace's
-// argument), a pathlib alias cannot be followed, and anything else (a
-// string's, a list's, a file's methods) writes no file of its own.
+// argument), a pathlib alias or a write method that is not called where it is
+// named cannot be followed, and anything else (a string's, a list's, a file's
+// methods) writes no file of its own.
 func (r *pyReader) method(i int) bool {
 	name := r.toks[i].val
 	if pyAliasing[name] {
@@ -1024,21 +1162,30 @@ func (r *pyReader) method(i int) bool {
 		}
 		return true
 	}
-	if !writes {
-		return true
-	}
 	called := i+1 < len(r.toks) && r.toks[i+1].is(pyOp, "(")
+	if !writes {
+		// A list's, a dict's and a digest's copy() takes no argument; a
+		// path's names the file it writes.
+		return name != "copy" || called && i+2 < len(r.toks) && r.toks[i+2].is(pyOp, ")")
+	}
 	if !called {
-		return name == "replace" || name == "rename" || name == "open" // str.replace, a bound method that is not a path's write
+		return false
 	}
 	args, kw, ok := callArgs(r.toks, i+1)
 	if !ok {
 		return false
 	}
 	switch name {
-	case "replace", "rename":
-		// Path.replace(target) and Path.rename(target) take one argument;
-		// str.replace(old, new) two; pandas' rename keywords.
+	case "rename":
+		if len(args) != 1 || len(kw) > 0 {
+			return false
+		}
+	case "replace":
+		// Path.replace(target) takes one argument; str.replace(old, new) two
+		// or three, and a date's only keywords of its own.
+		if kw["target"] != nil {
+			return false
+		}
 		if len(args) != 1 || len(kw) > 0 {
 			return true
 		}

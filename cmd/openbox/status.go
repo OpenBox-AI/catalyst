@@ -104,6 +104,8 @@ type statusLane struct {
 	Lane string `json:"lane"`
 	Addr string `json:"addr"`
 	Up   bool   `json:"up"`
+	// Foreign: another program holds the port, so Up is false.
+	Foreign bool `json:"foreign,omitempty"`
 }
 
 type statusFinding struct {
@@ -294,7 +296,8 @@ func (a *app) buildStatusProjection(now time.Time, db *readindex.DB, includeQues
 		activation.LaneTelemetry: telemetry.DefaultAddr, activation.LaneTransport: transport.DefaultAddr}
 	for _, lane := range lanes {
 		up, _ := portOccupied(addrs[lane])
-		v.Lanes = append(v.Lanes, statusLane{Lane: string(lane), Addr: addrs[lane], Up: up})
+		foreign := up && lane == activation.LaneTelemetry && telemetryListenerFn(addrs[lane]) == listenerForeign
+		v.Lanes = append(v.Lanes, statusLane{Lane: string(lane), Addr: addrs[lane], Up: up && !foreign, Foreign: foreign})
 	}
 	if entry, err := activation.LoadSystemEntry(osHome); err == nil && entry != nil {
 		v.AdminPending = entry.Pending || entry.AdminPlan != "" || entry.Failed
@@ -347,7 +350,10 @@ func (a *app) buildStatusProjection(now time.Time, db *readindex.DB, includeQues
 		}
 	}
 	for _, l := range v.Lanes {
-		if !l.Up {
+		if l.Foreign {
+			addReason(statusHealthReason{Code: "lane." + l.Lane + ".foreign", Severity: "danger", Subject: l.Lane,
+				Summary: foreignTelemetry(l.Addr), Action: statusHealthAction{Type: "navigate", Destination: "protection"}})
+		} else if !l.Up {
 			addReason(statusHealthReason{Code: "lane." + l.Lane + ".down", Severity: "danger", Subject: l.Lane,
 				Summary: "the " + l.Lane + " lane is not listening", Action: statusHealthAction{Type: "navigate", Destination: "protection"}})
 		}
@@ -366,7 +372,7 @@ func (a *app) buildStatusProjection(now time.Time, db *readindex.DB, includeQues
 					continue
 				}
 				addReason(statusHealthReason{Code: f.ID, Severity: map[string]string{"warn": "attention", "error": "danger"}[f.Severity],
-					Subject: f.Area, Summary: f.Summary, Action: statusActionForFinding(f)})
+					Subject: f.Area, Summary: f.statusSummary(), Action: statusActionForFinding(f)})
 			}
 		}
 	} else {

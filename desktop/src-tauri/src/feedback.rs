@@ -1,7 +1,7 @@
 //! "Send Feedback": the developer's message and up to five images (picked,
 //! pasted, dropped or a capture of the app window), sent when they press Send to
 //! `plugins.feedback.endpoint` in `tauri.conf.json` (`OPENBOX_FEEDBACK_URL`
-//! overrides it for a local test server). The endpoint is a Google Apps Script
+//! overrides it in a debug build, for a local test server). The endpoint is a Google Apps Script
 //! web app (`feedback/apps-script.gs`) that adds a row to a sheet and keeps
 //! the images in Drive. With no endpoint the menu item is not shown.
 

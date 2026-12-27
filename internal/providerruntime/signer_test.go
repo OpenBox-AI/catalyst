@@ -3,9 +3,15 @@ package providerruntime
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"debug/pe"
 	"encoding/binary"
 	"errors"
+	"math/big"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -105,12 +111,28 @@ func TestWindowsManifestsPinEachReleasesPublisher(t *testing.T) {
 	}
 }
 
+// certificateNamed is a self-signed certificate with this common name.
+func certificateNamed(t *testing.T, name string) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
+}
+
 func TestVerifyExecutableOnWindowsNeedsTheMachineThePublisherAndTrust(t *testing.T) {
 	old := winVerifyTrust
 	t.Cleanup(func() { winVerifyTrust = old })
 	var trusted error
+	verified := certificateNamed(t, "Anthropic, PBC")
 	calls := 0
-	winVerifyTrust = func(string) error { calls++; return trusted }
+	winVerifyTrust = func(string) ([]byte, error) { calls++; return verified, trusted }
 	rec := Record{Source: Source{WindowsPublisher: "Anthropic, PBC"}}
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -131,6 +153,21 @@ func TestVerifyExecutableOnWindowsNeedsTheMachineThePublisherAndTrust(t *testing
 		trusted = c.trust
 		if err := VerifyExecutable(ctx, signedPE(t, c.machine, c.sig), c.target, rec); !errors.Is(err, c.want) && err != c.want {
 			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
+	}
+	// The name in the file says one publisher; the certificate Windows checked is
+	// another's, unnamed or unreadable. Windows' answer decides.
+	good := signedPE(t, pe.IMAGE_FILE_MACHINE_AMD64, fixture(t, "claude"))
+	trusted = nil
+	for name, der := range map[string][]byte{
+		"another publisher": certificateNamed(t, "Someone Else, Inc."),
+		"no name":           certificateNamed(t, ""),
+		"not a certificate": []byte("x"),
+		"none":              nil,
+	} {
+		verified = der
+		if err := VerifyExecutable(ctx, good, "x86_64-pc-windows-msvc", rec); err != ErrWrongSigner {
+			t.Errorf("Windows verified %s: %v, want %v", name, err, ErrWrongSigner)
 		}
 	}
 	script := filepath.Join(t.TempDir(), "claude.cmd")

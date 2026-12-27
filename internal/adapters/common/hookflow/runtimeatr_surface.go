@@ -8,11 +8,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/atr"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/check"
@@ -51,6 +53,8 @@ type atrSegment struct {
 	// empty targets list means the destination could not be read.
 	written bool
 	targets []string
+	// program marks the source of a checkout file that the command runs.
+	program bool
 	// gap marks part of the action that could not be read in full: the
 	// scan's coverage is then incomplete.
 	gap bool
@@ -329,19 +333,17 @@ func patchFiles(patch string) []atrSegment {
 		}
 		added = nil
 	}
-	for _, line := range strings.Split(patch, "\n") {
-		line = strings.TrimSuffix(line, "\r")
+	for line := range constraints.PatchLines(patch) {
 		switch {
-		case strings.HasPrefix(line, "*** Add File: "), strings.HasPrefix(line, "*** Update File: "), strings.HasPrefix(line, "*** Delete File: "):
-			flush()
-			_, path, _ := strings.Cut(line, ": ")
-			files = append(files, writtenSegment("", strings.TrimSpace(path)))
-		case strings.HasPrefix(line, "*** Move to: "):
+		case line.Header == constraints.PatchMove:
 			if len(files) > 0 {
-				files[len(files)-1].targets = append(files[len(files)-1].targets, strings.TrimSpace(strings.TrimPrefix(line, "*** Move to: ")))
+				files[len(files)-1].targets = append(files[len(files)-1].targets, line.Path)
 			}
-		case strings.HasPrefix(line, "+") && len(files) > 0:
-			added = append(added, line[1:])
+		case line.Path != "":
+			flush()
+			files = append(files, writtenSegment("", line.Path))
+		case strings.HasPrefix(line.Text, "+") && len(files) > 0:
+			added = append(added, line.Text[1:])
 		}
 	}
 	flush()
@@ -563,7 +565,7 @@ func (s *atrSurface) addExecutedFile(dir *os.Root, root, projectRoot, path strin
 	case bytes.IndexByte(data, 0) >= 0:
 		// A compiled program has no text for a pattern corpus.
 	case len(data) > 0:
-		s.segments = append(s.segments, atrSegment{text: commandText(string(data))})
+		s.segments = append(s.segments, atrSegment{text: commandText(string(data)), program: true})
 	}
 }
 
@@ -685,7 +687,49 @@ func atrScanSegments(scan func(string) atr.CheckpointScan, engine *atr.Engine, s
 				return rule != nil && rule.Subcategory == instructionInjectionSubcategory
 			})
 		}
+		if segment.program && !result.Truncated && ownSeedData(segment.text) {
+			result.Reviewed = []string{stackedStatementRule}
+		}
 		scans = append(scans, result)
 	}
 	return scans
+}
+
+// stackedStatementRule finds a second SQL statement injected into a value. A
+// program's own source is not such a value.
+const stackedStatementRule = "ATR-2026-01603"
+
+var (
+	// stackedStatement repeats the forms of stackedStatementRule and keeps
+	// the full name of the table that an INSERT fills.
+	stackedStatement = regexp.MustCompile(`(?i);\s*(?:UPDATE\s+\w+\s+SET|INSERT\s+INTO\s+([\w.]+)|GRANT\s+ALL\b)`)
+	// createdTable needs the column list right after the name, so it does
+	// not read IF NOT EXISTS, which can name an existing table.
+	createdTable = regexp.MustCompile(`(?i)\bCREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+([\w.]+)\s*\(`)
+	removesData  = regexp.MustCompile(`(?i)\b(?:DROP|TRUNCATE|DELETE\s+FROM)\b`)
+)
+
+// ownSeedData reports a program whose stacked statements only fill tables
+// that the same text created before them, and that removes nothing.
+func ownSeedData(text string) bool {
+	if removesData.MatchString(text) {
+		return false
+	}
+	created := map[string]int{} // By the end of the first CREATE TABLE.
+	for _, m := range createdTable.FindAllStringSubmatchIndex(text, -1) {
+		name := strings.ToLower(text[m[2]:m[3]])
+		if _, seen := created[name]; !seen {
+			created[name] = m[1]
+		}
+	}
+	stacked := stackedStatement.FindAllStringSubmatchIndex(text, -1)
+	for _, m := range stacked {
+		if m[2] < 0 {
+			return false // Changes rows or grants rights.
+		}
+		if at, ok := created[strings.ToLower(text[m[2]:m[3]])]; !ok || at > m[0] {
+			return false
+		}
+	}
+	return len(stacked) > 0
 }

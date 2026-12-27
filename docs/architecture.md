@@ -253,7 +253,8 @@ agent reviews with the switch on. With it off, which is the default, the
 developer answers in the main coding-agent chat, including a Claude Code background session. Releasing an eligible
 hard block also requires a system confirmation outside chat. Organization ATR
 policy, unreadable session state and an action the developer already declined
-stay blocked. The hook rechecks the exact retry against current findings and
+stay blocked. A [rule from the chat](operations.md#rules-from-the-chat) corrects the agent once and
+asks only for a critical effect. The hook rechecks the exact retry against current findings and
 policy before the normal provider gate. A review decision, authorization and
 observed execution are distinct events.
 

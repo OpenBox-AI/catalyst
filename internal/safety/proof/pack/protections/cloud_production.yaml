@@ -30,3 +30,11 @@ rules:
     severity: CRITICAL
     confidence: 0.99
     tags: [defense-evasion, cloud, production]
+
+  - id: proof.cmd/exposure-cloud_remote_access_open
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Cloud firewall opened for remote access from every address"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [exposure, cloud, network, production]

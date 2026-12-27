@@ -7,9 +7,6 @@ package manager
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -45,20 +41,13 @@ type origin struct {
 }
 
 type Manager struct {
-	mu sync.Mutex
+	core
 
-	cfg     model.Config
-	st      model.State
-	mem     sysinfo.MemStats
-	dir     string
-	version string
-	started time.Time
-	notes   []string
+	mem   sysinfo.MemStats
+	notes []string
 
 	lastSweep time.Time
 	firstDone bool
-	events    []model.Event
-	eventSeq  int
 	failed    map[string]error // discovery sources that failed on the last sweep
 
 	agentSessions map[int]string
@@ -103,28 +92,16 @@ type Manager struct {
 	parked          map[*model.Waiter][]chan *api.AcquireResp // queued request -> clients connected and waiting for it
 	self            sysinfo.SelfUsage
 	dockerEventsErr string
-	returnProbes    []*returnProbe   // stops whose effect on available memory is being measured
-	grantProbes     []*grantProbe    // recent grants, watched for the Mac starting to swap
-	preps           map[string]*prep // open predictions of a session's next heavy request (prepare.go)
-	cfgDirty        bool
+	returnProbes    []*returnProbe            // stops whose effect on available memory is being measured
+	grantProbes     []*grantProbe             // recent grants, watched for the Mac starting to swap
+	preps           map[string]*prep          // open predictions of a session's next heavy request (prepare.go)
 	restartedAt     map[string]*restartMark   // what OpenBox restarted (it comes back by itself), and when
 	leakTracks      map[procKey]*leakTrack    // large processes watched for leaks (leaks.go)
 	leakProcs       map[int]*sysinfo.Proc     // the process table the leak watch last saw
 	procUID         func(pid int) (int, bool) // who a process runs as; nil in tests
 	heat            heatState                 // the Mac running hot (heat.go)
-	guard           *guard                    // runaway protection (runaway.go)
-	guardMem        sync.Once
-	guardTotal      float64
-	readPressure    func() int
 
-	dirty    bool
-	saver    *store.Saver
-	evlog    io.Writer
-	log      *slog.Logger
-	notify   func(title, msg string)
-	now      func() time.Time
-	readFast func() sysinfo.MemStats // live pressure, load and disk; tests replace it
-	kick     chan struct{}           // ask for a full sweep now
+	kick chan struct{} // ask for a full sweep now
 }
 
 // Options configures a Manager. Zero values give the real machine; tests override them.
@@ -143,14 +120,15 @@ func New(o Options) *Manager {
 		now = time.Now
 	}
 	m := &Manager{
-		dir: o.Dir, version: o.Version, now: now, started: now(),
+		core: core{dir: o.Dir, version: o.Version, now: now, started: now(), shellLimit: true, guard: newGuard(),
+			readFast: sysinfo.ReadFast, readPressure: sysinfo.PressureLevel},
 		agentSessions: map[int]string{}, recent: map[string][]cmdRecord{}, failed: map[string]error{},
 		activity: evidence.NewActivity(), dockerOrigin: map[string]origin{}, pending: map[string]string{},
 		connSeen: map[string]map[string]bool{}, footBase: map[string]float64{}, wouldDecided: map[string]bool{},
 		missing: map[string]int{}, hookSeen: map[string]time.Time{}, claimRefused: map[string]bool{}, infos: newInfoCache(nil), stale: map[int]bool{}, selfPID: os.Getpid(),
 		parked: map[*model.Waiter][]chan *api.AcquireResp{}, backfilled: map[*model.Waiter]map[string]bool{},
-		kick: make(chan struct{}, 1), readFast: sysinfo.ReadFast, restartedAt: map[string]*restartMark{}, preps: map[string]*prep{},
-		heat: heatState{refused: map[string]bool{}}, guard: newGuard(), readPressure: sysinfo.PressureLevel,
+		kick: make(chan struct{}, 1), restartedAt: map[string]*restartMark{}, preps: map[string]*prep{},
+		heat: heatState{refused: map[string]bool{}},
 	}
 	m.notify = o.Notify
 	if m.notify == nil {
@@ -234,58 +212,16 @@ func (m *Manager) applyLogLevel() {
 	slog.SetLogLoggerLevel(lvl)
 }
 
-func newID() string {
-	b := make([]byte, 4)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
-// event records something the user may want to know. Must be called with mu held.
-func (m *Manager) event(format string, a ...any) {
-	text := fmt.Sprintf(format, a...)
-	m.eventSeq++
-	kind, _, _ := strings.Cut(text, " ")
-	now := m.now()
-	m.events = append(m.events, model.Event{Seq: m.eventSeq, Time: now, Kind: kind, Text: text})
-	if len(m.events) > 200 {
-		m.events = m.events[len(m.events)-200:]
-	}
-	fmt.Fprintln(m.evlog, now.Format("2006-01-02 15:04:05 ")+text)
-	m.log.Info(text, "event", kind)
-	m.dirty = true
-}
-
 // persist hands the state to the saver if it changed. Called on a timer and at shutdown.
 func (m *Manager) persist() {
-	if m.saver == nil {
-		return
-	}
-	m.mu.Lock()
-	if m.cfgDirty {
-		cfg := m.cfg
-		m.cfgDirty = false
-		m.mu.Unlock()
-		if err := store.SaveConfig(m.dir, cfg); err != nil {
-			m.log.Error("settings not saved", "err", err)
+	m.persistState(func() {
+		m.st.Waiters = m.waiters
+		m.st.HotSince, m.st.HotRefused = m.heat.since, nil
+		for id := range m.heat.refused {
+			m.st.HotRefused = append(m.st.HotRefused, id)
 		}
-		m.mu.Lock()
-	}
-	if !m.dirty {
-		m.mu.Unlock()
-		return
-	}
-	m.st.Waiters = m.waiters
-	m.st.HotSince, m.st.HotRefused = m.heat.since, nil
-	for id := range m.heat.refused {
-		m.st.HotRefused = append(m.st.HotRefused, id)
-	}
-	sort.Strings(m.st.HotRefused)
-	b, err := json.MarshalIndent(m.st, "", "  ")
-	m.dirty = false
-	m.mu.Unlock()
-	if err == nil {
-		m.saver.Queue(b)
-	}
+		sort.Strings(m.st.HotRefused)
+	})
 }
 
 // Close thaws what OpenBox froze, writes the state and marks a clean shutdown.
@@ -328,17 +264,6 @@ func OSANotify(title, msg string) {
 }
 
 // ---- requests ----
-
-type handler func(c api.Caller, r api.Req) (any, []Effect, error)
-
-// errApproval asks the dispatcher to hold a privileged request for a click in the app. a is set
-// when the handler made the approval itself.
-type errApproval struct {
-	what string
-	a    *model.Approval
-}
-
-func (e *errApproval) Error() string { return e.what }
 
 // ErrNeedsApproval is returned by Handle with the approval to wait for.
 type ErrNeedsApproval struct{ Approval *model.Approval }
@@ -457,9 +382,6 @@ func (m *Manager) memStale() bool {
 	return m.freshMem && m.now().Sub(m.memAt) > memFresh
 }
 
-// readOnly requests change nothing and are not recorded.
-var readOnly = map[string]bool{"/status": true, "/whoami": true, "/approval": true, "/receipt": true}
-
 // handleFacts serves a request from a caller whose facts were gathered.
 func (m *Manager) handleFacts(ctx context.Context, path string, h handler, facts facts, req api.Req) (any, error) {
 	m.mu.Lock()
@@ -560,22 +482,6 @@ func (m *Manager) neverStop(r *model.Resource) bool {
 
 // ---- small helpers ----
 
-func orDash(s string) string {
-	if s == "" {
-		return "none"
-	}
-	return s
-}
-
-func short(s string) string { return trunc(s, 12) }
-
-func trunc(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n-1] + "…"
-}
-
 func remove(xs []string, x string) []string {
 	out := xs[:0]
 	for _, y := range xs {
@@ -587,21 +493,3 @@ func remove(xs []string, x string) []string {
 }
 
 func minutes(n int) time.Duration { return time.Duration(n) * time.Minute }
-
-// snapshot deep-copies a response through its JSON form, so nothing in it aliases the state.
-// The JSON form is all a client ever sees, so nothing is lost.
-func snapshot(v any) any {
-	rv := reflect.ValueOf(v)
-	if v == nil || rv.Kind() != reflect.Pointer || rv.IsNil() {
-		return v
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return v
-	}
-	out := reflect.New(rv.Elem().Type())
-	if json.Unmarshal(b, out.Interface()) != nil {
-		return v
-	}
-	return out.Interface()
-}

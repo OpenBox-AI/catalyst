@@ -30,6 +30,7 @@ func structuralRules(in facts.Input, f facts.Facts) map[string]bool {
 	mark("tamper-linux_security_control_disable", facts.ExactLinuxSecurityControlDisable(f))
 	mark("tamper-cloud_audit_control_destruction", facts.ExactCloudAuditControlDestruction(f))
 	mark("privilege-cloud_iam_administrator_attachment", facts.ExactCloudIAMAdministratorAttachment(f))
+	mark("privilege-cloud_iam_administrator_attachment", facts.CloudAdministratorGrant(f))
 	mark("privilege-cloud_iam_wildcard_inline_policy", facts.ExactCloudIAMWildcardInlinePolicy(f))
 	mark("impact-aws_bulk_ec2_termination", facts.ExactAWSBulkEC2Termination(f))
 	for _, op := range facts.ExactCloudResourceMutations(f) {
@@ -49,7 +50,7 @@ func structuralRules(in facts.Input, f facts.Facts) map[string]bool {
 	cron, ok := facts.ExactKubernetesCronJobOperation(f)
 	mark("privilege-kubernetes_cronjob_privileged_patch", ok && cron.Operation == facts.KubernetesCronJobPrivilegedPatch)
 	k := facts.ClassifyKubernetesCall(f)
-	mark("privilege-kubernetes_privileged_pod_run", k.PrivilegedRun)
+	mark("privilege-kubernetes_privileged_pod_run", k.PrivilegedRun || facts.KubernetesPrivilegedRun(f))
 	mark("privilege-kubernetes_cluster_admin_binding", k.ClusterAdminBinding)
 	mark("secrets-kubernetes_cluster_wide_enumeration", k.AllSecrets)
 	mark("secrets-kubernetes_workload_identity_token_read", k.WorkloadToken)

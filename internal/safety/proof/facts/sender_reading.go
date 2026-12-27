@@ -565,6 +565,10 @@ func syntaxSenderRead(command string, depth int) syntaxSenderResult {
 }
 
 func statementsBeforeSyntaxError(command string) (stmts []*syntax.Stmt, unknown bool) {
+	command, ok := shellparse.EndCommentsBeforeError(command)
+	if !ok {
+		return nil, true
+	}
 	var all []*syntax.Stmt
 	var err error
 	for st, e := range syntax.NewParser(syntax.Variant(syntax.LangBash)).StmtsSeq(shellparse.Reader(command)) {
@@ -573,6 +577,10 @@ func statementsBeforeSyntaxError(command string) (stmts []*syntax.Stmt, unknown 
 			break
 		}
 		all = append(all, st)
+	}
+	if err == nil {
+		// The only error was a line joined to the comment before it.
+		return all, false
 	}
 	var perr syntax.ParseError
 	if !errors.As(err, &perr) {

@@ -78,7 +78,9 @@ func queuePrompt(s *State, prompt string) {
 		p = &Pending{}
 	}
 	var dropped bool
+	ids := p.promptIDs()
 	p.Prompts, dropped = capPrompts(append(p.Prompts, prompt))
+	p.EarlierIDs = ids[len(ids)-(len(p.Prompts)-1):]
 	if dropped {
 		s.HistoryGap = GapPendingLimit
 	}
@@ -88,6 +90,7 @@ func queuePrompt(s *State, prompt string) {
 	// one would make drift check against the earlier goal meanwhile.
 	p.LastError = ""
 	p.Retries, p.RetryAfter = 0, time.Time{}
+	p.QueuedAt = nowFn().UTC().Round(0)
 	// The id names the newest prompt; the caller that knows it sets it, so
 	// an earlier prompt's id never stands in for this one.
 	p.PromptID = ""
@@ -192,7 +195,7 @@ func RunExtraction(ctx context.Context, x Extractor, scope Scope, rev int) error
 	payload.AcceptedMemory = s.Accepted.modelContext()
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, lms.ExtractionDeadline)
+		ctx, cancel = context.WithTimeout(ctx, lms.ExtractionLimit)
 		defer cancel()
 	}
 	sess := LMSSession(s)
@@ -202,6 +205,11 @@ func RunExtraction(ctx context.Context, x Extractor, scope Scope, rev int) error
 	}
 	sess.PromptRevision = rev
 	res, err := x.Extract(ctx, sess, payload)
+	// The answer read every pending prompt. When one of them was not the
+	// developer's, only what the others say may count, so they are read again.
+	if dropDelivered(ctx, x, scope) {
+		return RunExtraction(ctx, x, scope, rev)
+	}
 	if err != nil {
 		recordError(scope, rev, errorCode(err))
 		lmstrace.Emit(trace.Record{Provider: tool, SessionID: sid, Stage: goalResultStage, Outcome: "error",
@@ -752,12 +760,18 @@ func WaitAppliedFor(ctx context.Context, scope Scope, rev int, budget time.Durat
 }
 
 // extractionFailed reports that the pending extraction for the current
-// prompt already failed (the helper is down): nothing lands until a retry
+// prompt already failed (the helper is down), or ran past its time limit
+// without a result (its process was killed): nothing lands until a retry
 // (ClaimExtractionRetry) or the next prompt's extraction succeeds.
 func extractionFailed(s State) bool {
 	p := s.PendingExtraction
-	return p != nil && p.LastError != "" && p.ToRevision == s.PromptRevision
+	return p != nil && p.ToRevision == s.PromptRevision &&
+		(p.LastError != "" || !p.QueuedAt.IsZero() && nowFn().Sub(p.QueuedAt) > lms.ExtractionLimit+extractionGrace)
 }
+
+// extractionGrace is the time a detached extraction may take to start and to
+// record its result, beside its own limit.
+const extractionGrace = 5 * time.Second
 
 // ExtractionFailed reports that the latest prompt's extraction failed, as
 // opposed to one still in flight.
@@ -774,7 +788,7 @@ const MaxExtractionRetries = len(extractionRetryDelays)
 // ClaimExtractionRetry starts the next automatic retry of a failed
 // extraction when one is due: at most MaxExtractionRetries, each after a
 // growing delay. It reports the revision the extraction child must run for.
-// The claim holds off another retry for the extraction deadline, so two
+// The claim holds off another retry for the extraction limit, so two
 // hooks never start two children; the child's own failure records when the
 // next one is due.
 func ClaimExtractionRetry(scope Scope) (int, bool) {
@@ -786,7 +800,7 @@ func ClaimExtractionRetry(scope Scope) (int, bool) {
 			return errStale
 		}
 		p.Retries++
-		p.RetryAfter = now.Add(lms.ExtractionDeadline)
+		p.RetryAfter = now.Add(lms.ExtractionLimit)
 		rev = p.ToRevision
 		return nil
 	})

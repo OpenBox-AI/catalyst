@@ -25,7 +25,7 @@ func ResolveWorktreeCleanup(script, cwd string, p Parsed) (WorktreeCleanup, bool
 		len(script) > 16<<10 || len(p.Calls) > 128 || !strings.Contains(script, "worktree") {
 		return WorktreeCleanup{}, false
 	}
-	f, err := syntax.NewParser().Parse(strings.NewReader(script), "")
+	f, err := parseSyntax(script, syntax.LangBash)
 	if err != nil {
 		return WorktreeCleanup{}, false
 	}

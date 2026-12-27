@@ -136,6 +136,14 @@ func UnidentifiedText() string {
 		return "OpenBox cannot identify this install: your organization's managed config " + path +
 			" cannot be read, so cloud mode is enforced and this install has no cloud identity; run `openbox doctor`."
 	}
+	if _, err := devconfig.AccountHome(); err != nil && !installPresent() {
+		return "OpenBox cannot look up this account's home directory, so it cannot tell whether your organization enrolled it; " +
+			"ask your administrator to check account lookup on this computer, or run `openbox doctor`."
+	}
+	if tool := devconfig.BoundProvider(); tool != "" && !installPresent() {
+		return "Your organization requires OpenBox, but " + tool + " is not enrolled on this account; run `openbox init --provider " +
+			tool + "` in your own terminal."
+	}
 	return IdentityUnavailableText
 }
 
@@ -153,7 +161,9 @@ func GateUninstalled(logger *log.Logger, stdout io.Writer, in SafetyInput) {
 // ErrNotInstalled marks a hook run on a machine with no OpenBox install for
 // the bound tool: no dev.json and no agent id in the environment. The hook
 // runs only the safety check there (GateUninstalled); anything else that fails to resolve an
-// identity is an install that is broken, and fails closed.
+// identity is an install that is broken, and fails closed. A managed
+// hook does not report it where an organization governs the account
+// (devconfig.OrganizationGoverns): it should have an identity there.
 var ErrNotInstalled = errors.New("no OpenBox install for this tool")
 
 // ResolveHookIdentity is the identity a hook runs under.
@@ -181,7 +191,7 @@ func ResolveHookIdentity() (Identity, error) {
 	if err == nil {
 		return id, nil
 	}
-	if !installPresent() {
+	if !installPresent() && !(devconfig.RunningAdminEngine() && devconfig.OrganizationGoverns()) {
 		return Identity{}, fmt.Errorf("%w: %v", ErrNotInstalled, err)
 	}
 	return Identity{}, err

@@ -15,7 +15,7 @@ func TestRelayCleanupRetainsFailedPlan(t *testing.T) {
 	if err != nil || report.Class != NeedsAdmin {
 		t.Fatalf("orphan plan: %+v %v", report, err)
 	}
-	ap, err := LoadOwnAdminPlan(report.AdminPlan, home)
+	ap, err := LoadOwnAdminPlan(report.AdminPlan.Path, home)
 	if err != nil || len(ap.Ops) != 1 || ap.Ops[0].Kind != AdminOpRetireRelay {
 		t.Fatalf("plan: %+v %v", ap, err)
 	}

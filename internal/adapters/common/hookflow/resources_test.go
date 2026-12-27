@@ -269,3 +269,14 @@ func TestResourceHoldDeniesInTheToolsTerms(t *testing.T) {
 		t.Fatalf("out = %q", out.String())
 	}
 }
+
+func TestPowerShellIsAResourceShellOnWindowsOnly(t *testing.T) {
+	for _, c := range []struct {
+		goos, tool string
+		want       bool
+	}{{"windows", "PowerShell", true}, {"darwin", "PowerShell", false}, {"linux", "PowerShell", false}, {"darwin", "Bash", true}, {"windows", "Read", false}} {
+		if got := isResourceShell(c.goos, c.tool); got != c.want {
+			t.Errorf("%s %s: %v", c.goos, c.tool, got)
+		}
+	}
+}

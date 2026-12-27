@@ -293,9 +293,14 @@ func (s *approvalServer) serve(h windows.Handle) {
 	}
 	defer c.Close()
 	refusal := ""
-	pid, err := s.checkClient(h)
+	client, pid, err := s.checkClient(h)
 	if err != nil {
 		refusal = "only the signed OpenBox program may use the approval service: " + err.Error()
+	}
+	if client != 0 {
+		// Held for the whole connection: while it is open, Windows gives pid to no
+		// other process, so every later lookup by pid is of the client checked here.
+		defer windows.CloseHandle(client)
 	}
 	handle := func(req approvalRequest) approvalReply {
 		if req.Op == approvalOpEngineIdentity {
@@ -306,7 +311,7 @@ func (s *approvalServer) serve(h windows.Handle) {
 			c.deadline = time.Now().Add(approvalConsentTimeout)
 		}
 		if req.Op == approvalOpGenerations {
-			return serveGenerations(pid, req)
+			return serveGenerations(client, req)
 		}
 		return answerApprovalRequest(s.sk, req, func(text string) (bool, error) { return s.consent(pid, text, req.consentDeadline(time.Now())) })
 	}
@@ -321,17 +326,30 @@ func (s *approvalServer) serve(h windows.Handle) {
 
 // checkClient requires the program at the other end of h to be the signed
 // OpenBox release under Program Files: the signer check the elevation uses.
-// It returns the client's process id.
-func (s *approvalServer) checkClient(h windows.Handle) (uint32, error) {
+// It returns a handle to the client process, which the caller holds for the
+// connection and closes, and its process id. The pid is looked up once; what
+// is checked is read through the handle.
+//
+// What this does not close: the pipe records the client's pid when it
+// connects, so a client that hands its pipe handle to another process and
+// exits leaves a pid Windows may give to another program (a genuine
+// openbox.exe) before it is opened here; and a same-account process can
+// inject into a genuine client. The signer check is a filter, not a
+// boundary: the consent window and the per-kind checks are.
+func (s *approvalServer) checkClient(h windows.Handle) (windows.Handle, uint32, error) {
 	var pid uint32
 	if err := windows.GetNamedPipeClientProcessId(h, &pid); err != nil {
-		return 0, fmt.Errorf("cannot identify the client process: %w", err)
+		return 0, 0, fmt.Errorf("cannot identify the client process: %w", err)
 	}
-	image, err := processImage(pid)
+	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
-		return 0, err
+		return 0, 0, fmt.Errorf("cannot open the client process: %w", err)
 	}
-	return pid, s.images.check(image)
+	image, err := processImage(p)
+	if err != nil {
+		return p, pid, err
+	}
+	return p, pid, s.images.check(image)
 }
 
 // consent shows text, which answerApprovalRequest drew up (for a
@@ -461,13 +479,8 @@ func requireAdminFolder(dir string) error {
 	return nil
 }
 
-// processImage is the full path of the program process pid runs.
-func processImage(pid uint32) (string, error) {
-	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-	if err != nil {
-		return "", fmt.Errorf("cannot open the client process: %w", err)
-	}
-	defer windows.CloseHandle(p)
+// processImage is the full path of the program process p runs.
+func processImage(p windows.Handle) (string, error) {
 	buf := make([]uint16, windows.MAX_LONG_PATH)
 	n := uint32(len(buf))
 	if err := windows.QueryFullProcessImageName(p, 0, &buf[0], &n); err != nil {

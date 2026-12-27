@@ -409,19 +409,19 @@ func (a *app) pauseProtectionRelay(home, userHome string, s *protectionRecord) (
 	}
 	if entry.AdminPlan != "" {
 		plan, err := activation.PendingSystemPACPlan(userHome, *entry, activation.AdminPurposeDeactivate, time.Now())
-		if err != nil || plan == "" {
+		if err != nil || plan.Path == "" {
 			return false, errors.New("could not renew administrator approval to restore the system proxy")
 		}
 		return true, a.recordProtectionAdminStep(home, s, plan)
 	}
 	report, err := activation.PlanSystemPACDeactivation(userHome, *entry)
-	if err != nil || report.Class != activation.NeedsAdmin || report.AdminPlan == "" {
+	if err != nil || report.Class != activation.NeedsAdmin || report.AdminPlan.Path == "" {
 		return false, errors.New("could not prepare administrator approval to restore the system proxy")
 	}
 	return true, a.recordProtectionAdminStep(home, s, report.AdminPlan)
 }
 
-func (a *app) protectionAdminStep(home string, s *protectionRecord, plan string) int {
+func (a *app) protectionAdminStep(home string, s *protectionRecord, plan activation.AdminPlanRef) int {
 	if err := a.recordProtectionAdminStep(home, s, plan); err != nil {
 		return a.errorf("Could not record the pending system proxy operation.")
 	}
@@ -430,12 +430,12 @@ func (a *app) protectionAdminStep(home string, s *protectionRecord, plan string)
 
 // recordProtectionAdminStep saves plan as the administrator step the
 // operation waits on, and reports it to the app.
-func (a *app) recordProtectionAdminStep(home string, s *protectionRecord, plan string) error {
-	s.AdminPlan = plan
+func (a *app) recordProtectionAdminStep(home string, s *protectionRecord, plan activation.AdminPlanRef) error {
+	s.AdminPlan = plan.Path
 	if err := s.save(home); err != nil {
 		return errors.New("could not record the pending system proxy operation")
 	}
-	a.setResult("plan", plan)
+	a.setResult("plan", plan.Path)
 	a.setResult("pending_admin", true)
 	return nil
 }
@@ -515,7 +515,7 @@ func (a *app) resumeProtection(home, userHome string, s *protectionRecord) int {
 		if err != nil {
 			return a.errorf("%v", err)
 		}
-		if plan != "" {
+		if plan.Path != "" {
 			return a.protectionAdminStep(home, s, plan)
 		}
 	}
@@ -546,50 +546,50 @@ func (a *app) resumeProtection(home, userHome string, s *protectionRecord) int {
 
 // A managed pause retires its CA. Only admin-apply may provision the next
 // identity and start its system daemon, including for a pre-upgrade pause.
-func (a *app) resumeProtectionRelay(home, userHome string, saved *activation.SystemEntry) (string, error) {
+func (a *app) resumeProtectionRelay(home, userHome string, saved *activation.SystemEntry) (activation.AdminPlanRef, error) {
 	managed := a.managedRelay || saved.ManagedRelay
 	path, _ := transport.CAPaths(home)
 	if managed {
 		if saved.PACURL != systemPACURL(transport.DefaultAddr) || len(saved.Providers) == 0 {
-			return "", errors.New("The saved Relay configuration is invalid.")
+			return activation.AdminPlanRef{}, errors.New("The saved Relay configuration is invalid.")
 		}
 		path = managedRootPEM()
 	}
 	pem, err := os.ReadFile(path)
 	if err != nil && !(managed && os.IsNotExist(err)) {
-		return "", errors.New("The relay certificate needed to resume is unavailable.")
+		return activation.AdminPlanRef{}, errors.New("The relay certificate needed to resume is unavailable.")
 	}
 	entry, ready := systemPACAlreadyActive(userHome, saved.PACURL, pem, saved.Providers)
 	if ready && entry.ManagedRelay == managed {
-		return "", nil
+		return activation.AdminPlanRef{}, nil
 	}
 	if !managed {
 		if fingerprint, err := activation.SHA1Fingerprint(pem); err != nil || saved.CATrust == nil || fingerprint != saved.CATrust.SHA1 {
-			return "", errors.New("The relay certificate changed while OpenBox was paused.")
+			return activation.AdminPlanRef{}, errors.New("The relay certificate changed while OpenBox was paused.")
 		}
 	}
 	if entry != nil {
 		if entry.AdminPlan == "" || !entry.Pending || entry.ManagedRelay != managed || entry.PACURL != saved.PACURL ||
 			(!managed && (entry.CATrust == nil || entry.CATrust.SHA1 != saved.CATrust.SHA1)) ||
 			!sameProviderSet(entry.Providers, saved.Providers) || !slices.Equal(entry.Scopes, saved.Scopes) {
-			return "", errors.New("The pending system proxy operation changed.")
+			return activation.AdminPlanRef{}, errors.New("The pending system proxy operation changed.")
 		}
 		plan, err := activation.PendingSystemPACPlan(userHome, *entry, activation.AdminPurposeActivate, time.Now())
-		if err != nil || plan == "" {
-			return "", errors.New("Could not renew administrator approval to resume the relay.")
+		if err != nil || plan.Path == "" {
+			return activation.AdminPlanRef{}, errors.New("Could not renew administrator approval to resume the relay.")
 		}
 		return plan, nil
 	}
 	ctx := context.Background()
 	live, err := liveSystemPACFn(ctx, systemPACRunner)
 	if err != nil || !protectionPACMatchesPrior(live, saved.Scopes) {
-		return "", errors.New("The system proxy changed while OpenBox was paused. Restore its previous settings before resuming the relay.")
+		return activation.AdminPlanRef{}, errors.New("The system proxy changed while OpenBox was paused. Restore its previous settings before resuming the relay.")
 	}
 	out, err := activateSystemPACFn(ctx, systemPACRunner, activation.Plan{
 		HomeDir: userHome, PACURL: saved.PACURL, CAPath: path, CAPEM: pem, Providers: saved.Providers, DeferAdmin: true, ManagedRelay: managed,
 	})
-	if err != nil || out.Class != activation.NeedsAdmin || out.AdminPlan == "" {
-		return "", errors.New("Could not prepare administrator approval to resume the relay.")
+	if err != nil || out.Class != activation.NeedsAdmin || out.AdminPlan.Path == "" {
+		return activation.AdminPlanRef{}, errors.New("Could not prepare administrator approval to resume the relay.")
 	}
 	return out.AdminPlan, nil
 }

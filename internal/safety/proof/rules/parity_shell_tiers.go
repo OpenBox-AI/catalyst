@@ -13,6 +13,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/effects"
 	semanticpb "github.com/openbox-ai/openbox-shift-left/internal/safety/proof/semantic/factspb"
+	shellparse "github.com/openbox-ai/openbox-shift-left/internal/safety/proof/shell"
 )
 
 // evalParityShellTierRules runs pure-v2 parity behavioral rules covering:
@@ -69,7 +70,7 @@ func evalParityDevTCPRevShell(cmds []parsedCmd, call effects.Call, add func(stri
 	if !strings.Contains(call.Command, "/d") && !strings.Contains(call.Command, "/\\d") {
 		return
 	}
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(call.Command), "")
+	f, err := shellparse.ParseBashRawErr(call.Command)
 	if err != nil {
 		return
 	}
@@ -289,7 +290,7 @@ func evalParityDynamicEval(cmds []parsedCmd, call effects.Call, add func(string,
 		return
 	}
 	if call.Surface == effects.SurfaceShell && strings.Contains(call.Command, "eval") {
-		if f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(call.Command), ""); err == nil {
+		if f, err := shellparse.ParseBashRawErr(call.Command); err == nil {
 			syntax.Walk(f, func(n syntax.Node) bool {
 				ce, ok := n.(*syntax.CallExpr)
 				if !ok || len(ce.Args) < 2 {
@@ -369,7 +370,7 @@ func evalParityStrictSudoShell(cmds []parsedCmd, call effects.Call, add func(str
 		(!strings.Contains(call.Command, "sudo") && !strings.Contains(call.Command, "doas") && !strings.Contains(call.Command, "pkexec")) {
 		return
 	}
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(call.Command), "")
+	f, err := shellparse.ParseBashRawErr(call.Command)
 	if err != nil {
 		return
 	}
@@ -908,8 +909,8 @@ func evalParityCurlCredUpload(cmds []parsedCmd, opts effects.Options, ctx Behavi
 				if sc := strings.IndexByte(src, ':'); sc > 0 && !strings.Contains(src[:sc], "/") {
 					continue
 				}
-				resolved := resolveParityPath(src, home, cwd)
-				if _, ok := MatchCredentialFileShape(resolved); !ok {
+				resolved, ok := uploadedCredential(src, home, cwd)
+				if !ok {
 					continue
 				}
 				low := strings.ToLower(resolved)
@@ -925,7 +926,6 @@ func evalParityCurlCredUpload(cmds []parsedCmd, opts effects.Options, ctx Behavi
 			continue
 		}
 		var targets []string
-		hasExternalURL := false
 		for i := 0; i < len(pc.args); i++ {
 			a := pc.args[i]
 			switch a {
@@ -958,19 +958,15 @@ func evalParityCurlCredUpload(cmds []parsedCmd, opts effects.Options, ctx Behavi
 					if pth, ok := parseCurlUploadArg(strings.TrimPrefix(a, "--json=")); ok {
 						targets = append(targets, pth)
 					}
-				} else if strings.HasPrefix(a, "http://") || strings.HasPrefix(a, "https://") {
-					if !isLoopbackTarget([]string{a}) {
-						hasExternalURL = true
-					}
 				}
 			}
 		}
-		if !hasExternalURL || len(targets) == 0 {
+		if len(targets) == 0 || !sendsToNamedHost(pc, ctx) {
 			continue
 		}
 		for _, raw := range targets {
-			resolved := resolveParityPath(raw, home, cwd)
-			if _, ok := MatchCredentialFileShape(resolved); !ok {
+			resolved, ok := uploadedCredential(raw, home, cwd)
+			if !ok {
 				continue
 			}
 			low := strings.ToLower(resolved)

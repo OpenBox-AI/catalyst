@@ -276,7 +276,7 @@ func scanDepth(ctx context.Context, c Call, depth int) ([]decision.Finding, erro
 	behaved := make(map[string]bool)
 	aliases := make(map[string]string)
 	settled := parsed.Authoritative() && (opts.Dialect == effects.DialectPowerShell || !strayBackslash(c.Command))
-	behavior := rules.BehaviorContext{ActiveHome: c.Home, Strict: c.Tier == proof.TierStrict.String()}
+	behavior := rules.BehaviorContext{ActiveHome: c.Home, Strict: c.Tier == proof.TierStrict.String(), Destinations: facts.OutsideDestinations}
 	if c.ReviewEffects && opts.Dialect == effects.DialectPOSIX && opts.Flavor == effects.FlavorPOSIX && call.Surface == effects.SurfaceShell && len(extracted.Unknowns) == 0 {
 		behavior.ExecutionText = facts.ExecutionText
 	}
@@ -284,6 +284,9 @@ func scanDepth(ctx context.Context, c Call, depth int) ([]decision.Finding, erro
 		id := behaviorID(bf.RuleID)
 		behaved[catalogueID(bf.RuleID)] = true
 		aliases[id] = catalogueID(bf.RuleID)
+		if bf.RuleID == rules.RuleForkBomb && !bf.Advisory {
+			structural[catalogueID(bf.RuleID)] = true
+		}
 		p := proof.Proof{Kind: proof.KindExec, Source: proof.SourceEffects}
 		// Some exact readers understand every form of what they read: a SQL
 		// statement, a cluster request, or a request for help. Their
@@ -349,7 +352,14 @@ func scanDepth(ctx context.Context, c Call, depth int) ([]decision.Finding, erro
 			structural[r.ID] = packRules[r.ID](parsed)
 			// One open question stands for the whole pack.
 			owner := set.owner[r.ID]
-			if !structural[r.ID] && unread(parsed) && !asked[owner] && packHints[owner].MatchString(c.Command) {
+			open := func() bool {
+				if unread(parsed) {
+					return packHints[owner].MatchString(c.Command)
+				}
+				ask := packQuestions[r.ID]
+				return ask != nil && ask(parsed)
+			}
+			if !structural[r.ID] && !asked[owner] && open() {
 				asked[owner] = true
 				add(r.ID, r.ID, r.Severity, proof.Proof{Kind: proof.KindExec}.UncertainEffect(), r.Confidence)
 			}

@@ -31,6 +31,8 @@ type routedFixture struct {
 	last *RuntimeATRDecision
 	// cwd is the folder of the calls. Empty is the project's folder.
 	cwd string
+	// elsewhere is the adapter's way to continue (AnswerElsewhere).
+	elsewhere string
 }
 
 func newRouted(t *testing.T, autonomous bool, packs ...string) *routedFixture {
@@ -85,7 +87,7 @@ func (f *routedFixture) call(tool string, input json.RawMessage) (*CatalystRevie
 	var out bytes.Buffer
 	ctx := WithProviderToolIdentity(WithTraceActivity(f.t.Context(), a), "thread", f.agent)
 	r := ReviewCatalystAttempt(ctx, &out, discard(), PerCallInput{Contract: personalWarnTestContract{}, Scope: f.scope, Cwd: cwd, Tool: tool, Input: input,
-		ToolUseID: id, PermissionMode: "default", AlignmentPolicy: f.policy, AutonomousRules: func() (string, []orgconstraints.Rule, error) { return f.repo, f.rules, nil }}, &security)
+		ToolUseID: id, PermissionMode: "default", AnswerElsewhere: f.elsewhere, AlignmentPolicy: f.policy, AutonomousRules: func() (string, []orgconstraints.Rule, error) { return f.repo, f.rules, nil }}, &security)
 	if (r == nil) != (out.Len() > 0) {
 		f.t.Fatalf("released %t with answer %q", r != nil, out.String())
 	}
@@ -410,7 +412,7 @@ func TestHardBlockKeepsItsRoute(t *testing.T) {
 					step := func(s string) {
 						// Short paths appear in full. Longer paths may be abbreviated.
 						s = strings.ReplaceAll(s, filepath.Dir(f.home)+"/", "TMP/")
-						steps[value] = append(steps[value], regexp.MustCompile(`…[^ "\\]*KeepsItsRoute#\d+(?:/\d+)?`).ReplaceAllString(strings.ReplaceAll(s, filepath.Base(f.home)+"/", ""), "TMP"))
+						steps[value] = append(steps[value], regexp.MustCompile(`…[^ "\\]*KeepsItsRoute#\d+(?:/\d+)?`).ReplaceAllString(strings.ReplaceAll(s, "/"+filepath.Base(f.home)+"/", "/"), "TMP"))
 					}
 					input := write(t, filepath.Join(home, "claude-code", "sessions", "x.json"), "{}")
 					out := f.refused("Write", input)
@@ -471,7 +473,8 @@ func TestHardBlockKeepsItsRoute(t *testing.T) {
 	}
 }
 
-// A repeated command with another description replaces its open question.
+// A repeated command with another description keeps its question, and the
+// answer releases it under any description.
 func TestDescriptionDoesNotRepeatAQuestion(t *testing.T) {
 	for _, autonomous := range []bool{false, true} {
 		f := newRouted(t, autonomous)
@@ -481,12 +484,13 @@ func TestDescriptionDoesNotRepeatAQuestion(t *testing.T) {
 		f.refused("Bash", input("one"))
 		first := askedLabel(t, f.refused("Bash", input("one")))
 		second := askedLabel(t, f.refused("Bash", input("two")))
-		if len(f.questions()) != 1 || first == second {
+		if len(f.questions()) != 1 || first != second {
 			t.Fatalf("%d questions, %s and %s", len(f.questions()), first, second)
 		}
-		if ok, line := replyInChat(t, f.scope, first+": Allow once"); ok && strings.Contains(line, "recorded the developer's Allow once") {
-			t.Fatalf("an answer to the replaced question was taken: %s", line)
+		if ok, line := replyInChat(t, f.scope, first+": Allow once"); !ok || !strings.Contains(line, "recorded the developer's Allow once") {
+			t.Fatalf("the answer was not taken: %s", line)
 		}
+		f.released("Bash", input("three"))
 		f.refused("Bash", input("one"))
 	}
 }

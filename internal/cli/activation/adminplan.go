@@ -3,6 +3,7 @@ package activation
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -186,7 +187,10 @@ var adminOpOptional = map[string][]string{
 	AdminOpWriteManagedMuse: {"openbox_home"},
 }
 
-var sha1HexRE = regexp.MustCompile(`^[0-9A-F]{40}$`)
+var (
+	sha1HexRE    = regexp.MustCompile(`^[0-9A-F]{40}$`)
+	planSHA256RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
 
 // AdminOp is one privileged write.
 type AdminOp struct {
@@ -212,6 +216,42 @@ type AdminPlan struct {
 	// directory, resolved from the owner uid, never from the environment.
 	Path string `json:"-"`
 	Home string `json:"-"`
+	// SHA256 is the digest of the plan file's bytes, as written or as read.
+	SHA256 string `json:"-"`
+}
+
+// AdminPlanRef names a plan by what it held when it was made. The file stays
+// in the developer's home while the system asks for a password, where the
+// governed agent can rewrite it, so whoever raises a plan carries all three
+// and the elevated side checks the bytes it reads against them.
+type AdminPlanRef struct {
+	Path    string
+	SHA256  string
+	Purpose string
+}
+
+// Ref is the reference to raise p with.
+func (p AdminPlan) Ref() AdminPlanRef {
+	return AdminPlanRef{Path: p.Path, SHA256: p.SHA256, Purpose: p.Purpose}
+}
+
+// CheckRef refuses a plan that is not the one ref names: another file's
+// bytes, or another purpose.
+func (p AdminPlan) CheckRef(ref AdminPlanRef) error {
+	switch {
+	case !planSHA256RE.MatchString(ref.SHA256) || ref.Purpose == "":
+		return fmt.Errorf("activation: the administrator request does not say which plan was approved; quit and reopen Catalyst, then try again")
+	case p.SHA256 != ref.SHA256:
+		return fmt.Errorf("activation: the admin plan changed after it was made; run the step again from OpenBox")
+	case p.Purpose != ref.Purpose:
+		return fmt.Errorf("activation: the administrator request was for %q, but the plan is for %q", ref.Purpose, p.Purpose)
+	}
+	return nil
+}
+
+func planDigest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // AdminDir is where plans live for the user whose home is home.
@@ -262,8 +302,9 @@ func WriteAdminPlan(home string, p AdminPlan) (AdminPlan, error) {
 	if err != nil {
 		return AdminPlan{}, fmt.Errorf("activation: encoding the admin plan: %w", err)
 	}
+	raw = append(raw, '\n')
 	path := filepath.Join(dir, "plan-"+p.ID+".json")
-	if err := atomicfile.Write(path, append(raw, '\n'), 0o600); err != nil {
+	if err := atomicfile.Write(path, raw, 0o600); err != nil {
 		return AdminPlan{}, fmt.Errorf("activation: writing %s: %w", path, err)
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
@@ -272,7 +313,7 @@ func WriteAdminPlan(home string, p AdminPlan) (AdminPlan, error) {
 	if err := claimOwner(path, p.SID); err != nil {
 		return AdminPlan{}, err
 	}
-	p.Path, p.Home = path, home
+	p.Path, p.Home, p.SHA256 = path, home, planDigest(raw)
 	return p, nil
 }
 

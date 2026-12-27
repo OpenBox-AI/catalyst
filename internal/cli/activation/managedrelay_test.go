@@ -62,7 +62,7 @@ func TestManagedRelayTrustAndTLSBeforePAC(t *testing.T) {
 	if err != nil || out.Class != NeedsAdmin || !reflect.DeepEqual(out.Entry.CATrust, prior) {
 		t.Fatalf("%+v %v", out, err)
 	}
-	ap, err := LoadAdminPlan(out.AdminPlan)
+	ap, err := LoadAdminPlan(out.AdminPlan.Path)
 	if err != nil || len(ap.Ops) != 3 || ap.Ops[0].Kind != AdminOpTrustCA {
 		t.Fatalf("plan %+v %v", ap, err)
 	}

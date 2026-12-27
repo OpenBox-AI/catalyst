@@ -286,11 +286,17 @@ func stepKey(scope constraints.Scope, toolUseID string) string {
 
 // rememberSteps keeps the types of an action that is about to run until the
 // provider reports its result. An action whose types cannot be kept still runs:
-// the checks on it are complete, and only a later comparison loses them.
-func (e CatalystActionEvaluation) rememberSteps(ctx context.Context, logger *log.Logger, in PerCallInput) {
+// the checks on it are complete, and only a later comparison loses them. It
+// keeps the call itself too while a rule reads the session's earlier calls.
+func (e CatalystActionEvaluation) rememberSteps(ctx context.Context, logger *log.Logger, in PerCallInput, organizationReads bool) {
 	key := stepKey(in.Scope, in.ToolUseID)
-	if len(e.steps) == 0 || key == "" {
+	steps, keepCall := len(e.steps) > 0 && key != "", e.keepCall || organizationReads
+	if !steps && !keepCall {
 		return
+	}
+	var call []constraints.PastCall
+	if keepCall {
+		call = e.call.pastCall(in)
 	}
 	actor := constraints.ActorMain
 	if identity, _ := ctx.Value(toolIdentity{}).(toolIdentity); identity.agent != "" {
@@ -299,7 +305,12 @@ func (e CatalystActionEvaluation) rememberSteps(ctx context.Context, logger *log
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), historySave)
 	defer cancel()
 	if _, err := constraints.UpdateCtx(ctx, in.Scope, func(s *constraints.State) error {
-		constraints.ProposeAction(s, key, constraints.PendingAction{Types: e.steps, Started: e.stepsStarted, Actor: actor}, e.stepsGoal)
+		if steps {
+			constraints.ProposeAction(s, key, constraints.PendingAction{Types: e.steps, Started: e.stepsStarted, Actor: actor}, e.stepsGoal)
+		}
+		if keepCall {
+			constraints.ProposeCall(s, in.ToolUseID, call)
+		}
 		return nil
 	}); err != nil {
 		logger.Printf("action history: the action was not recorded: %v", err)

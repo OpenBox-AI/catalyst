@@ -3,6 +3,7 @@ package celcheck
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/cel-go/cel"
@@ -26,6 +27,10 @@ type Call struct {
 	Input   checkinput.Input
 	Root    string
 	Changes []constraints.FileChange
+	// Running are the session's calls that were allowed and have no result
+	// yet. They are not in the history, and a check they would change the
+	// answer of is an error.
+	Running []checkinput.Call
 }
 
 // Result is one evaluation. An error (a helper that could not inspect a
@@ -48,7 +53,26 @@ func (r Result) Outcome() string {
 }
 
 // Eval evaluates the expression for one call.
-func (c *Checked) Eval(call Call) (res Result) {
+func (c *Checked) Eval(call Call) Result {
+	if !ReadsHistory(c.Expr) {
+		return c.eval(call)
+	}
+	history := call.Input.Session.History
+	if slices.ContainsFunc(slices.Concat(history, call.Running), func(h checkinput.Call) bool { return !h.Known() }) && c.comparesCalls() {
+		return Result{Err: ErrHistoryGap}
+	}
+	res := c.eval(call)
+	if len(call.Running) == 0 || res.Err != nil {
+		return res
+	}
+	call.Input.Session.History = slices.Concat(history, call.Running)
+	if with := c.eval(call); with.Err != nil || with.Breaks != res.Breaks {
+		return Result{Err: ErrHistoryRunning}
+	}
+	return res
+}
+
+func (c *Checked) eval(call Call) (res Result) {
 	defer func() {
 		if r := recover(); r != nil {
 			res = Result{Err: fmt.Errorf("the check failed: %v", r)}

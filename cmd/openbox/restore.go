@@ -14,6 +14,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	snaps "github.com/openbox-ai/openbox-shift-left/internal/snapshot"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
+	"golang.org/x/term"
 )
 
 const restoreUsage = `usage: openbox restore --list [--json]
@@ -394,9 +395,10 @@ func humanBytes(n int64) string {
 // stdinIsTerminal is isTerminal; a test substitutes a pipe for the terminal.
 var stdinIsTerminal = isTerminal
 
+// isTerminal asks the system, not the file's mode: the null device, which the
+// desktop app gives as the input, is a character device too.
 func isTerminal(f *os.File) bool {
-	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(int(f.Fd()))
 }
 
 // reportSnapshots is the doctor row for the snapshot store: how many

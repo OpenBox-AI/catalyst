@@ -28,28 +28,32 @@ const fs = require("fs");
 const log = (entry) => fs.appendFileSync(process.env.STUB_LOG, JSON.stringify(entry) + "\\n");
 const argv = process.argv.slice(2);
 let stdin = "";
-// STUB_HOLD: a run whose stdin stays open (an agent sign-in) logs a signal at once.
-if (process.env.STUB_HOLD) process.on("SIGTERM", () => { log({ terminated: true }); process.exit(143); });
+// STUB_HOLD: a run whose stdin stays open (an agent sign-in) logs a signal at once, and says when it can.
+if (process.env.STUB_HOLD) {
+  process.on("SIGTERM", () => { log({ terminated: true }); process.exit(143); });
+  log({ ready: true });
+}
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (d) => (stdin += d));
 process.stdin.on("end", () => {
-  log({ argv, stdin, start: Date.now() });
-  if (process.env.STUB_RAW) { process.stdout.write(Buffer.from(process.env.STUB_RAW, "base64")); return; }
-  if (process.env.STUB_ORPHAN) {
-    const orphan = require("child_process").spawn("sleep", ["6"], { stdio: ["ignore", "inherit", "ignore"], detached: true });
-    log({ orphan: orphan.pid });
-    orphan.unref();
-    return;
-  }
-  process.stdout.write(JSON.stringify({ schema_version: 1, argv, stdin }) + "\\n");
+  // The handler comes before the start entry and the first line: a test may signal as soon as it sees either.
   if (process.env.STUB_HANG) {
     process.on("SIGTERM", () => {
       log({ terminated: true });
       process.stdout.write(JSON.stringify({ schema_version: 1, cancelled_by: "SIGTERM" }) + "\\n", () => process.exit(143));
     });
     setInterval(() => undefined, 1000);
+  }
+  log({ argv, stdin, start: Date.now() });
+  if (process.env.STUB_RAW) { process.stdout.write(Buffer.from(process.env.STUB_RAW, "base64")); return; }
+  if (process.env.STUB_ORPHAN) {
+    const orphan = require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => undefined, 6000)"], { stdio: ["ignore", "inherit", "ignore"], detached: true });
+    log({ orphan: orphan.pid });
+    orphan.unref();
     return;
   }
+  process.stdout.write(JSON.stringify({ schema_version: 1, argv, stdin }) + "\\n");
+  if (process.env.STUB_HANG) return;
   const bounded = argv[0] === "finops" || argv[0] === "timeline";
   setTimeout(() => {
     if (!bounded) process.stdout.write(JSON.stringify({ schema_version: 1, second: true }) + "\\r\\n\\n");
@@ -76,11 +80,22 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const runs = (): Record<string, unknown>[] => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 const clearRuns = () => rmSync(logFile, { force: true });
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function until(check: () => boolean, ms = 5000) {
+/** How long `until` waits, and a test's own limit: longer than all the waits in one test together, so a
+ *  wait that fails is reported by name and not as a test that timed out. */
+const WAIT_MS = 10_000;
+const TEST_LIMIT_MS = 60_000;
+vi.setConfig({ testTimeout: TEST_LIMIT_MS });
+/** Resolves true once `check` holds; throws naming `what` when it does not within `ms`. */
+async function until(what: string, check: () => boolean, ms = WAIT_MS): Promise<true> {
   const end = Date.now() + ms;
-  while (!check() && Date.now() < end) await wait(25);
-  return check();
+  while (!check()) {
+    if (Date.now() >= end) throw new Error(`waited ${ms} ms for ${what}; the stub logged ${JSON.stringify(runs())}`);
+    await wait(25);
+  }
+  return true;
 }
+const started = () => runs().some((r) => r.argv);
+const terminated = () => runs().some((r) => r.terminated);
 
 /** A server on 127.0.0.1 with the bridge mounted, as `npm run web` mounts it. Its env is only what the
  *  stub needs (PATH finds node), plus `env`; its home is the scratch folder. */
@@ -239,9 +254,9 @@ describe("live web bridge: rule compilation is cancelled by its handle, as in th
       expect([first.status, second.status].sort()).toEqual([200, 400]);
       const refused = first.status === 400 ? first : second;
       expect(((await refused.json()) as { error: string }).error).toBe("cancel handle is not available");
-      await until(() => runs().some((r) => r.argv));
+      await until("the compilation to start", started);
       expect((await post("/compile/cancel", { handle })).status).toBe(200);
-      await until(() => runs().some((r) => r.terminated));
+      await until("the cancelled compilation to get SIGTERM", terminated);
       expect(runs().filter((r) => r.argv)).toHaveLength(1);
     } finally {
       await close();
@@ -272,12 +287,12 @@ describe("live web bridge: rule compilation is cancelled by its handle, as in th
       const tab = new AbortController();
       const res = await fetch(`${base}/__openbox/cli`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ args: ["rules", "compile", "--repo", "/workspace/openbox"], stdin: "{}", handle }), signal: tab.signal });
       expect(res.status).toBe(200);
-      await until(() => runs().some((r) => r.argv));
+      await until("the compilation to start", started);
       tab.abort();
       await wait(800);
       expect(runs().some((r) => r.terminated)).toBe(false);
       expect((await post("/compile/cancel", { handle })).status).toBe(200);
-      expect(await until(() => runs().some((r) => r.terminated))).toBe(true);
+      expect(await until("the cancelled compilation to get SIGTERM", terminated)).toBe(true);
     } finally {
       await close();
     }
@@ -291,12 +306,13 @@ describe("live web bridge: rule compilation is cancelled by its handle, as in th
       const tab = new AbortController();
       const res = await fetch(`${base}/__openbox/cli`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ args: ["lms", "login", "--provider", "codex"], stdin: null, handle }), signal: tab.signal });
       expect(res.status).toBe(200);
-      // The stub logs only once its stdin ends: a sign-in holds stdin open while the page is there.
+      await until("the sign-in to be ready for a signal", () => runs().some((r) => r.ready));
+      // The stub logs its argv only once its stdin ends: a sign-in holds stdin open while the page is there.
       await wait(500);
       expect(runs().some((r) => r.argv)).toBe(false);
       tab.abort();
       // Closing the page stops it: its stdin closes and its group gets SIGTERM.
-      expect(await until(() => runs().some((r) => r.terminated), 3000)).toBe(true);
+      expect(await until("the sign-in to get SIGTERM", terminated, 3000)).toBe(true);
     } finally {
       await close();
     }
@@ -504,7 +520,7 @@ describe("live web bridge: closing waits for a change, as quitting the app does"
     try {
       const change = transport.run(["relay", "enable"], undefined, () => undefined);
       const read = transport.run(["doctor"], undefined, () => undefined);
-      await until(() => runs().filter((r) => r.argv).length === 2);
+      await until("the change and the read to start", () => runs().filter((r) => r.argv).length === 2);
       const closed = bridge.close();
       expect((await post("/cli", { args: ["version"] })).status).toBe(503);
       expect(await closed).toEqual({ stoppedReadOnly: 1, waitedForChange: true, terminatedChange: false });
@@ -523,13 +539,13 @@ describe("live web bridge: closing waits for a change, as quitting the app does"
     const proc = Object.assign(new EventEmitter(), { exit: vi.fn((code: number) => { exitedAt = Date.now(); order.push(`exit ${code}`); }) });
     try {
       const change = transport.run(["relay", "enable"], undefined, () => undefined);
-      await until(() => runs().some((r) => r.argv));
+      await until("the change to start", started);
       shutdownOnSignals(() => bridge.close(), async () => { order.push("server closed"); }, proc);
       proc.emit("SIGINT");
       await wait(300);
       expect(proc.exit).not.toHaveBeenCalled();
       await expect(change).resolves.toMatchObject({ code: 0, mutating: true });
-      await until(() => proc.exit.mock.calls.length > 0);
+      await until("SIGINT to exit the process", () => proc.exit.mock.calls.length > 0);
       expect(order).toEqual(["server closed", "exit 130"]);
       // The change ran to its own end (the stub logged it) before the process exited.
       const changeEnded = runs().find((r) => r.end)?.end as number;
@@ -541,7 +557,7 @@ describe("live web bridge: closing waits for a change, as quitting the app does"
     const quiet = Object.assign(new EventEmitter(), { exit: vi.fn() });
     shutdownOnSignals(async () => undefined, async () => undefined, quiet);
     quiet.emit("SIGTERM");
-    await until(() => quiet.exit.mock.calls.length > 0);
+    await until("SIGTERM to exit the process", () => quiet.exit.mock.calls.length > 0);
     expect(quiet.exit).toHaveBeenCalledWith(143);
   });
 
@@ -562,7 +578,7 @@ describe("live web bridge: closing waits for a change, as quitting the app does"
     type TestPlugin = { configureServer: (server: unknown) => void; closeBundle: () => Promise<void> };
     try {
       const change = old.transport.run(["relay", "enable"], undefined, () => undefined);
-      await until(() => runs().some((r) => r.argv));
+      await until("the change to start", started);
       const first = liveBridge({ proc, createBridge: () => old.bridge }) as unknown as TestPlugin;
       first.configureServer(fakeServer("old"));
       const second = liveBridge({ proc, createBridge: () => idle.bridge }) as unknown as TestPlugin;
@@ -574,7 +590,7 @@ describe("live web bridge: closing waits for a change, as quitting the app does"
       await wait(300);
       expect(proc.exit).not.toHaveBeenCalled();
       await expect(change).resolves.toMatchObject({ code: 0, mutating: true });
-      await until(() => proc.exit.mock.calls.length > 0);
+      await until("SIGINT to exit the process", () => proc.exit.mock.calls.length > 0);
       expect(proc.exit).toHaveBeenCalledWith(130);
       const changeEnded = runs().find((r) => r.end)?.end as number;
       expect(exitedAt).toBeGreaterThanOrEqual(changeEnded);
@@ -591,7 +607,7 @@ describe("live web bridge: closing waits for a change, as quitting the app does"
     clearRuns();
     try {
       const change = transport.run(["relay", "enable"], undefined, () => undefined);
-      await until(() => runs().some((r) => r.argv));
+      await until("the change to start", started);
       expect(await bridge.close()).toEqual({ stoppedReadOnly: 0, waitedForChange: true, terminatedChange: true });
       await expect(change).resolves.toMatchObject({ code: -1 });
     } finally {

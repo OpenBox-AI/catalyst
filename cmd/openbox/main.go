@@ -25,6 +25,7 @@ import (
 	obgit "github.com/openbox-ai/openbox-shift-left/internal/adapters/common/git"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/muse"
+	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/backend"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/devicelogin"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/devinit"
@@ -257,11 +258,22 @@ func main() {
 	}
 	// The local inference worker must never trace request data or initialize a provider.
 	if len(os.Args) == 2 && os.Args[1] == lms.JevWorkerCommand {
+		// The worker signs its answers with the approval key, and only that:
+		// no trace observer, so nothing about a request is written.
+		approvalsig.SetSigner(platformApprovalSigner())
 		if lms.RunJevWorker(hookflow.RecordSecurityAudit) != nil {
 			os.Exit(exitError)
 		}
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == lms.JevKeyCheckCommand {
+		approvalsig.SetSigner(platformApprovalSigner())
+		lms.RunJevKeyCheck(os.Stdout)
+		return
+	}
+	// First of all for a hook: the trace, the pause check and the deny-only
+	// successor below all read the OpenBox home before the hook itself does.
+	pinnedHook := pinHookEnvironment(os.Args[1:])
 	// admin-apply runs as root and must write nothing, the trace included:
 	// under sudo its home can still be the developer's. The approval service
 	// runs as the system account and holds the key itself.
@@ -271,6 +283,13 @@ func main() {
 	}
 	client.SetTokenObserver(traceTokenAcquisition)
 	a := defaultApp()
+	if pinnedHook {
+		// A worker the hook starts is not pinned itself: it gets the resolved
+		// folders the way a lane's unit does.
+		for name, value := range a.laneUnitEnv() {
+			_ = os.Setenv(name, value)
+		}
+	}
 	if runtime.GOOS == "windows" && len(os.Args) >= 3 && os.Args[1] == "setup" && (os.Args[2] == "run" || os.Args[2] == "prepare-jev") {
 		if err := laneservice.FenceWindowsSetupWorker(); err != nil {
 			os.Exit(a.errorf("isolate Windows setup worker: %v", err))
@@ -280,6 +299,17 @@ func main() {
 		os.Exit(a.desktopUninstallReport())
 	}
 	os.Exit(a.transferEntry(os.Args[1:]))
+}
+
+// pinHookEnvironment keeps a managed hook, and the approval watcher beside it,
+// on the account's own enrollment (devconfig.PinManagedEnvironment).
+func pinHookEnvironment(args []string) bool {
+	if len(args) < 2 || args[0] != "hook" && args[0] != "rewake" {
+		return false
+	}
+	home, _, err := splitHookHome(args[2:])
+	// A --home that does not read is refused by runHook.
+	return err == nil && devconfig.PinManagedEnvironment(home)
 }
 
 func (a *app) errorf(format string, args ...any) int {
@@ -974,6 +1004,9 @@ func (a *app) runDevInit(args []string) int {
 		}
 		rearm = a.pauseHookGuard(store.Dir(home), o.Provider)
 	}
+	if err := devconfig.RecordConfigFolder(); err != nil {
+		return a.errorf("record the config folder for managed hooks: %v", err)
+	}
 	_, runErr := devinit.Run(context.Background(), o, d)
 	// An organization whose MFA policy covers this developer refuses a login
 	// without the second factor and names the level a login must reach. The
@@ -1159,7 +1192,7 @@ Usage:
   openbox status [--summary] --json             (a cheap health summary)
   openbox attention [notifications] --json      (bounded developer decisions)
   openbox activity [--since today|7d] --json    (grouped local alignment history)
-  openbox admin-apply --plan <path> --json      (the OpenBox app runs this as root)
+  openbox admin-apply --plan <path> --plan-sha256 <hash> --purpose <purpose> --json      (the OpenBox app runs this as root)
   openbox admin-finalize --plan <path> --json   (confirms it afterwards, as you)
   openbox launch codex [--telemetry-addr HOST:PORT] -- [codex arguments]
   openbox trace <session-id|run-id> | --list | --against-core --agent <id>

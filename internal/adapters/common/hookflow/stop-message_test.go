@@ -744,9 +744,9 @@ func TestStopMessageStaysWithinItsTime(t *testing.T) {
 	})
 }
 
-// With strict routing off, a hold after its correction asks in the original
-// words, and nothing keeps a list for the Stop message.
-func TestRoutingSwitchOffChangesNothing(t *testing.T) {
+// With strict routing off, a hold after its correction asks and lets the agent
+// continue other work, and nothing keeps a list for the Stop message.
+func TestRoutingSwitchOffKeepsNoList(t *testing.T) {
 	run := func(routing string) (string, constraints.CatalystChat) {
 		f := newGuided(t, false)
 		t.Setenv(devconfig.EnvGuidedRouting, routing)
@@ -764,7 +764,7 @@ func TestRoutingSwitchOffChangesNothing(t *testing.T) {
 		return out.String(), loadState(t, f.scope).CatalystChat
 	}
 	text, chat := run("off")
-	if !strings.Contains(text, "Stop and ask the developer here in chat") || strings.Contains(text, "Keep this action blocked") || strings.Contains(text, "OpenBox gives you the list") {
+	if !strings.Contains(text, "Keep this action blocked") || strings.Contains(text, "OpenBox gives you the list") {
 		t.Fatalf("the wording changed: %q", text)
 	}
 	if len(chat.Closed) != 0 || chat.ClosedMore != 0 || chat.Unasked || len(chat.Questions) != 1 || chat.Questions[0].Sequence != constraints.MaxCatalystQuestions+2 {

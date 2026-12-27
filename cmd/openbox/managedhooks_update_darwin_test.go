@@ -493,15 +493,15 @@ func TestDesktopEngineUpdatePreservesApprovalIdentity(t *testing.T) {
 	previousElevation := elevateFn
 	t.Cleanup(func() { elevateFn = previousElevation })
 	var appliedPlan string
-	elevateFn = func(a *app, path string) (elevation, string) {
-		plan, err := activation.LoadOwnAdminPlan(path, a.homeDir())
+	elevateFn = func(a *app, path activation.AdminPlanRef) (elevation, string) {
+		plan, err := activation.LoadOwnAdminPlan(path.Path, a.homeDir())
 		if err == nil {
 			err = applyDesktopEngineUpdate(plan, hash, source, func(activation.AdminOpResult) {})
 		}
 		if err != nil {
 			return elevationFailed, err.Error()
 		}
-		appliedPlan = path
+		appliedPlan = path.Path
 		return elevationApplied, ""
 	}
 	out.Reset()

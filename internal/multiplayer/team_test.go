@@ -291,6 +291,28 @@ func TestHTTPTeamClient(t *testing.T) {
 	}
 }
 
+// A redirect is a refusal: following one would hand the login to its target.
+func TestTheTeamClientNeverFollowsARedirect(t *testing.T) {
+	reached := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/elsewhere", func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
+		_, _ = w.Write([]byte(`{"status":200,"data":[]}`))
+	})
+	mux.Handle("/", http.RedirectHandler("/elsewhere", http.StatusTemporaryRedirect))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	for name, hc := range map[string]*http.Client{"default client": nil, "supplied client": {}} {
+		c := &HTTPTeamClient{Base: srv.URL, HC: hc, Token: func(context.Context) (string, error) { return "tok", nil }}
+		if _, err := c.List(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "307") {
+			t.Errorf("%s: err = %v, want HTTP 307", name, err)
+		}
+	}
+	if reached {
+		t.Error("the login followed a redirect")
+	}
+}
+
 // A plan without team presence withdraws what was shared and says so, until the plan
 // includes it again; turning team presence off forgets the answer.
 func TestTeamSyncRecordsAPlanWithoutTeamPresence(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"syscall"
@@ -264,11 +265,12 @@ func (a *app) vaultJSONOrText(asJSON bool, doc any, text func(io.Writer)) int {
 	return exitOK
 }
 
-// vaultCall calls the lane. secret: the request carries a secret or changes the vault, and goes
-// only to a lane that runs this very executable (api.CallDaemon).
-var vaultCall = func(path string, req api.Req, out any, secret bool) error {
-	if secret {
-		return api.CallDaemon(45*time.Second, path, req, out)
+// vaultCall calls the lane. long: the call may wait while the lane makes a credential or
+// changes the vault. A secret never goes as a field of req: only sealed to a key the lane
+// proved is its own (api.OfferFor).
+var vaultCall = func(path string, req api.Req, out any, long bool) error {
+	if long {
+		return api.CallTimeout(45*time.Second, path, req, out)
 	}
 	return api.CallTimeout(10*time.Second, path, req, out)
 }
@@ -581,11 +583,14 @@ var vaultHelperPath = func() (string, error) {
 // errNotTheApp: the verb is the OpenBox app's; refused before any prompt.
 var errNotTheApp = errors.New("only the OpenBox app answers the vault and changes its accounts (Vault page); nothing was asked or changed")
 
+// errOldLane: the running lane is from before the app's update and takes a secret unsealed.
+var errOldLane = fmt.Errorf("%w: it has run since before OpenBox was updated, so nothing was asked or given; run `openbox init` again to restart the lane, then have the agent ask again", api.ErrVersion)
+
 // vaultAppStatus reads the vault's status for one of the app's verbs, refusing any other caller
 // before a prompt is shown.
 func vaultAppStatus() (*vaultlane.StatusResp, error) {
 	var st vaultlane.StatusResp
-	if err := vaultCall("/vault/status", api.Req{Via: "cli"}, &st, true); err != nil {
+	if err := vaultCall("/vault/status", api.Req{Via: "cli"}, &st, false); err != nil {
 		return nil, err
 	}
 	if !st.ViaApp {
@@ -628,12 +633,27 @@ func vaultAnswer(stderr io.Writer, id string, approve bool, minutes int) (*api.A
 		}
 		req.VaultShown = held.Vault
 	} else if approve {
-		shown := *held.Vault
+		if !st.Offers {
+			return nil, errOldLane
+		}
+		// The lane's key for this request, and the request as the lane signed it: checked
+		// before the prompt, so nothing is read for anything else on the socket.
+		target, err := api.OfferFor(10*time.Second, id)
+		if err != nil {
+			return nil, err
+		}
+		var signed model.VaultAsk
+		// Every field, not just the account: the prompt and the grant follow the signed copy,
+		// and the developer chose from the listed one.
+		if err := json.Unmarshal(target.Held, &signed); err != nil || !reflect.DeepEqual(signed, *held.Vault) {
+			return nil, fmt.Errorf("the resource lane's copy of request %s is not the one listed; nothing was asked", id)
+		}
+		shown := signed
 		if minutes > 0 && minutes < shown.Minutes {
 			shown.Minutes = minutes
 		}
 		fmt.Fprintln(stderr, "Confirm in the macOS prompt (Touch ID or your password) to give this access.")
-		raw, err := vaultHelper("read", held.Vault.Account, vaultReason(&shown), nil)
+		raw, err := vaultHelper("read", signed.Account, vaultReason(&shown), nil)
 		if err != nil {
 			return nil, err
 		}
@@ -641,13 +661,22 @@ func vaultAnswer(stderr io.Writer, id string, approve bool, minutes int) (*api.A
 		err = json.Unmarshal(raw, &saved)
 		clear(raw)
 		if err != nil || saved.Account == nil || len(saved.Material) == 0 {
-			return nil, fmt.Errorf("the Keychain item of %s is not one the OpenBox vault saved; save the account again", held.Vault.Account)
+			return nil, fmt.Errorf("the Keychain item of %s is not one the OpenBox vault saved; save the account again", signed.Account)
 		}
-		req.Material, req.VaultAccounts, req.VaultShown = saved.Material, []model.VaultAccount{*saved.Account}, held.Vault
+		plain, err := json.Marshal(api.SealedAnswer{Material: saved.Material, VaultAccounts: []model.VaultAccount{*saved.Account}})
+		clear(saved.Material)
+		if err != nil {
+			return nil, err
+		}
+		req.Sealed, err = target.Seal(plain)
+		clear(plain)
+		if err != nil {
+			return nil, err
+		}
+		req.VaultShown = &signed
 	}
 	var r api.ApprovalResp
 	err = vaultCall("/vault/answer", req, &r, true)
-	clear(req.Material)
 	if err != nil {
 		return nil, err
 	}

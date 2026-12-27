@@ -31,6 +31,16 @@ var (
 	catalystBareNo   = regexp.MustCompile(`(?i)^(?:reject|rejected|deny|denied|no|stop|decline|declined)[.!]?$`)
 )
 
+var (
+	// catalystAnyLabel is a label anywhere in a message; a message with two
+	// or more is read by catalystSeveralLabels.
+	catalystAnyLabel = regexp.MustCompile(`(?i)\baction ([1-9][0-9]{0,18}):\s*(allow once|no|wrong)\b`)
+	// catalystLabelGap and catalystLabelEnd are all that may stand between
+	// two labels and after the last one.
+	catalystLabelGap = regexp.MustCompile(`(?i)^[.!]?(?:\s*[,;]\s*(?:and\s+)?|\s+and\s+|[ \t\r]*\n\s*(?:and\s+)?)$`)
+	catalystLabelEnd = regexp.MustCompile(`^[.!]?\s*$`)
+)
+
 // catalystReplyRequest is one parsed answer to one question.
 type catalystReplyRequest struct {
 	id       string
@@ -57,6 +67,14 @@ func resolveCatalystReply(ctx context.Context, stdout io.Writer, logger *log.Log
 	state, err := constraints.Load(scope)
 	if err != nil {
 		return false
+	}
+	if gone := catalystGoneLabels(state, prompt); gone != "" {
+		line := "OpenBox: " + gone + " no longer waiting for an answer: it was settled, it expired, or its goal changed. Nothing was approved or declined. " +
+			"If the action is still needed, try it again, and Catalyst checks it again."
+		if err := WriteContext(stdout, "UserPromptSubmit", line, line); err != nil {
+			logger.Printf("openbox catalyst reply: %v", err)
+		}
+		return true
 	}
 	open := constraints.OpenCatalystQuestions(state)
 	wrongSequence, wrong := catalystWrongLabel(state, prompt)
@@ -162,6 +180,17 @@ func resolveCatalystReply(ctx context.Context, stdout io.Writer, logger *log.Log
 		return answer([]catalystReplyRequest{{id: open[i].ID, form: form, explicit: true, event: eventID}})
 	}
 
+	if requests, problem, several := catalystSeveralLabels(state, prompt, eventID); several {
+		switch {
+		case untrusted:
+			return write(notVerified)
+		case problem != "":
+			return notAnswer("OpenBox took none of the answers in that message: " + problem + " Nothing was approved or declined. " +
+				"Several held actions can be answered in one message that holds only their labels, separated by commas or new lines." + catalystOpenChoices(state))
+		}
+		return answer(requests)
+	}
+
 	inRun := constraints.InRunCatalystQuestions(state)
 	if len(inRun) == 0 {
 		return false
@@ -226,6 +255,121 @@ func resolveCatalystReply(ctx context.Context, stdout io.Writer, logger *log.Log
 		return answer([]catalystReplyRequest{{id: inRun[i].ID, form: form, event: eventID}})
 	}
 	return notAnswer("OpenBox needs a clear answer for the held action: Allow once or No. Nothing was approved." + catalystOpenChoices(state))
+}
+
+// catalystSeveralLabels reads a message that answers several held actions by
+// their labels. It is taken whole or not at all: problem says why none of it
+// was taken. several is false for a message with fewer than two labels, or
+// one whose labels all belong to other questions.
+func catalystSeveralLabels(state constraints.State, prompt, eventID string) (requests []catalystReplyRequest, problem string, several bool) {
+	if len(prompt) > 4096 {
+		return nil, "", false
+	}
+	labels := catalystAnyLabel.FindAllStringSubmatchIndex(prompt, -1)
+	if len(labels) < 2 {
+		return nil, "", false
+	}
+	open := constraints.OpenCatalystQuestions(state)
+	seen := map[uint64]bool{}
+	known := false
+	end := 0
+	refuse := func(why string) {
+		if problem == "" {
+			problem = why
+		}
+	}
+	for i, m := range labels {
+		gap := prompt[end:m[0]]
+		if i == 0 && strings.TrimSpace(gap) != "" || i > 0 && !catalystLabelGap.MatchString(gap) {
+			refuse("it holds other text beside the labels.")
+		}
+		end = m[1]
+		sequence, err := strconv.ParseUint(prompt[m[2]:m[3]], 10, 64)
+		label := "Action " + prompt[m[2]:m[3]]
+		id := ""
+		if q := slices.IndexFunc(open, func(q constraints.CatalystQuestion) bool { return q.Sequence == sequence }); err == nil && q >= 0 {
+			id = open[q].ID
+		} else if r, answered := constraints.CatalystReceiptForSequence(state, sequence); err == nil && answered {
+			id = r.QuestionID
+		}
+		known = known || id != ""
+		form := constraints.CatalystDecline
+		switch answer := strings.ToLower(prompt[m[4]:m[5]]); {
+		case answer == "wrong":
+			refuse("\"" + label + ": Wrong\" is a note about the hold, not an answer, and is sent on its own.")
+		case answer != "no":
+			form = constraints.CatalystOnce
+		}
+		switch {
+		case seen[sequence]:
+			refuse(label + " is answered twice.")
+		case id == "":
+			refuse(label + " is not waiting for this kind of answer.")
+		}
+		seen[sequence] = true
+		requests = append(requests, catalystReplyRequest{id: id, form: form, explicit: true, event: eventID})
+	}
+	if !catalystLabelEnd.MatchString(prompt[end:]) {
+		refuse("it holds other text beside the labels.")
+	}
+	if !known {
+		return nil, "", false
+	}
+	return requests, problem, true
+}
+
+// catalystOnlyLabels finds the labels of a message that holds nothing else, as
+// catalystAnyLabel's submatch indexes. It is empty for any other message.
+func catalystOnlyLabels(prompt string) [][]int {
+	labels := catalystAnyLabel.FindAllStringSubmatchIndex(prompt, -1)
+	end := 0
+	for i, m := range labels {
+		if gap := prompt[end:m[0]]; i == 0 && strings.TrimSpace(gap) != "" || i > 0 && !catalystLabelGap.MatchString(gap) {
+			return nil
+		}
+		end = m[1]
+	}
+	if !catalystLabelEnd.MatchString(prompt[end:]) {
+		return nil
+	}
+	return labels
+}
+
+// approvalReply reports a message that only answers a held action, whether or
+// not one waits for it. It never states a goal or a rule.
+func approvalReply(prompt string) bool {
+	text := strings.Join(strings.Fields(prompt), " ")
+	return catalystBareOnce.MatchString(text) || catalystBareNo.MatchString(text) || len(catalystOnlyLabels(prompt)) > 0
+}
+
+// catalystGoneLabels names the actions of a message that holds only labels,
+// when OpenBox asked about all of them and none waits or was answered any
+// more. It is empty for any other message.
+func catalystGoneLabels(state constraints.State, prompt string) string {
+	if len(prompt) > 4096 {
+		return ""
+	}
+	var gone []string
+	for _, m := range catalystOnlyLabels(prompt) {
+		sequence, err := strconv.ParseUint(prompt[m[2]:m[3]], 10, 64)
+		if err != nil || sequence > state.Drift.QuestionSequence || strings.EqualFold(prompt[m[4]:m[5]], "wrong") ||
+			slices.ContainsFunc(constraints.OpenCatalystQuestions(state), func(q constraints.CatalystQuestion) bool { return q.Sequence == sequence }) ||
+			slices.ContainsFunc(constraints.PendingDriftQuestions(state), func(p constraints.DriftPending) bool { return p.Sequence == sequence }) ||
+			slices.ContainsFunc(state.Drift.Receipts, func(r constraints.DriftReceipt) bool { return r.Sequence == sequence }) {
+			return ""
+		}
+		if _, answered := constraints.CatalystReceiptForSequence(state, sequence); answered {
+			return ""
+		}
+		gone = append(gone, "Action "+prompt[m[2]:m[3]])
+	}
+	switch {
+	case len(gone) == 0:
+		return ""
+	case len(gone) == 1:
+		return gone[0] + " is"
+	}
+	return strings.Join(gone, " and ") + " are"
 }
 
 // catalystWrongLabel reads prompt as "Action N: Wrong". A number that names
@@ -538,7 +682,7 @@ func catalystResolutionLine(res constraints.CatalystResolution, form string) str
 		if form == constraints.CatalystDecline {
 			return "OpenBox recorded the developer's No for " + label + ". Do not retry that action or ask for the same approval again. Choose a different approach or stop."
 		}
-		line := "OpenBox recorded the developer's Allow once for " + label + ". Retry the same action exactly once now, with the same input; a changed action is asked again."
+		line := "OpenBox recorded the developer's Allow once for " + label + ". Retry the same action exactly once now, with the same input (only its description may differ); a changed action is asked again."
 		if res.Receipt.Bypass != "" {
 			line += " This release bypasses " + res.Receipt.Bypass + " once."
 		}
@@ -549,7 +693,7 @@ func catalystResolutionLine(res constraints.CatalystResolution, form string) str
 		}
 		return "OpenBox already recorded the developer's Allow once for " + label + ". It releases one retry of the same action; a further retry is asked again."
 	case constraints.CatalystConflicting:
-		return "OpenBox already recorded a different answer for " + label + ". Nothing changed."
+		return "OpenBox already recorded a different answer for " + label + ". Nothing changed. If the developer meant another action, ask them to reply with its label, such as \"Action N: Allow once\"."
 	case constraints.CatalystNeedsExplicit:
 		return "OpenBox: " + label + " would bypass " + res.Question.Bypass + ", so only the exact reply \"" + label + ": Allow once\", confirmed by the developer in a system prompt outside the chat, releases it. Nothing was approved. Ask the developer again with that choice."
 	case constraints.CatalystUnverified:

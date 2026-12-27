@@ -21,6 +21,10 @@ func interpretDriftReply(ctx context.Context, client *lms.Client, state constrai
 	if client == nil {
 		return lms.DriftReplyResult{}, errors.New("reply interpreter unavailable")
 	}
+	if reminderTag.MatchString(prompt) {
+		// The model could take a note's text for the developer's answer.
+		return lms.DriftReplyResult{}, errors.New("the reply holds a system reminder")
+	}
 	redactor := decision.NewRedactor()
 	payload := lms.DriftReplyPayload{Goal: RedactText(redactor, state.EffectiveGoal().Text), Reply: prompt}
 	for _, q := range questions {

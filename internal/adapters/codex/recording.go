@@ -29,6 +29,13 @@ var nextMessageTemplate string
 var nextMessagePrompt = strings.TrimSpace(nextMessageTemplate)
 var nextMessagePromptCRLF = strings.ReplaceAll(nextMessagePrompt, "\n", "\r\n")
 
+// answerInRecordedSession is how to continue when a session that is not
+// recorded holds an action. The recording decision is made once for each
+// session (hookRecording), so only a new session can take an answer.
+const answerInRecordedSession = "OpenBox keeps no questions for a session that Codex starts in its home folder or in the background. " +
+	"To continue, the developer can start a new Codex session in a project folder outside the Codex home folder (CODEX_HOME, normally ~/.codex) and ask for the action there. " +
+	"If Catalyst holds it there, that session can take the answer."
+
 func isSuggestionPrompt(ev *HookEvent) bool {
 	return ev.TranscriptPath == "" && developerTypedPrompt(ev) && matchesNextMessagePrompt(ev.Prompt)
 }

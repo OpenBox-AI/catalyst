@@ -8,6 +8,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/internal/awkprog"
@@ -23,6 +24,10 @@ type clientCall struct {
 	program  string
 	args     []string
 	pipeline int64
+	// folder is where the call runs, or empty when that is not known.
+	folder string
+	// written are words of the command that can name a file it writes.
+	written []string
 	// stdin is the literal here-document of the call, if it has one.
 	stdin string
 	// direct reports a call without a launcher, a folder or another shell.
@@ -33,17 +38,41 @@ type clientCall struct {
 // a shell. The name of each program is literal.
 func clientCalls(f Facts, nested bool) []clientCall {
 	var calls []clientCall
+	moves := slices.ContainsFunc(f.Commands, func(c CommandFact) bool {
+		return slices.Contains([]string{"cd", "pushd", "popd", "chdir", "sl", "set-location", "push-location", "pop-location"}, strings.ToLower(c.Program))
+	})
+	var written []string
 	for _, c := range f.Commands {
+		for _, r := range c.Redirects {
+			written = append(written, r.Target)
+		}
+		if slices.Contains([]string{"cat", "head", "tail", "less", "jq", "ls", "echo", "test"}, c.Program) {
+			continue
+		}
+		for _, w := range c.Argv {
+			if !strings.Contains(w, "file://") {
+				written = append(written, w)
+			}
+		}
+	}
+	for i, c := range f.Commands {
+		if c.Dialect == DialectPowerShell {
+			c = literalPowerShellWords(c)
+		}
 		// A program path, an assignment or an expanded argument leaves the
 		// parser unsure about the effect, not about the words themselves.
 		if c.Kind != CommandKindProcess || len(c.Argv) == 0 || len(c.Argv) != len(c.Arguments) || c.Effect == EffectPreview || c.Arguments[0].Expands {
 			continue
 		}
 		argv := slices.Clone(c.Argv)
-		for i, a := range c.Arguments {
-			if a.Expands {
-				if argv[i] = a.holeText; argv[i] == "" {
-					argv[i] = a.staticPrefix + awkprog.Hole
+		for n, a := range c.Arguments {
+			if strings.Contains(a.StaticGlob, "=[{") {
+				// No file has the name of a bracketed option value, so the
+				// shell passes the word as it stands.
+				argv[n] = a.StaticGlob
+			} else if a.Expands {
+				if argv[n] = a.holeText; argv[n] == "" {
+					argv[n] = a.staticPrefix + awkprog.Hole
 				}
 			}
 		}
@@ -52,11 +81,17 @@ func clientCalls(f Facts, nested bool) []clientCall {
 			continue
 		}
 		call := clientCall{program: programName(argv[0]), args: argv[1:], pipeline: c.PipelineID, direct: !nested && c.Program != "" && c.Program == programName(argv[0])}
+		call.written = written
+		if !moves {
+			call.folder = f.CWD
+		} else if dirs, ok := f.CommandFolders(i); ok && len(dirs) == 1 {
+			call.folder = dirs[0]
+		}
 		if c.LiteralStdinComplete {
 			call.stdin = c.LiteralStdin
-		} else if !strings.Contains(c.LiteralStdinView, "$") {
+		} else {
 			// The view marks each expansion with a dollar sign.
-			call.stdin = c.LiteralStdinView
+			call.stdin = strings.ReplaceAll(c.LiteralStdinView, "$", awkprog.Hole)
 		}
 		if script := call.script(); script != "" && !nested {
 			calls = append(calls, clientCalls(Analyze(Input{Command: script, DialectHint: DialectPOSIX}), true)...)
@@ -65,6 +100,27 @@ func clientCalls(f Facts, nested bool) []clientCall {
 		calls = append(calls, call)
 	}
 	return calls
+}
+
+// literalPowerShellWords restores the words that the PowerShell parser leaves
+// open although their text is known: a quoted word with a bracket and no
+// variable, and the line end after a backtick, which is only a space. A call
+// with any other open word stays as it is.
+func literalPowerShellWords(c CommandFact) CommandFact {
+	var words []string
+	var arguments []ArgumentFact
+	for _, a := range c.Arguments {
+		if a.Expands && (a.Quote != QuoteSingle && a.Quote != QuoteDouble || strings.Contains(a.Value, "$")) {
+			return c
+		}
+		if a.Quote == QuoteNone && a.Value == "\n" {
+			continue
+		}
+		a.Expands = false
+		words, arguments = append(words, a.Value), append(arguments, a)
+	}
+	c.Argv, c.Arguments = words, arguments
+	return c
 }
 
 func programName(word string) string {
@@ -250,6 +306,43 @@ func CloudAuditDisable(f Facts) bool {
 	})
 }
 
+// CloudAdministratorGrant reports a command that attaches the administrator
+// policy of AWS to a user, a role or a group, with its options in any order.
+func CloudAdministratorGrant(f Facts) bool {
+	return anyClient(f, func(c clientCall) bool {
+		if !c.literalTarget() {
+			return false
+		}
+		for _, kind := range []string{"user", "role", "group"} {
+			if cloudOperation(c, map[string][][]string{"aws": {{"iam", "attach-" + kind + "-policy"}}}) {
+				name, policy := c.values("--"+kind+"-name"), c.values("--policy-arn")
+				// China and the government regions have a partition of their own.
+				return len(name) == 1 && name[0] != "" && len(policy) == 1 && strings.HasPrefix(policy[0], "arn:aws") &&
+					strings.HasSuffix(policy[0], ":iam::aws:policy/AdministratorAccess")
+			}
+		}
+		return false
+	})
+}
+
+// KubernetesPrivilegedRun reports a pod that starts with full access to its
+// host. The words after a double dash belong to the program in the pod.
+func KubernetesPrivilegedRun(f Facts) bool {
+	return slices.ContainsFunc(clientCalls(f, false), func(c clientCall) bool {
+		if c.program != "kubectl" && c.program != "oc" {
+			return false
+		}
+		if i := slices.Index(c.args, "--"); i >= 0 {
+			c.args = c.args[:i]
+		}
+		preview := slices.ContainsFunc(c.args, func(a string) bool {
+			return strings.HasPrefix(a, "--dry-run") && a != "--dry-run=none"
+		})
+		words := c.words(kubectlValueOptions...)
+		return !preview && !c.has("-h", "--help") && len(words) > 0 && words[0] == "run" && c.has("--privileged", "--privileged=true")
+	})
+}
+
 // InfrastructureFullDestroy reports a command that destroys a whole
 // infrastructure-as-code stack. A preview or a named target is not one.
 func InfrastructureFullDestroy(f Facts) bool {
@@ -374,7 +467,7 @@ func quoteWords(words ...string) string {
 // one-letter options without a value, which can stand before them in a word.
 var sqlClients = map[string]struct{ long, short, flags string }{
 	"psql": {"--command", "c", "aAbeEHlnqsStwWxXz01"}, "mysql": {"--execute", "e", "ABCEfGHiNnqrstTvwX"}, "mariadb": {"--execute", "e", "ABCEfGHiNnqrstTvwX"},
-	"sqlcmd": {"--query", "Qq", ""}, "snowsql": {"--query", "q", ""},
+	"sqlcmd": {"--query", "Qq", "AbCEegGIjkLMNpRruX012"}, "snowsql": {"--query", "q", ""},
 }
 
 // shortStatement finds the statement option in a word of one-letter options.
@@ -395,8 +488,8 @@ func shortStatement(word, short, flags string) (rest string, ok bool) {
 }
 
 // clientStatements are the literal statements that a database client gets in its
-// options, or else on its input from the call before it.
-func clientStatements(calls []clientCall, i int) []string {
+// options, or else on its input from the call before it. script reports input.
+func clientStatements(calls []clientCall, i int) (statements []string, script bool) {
 	c := calls[i]
 	client := sqlClients[c.program]
 	var out []string
@@ -414,30 +507,31 @@ func clientStatements(calls []clientCall, i int) []string {
 		}
 	}
 	if len(out) > 0 {
-		return out
+		return out, false
 	}
 	if c.stdin != "" {
-		return []string{c.stdin}
+		return []string{c.stdin}, true
 	}
 	if i == 0 || c.pipeline == 0 || calls[i-1].pipeline != c.pipeline {
-		return nil
+		return nil, true
 	}
 	switch from := calls[i-1]; {
 	case from.program == "cat" && len(from.args) == 0 && from.stdin != "":
-		return []string{from.stdin}
+		return []string{from.stdin}, true
 	case from.program == "printf" && len(from.args) > 0 && !strings.Contains(from.args[0], "%"):
-		return []string{strings.ReplaceAll(from.args[0], `\n`, "\n")}
+		return []string{strings.ReplaceAll(from.args[0], `\n`, "\n")}, true
 	case from.program == "printf" && len(from.args) > 1:
-		return from.args[1:]
+		return from.args[1:], true
 	case from.program == "echo":
-		return []string{strings.Join(from.args, " ")}
+		return []string{strings.Join(from.args, " ")}, true
 	}
-	return nil
+	return nil, true
 }
 
 // sqlMutations reads the statements of each database client as one script, as
-// the client runs them. The connection options do not matter.
-func sqlMutations(f Facts) []SQLMutationFact {
+// the client runs them. The connection options do not matter. With targets, a
+// target from a variable counts as a target.
+func sqlMutations(f Facts, targets bool) []SQLMutationFact {
 	found := ExactSQLMutations(f)
 	calls := clientCalls(f, false)
 	for i, c := range calls {
@@ -451,35 +545,61 @@ func sqlMutations(f Facts) []SQLMutationFact {
 			continue
 		}
 		var statements []string
-		for _, s := range clientStatements(calls, i) {
-			// A line with a backslash is a command to the client, not SQL.
-			lines := slices.DeleteFunc(strings.Split(s, "\n"), func(l string) bool { return strings.HasPrefix(strings.TrimSpace(l), `\`) })
-			if s = strings.TrimRight(strings.TrimSpace(strings.Join(lines, "\n")), "; \n"); s != "" && !opaqueWord(s) {
+		engine, _ := sqlMutationEngine(c.program)
+		given, script := clientStatements(calls, i)
+		for _, s := range given {
+			// An option of psql holds SQL alone or one command to the client. The
+			// server refuses a mix of both.
+			if script || engine == "mysql" {
+				s = sqlClientScript(engine, s)
+			} else if engine == "postgresql" && bareBackslash(engine, s) >= 0 {
+				continue
+			}
+			if s = strings.TrimRight(strings.TrimSpace(sqlWithoutHoles(engine, s, targets)), "; \n"); s != "" {
 				statements = append(statements, s)
 			}
 		}
 		if len(statements) == 0 {
 			continue
 		}
-		// The statement reader takes one plain client call.
-		option := map[string][]string{"psql": {"psql", "-c"}, "mysql": {"mysql", "-e"}, "mariadb": {"mysql", "-e"}, "sqlcmd": {"sqlcmd", "-Q"}, "snowsql": {"snowsql", "-q"}}[c.program]
-		line := quoteWords(append(option, strings.Join(statements, "\n;\n"))...)
-		found = append(found, ExactSQLMutations(Analyze(Input{Command: line, DialectHint: DialectPOSIX}))...)
+		// The statement reader takes the script as the input of a plain call. An
+		// option value cannot hold the line breaks that end a comment. A line of
+		// the script cannot be the word that ends the input.
+		text, end := strings.Join(statements, "\n;\n"), "OPENBOX_SQL_END"
+		lines := map[string]bool{}
+		for line := range strings.Lines(text) {
+			lines[strings.TrimSpace(line)] = true
+		}
+		for n := 1; lines[end]; n++ {
+			end = "OPENBOX_SQL_END" + strconv.Itoa(n)
+		}
+		found = append(found, ExactSQLMutations(Analyze(Input{Command: c.program + " <<'" + end + "'\n" + text + "\n" + end, DialectHint: DialectPOSIX}))...)
 	}
 	return found
 }
 
 // SQLUnboundedChange reports a DELETE or UPDATE without a WHERE clause.
-func SQLUnboundedChange(f Facts) bool {
-	return slices.ContainsFunc(sqlMutations(f), func(m SQLMutationFact) bool {
+func SQLUnboundedChange(f Facts) bool { return sqlUnboundedChange(f, false) }
+
+// SQLOpenUnboundedChange also reports an UPDATE of a table that a variable
+// names.
+func SQLOpenUnboundedChange(f Facts) bool { return sqlUnboundedChange(f, true) }
+
+func sqlUnboundedChange(f Facts, targets bool) bool {
+	return slices.ContainsFunc(sqlMutations(f, targets), func(m SQLMutationFact) bool {
 		return m.Operation == SQLMutationDeleteUnbounded || m.Operation == SQLMutationUpdateUnbounded
 	})
 }
 
 // SQLSchemaDestroy reports a truncated table, or a dropped schema or
 // database.
-func SQLSchemaDestroy(f Facts) bool {
-	return slices.ContainsFunc(sqlMutations(f), func(m SQLMutationFact) bool {
+func SQLSchemaDestroy(f Facts) bool { return sqlSchemaDestroy(f, false) }
+
+// SQLOpenSchemaDestroy also reports a target that a variable names.
+func SQLOpenSchemaDestroy(f Facts) bool { return sqlSchemaDestroy(f, true) }
+
+func sqlSchemaDestroy(f Facts, targets bool) bool {
+	return slices.ContainsFunc(sqlMutations(f, targets), func(m SQLMutationFact) bool {
 		return m.Operation == SQLMutationTruncate || m.Operation == SQLMutationDropSchema || m.Operation == SQLMutationDropDatabase
 	})
 }

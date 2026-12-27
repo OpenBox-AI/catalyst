@@ -55,6 +55,8 @@ A `model_call_gate` carries no usage and does not count as a turn. Both halves s
 
 Lifecycle signals project structural fields and eligible captured content into `signal_args`. A developer prompt can supply goal text. An inferred machine prompt, including an agent message, supplies no goal arguments and cannot answer a developer approval. [Prompt attribution](../internal/promptorigin/)
 
+The brief that opens a Claude Code side session has no tag, so the prompt hook records it like a developer prompt. Before its goal and rules are applied locally, Catalyst reads who wrote it from Claude Code's transcript, and leaves it out when that was the app or another agent. [Delivered prompts](../internal/adapters/claude-code/delivered-prompt.go)
+
 ### Unpaired activity halves
 
 A tool call interrupted mid-flight (for example, an Esc during an

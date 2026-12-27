@@ -37,7 +37,7 @@ func TestTimelineLaunchHeaderBecomesOnlyRequestContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, MuseLogsPath, nil)
+	req := httptest.NewRequest(http.MethodPost, "http://"+DefaultAddr+MuseLogsPath, nil)
 	req.Header.Set("X-OpenBox-Launch", strings.Repeat("a", 64))
 	handler.ServeHTTP(httptest.NewRecorder(), req)
 	if !hasContext || calls != 1 {
@@ -46,7 +46,7 @@ func TestTimelineLaunchHeaderBecomesOnlyRequestContext(t *testing.T) {
 	if req.Header.Get("X-OpenBox-Launch") == "" || req.URL.Path != MuseLogsPath {
 		t.Fatal("caller request mutated")
 	}
-	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, MuseLogsPath, nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "http://"+DefaultAddr+MuseLogsPath, nil))
 	if hasContext || calls != 1 {
 		t.Fatal("another request inherited launch context")
 	}

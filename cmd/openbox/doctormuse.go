@@ -507,6 +507,8 @@ func (a *app) reportMuseModelCalls(telemetryPolicy string) {
 		a.museFinding("model-calls", "warning", "model calls", "WARNING: Muse model calls: not recorded; the telemetry unit (%s) carries no %s, so its daemon builds no Muse emitter and drops every Muse export. `openbox init --provider muse` reinstalls it; %s", unit.path, laneservice.MuseSettingsFlag, gating)
 	case unitMuseSettings != settings:
 		a.museFinding("model-calls", "warning", "model calls", "WARNING: Muse model calls: not recorded; the telemetry unit reads Muse's settings from %s, not %s, so its election is not this file's. `openbox init --provider muse` reinstalls it; %s", unitMuseSettings, settings, gating)
+	case listening && telemetryListenerFn(addr) == listenerForeign:
+		a.museFinding("model-calls", "warning", "model calls", "WARNING: Muse model calls: not recorded; %s; %s", foreignTelemetry(addr), gating)
 	case !listening:
 		a.museFinding("model-calls", "warning", "model calls", "WARNING: Muse model calls: not recorded; Muse's telemetry is pointed at this receiver but nothing is listening on %s. `openbox init --provider muse` brings the receiver back; %s", addr, gating)
 	case !museTelemetryPostureOn():

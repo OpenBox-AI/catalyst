@@ -9,12 +9,16 @@ import (
 )
 
 const (
-	jevDipGrace         = 5 * time.Second
-	jevSafeDuration     = 3 * time.Second
-	jevPressureCooldown = 4 * time.Second
-	jevWarmTimeout      = 45 * time.Second
-	jevRetryDelay       = 10 * time.Minute
-	jevWarmRequest      = `{"state":"Proposed action: Read README.md","question":"Does the action read README.md?","options":["compliant","violating","insufficient"]}`
+	jevGPUMarker         = "gpu-failed"
+	jevDipGrace          = 5 * time.Second
+	jevSafeDuration      = 3 * time.Second
+	jevPressureCooldown  = 4 * time.Second
+	jevWarmTimeout       = 45 * time.Second
+	jevRetryDelay        = 10 * time.Minute
+	jevDisagreementDelay = 24 * time.Hour
+	jevGPUTimeoutLimit   = 3
+	jevGPUHang           = 5 * time.Second // The longest requests took under 2 seconds with Metal.
+	jevWarmRequest       = `{"state":"Proposed action: Read README.md","question":"Does the action read README.md?","options":["compliant","violating","insufficient"]}`
 )
 
 // Only the worker owner starts a candidate. Its lifetime is independent of
@@ -26,13 +30,14 @@ type jevGPU struct {
 	original                           os.FileInfo
 	memory                             func() (uint64, uint64)
 	residentMemory                     func() (uint64, uint64)
-	warm                               func(context.Context, string, time.Duration) *jevNativeSession
+	warm                               func(context.Context, string, time.Duration, []jevReference) *jevNativeSession
 	marker                             string
 	now                                func() time.Time
 	overflowSafe                       func() bool
 	lowSince, healthySince, retryAfter time.Time
 	observe                            func(jevResult)
 	overflowDisabled                   bool
+	timeouts                           int
 }
 
 // JevGPUEligible checks the signed build, installed model and current memory
@@ -54,13 +59,13 @@ func startJevGPU(dir, cpu string, large bool) *jevGPU {
 	return g
 }
 
-func newJevGPU(dir, cpu string, memory func() (uint64, uint64), warm func(context.Context, string, time.Duration) *jevNativeSession, safe func() bool) *jevGPU {
+func newJevGPU(dir, cpu string, memory func() (uint64, uint64), warm func(context.Context, string, time.Duration, []jevReference) *jevNativeSession, safe func() bool) *jevGPU {
 	path := filepath.Join(filepath.Dir(cpu), JevGPUExecutableName())
 	original, err := os.Lstat(path)
 	if err != nil || !original.Mode().IsRegular() {
 		return &jevGPU{}
 	}
-	g := &jevGPU{now: time.Now, overflowSafe: safe, path: path, original: original, memory: memory, warm: warm, marker: filepath.Join(dir, "gpu-failed")}
+	g := &jevGPU{now: time.Now, overflowSafe: safe, path: path, original: original, memory: memory, warm: warm, marker: filepath.Join(dir, jevGPUMarker)}
 	g.tryStart()
 	return g
 }
@@ -89,11 +94,22 @@ func (g *jevGPU) cooldown() {
 	g.healthySince = time.Time{}
 }
 
-func (g *jevGPU) recordFailure() {
+// A GPU that passes its warm-up can still hang on real requests, and each
+// hang leaves a check undecided. Treat repeated timeouts as a device failure.
+func (g *jevGPU) timedOut() {
+	if g.timeouts++; g.timeouts >= jevGPUTimeoutLimit {
+		g.recordFailure(jevRetryDelay)
+		return
+	}
+	g.cooldown()
+}
+
+func (g *jevGPU) recordFailure(delay time.Duration) {
 	g.stop()
-	g.failed()
+	g.failed(delay)
+	g.timeouts = 0
 	// Also enforce the delay in memory if marker creation fails.
-	g.retryAfter = g.now().Add(jevRetryDelay)
+	g.retryAfter = g.now().Add(delay)
 	g.healthySince = time.Time{}
 }
 
@@ -128,7 +144,7 @@ func (g *jevGPU) tryStart() {
 	ready := make(chan *jevNativeSession, 1)
 	g.ready = ready
 	go func() {
-		ready <- g.warm(ctx, g.path, jevWarmTimeout)
+		ready <- g.warm(ctx, g.path, jevWarmTimeout, jevReferences)
 	}()
 }
 
@@ -144,9 +160,9 @@ func (g *jevGPU) stop() {
 
 func (g *jevGPU) promote(candidate *jevNativeSession, session **jevNativeSession) {
 	g.ready = nil
-	if candidate == nil {
+	if delay := candidate.warmFailure(); delay > 0 {
 		if g.cancel != nil {
-			g.recordFailure()
+			g.recordFailure(delay)
 		}
 		return
 	}
@@ -221,20 +237,43 @@ func jevGPUHeadroom(total, available uint64) bool {
 	return jevHasHeadroom(total, available) && available >= 6<<30
 }
 
-func warmJevGPU(lifetime context.Context, path string, timeout time.Duration) *jevNativeSession {
+// warmJevGPU returns a session that has answered every reference like the CPU.
+func warmJevGPU(lifetime context.Context, path string, timeout time.Duration, references []jevReference) *jevNativeSession {
 	ctx, cancel := context.WithTimeout(lifetime, timeout)
 	defer cancel()
 	candidate := &jevNativeSession{ctx: lifetime, executable: path, large: true}
-	// The pinned GPU-only binary fails the frame unless it actually offloaded.
-	raw, err := candidate.score(ctx, jevStyleActionJudge{executable: path, large: true, gpu: true}, []byte(jevWarmRequest))
-	if err == nil {
-		_, err = decodeJevStyleScore(raw)
-	}
-	if err != nil || ctx.Err() != nil {
-		candidate.close()
-		return nil
+	drift := 0.0
+	for _, reference := range references {
+		// The pinned GPU-only binary fails the frame unless it actually offloaded.
+		raw, err := candidate.score(ctx, jevStyleActionJudge{executable: path, large: true, gpu: true}, []byte(reference.payload))
+		var score ActionJudgeScore
+		if err == nil {
+			score, err = decodeJevStyleScore(raw)
+		}
+		if err != nil || ctx.Err() != nil {
+			candidate.close()
+			return nil
+		}
+		drift += jevDrift(reference.score(), score)
+		if !reference.agrees(score) || drift > jevAgreementMean*float64(len(references)) {
+			candidate.close()
+			candidate.disagreed = true
+			return candidate
+		}
 	}
 	return candidate
+}
+
+// warmFailure is how long to wait after a failed warm-up, or zero for a
+// usable candidate. Wrong answers persist until the driver changes.
+func (s *jevNativeSession) warmFailure() time.Duration {
+	switch {
+	case s == nil:
+		return jevRetryDelay
+	case s.disagreed:
+		return jevDisagreementDelay
+	}
+	return 0
 }
 
 func (g *jevGPU) close() {
@@ -246,11 +285,15 @@ func (g *jevGPU) close() {
 	}
 }
 
-// Store only a timestamp in the private, scorer-pair-specific directory.
-// Exclusive creation avoids following a link or truncating another file.
-func (g *jevGPU) failed() {
+// Store only the delay, and the next attempt's time as the marker's timestamp,
+// in the private, scorer-pair-specific directory. Exclusive creation avoids
+// following a link or truncating another file.
+func (g *jevGPU) failed(delay time.Duration) {
 	if f, err := os.OpenFile(g.marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600); err == nil {
+		_, _ = f.WriteString(delay.String())
 		_ = f.Close()
+		retry := time.Now().Add(delay)
+		_ = os.Chtimes(g.marker, retry, retry)
 	}
 }
 
@@ -259,5 +302,25 @@ func (g *jevGPU) canTry() bool {
 	if err != nil {
 		return os.IsNotExist(err)
 	}
-	return info.Mode().IsRegular() && time.Since(info.ModTime()) >= jevRetryDelay && os.Remove(g.marker) == nil
+	return info.Mode().IsRegular() && !time.Now().Before(info.ModTime()) && os.Remove(g.marker) == nil
+}
+
+// JevGPUSuspended reports until when this user's worker keeps scoring on the
+// CPU after a GPU failure, and whether the GPU's answers differed from the
+// CPU's. The time is zero when the GPU is not suspended.
+func JevGPUSuspended() (until time.Time, disagreed bool) {
+	dir, err := jevWorkerPath()
+	if err != nil {
+		return time.Time{}, false
+	}
+	return jevGPUSuspension(filepath.Join(dir, jevGPUMarker))
+}
+
+func jevGPUSuspension(marker string) (time.Time, bool) {
+	info, err := os.Lstat(marker)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 32 || !time.Now().Before(info.ModTime()) {
+		return time.Time{}, false
+	}
+	delay, err := os.ReadFile(marker)
+	return info.ModTime(), err == nil && string(delay) == jevDisagreementDelay.String()
 }

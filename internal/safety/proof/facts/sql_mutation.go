@@ -303,7 +303,7 @@ func exactSQLCLICommandInputs(command CommandFact, multi bool) []exactSQLMutatio
 		if len(queries) != 0 {
 			return nil
 		}
-		queries, source = []string{command.LiteralStdin}, SQLMutationQueryLiteralStdin
+		queries, source = []string{sqlClientScript(engine, command.LiteralStdin)}, SQLMutationQueryLiteralStdin
 	}
 	inputs := make([]exactSQLMutationInput, 0, len(queries))
 	for _, query := range queries {

@@ -201,6 +201,23 @@ func DecisionBasis(s State) string {
 	return TextHash(string(b))
 }
 
+// ApprovalBasis binds a developer's answer to what they answered about: the
+// goal, the words of the rules and the protections. Unlike DecisionBasis it
+// does not change with a message that changes none of them, nor when a rule's
+// check is compiled later. What a check then finds is bound on its own.
+func ApprovalBasis(s State) string {
+	type rule struct {
+		UID, Text, Source string
+		Released          bool
+	}
+	var rules []rule
+	for _, c := range s.AllConstraints() {
+		rules = append(rules, rule{c.UID, c.Text, c.Source, c.Released})
+	}
+	b, _ := json.Marshal([]any{s.EffectiveGoal().Revision, goalFingerprint(s.EffectiveGoal()), rules, ProtectionViewOf(s).Revision})
+	return TextHash(string(b))
+}
+
 func (d Decision) UsesOverride() bool { return len(d.overrides) > 0 }
 
 // carryDriftLedger preserves exposure to the carried goal across /clear.

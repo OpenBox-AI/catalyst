@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 // Package lane serves the resource lane's API on a unix socket. It reads each
 // caller's PID from the socket, checks the protocol version, and hands the
 // request to a Handler (the resource manager).
@@ -14,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -83,9 +82,13 @@ func ServeLocked(ctx context.Context, dir string, h Handler) error {
 	if err != nil {
 		return fmt.Errorf("resource lane: listen %s: %w", sock, err)
 	}
-	if err := os.Chmod(sock, 0o600); err != nil { // only this user can talk to the lane
-		ln.Close()
-		return fmt.Errorf("resource lane: chmod socket: %w", err)
+	// Only this user can talk to the lane. Windows takes that from the folder, and the
+	// caller's account is checked too (sysinfo.PeerPID).
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(sock, 0o600); err != nil {
+			ln.Close()
+			return fmt.Errorf("resource lane: chmod socket: %w", err)
+		}
 	}
 	defer os.Remove(sock)
 	// IdleTimeout: a connection kept open between requests is how a process

@@ -15,7 +15,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"time"
 )
@@ -25,6 +24,10 @@ const (
 	caKeyFile  = "transport-ca.key"
 )
 
+// caLifetime is not shortened, and the CA carries no name constraint, on
+// purpose: either would replace a certificate the developer already trusts and
+// ask for that trust again. What limits the CA is who can read its key and the
+// relay's own host list.
 const caLifetime = 2 * 365 * 24 * time.Hour
 
 // ErrCAPermissions is returned when the CA key is readable beyond its owner.
@@ -119,7 +122,7 @@ func createCA(dir, certPath, keyPath string) (*CA, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("transport: create %s: %w", dir, err)
 	}
-	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
+	if err := writeKeyFile(keyPath, keyPEM); err != nil {
 		return nil, fmt.Errorf("transport: write CA key: %w", err)
 	}
 	if err := os.WriteFile(certPath, certPEM, 0o644); err != nil {
@@ -279,21 +282,6 @@ func (c *CA) mintLeaf(host string) (*tls.Certificate, error) {
 		PrivateKey:  key,
 		Leaf:        leaf,
 	}, nil
-}
-
-func requireOwnerOnly(keyPath string) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	info, err := os.Stat(keyPath)
-	if err != nil {
-		return fmt.Errorf("transport: stat CA key: %w", err)
-	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		return fmt.Errorf("%w: %s is %04o; anything that can read it can impersonate the "+
-			"provider to this machine. Run: chmod 600 %s", ErrCAPermissions, keyPath, perm, keyPath)
-	}
-	return nil
 }
 
 func newRoot(key crypto.Signer) (*x509.Certificate, error) {

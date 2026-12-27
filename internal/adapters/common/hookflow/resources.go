@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package hookflow
 
@@ -24,6 +24,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -52,7 +53,7 @@ var resourceSocket = func() string {
 		return ""
 	}
 	sock := lane.SocketPath(filepath.Join(home, "resources"))
-	if fi, err := os.Stat(sock); err != nil || fi.Mode()&os.ModeSocket == 0 {
+	if fi, err := os.Lstat(sock); err != nil || fi.Mode()&os.ModeSocket == 0 {
 		return ""
 	}
 	return sock
@@ -80,9 +81,15 @@ func (e ResourceEvent) req() api.Req {
 // resourceShellTools are the tools' names for running a shell command.
 var resourceShellTools = map[string]bool{"Bash": true, "bash": true, "shell": true, "Shell": true, "exec_command": true, "local_shell": true}
 
+// isResourceShell reports whether a tool runs a shell command that the lane is
+// told about. Claude Code's PowerShell tool is one on Windows only.
+func isResourceShell(goos, tool string) bool {
+	return resourceShellTools[tool] || goos == "windows" && tool == "PowerShell"
+}
+
 // command is the shell command the call runs, or "".
 func (e ResourceEvent) command() string {
-	if !resourceShellTools[e.Tool] {
+	if !isResourceShell(runtime.GOOS, e.Tool) {
 		return ""
 	}
 	cmd, ok := shellcmd.FromToolInput(e.Input)

@@ -204,7 +204,7 @@
       "lane": "tool_calls",
       "references": [],
       "modes": {"relaxed": "off", "recommended": "off", "lockdown": "off"},
-      "description": "Optional. Deletion of cloud data, infrastructure, managed databases or audit logs with the AWS, Google Cloud or Azure command. Needs the Threat in tool call check to be on.",
+      "description": "Optional. Deletion of cloud data, infrastructure, managed databases or audit logs, or a firewall opened for SSH or RDP from every address, with the AWS, Google Cloud or Azure command. Needs the Threat in tool call check to be on.",
       "on_unknown": "ask_once",
       "fast_path": false,
       "srs": []

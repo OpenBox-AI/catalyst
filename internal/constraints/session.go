@@ -56,7 +56,10 @@ type State struct {
 	Corrections GuidedCorrections `json:"corrections,omitzero"`
 	// Actions is the short list of the types of action that ran
 	// (action-history.go). An older engine drops it, and it starts again.
-	Actions    ActionHistory    `json:"actions,omitzero"`
+	Actions ActionHistory `json:"actions,omitzero"`
+	// Calls is the earlier calls that rules may read (call-history.go). An
+	// older engine drops it, and it starts again.
+	Calls      CallHistory      `json:"calls,omitzero"`
 	Protection *ProtectionState `json:"protection,omitempty"`
 	Selection  lms.Selection    `json:"inference,omitzero"`
 	// The provider correlator and a local nonce bind a grant to this live turn.
@@ -500,19 +503,25 @@ type Constraint struct {
 // first) to send, the PromptRevision they bring the state to, and why the
 // last attempt failed, if it did. PromptID is the provider's native turn id
 // of the newest prompt, when it had one: correlation only, so the goal the
-// extraction applies can name the turn it came from. It goes with the
-// pending extraction and is never kept anywhere else in the state.
+// extraction applies can name the turn it came from, and so a prompt the
+// developer did not write can be left out (PromptOrigins). EarlierIDs are the
+// ids of the prompts before it, in order, "" for one that had none. They go
+// with the pending extraction and are never kept anywhere else in the state.
 type Pending struct {
 	DefaultModel lms.Selection `json:"default_model,omitzero"`
 	Prompts      []string      `json:"prompts"`
 	ToRevision   int           `json:"to_revision"`
 	LastError    string        `json:"last_error,omitempty"`
 	PromptID     string        `json:"prompt_id,omitempty"`
+	EarlierIDs   []string      `json:"earlier_prompt_ids,omitempty"`
 	// Retries counts the automatic retries started after the extraction for
 	// ToRevision failed, and RetryAfter is when the next one may start. An
 	// older engine ignores both.
 	Retries    int       `json:"retries,omitempty"`
 	RetryAfter time.Time `json:"retry_after,omitzero"`
+	// QueuedAt is when the newest prompt was queued. An extraction that was
+	// killed records no failure, so this time bounds the wait for it.
+	QueuedAt time.Time `json:"queued_at,omitzero"`
 }
 
 // NewUID returns a 128-bit random hex id.
@@ -592,6 +601,7 @@ func Load(scope Scope) (State, error) {
 	}
 	s.expireTransferReview()
 	s.expireActions()
+	s.Calls.expire()
 	return fill(s, scope), nil
 }
 
@@ -650,6 +660,7 @@ func UpdateCtx(ctx context.Context, scope Scope, fn func(*State) error) (State, 
 		// Capture expiry after the snapshot so the next successful update persists it.
 		s.expireTransferReview()
 		s.expireActions()
+		s.Calls.expire()
 		if err := fn(&s); err != nil {
 			return nil, err
 		}

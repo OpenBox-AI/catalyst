@@ -243,7 +243,7 @@ func sameEngineTree(src, dst string) (bool, error) {
 // agent can replace it. An item already holding the same bytes is left alone,
 // the engine once its signature checks.
 func installAdminEngine(source string, ap activation.AdminPlan) (status, detail string, err error) {
-	return installAdminEngineChecked(source, ap, verifyEngineCopy)
+	return installAdminEngineChecked(source, ap, verifyEngineCandidate)
 }
 
 func installAdminEngineChecked(source string, ap activation.AdminPlan, verifyCandidate func(string) error) (status, detail string, err error) {

@@ -16,7 +16,12 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/decide"
 )
 
-func TestMain(m *testing.M) { approvalsigtest.Main(m) }
+func TestMain(m *testing.M) {
+	if real := os.Getenv(standInGitReal); real != "" {
+		os.Exit(standInGit(real))
+	}
+	approvalsigtest.Main(m)
+}
 
 // testSig is fields of kind signed with the test key: a record as the
 // developer's confirmed acknowledgement signed it.

@@ -42,6 +42,9 @@ type shellParts struct {
 	code string
 	// programs are the texts of inline programs.
 	programs []string
+	// unread are the inline programs given as an argument (python3 -c CODE)
+	// that could not be read. They stay in code, where every rule reads them.
+	unread []string
 	// scripts are the script files the command writes from content.
 	scripts []writtenScript
 }
@@ -152,8 +155,12 @@ func splitShellText(script string, p shellcmd.Parsed, userHome, home string) she
 		}
 		// An inline program given as an argument (python3 -c CODE) whose
 		// writes the shell model reads: its code is content.
-		if code := c.FlagArgs["c"]; len(code) == 1 && !slices.Contains(scriptShells, c.Name) && readProgram(*c, mayRun, home) {
-			blank = append(blank, code[0])
+		if code := c.FlagArgs["c"]; len(code) == 1 && shellcmd.IsInterpreter(c.Name) && !slices.Contains(scriptShells, c.Name) {
+			if readProgram(*c, mayRun, home) {
+				blank = append(blank, code[0])
+			} else {
+				parts.unread = append(parts.unread, code[0])
+			}
 		}
 		// A message a program files (a commit message, a pull request or
 		// issue body) and a sed script that runs nothing are text, wherever
@@ -643,7 +650,7 @@ func sourceSelfAck(body, home string) Violation {
 		}
 	}
 	for _, m := range openboxCommandWord.FindAllStringIndex(body, -1) {
-		if v := commandLineSelfAck(commandLineAt(body, m[0])); v.hit() {
+		if v := commandLineSelfAck(commandLineAt(body, m[0]), home); v.hit() {
 			return v
 		}
 	}
@@ -686,9 +693,9 @@ func commandLineAt(text string, at int) string {
 // commandLineSelfAck judges one command line read from program source as
 // the shell would run it; one the parser cannot read is judged by its
 // text.
-func commandLineSelfAck(line string) Violation {
+func commandLineSelfAck(line, home string) Violation {
 	p := shellcmd.Parse(line, "", "")
-	if v := parsedSelfAck(p, throwaway{}); v.hit() || !p.Unavailable {
+	if v := parsedSelfAck(p, throwaway{}, home); v.hit() || !p.Unavailable {
 		return v
 	}
 	return guardedText(line)

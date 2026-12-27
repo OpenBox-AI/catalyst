@@ -19,6 +19,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/effects"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/internal/lazyregexp"
+	shellparse "github.com/openbox-ai/openbox-shift-left/internal/safety/proof/shell"
 )
 
 var (
@@ -72,7 +73,7 @@ func evalAdvancedExecutionRules(
 }
 
 func evalPOSIXAdvancedExec(rawCmd string, add func(string, string, string, bool)) {
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(rawCmd), "")
+	f, err := shellparse.ParseBashRawErr(rawCmd)
 	if err != nil {
 		return
 	}

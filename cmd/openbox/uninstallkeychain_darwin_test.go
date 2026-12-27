@@ -224,7 +224,7 @@ func TestTheTextModeUninstallNamesTheItemsLeftInTheKeychain(t *testing.T) {
 	w := newACLWorld(t)
 	w.install(t)
 	prev := elevateFn
-	elevateFn = func(*app, string) (elevation, string) {
+	elevateFn = func(*app, activation.AdminPlanRef) (elevation, string) {
 		// The administrator step as it ran before this change: the pin and the
 		// engine go, and nothing removes the items.
 		_ = os.Remove(devconfig.ApprovalKeyPinFor("darwin"))

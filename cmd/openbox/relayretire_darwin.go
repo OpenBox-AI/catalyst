@@ -141,12 +141,15 @@ func readRetirementState(run retirementRun, dir string) (retirementState, error)
 // Home records can raise a conflict, never authorize a deletion. Retain the
 // public certificates so a retry can recognize reissued keys and orphan trust.
 func (s retirementState) candidates(current *x509.Certificate, history []*x509.Certificate, hints []string) ([]string, error) {
-	keys := map[string]bool{}
+	keys, recorded := map[string]bool{}, map[string]bool{}
 	for _, c := range history {
 		keys[relayKeyID(c)] = true
-		hints = append(hints, relayTrustID(c))
+		recorded[relayTrustID(c)] = true
 	}
 	var ids []string
+	// Collected rather than returned one by one, so a single administrator
+	// review can resolve them all.
+	conflicts := map[string]string{}
 	for id, c := range s.certs {
 		if current != nil && current.Equal(c) {
 			if keys[relayKeyID(c)] {
@@ -154,9 +157,10 @@ func (s retirementState) candidates(current *x509.Certificate, history []*x509.C
 			}
 			continue
 		}
-		if c.Subject.CommonName == activation.CACommonName || slices.Contains(hints, id) {
+		if c.Subject.CommonName == activation.CACommonName || recorded[id] || slices.Contains(hints, id) {
 			if !relayRootProfile(c) {
-				return nil, fmt.Errorf("administrator must review conflicting Relay certificate %s", relayRootID(c))
+				conflicts[id] = "administrator must review conflicting Relay certificate " + relayRootID(c)
+				continue
 			}
 			ids = append(ids, id)
 			keys[relayKeyID(c)] = true
@@ -167,16 +171,40 @@ func (s retirementState) candidates(current *x509.Certificate, history []*x509.C
 	}
 	for id, c := range s.certs {
 		if keys[relayKeyID(c)] && !slices.Contains(ids, id) && (current == nil || !current.Equal(c)) {
-			return nil, fmt.Errorf("administrator must review shared Relay public key on certificate %s", relayRootID(c))
+			if conflicts[id] == "" {
+				conflicts[id] = "administrator must review shared Relay public key on certificate " + relayRootID(c)
+			}
 		}
 		if current != nil && !current.Equal(c) && relayKeyID(current) == relayKeyID(c) {
 			return nil, errors.New("duplicate protected Relay key")
 		}
 	}
 	for id, issuer := range s.trust {
-		if s.certs[id] == nil && (slices.Contains(hints, id) || bytes.Contains(issuer, []byte(activation.CACommonName))) {
-			return nil, fmt.Errorf("administrator must resolve orphaned Relay trust %s", id)
+		if s.certs[id] != nil {
+			continue
 		}
+		// Without its certificate, only the protected history shows an entry
+		// was Relay's: anyone can use the issuer name, and the developer's
+		// account can write the home record.
+		evidence := ""
+		switch {
+		case recorded[id]:
+			evidence = "in the protected Relay history"
+		case slices.Contains(hints, id):
+			evidence = "listed in this account's OpenBox record, ownership not confirmed"
+		case bytes.Contains(issuer, []byte(activation.CACommonName)):
+			evidence = "only the issuer name matches, ownership not confirmed"
+		default:
+			continue
+		}
+		conflicts[id] = fmt.Sprintf("administrator must resolve orphaned Relay trust %s (%s)", id, evidence)
+	}
+	if len(conflicts) > 0 {
+		review := &relayTrustError{}
+		for _, id := range slices.Sorted(maps.Keys(conflicts)) {
+			review.entries = append(review.entries, conflicts[id])
+		}
+		return nil, review
 	}
 	slices.Sort(ids)
 	return ids, nil

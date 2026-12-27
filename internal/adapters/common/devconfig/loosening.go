@@ -48,6 +48,7 @@ func LooseningSources() []string {
 	if v := strings.TrimSpace(os.Getenv(EnvConfigPath)); v != "" {
 		out = append(out, fmt.Sprintf("%s=%s replaces this tool's dev.json", EnvConfigPath, v))
 	}
+	out = append(out, environmentOverrides()...)
 	u := cachedUser()
 	if u.err != nil {
 		out = append(out, fmt.Sprintf("dev.json %s does not parse (%v); hooks treat this install as unidentified and keep local checks on", DefaultConfigPath(), u.err))

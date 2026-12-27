@@ -134,6 +134,8 @@ func scannerLaneMain(ctx context.Context, args []string, stdout, stderr io.Write
 	if taskHome != "" && dir == store.Dir(taskHome) {
 		stopStorage := startStorageHousekeeping(sigCtx, taskHome, logger)
 		defer stopStorage()
+		stopRunaway := startRunawayLane(sigCtx, taskHome, logger)
+		defer stopRunaway()
 	}
 	if err := srv.Serve(sigCtx, ln); err != nil {
 		fmt.Fprintln(stderr, err)

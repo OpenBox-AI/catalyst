@@ -65,7 +65,7 @@ func touch(t *testing.T, m *Manager, c api.Caller, cmd, code string) *api.TouchR
 func shell(t *testing.T, cmd string, env ...string) *exec.Cmd {
 	t.Helper()
 	limit := len(sysinfo.KernelTable()) + 150
-	if sysinfo.KernelTable()[0].Parent == 0 && limit < 1500 {
+	if runtime.GOOS == "linux" {
 		limit += 1000 // Linux counts threads
 	}
 	c := exec.Command("/bin/bash", "-c", fmt.Sprintf("ulimit -u %d; exec /bin/bash -c \"$0\"", limit), cmd)

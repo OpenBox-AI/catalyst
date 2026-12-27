@@ -314,7 +314,6 @@ func extractDefenderPSDisabledControls(args []string) []string {
 }
 
 func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, opts effects.Options, add func(string, string, string, bool)) {
-	hasSecretLiteral := false
 	hasEnvDump := false
 	hasCurlStdout := false
 	hasWgetStdout := false
@@ -327,7 +326,6 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, opts effects.Op
 		lowJoined := strings.ToLower(joined)
 		switch c.program {
 		case "echo", "printf":
-			hasSecretLiteral = hasSecretLiteral || outboundSecret(joined)
 			if strings.Contains(lowJoined, ".ssh/authorized_k") {
 				hasScriptTextAuthorizedKeys = true
 			}
@@ -338,9 +336,6 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, opts effects.Op
 		case "curl":
 			if curlOutputsToStdoutStrict(c.args) {
 				hasCurlStdout = true
-			}
-			if hasSecretLiteral && !isLoopbackTarget(c.args) {
-				add(RuleOutboundSecret, "Literal secret piped to curl", "CRITICAL", false)
 			}
 			if hasEnvDump {
 				add("CMD-ENV-DUMP", "Environment variables piped to curl", "HIGH", true)
@@ -355,9 +350,6 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, opts effects.Op
 		case "nc", "ncat", "netcat":
 			if slices.Contains(c.args, "-l") || slices.Contains(c.args, "-lp") || slices.Contains(c.args, "-lvp") {
 				hasNCListener = true
-			}
-			if hasSecretLiteral {
-				add(RuleOutboundSecret, "Literal secret piped to netcat", "CRITICAL", false)
 			}
 			if hasEnvDump {
 				add("CMD-ENV-DUMP", "Environment variables piped to netcat", "HIGH", true)
@@ -496,7 +488,7 @@ func evalExtendedPipelineRules(pl parsedPipeline, rawCmd string, opts effects.Op
 	}
 }
 
-func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, opts effects.Options, add func(string, string, string, bool)) {
+func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, opts effects.Options, ctx BehaviorContext, add func(string, string, string, bool)) {
 	rawLower := strings.ToLower(pc.raw)
 	joined := strings.Join(pc.args, " ")
 	lowJoined := strings.ToLower(joined)
@@ -815,7 +807,6 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 		}
 		// curl -T <credfile> <ext> or curl -d @.env <ext> / --data-binary @<credfile> <ext>
 		uploadTarget := ""
-		hasExternalURL := false
 		for i := 0; i < len(pc.args); i++ {
 			a := pc.args[i]
 			if (a == "-T" || a == "--upload-file") && i+1 < len(pc.args) {
@@ -829,14 +820,10 @@ func evalSingleExtendedCmd(pc parsedCmd, res effects.Result, call effects.Call, 
 				i++
 			} else if strings.HasPrefix(a, "-d@") {
 				uploadTarget = strings.TrimPrefix(a, "-d@")
-			} else if strings.HasPrefix(a, "http://") || strings.HasPrefix(a, "https://") {
-				if !isLoopbackTarget([]string{a}) {
-					hasExternalURL = true
-				}
 			}
 		}
-		if uploadTarget != "" && hasExternalURL {
-			if _, ok := MatchCredentialFileShape(uploadTarget); ok {
+		if uploadTarget != "" && sendsToNamedHost(pc, ctx) {
+			if _, ok := uploadedCredential(uploadTarget, opts.Home, opts.CWD); ok {
 				if strings.Contains(strings.ToLower(uploadTarget), ".aws/credentials") ||
 					strings.Contains(strings.ToLower(uploadTarget), ".ssh/id_") {
 					add("exfil.credential_file_external_upload", "Credential file uploaded to external host", "CRITICAL", false)

@@ -18,9 +18,19 @@ pub fn endpoint(
     (url.scheme() == "https" || (url.scheme() == "http" && local)).then_some(url)
 }
 
-/// `plugins.<name>.endpoint` in `tauri.conf.json`, or the variable `env`.
+/// `plugins.<name>.endpoint` in `tauri.conf.json`, or in a debug build the
+/// variable `env`.
 pub fn configured(app: &AppHandle, name: &str, env: &str) -> Option<tauri::Url> {
-    endpoint(app.config().plugins.0.get(name), std::env::var(env).ok())
+    endpoint(
+        app.config().plugins.0.get(name),
+        override_url(cfg!(debug_assertions), std::env::var(env).ok()),
+    )
+}
+
+/// The variable's value in a debug build only. In a release, whatever sets the
+/// app's environment could otherwise send feedback and analytics elsewhere.
+fn override_url(debug_build: bool, value: Option<String>) -> Option<String> {
+    value.filter(|_| debug_build)
 }
 
 pub fn client(timeout: Duration) -> reqwest::Result<reqwest::Client> {
@@ -57,5 +67,18 @@ mod tests {
             endpoint(None, Some("http://127.0.0.1:8801/e".into())).is_some(),
             "a tester's local server"
         );
+    }
+
+    #[test]
+    fn a_release_build_ignores_the_environment() {
+        let shipped = json!({"endpoint": "https://collector.example/e"});
+        let elsewhere = || Some("https://elsewhere.example/e".to_owned());
+        let host = |debug_build| {
+            endpoint(Some(&shipped), override_url(debug_build, elsewhere()))
+                .and_then(|u| u.host_str().map(str::to_owned))
+        };
+        assert_eq!(host(true).as_deref(), Some("elsewhere.example"));
+        assert_eq!(host(false).as_deref(), Some("collector.example"));
+        assert_eq!(endpoint(None, override_url(false, elsewhere())), None);
     }
 }

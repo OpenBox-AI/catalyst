@@ -309,6 +309,30 @@ func TestFetchChecksTheGrantAccountBeforeSigning(t *testing.T) {
 	}
 }
 
+// A redirect is a refusal: following one would hand the login to its target.
+func TestTheVaultClientNeverFollowsARedirect(t *testing.T) {
+	reached := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/elsewhere", func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
+		_, _ = io.WriteString(w, wrap(`[]`))
+	})
+	mux.Handle("/", http.RedirectHandler("/elsewhere", http.StatusTemporaryRedirect))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	for name, hc := range map[string]*http.Client{"default client": nil, "supplied client": {}} {
+		c := &Client{Base: srv.URL, HC: hc, Token: func(context.Context) (string, error) { return "tok", nil }}
+		_, err := c.Accounts(context.Background())
+		var e *Error
+		if !errors.As(err, &e) || e.Status != http.StatusTemporaryRedirect {
+			t.Errorf("%s: err = %v, want HTTP 307", name, err)
+		}
+	}
+	if reached {
+		t.Error("the login followed a redirect")
+	}
+}
+
 // The platform refuses every Team Vault route for a plan without catalyst_team, with the
 // billing rejection body its exception filter sends. The client names the plan, not a refusal.
 func TestAPlanWithoutTheTeamVaultIsNamed(t *testing.T) {

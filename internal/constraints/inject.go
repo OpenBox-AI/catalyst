@@ -345,7 +345,7 @@ func Seal(scope Scope, reason string) error {
 // endActions clears the action history of a session that has nothing else to
 // record at its end.
 func endActions(scope Scope, s State) error {
-	if s.Actions.empty() {
+	if s.Actions.empty() && !s.Calls.Recording() {
 		return nil
 	}
 	_, err := Update(scope, func(s *State) error { s.clearActions(); return nil })

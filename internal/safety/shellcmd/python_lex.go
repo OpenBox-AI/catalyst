@@ -1,9 +1,12 @@
 package shellcmd
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // pyTokKind is a Python token's kind, as far as readPython needs one.
@@ -18,9 +21,10 @@ const (
 )
 
 // pyTok is one token. A string's val is its value when literal is set (a
-// plain or byte string with no formatting); an f-string or a t-string is
-// not literal, and the code of its replacement fields follows it, in
-// parentheses, as tokens of their own.
+// plain or byte string with no formatting and no escape unescape leaves as
+// it is); an f-string or a t-string is not literal, and the code of its
+// replacement fields follows it, in parentheses, as tokens of their own, each
+// the argument of the format call that turns its value into text.
 type pyTok struct {
 	kind    pyTokKind
 	val     string
@@ -33,8 +37,34 @@ func (t pyTok) is(k pyTokKind, v string) bool { return t.kind == k && t.val == v
 var pyOps = []string{"**=", "//=", ">>=", "<<=", "...", "->", ":=", "**", "//", "<<", ">>", "<=", ">=", "==", "!=",
 	"+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "@="}
 
+var (
+	// pyCoding is a comment that declares the source's encoding, which Python
+	// takes from the first two lines.
+	pyCoding = regexp.MustCompile(`^[ \t\f]*#.*?coding[:=][ \t]*([-_.A-Za-z0-9]+)`)
+	// pyNumber is a number, or its part before an exponent's sign. Python
+	// also ends one at a keyword that touches it (1if x), which this lexer
+	// would lose.
+	pyNumber = regexp.MustCompile(`^(?:0[xX][0-9a-fA-F_]+|0[oObB][0-7_]+|[0-9_.]+(?:[eE][0-9_]*)?[jJ]?)$`)
+)
+
+// foreignEncoding reports code that declares an encoding under which its bytes
+// may be other text than they seem: any but UTF-8 and ASCII.
+func foreignEncoding(code string) bool {
+	for n, line := range strings.SplitN(code, "\n", 3) {
+		if m := pyCoding.FindStringSubmatch(line); n < 2 && m != nil {
+			switch strings.ReplaceAll(strings.ToLower(m[1]), "_", "-") {
+			case "utf-8", "utf8", "ascii", "us-ascii":
+			default:
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // lexPython splits code into tokens; ok is false for text it cannot split
-// (an unterminated string), which leaves the program unreadable. A line
+// (an unterminated string, an encoding it does not read, a name Python would
+// fold into another), which leaves the program unreadable. A line
 // break inside brackets joins the lines, as Python's does: it is no token.
 func lexPython(code string) ([]pyTok, bool) {
 	toks, ok, _ := lexPythonCode(code)
@@ -43,7 +73,7 @@ func lexPython(code string) ([]pyTok, bool) {
 
 // neverCompiles reports a program Python refuses before it runs any of it:
 // a plain string (no f or t prefix) left open at the end of its line or of
-// the program, with no formatted string before it whose reading could have
+// the program, or a character no code can hold (neverInCode), with no formatted string before it whose reading could have
 // set the lexer's place apart from Python's. Python compiles a -c program
 // or a script read from its input whole before it runs a statement, so such
 // a program runs nothing.
@@ -53,14 +83,17 @@ func neverCompiles(code string) bool {
 }
 
 // lexPythonCode is lexPython that also tells, when it fails, whether the
-// failure is a plain string left open with only plain strings before it
-// (neverCompiles).
+// failure is a plain string left open, or a character no code can hold, with
+// only plain strings before it (neverCompiles).
 func lexPythonCode(code string) (out []pyTok, ok, broken bool) {
 	// CPython reads \r\n and a lone \r as \n before it tokenizes (universal
 	// newlines), so a backslash before either continues the line, in a string
 	// as outside one.
 	if strings.Contains(code, "\r") {
 		code = strings.ReplaceAll(strings.ReplaceAll(code, "\r\n", "\n"), "\r", "\n")
+	}
+	if foreignEncoding(code) {
+		return nil, false, false
 	}
 	depth := 0
 	formatted := false
@@ -94,6 +127,9 @@ func lexPythonCode(code string) (out []pyTok, ok, broken bool) {
 				j += size
 			}
 			word := code[i:j]
+			if !norm.NFKC.IsNormalString(word) {
+				return nil, false, false
+			}
 			if j < len(code) && (code[j] == '\'' || code[j] == '"') && isStringPrefix(word) {
 				prefix := strings.ToLower(word)
 				toks, n, ok := lexString(code[j:], prefix)
@@ -112,6 +148,9 @@ func lexPythonCode(code string) (out []pyTok, ok, broken bool) {
 			for j < len(code) && (isNameChar(code, j) || code[j] == '.') {
 				j++
 			}
+			if !pyNumber.MatchString(code[i:j]) {
+				return nil, false, false
+			}
 			out = append(out, pyTok{kind: pyNum, val: code[i:j]})
 			i = j
 		default:
@@ -123,8 +162,7 @@ func lexPythonCode(code string) (out []pyTok, ok, broken bool) {
 				}
 			}
 			if ch >= utf8.RuneSelf {
-				_, size := utf8.DecodeRuneInString(code[i:])
-				op = code[i : i+size]
+				return nil, false, !formatted && neverInCode(code, i)
 			}
 			switch {
 			case len(op) == 1 && strings.Contains("([{", op):
@@ -137,6 +175,18 @@ func lexPythonCode(code string) (out []pyTok, ok, broken bool) {
 		}
 	}
 	return out, true, false
+}
+
+// neverInCode reports a character at i that Python refuses outside a string or
+// a comment: a sign or a space that is not ASCII and can be no part of a name.
+// A byte order mark, which may start the program, is neither.
+func neverInCode(s string, i int) bool {
+	r, size := utf8.DecodeRuneInString(s[i:])
+	if size <= 1 || !unicode.In(r, unicode.P, unicode.S, unicode.Z) || unicode.In(r, unicode.Pc, unicode.Other_ID_Start) {
+		return false
+	}
+	last, _ := utf8.DecodeLastRuneInString(s[:i])
+	return !unicode.Is(unicode.Other_ID_Continue, r) || last < utf8.RuneSelf && !isNameChar(string(last), 0)
 }
 
 func isNameStart(s string, i int) bool {
@@ -175,11 +225,12 @@ func lexString(s, prefix string) ([]pyTok, int, bool) {
 	format := formatPrefix(prefix)
 	var val strings.Builder
 	var fields []pyTok
+	decoded := true
 	i := len(q)
 	for i < len(s) {
 		switch {
 		case strings.HasPrefix(s[i:], q):
-			tok := pyTok{kind: pyStr, val: val.String(), literal: !format}
+			tok := pyTok{kind: pyStr, val: val.String(), literal: !format && decoded}
 			out := []pyTok{tok}
 			if format {
 				out = append(out, pyTok{kind: pyOp, val: "("})
@@ -194,6 +245,7 @@ func lexString(s, prefix string) ([]pyTok, int, bool) {
 				val.WriteString(s[i : i+2])
 			} else {
 				val.WriteString(unescape(s[i+1]))
+				decoded = decoded && strings.IndexByte("abfrvxuUN01234567", s[i+1]) < 0
 			}
 			i += 2
 		case format && s[i] == '{' && i+1 < len(s) && s[i+1] == '{', format && s[i] == '}' && i+1 < len(s) && s[i+1] == '}':
@@ -204,13 +256,11 @@ func lexString(s, prefix string) ([]pyTok, int, bool) {
 			if !ok {
 				return nil, 0, false
 			}
-			inner, ok := lexPython(s[i+1 : end])
+			inner, ok := lexField(s[i+1:end], q)
 			if !ok {
 				return nil, 0, false
 			}
-			fields = append(fields, pyTok{kind: pyOp, val: "("})
 			fields = append(fields, inner...)
-			fields = append(fields, pyTok{kind: pyOp, val: ")"}, pyTok{kind: pyOp, val: ","})
 			i = end + 1
 		default:
 			val.WriteByte(s[i])
@@ -218,6 +268,64 @@ func lexString(s, prefix string) ([]pyTok, int, bool) {
 		}
 	}
 	return nil, 0, false
+}
+
+// lexField reads a replacement field: its expression, then each field nested
+// in its format. The letters of a conversion (!r) or a format (:>10s) are text,
+// not names.
+func lexField(field, q string) ([]pyTok, bool) {
+	text, ok := fieldText(field)
+	if !ok {
+		return nil, false
+	}
+	code, ok := lexPython(field[:text])
+	if !ok {
+		return nil, false
+	}
+	out := []pyTok{{kind: pyName, val: "format"}, {kind: pyOp, val: "("}}
+	out = append(append(out, code...), pyTok{kind: pyOp, val: ")"}, pyTok{kind: pyOp, val: ","})
+	for i := text; i < len(field); i++ {
+		if field[i] != '{' {
+			continue
+		}
+		end, ok := fieldEnd(field, i, q)
+		if !ok {
+			return nil, false
+		}
+		nested, ok := lexField(field[i+1:end], q)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, nested...)
+		i = end
+	}
+	return out, true
+}
+
+// fieldText is where a replacement field's expression ends and its conversion
+// or format starts, or the field's length. ok is false for a field with a
+// comment, which may hold either sign.
+func fieldText(field string) (at int, ok bool) {
+	depth := 0
+	for i := 0; i < len(field); i++ {
+		switch c := field[i]; {
+		case c == '#':
+			return 0, false
+		case c == '(' || c == '[' || c == '{':
+			depth++
+		case c == ')' || c == ']' || c == '}':
+			depth--
+		case c == '\'' || c == '"':
+			_, n, ok := lexString(field[i:], "")
+			if !ok {
+				return 0, false
+			}
+			i += n - 1
+		case depth == 0 && (c == ':' || c == '!' && !strings.HasPrefix(field[i:], "!=")):
+			return i, true
+		}
+	}
+	return len(field), true
 }
 
 // fieldEnd is the index of the } that closes the replacement field opened

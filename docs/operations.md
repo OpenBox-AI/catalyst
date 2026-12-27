@@ -55,13 +55,13 @@ system.
 
 | Check | What it finds | What it leaves alone |
 |---|---|---|
-| `cloud_production` | `aws`, `gcloud` and `az` commands that delete many storage objects, compute instances, managed databases, clusters, stacks, projects or resource groups, and commands that stop AWS, Google Cloud or Azure audit logs | One storage object, listing, creation, dry runs and help |
+| `cloud_production` | `aws`, `gcloud` and `az` commands that delete many storage objects, compute instances, managed databases, clusters, stacks, projects or resource groups, commands that stop AWS, Google Cloud or Azure audit logs, and firewall commands that open SSH or RDP to every address | One storage object, a firewall rule for one address or a web port, listing, creation, dry runs and help |
 | `database_destruction` | SQL given to `psql`, `mysql`, `mariadb`, `sqlcmd` or `snowsql` that deletes or updates every row, truncates a table, or drops a schema or database | A `WHERE` clause, `EXPLAIN`, a rolled-back transaction, `DROP TABLE` and SQL files |
 | `infrastructure_destruction` | `terraform destroy`, `tofu destroy`, `terragrunt destroy`, `apply -destroy` and `pulumi destroy` for a whole stack | Plans, previews, named targets and other applies |
 | `kubernetes_production` | `kubectl` and `oc` commands that delete a namespace or every workload of a kind, or that read the content of a Secret | One pod, a manifest file, dry runs and help |
 
 - **Needs.** Safety must be on. A pack also works while `threat_in_tool_call` is off. Only the pack decides then.
-- **Limits.** A pack reads literal commands. It does not know the account or cluster behind a command, so it treats every target as production. It does not report a target that comes from a shell variable. When a command is too large to read, or has syntax that Catalyst does not know, a call such as `terraform destroy` in its text is an open question. In Catalyst, a pack that your organization locks at Block holds the command. Native hooks and wrapped MCP servers give a notice. A script that runs the same command is not read. If the managed settings file cannot be read, every check is set to Block, and that includes the packs.
+- **Limits.** A pack reads literal commands. It does not know the account or cluster behind a command, so it treats every target as production. It does not report a target that comes from a shell variable, with one exception: a variable that can only name what `TRUNCATE`, `DROP SCHEMA`, `DROP DATABASE` or an `UPDATE` without a condition changes is an open question. `DELETE FROM $T` stays quiet, because the value can hold the condition. An AWS option that takes its value from `file://` is read from that file. It stays quiet when the file cannot be read or the same command writes it. A changed AWS firewall rule counts as one for incoming traffic, because the command does not say which it is. Address ranges for one firewall count together, so two halves of the internet are every address. When a command is too large to read, or has syntax that Catalyst does not know, a call such as `terraform destroy` in its text is an open question. In Catalyst, a pack that your organization locks at Block holds the command. Native hooks and wrapped MCP servers give a notice. A script that runs the same command is not read. If the managed settings file cannot be read, every check is set to Block, and that includes the packs.
 - **Effect.** At Block, a matching command is held before it runs. At Warn, the agent gets a notice. The default rules keep their own results in both cases.
 - **Undo.** Set the check to `off`. The default rules did not change, so nothing else needs to be restored.
 
@@ -168,7 +168,34 @@ flowchart TD
 
 - **Let my agent decide on.** For eligible rule, goal, outbound personal-data or complete bundled ATR denials, the acting agent may revise, stop or authorize one exact retry. It cannot release explicit exact rule blocks, protected-file, self-protection or incomplete-scan denials.
 - **Off (default).** In the main-agent chat of an attended session or a Claude Code background session, answer `Action N: Allow once` or `Action N: No` using the number shown. An agent that starts its own background session could answer that session's ordinary holds. Print (`claude -p`) and SDK runs cannot answer. A releasable hard block also needs system confirmation. `Action N: Wrong` labels the hold for review and leaves it in force.
+- **What one answer covers.** Allow once releases one retry of the same action. For a shell command, only the words that describe it (`description` and `justification`) may differ. A change to the command, folder, time limit, background or permission fields is asked again, and so is a new finding. Your answer still counts if **Let my agent decide** changes before the retry. An approval that the agent gave itself ends when you turn the setting off. A question that you had not answered closes when the setting changes.
+- **Messages after the question.** An ordinary message does not cancel your answer, and you can answer several actions while the agent works. A changed goal or rule is asked again. If you write after the answer, the retry waits until Catalyst has read that message. A message that may take the answer back, such as "wait" or "don't", or one in a language that Catalyst cannot judge, cancels it, and the action is asked again.
+- **Closed questions.** A reply to a question that no longer waits approves nothing, and Catalyst says so.
+- **Several answers in one message.** Put only the labels in the message, separated by commas, semicolons, "and" or new lines, such as `Action 2: Allow once, Action 3: No`. If a number repeats or is unknown, or the message has other text, Catalyst records none of the answers and says why.
 - Organization ATR policy, unreadable session state and a prior developer refusal for this goal remain binding. Native agent permissions still apply. [Review tests](../internal/adapters/common/hookflow/catalystreview_test.go)
+
+### Rules from the chat
+
+A rule that Catalyst reads from your messages advises the agent. It interrupts you only for a critical effect.
+
+| Held action | Result |
+|---|---|
+| Sends a secret or private data to another computer | Asks you |
+| Lowers a protection of this computer | Asks you |
+| Publishes, deploys or changes a service that other people use | Asks you |
+| Deletes or overwrites something that nothing keeps, or changes database records | Asks you |
+| Runs `git reset --hard` or a forced `git clean`, such as `git clean -fdx`, even when nothing is unsaved | Asks you |
+| Runs `git checkout` or `git restore` on the whole tree, such as `git checkout -- .`, or `git checkout -f`, `git switch -f`, `git stash drop` or `git stash clear`, even when nothing is unsaved | Asks you |
+| Anything else that breaks a chat rule | The agent gets one correction for each rule and goal. If it makes the action again, the action runs and the session timeline records a warning |
+| A chat rule that could not be checked, without a critical effect | Runs with a recorded warning |
+
+This is the same with **Let my agent decide** on or off. An edit or an append to a project file keeps the earlier text, so it does not count as an overwrite. A build tool, a script or another program that Catalyst does not recognize is not on the list by itself.
+
+A chat rule can therefore be broken after one correction. Save a rule that must always hold as **Block** or **Ask Me**. Saved rules, organization policy, self-protection, the security scan and a goal check set to block keep their own results, also when a chat rule holds the same action. Decision record
+
+**While your latest message is read.** Reading a goal and its rules takes a few seconds. Catalyst reads for up to three sessions at once, so six sessions that start together should all have their goal within about 30 seconds. Catalyst waits up to three seconds in Claude Code and Muse, and longer in Codex. It then checks the action against the last goal and rules, and against restrictions that it can find in the message without a model. The action runs with a note. An action with a critical effect waits instead, and the agent tries it again. Nobody is asked. A reading can wait up to 30 seconds for its turn and then has 60 seconds. After that Catalyst treats it as failed and tries it again.
+
+**While a question waits.** The action stays blocked and the agent continues work that does not depend on it. When it can do nothing else, it stops and shows you the waiting questions. A hard block still tells the agent to stop and ask, because it also needs the system confirmation.
 
 ### Guided answers to held actions
 
@@ -180,7 +207,7 @@ These behaviors are always on, in every build. No setting turns them off.
 
 **Reminders at the prompt.** A first-change workflow reminder comes with the developer's prompt. Once the complete instruction is delivered, the matching first edit can proceed without a reminder-only retry. Failed or truncated output, a changed rule or lost context leaves the first-edit reminder in place. Delivery never grants approval or marks work complete.
 
-**A correction first.** The first refusal for a finding tells the agent why the action was held and what to do instead. It releases nothing and asks nobody. If the agent makes the same action again, the normal approval process starts, with the same people allowed to answer as before. Apart from the location correction above, hard blocks go straight to their normal answer, as do actions you already declined and findings with no safe alternative. The session timeline counts the corrected attempt as blocked.
+**A correction first.** The first refusal for a finding tells the agent why the action was held and what to do instead. It releases nothing and asks nobody. If the agent makes the same action again, the normal approval process starts, with the same people allowed to answer as before. A chat rule without a critical effect asks nobody then either. Apart from the location correction above, hard blocks go straight to their normal answer, as do actions you already declined and findings with no safe alternative. The session timeline counts the corrected attempt as blocked.
 
 **Fewer holds for proven work.** Catalyst settles some reviews on this machine when it can read the whole action:
 
@@ -236,6 +263,12 @@ Use `openbox auth` interactively once, then initialize the tool. For a single-to
 image, supply that tool's existing identity using the CI secret store. Exported credentials
 apply to every governed tool in that environment. Managed hook installation may need
 an administrator or predeployed [managed settings](../deployments/managed/).
+
+Managed hooks use exported credentials only where the account has no stored
+enrollment. A runner that keeps one between jobs reports as that enrollment
+unless its administrator
+[allows environment overrides](../deployments/managed/README.md#environment-overrides).
+`openbox doctor` lists the variables it finds under **loosening**.
 
 ```sh
 openbox init --provider claude-code
@@ -454,13 +487,16 @@ auto-stop levels simply to diagnose memory pressure.
 
 #### Runaway protection
 
-On macOS and Linux, Catalyst ends an agent's command that starts too many
+On macOS, Linux and Windows, Catalyst ends an agent's command that starts too many
 processes, or that uses up memory or disk space. It is on by default and works
 separately from dry run. To turn it off, use **Settings → Resources**.
 
+Windows support is new. **It has not been tested on a real Windows computer yet**, only
+with made-up processes.
+
 | What | Claude Code | Codex and Muse Code |
 |---|---|---|
-| Limit on new processes | 200 per command, enforced by the operating system | None |
+| Limit on new processes | 200 per command, enforced by the operating system. None on Windows | None |
 | Stop when a command runs away | Yes | Yes |
 | Message to the agent, and no unchanged retry | Yes | Yes |
 
@@ -480,7 +516,31 @@ separately from dry run. To turn it off, use **Settings → Resources**.
   program that fully detaches can sometimes not be traced, and is left running.
   So is anything in an app or a terminal window that the agent opened.
 
-`openbox resources status` lists open cases. Windows is not supported yet.
+`openbox resources status` lists open cases.
+
+**On Windows:**
+
+- The scanner's background task runs this protection. There is no other resource
+  management, and no system notification when a command is stopped.
+- Only the Catalyst app installed under Program Files can allow a run, keep a command
+  blocked or turn the protection off. A terminal cannot.
+- These are not watched, and keep running: a command that the agent runs under another
+  account (Codex can use one for its sandbox) or as administrator, and a program whose
+  starter ended before Catalyst saw it.
+- An app with its own window that is installed on the computer, for you or for everyone,
+  is never ended: a browser that a command opens, for example. Catalyst goes by the
+  Windows list of installed apps, so an app that was only downloaded or unpacked counts
+  as part of the command.
+
+**Known limits:**
+
+- **Codex and Muse Code have no process limit.** It could only be added to the command
+  itself, and your saved permission rules would then stop matching.
+- **On Linux and Windows, a very short shell can be missed.** Catalyst looks every
+  100 ms for three seconds after its check, and then every 500 ms, also while you are
+  still answering the agent's own prompt. If the command's shell is gone before that, what it
+  left running may not be recognised. The system tells only an administrator's
+  programs when a process starts.
 Design record ·
 [Tested combinations](coverage.md#runaway-protection-coverage)
 
@@ -580,9 +640,43 @@ If a desktop file could not be cleared, **Finish Cleanup** retries that step. To
 
 If a macOS uninstall stops while restoring the proxy, keep `~/.openbox/activation.json` intact. Quit Catalyst and replace the app with an updated signed version. Open it from Finder under the same user account. Choose **Resume Removal** or **Settings → General → Uninstall**. If setup appears, choose the uninstall option without setting up again. Approve the administrator prompt. Catalyst checks the recorded proxy settings and certificate removal before completing the administrator step. Leave VPN services installed. If the record is already gone but the proxy still points at the relay, the same administrator step turns off only that address; the previous proxy value is not known and is not restored. If recovery fails, keep any record and report the error, which names what stopped it.
 
-If you see **administrator must resolve orphaned Relay trust**, ask your
-administrator to review the remaining trust entry before retrying. Keep any
-remaining records and the error message.
+#### Resolve orphaned Relay trust
+
+**administrator must resolve orphaned Relay trust** means macOS still trusts a
+certificate that is no longer in the System keychain. The message lists every
+such entry by SHA-1 fingerprint, with the evidence for each. Catalyst leaves them
+all in place, because an issuer name or a record in your account does not prove
+who owns an entry. Lanes, hooks and other data may already be removed. The report
+says what was kept and whether the proxy still points at Relay. Keep the remaining
+files and the message, then ask an administrator to do this for each entry:
+
+1. Find the exact certificate. Look in
+   `/Library/Application Support/OpenBox/bin/relay/retired.pem` (readable by
+   administrators), other keychains and backups. Save it alone as `entry.pem`.
+   Never copy a private key.
+2. Compare fingerprints, ignoring colons. Continue only if they are identical.
+
+   ```sh
+   openssl x509 -in entry.pem -noout -subject -fingerprint -sha1
+   ```
+
+3. Confirm from your own records that the certificate was an Catalyst Relay root.
+   If it belongs to anyone else, or you are not sure, stop and leave it.
+4. Remove the trust for that certificate only.
+
+   ```sh
+   sudo security remove-trusted-cert -d entry.pem
+   ```
+
+5. Run the same `openbox uninstall` command again, or choose **Resume Removal**.
+   An entry that is still listed was not removed.
+
+If you cannot find the certificate, stop and report the fingerprint. Do not edit
+and import trust settings: `security trust-settings-import` works on the whole
+administrator domain, so it can replace trust that has nothing to do with Catalyst.
+
+**review remaining user Relay trust** is the same problem in your own account.
+Follow the same steps there, without `sudo` and `-d` in step 4.
 
 ## Troubleshooting
 

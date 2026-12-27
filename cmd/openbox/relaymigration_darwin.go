@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -246,10 +248,18 @@ func checkUserRelayTrust(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for id, issuer := range trust {
-		if strings.Contains(string(issuer), activation.CACommonName) {
-			return fmt.Errorf("review remaining user Relay trust %s in Keychain Access before retrying", id)
+	return relayUserTrustReview(trust)
+}
+
+func relayUserTrustReview(trust map[string][]byte) error {
+	var review relayTrustError
+	for _, id := range slices.Sorted(maps.Keys(trust)) {
+		if strings.Contains(string(trust[id]), activation.CACommonName) {
+			review.entries = append(review.entries, fmt.Sprintf("review remaining user Relay trust %s before retrying (only the issuer name matches, ownership not confirmed)", id))
 		}
+	}
+	if len(review.entries) > 0 {
+		return &review
 	}
 	return nil
 }

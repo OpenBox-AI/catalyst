@@ -1,17 +1,12 @@
 package lms
 
-import (
-	"net"
+import "net"
 
-	"golang.org/x/sys/unix"
-)
+// jevSignedVerdicts: on macOS a unix socket's peer (its pid, and its audit
+// token too) is whichever process last used the socket, as that process is
+// now, so a stranger that listens and then execs the engine passes any such
+// check. The worker proves itself with a signed verdict instead
+// (jevproof.go).
+const jevSignedVerdicts = true
 
-func jevPeerPID(c net.Conn) int {
-	raw, err := c.(*net.UnixConn).SyscallConn()
-	if err != nil {
-		return 0
-	}
-	var pid int
-	_ = raw.Control(func(fd uintptr) { pid, _ = unix.GetsockoptInt(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERPID) })
-	return pid
-}
+func jevPeerTrusted(net.Conn, string) bool { return true }

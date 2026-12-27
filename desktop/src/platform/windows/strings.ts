@@ -39,7 +39,7 @@ export const windowsStrings: PlatformStrings = {
   },
   notificationsSystem: "Windows still decides whether Catalyst’s notifications appear.",
   notificationSettings: "Windows Settings",
-  resourcesUnavailable: "Resource management isn’t available on Windows.",
+  resourcesUnavailable: "On Windows, Catalyst stops runaway commands but doesn’t manage memory.",
   vault: {
     unavailable: vaultUnavailable,
     setupHint: "Leave the key blank and choose Continue to skip this step.",

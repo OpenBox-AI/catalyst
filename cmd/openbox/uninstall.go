@@ -58,7 +58,9 @@ type uninstallState struct {
 	deleted         int
 	failed          bool
 	hookFailed      []hookFailure // surfaces this run could not clean
-	laneFailed      bool          // a lane whose deactivate conflicted: still routed, still running
+	// laneConflicts and relay carry removalResult's account of the lanes.
+	laneConflicts []activation.Lane
+	relay         *relayResidue
 	// telemetryKept: the telemetry daemon was left running on purpose because
 	// Muse's pointer at it could not be restored.
 	telemetryKept bool
@@ -1177,7 +1179,7 @@ func (a *app) removeServerLanes(st *uninstallState, home string, uninstalling, k
 			fmt.Fprintf(a.stderr, "warning: telemetry removal did not complete: %v\n", err)
 			st.failed = true
 			if isActivationConflict(err) {
-				st.laneFailed = true
+				st.laneConflicts = append(st.laneConflicts, activation.LaneTelemetry)
 			}
 			// The activation record is what a retry restores that lane from.
 			purge = false
@@ -1191,11 +1193,12 @@ func (a *app) removeServerLanes(st *uninstallState, home string, uninstalling, k
 	if !res.ok() {
 		st.failed = true
 	}
-	// Only a refused deactivate leaves a lane routed AND running. A unit that
-	// could not be deleted is residue, not an interception, and saying "still
-	// routed" about it would send an operator hunting for traffic that is not
+	// A unit that could not be deleted, or a Relay whose cleanup is unfinished,
+	// is residue, not an interception. Saying "still routed" about either
+	// without checking would send an operator hunting for traffic that is not
 	// flowing.
-	st.laneFailed = st.laneFailed || res.stillRouted
+	st.laneConflicts = append(st.laneConflicts, res.conflicts...)
+	st.relay = res.relay
 }
 
 // museTelemetryOwed reports whether Muse's telemetry pointer is still in place
@@ -1671,6 +1674,9 @@ func (a *app) removeCredentials(st *uninstallState, inv uninstallInventory) {
 	if lock, err := devconfig.LoginLockPath(); err == nil {
 		_ = os.Remove(lock)
 	}
+	if record, err := devconfig.ConfigFolderRecordPath(); err == nil {
+		_ = os.Remove(record)
+	}
 	for _, path := range append(append(append([]string{}, inv.envFiles...), inv.envResidue...), inv.tokenCaches...) {
 		a.deletePath(st, path, os.Remove)
 	}
@@ -1780,7 +1786,11 @@ func keptDirReason(st *uninstallState, dir string, entries []os.DirEntry) string
 // operator their model calls are no longer being routed when they are, at a
 // daemon that is gone.
 func (a *app) reportUnrestorableRouting(st *uninstallState, home string) {
-	routed := activation.ResolveElection(gatewayservice.SettingsPath(home)).Routed
+	// A conflicted lane still has its record and its daemon, and is reported
+	// with the consequences.
+	routed := slices.DeleteFunc(activation.ResolveElection(gatewayservice.SettingsPath(home)).Routed, func(lane activation.Lane) bool {
+		return slices.Contains(st.laneConflicts, lane)
+	})
 	if len(routed) == 0 {
 		return
 	}
@@ -1796,7 +1806,11 @@ func (a *app) reportUnrestorableRouting(st *uninstallState, home string) {
 }
 
 func (a *app) printUninstallReport(st *uninstallState, inv uninstallInventory) {
-	fmt.Fprintf(a.stdout, "\nDone. %d item(s) removed.\n", st.deleted)
+	unfinished := ""
+	if st.failed {
+		unfinished = " Some items remain, so removal is not finished."
+	}
+	fmt.Fprintf(a.stdout, "\nDone. %d item(s) removed.%s\n", st.deleted, unfinished)
 	for _, p := range inv.managed {
 		a.row("kept", "%s; your organization's mandate, not OpenBox's state.", p)
 	}
@@ -1825,7 +1839,7 @@ func (a *app) printUninstallReport(st *uninstallState, inv uninstallInventory) {
 	a.wrapRow("not reached", "a per-repo .git/hooks/prepare-commit-msg installed by `openbox hook git install`. "+
 		"The hook skips stamping when the engine is unavailable, so commits still work. Removing it is optional.")
 
-	if len(st.hookFailed) == 0 && !st.laneFailed && !st.telemetryKept {
+	if len(st.hookFailed) == 0 && len(st.laneConflicts) == 0 && st.relay == nil && !st.telemetryKept {
 		return
 	}
 	fmt.Fprintf(a.stdout, "\nCONSEQUENCES; this machine is NOT clean\n")
@@ -1864,11 +1878,40 @@ func (a *app) printUninstallReport(st *uninstallState, inv uninstallInventory) {
 		fmt.Fprintf(a.stdout, "    pointed at a dead port. Fix what the warning above names, then run\n")
 		fmt.Fprintf(a.stdout, "    `openbox uninstall` again to restore Muse and remove the daemon.\n")
 	}
-	if st.laneFailed {
-		fmt.Fprintf(a.stdout, "  a lane did not come down: its env key changed after OpenBox set it, so the value\n")
-		fmt.Fprintf(a.stdout, "    was left alone. That lane is STILL ROUTED and its daemon is STILL RUNNING, so\n")
-		fmt.Fprintf(a.stdout, "    model calls keep going through it. The warning above names the key; resolve it\n")
-		fmt.Fprintf(a.stdout, "    and run `openbox uninstall` again.\n")
+	a.reportLaneConflicts(st, inv.home)
+	if st.relay != nil {
+		fmt.Fprintf(a.stdout, "  Relay cleanup did not finish. The error above names what stopped it.\n")
+		if st.relay.trust {
+			fmt.Fprintf(a.stdout, "    Certificate trust is unresolved. An administrator must review each entry named\n")
+			fmt.Fprintf(a.stdout, "    there; OpenBox does not remove trust it cannot prove is its own. Follow\n")
+			fmt.Fprintf(a.stdout, "    \"Resolve orphaned Relay trust\" in docs/operations.md.\n")
+		}
+		fmt.Fprintf(a.stdout, "    %s\n", st.relay.routingText())
+		fmt.Fprintf(a.stdout, "    The other steps ran on their own: the lines above list what was removed and\n")
+		fmt.Fprintf(a.stdout, "    what was kept. Then run `openbox uninstall` again with the same options.\n")
+	}
+}
+
+// reportLaneConflicts says what a changed environment key means now. The change
+// alone does not show where model calls go, so the settings are read again.
+func (a *app) reportLaneConflicts(st *uninstallState, home string) {
+	if len(st.laneConflicts) == 0 {
+		return
+	}
+	settings := gatewayservice.SettingsPath(home)
+	election := activation.ResolveElection(settings)
+	for _, lane := range st.laneConflicts {
+		fmt.Fprintf(a.stdout, "  the %s lane did not come down: its environment key changed after OpenBox set\n", lane)
+		fmt.Fprintf(a.stdout, "    it, so the value was left alone and this run did not stop the lane's service.\n")
+		switch {
+		case !election.Usable():
+			fmt.Fprintf(a.stdout, "    Routing is UNKNOWN: %s.\n", election.SettingsProblem)
+		case slices.Contains(election.Routed, lane):
+			fmt.Fprintf(a.stdout, "    It is STILL ROUTED: %s sends model calls to an address on this computer.\n", settings)
+		default:
+			fmt.Fprintf(a.stdout, "    It is no longer routed: %s does not send model calls to this computer.\n", settings)
+		}
+		fmt.Fprintf(a.stdout, "    The warning above names the key; resolve it and run `openbox uninstall` again.\n")
 	}
 }
 
@@ -1905,10 +1948,11 @@ func appendUnique(list []string, v string) []string {
 }
 
 // removeAdminPlans deletes the admin plan directory, unless this run just
-// wrote a plan the app still has to apply and finalize.
+// wrote a plan the app still has to apply and finalize, or Relay cleanup
+// stopped and an earlier plan is part of what a retry recovers from.
 func (a *app) removeAdminPlans(home string) {
 	dir := activation.AdminDir(home)
-	if a.adminPending || !dirExists(dir) {
+	if a.adminPending || a.relayCleanupErr != nil || !dirExists(dir) {
 		return
 	}
 	if err := os.RemoveAll(dir); err != nil {

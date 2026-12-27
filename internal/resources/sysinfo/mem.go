@@ -1,8 +1,4 @@
-//go:build darwin || linux
-
 package sysinfo
-
-import "syscall"
 
 // MemStats is a snapshot of the machine's memory (MB), disk, load and pressure.
 type MemStats struct {
@@ -26,10 +22,11 @@ type MemStats struct {
 	SwapUnread bool `json:"-"`
 }
 
-func DiskFreeGB(path string) float64 {
-	var st syscall.Statfs_t
-	if syscall.Statfs(path, &st) != nil {
-		return -1
-	}
-	return float64(st.Bavail) * float64(st.Bsize) / (1 << 30)
+// SelfUsage is what the daemon itself costs the machine.
+type SelfUsage struct {
+	RSSMB      float64 `json:"rss_mb"`      // peak resident memory
+	HeapMB     float64 `json:"heap_mb"`     // live Go heap
+	CPUPercent float64 `json:"cpu_percent"` // average over the last minute or so
+	Goroutines int     `json:"goroutines"`
+	SweepMS    float64 `json:"sweep_ms"` // duration of the last sweep
 }

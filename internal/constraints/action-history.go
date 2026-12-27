@@ -291,4 +291,7 @@ func (h ActionHistory) empty() bool {
 }
 
 // clearActions ends the history with the session.
-func (s *State) clearActions() { s.Actions = ActionHistory{} }
+func (s *State) clearActions() {
+	s.Actions = ActionHistory{}
+	s.Calls.end()
+}

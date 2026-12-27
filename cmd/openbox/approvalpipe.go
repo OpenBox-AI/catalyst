@@ -208,6 +208,9 @@ func checkApprovalRequest(req approvalRequest) *approvalReply {
 		if approvalsig.Lasting(kind) {
 			return &approvalReply{Error: approvalErrRefused, Detail: "a lasting record is signed only with the developer's consent"}
 		}
+		if approvalsig.IsPeerRole(kind) {
+			return &approvalReply{Error: approvalErrRefused, Detail: "the service does not prove a local peer; a peer signs its own exchange"}
+		}
 	case approvalOpConsent:
 		if len(req.Msg) != 0 || len(req.Msgs) != 0 || len(req.Prev) != 0 || req.PrevSig != "" {
 			return malformed("a consent request carries no message")
@@ -238,6 +241,9 @@ func checkApprovalRequest(req approvalRequest) *approvalReply {
 		prevKind, prevOK := kindOf(req.Prev)
 		if !ok || !prevOK || kind != prevKind {
 			return malformed("a reseal replaces an approval message of the same kind")
+		}
+		if approvalsig.IsPeerRole(kind) {
+			return &approvalReply{Error: approvalErrRefused, Detail: "the service does not prove a local peer; a peer signs its own exchange"}
 		}
 	case approvalOpGenerations:
 		return checkGenerationsRequest(req)

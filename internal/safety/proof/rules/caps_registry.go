@@ -11,5 +11,6 @@ import "github.com/openbox-ai/openbox-shift-left/internal/safety/proof/internal/
 // max* cap this package compares a count against is added here.
 var (
 	_ = bounded.Register("rules.maxIdentityStats", bounded.Paths, maxIdentityStats)
+	_ = bounded.Register("rules.maxVarText", bounded.Bytes, maxVarText)
 	_ = bounded.Register("rules.maxPowerShellTCPCommandLoopBytes", bounded.Bytes, maxPowerShellTCPCommandLoopBytes)
 )

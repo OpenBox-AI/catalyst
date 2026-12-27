@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 // Package shell works out what a command line actually runs.
 //
 // A command line is parsed into a syntax tree (mvdan.cc/sh). Only commands that execute
@@ -16,6 +14,8 @@ import (
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/shellcomment"
 )
 
 // inert commands only read or print: naming a resource in one is not using it, and naming a
@@ -69,6 +69,11 @@ func activeInto(src string, out *[]string, depth int) error {
 	if depth > 4 {
 		return nil
 	}
+	// An error here is either the text's own, which the parse below reports, or
+	// too many comments, whose text is read as far as it was corrected.
+	src, _ = shellcomment.End(src, func(text string) (*syntax.File, error) {
+		return syntax.NewParser(syntax.Variant(syntax.LangBash), syntax.KeepComments(true)).Parse(strings.NewReader(text), "")
+	})
 	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
 	if err != nil {
 		return err

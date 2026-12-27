@@ -1,6 +1,7 @@
 package localcore
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -72,7 +73,7 @@ func CheckoutRepo(osUser, checkout string) string {
 	if _, err := os.Lstat(filepath.Join(checkout, ".git")); err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		out, err := gitRuleQuery(ctx, checkout, "worktree", "list", "--porcelain", "-z")
+		out, err := listWorktrees(ctx, checkout)
 		if err == nil {
 			first, _, _ := strings.Cut(string(out), "\x00")
 			if root, ok := strings.CutPrefix(first, "worktree "); ok && root != "" {
@@ -181,6 +182,7 @@ func gitRuleQuery(ctx context.Context, checkout string, args ...string) ([]byte,
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
+	cmd.Env = append(cmd.Env, "LC_ALL=C", "LANGUAGE=C") // listWorktrees reads an error message
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("git %s in %q: %w", args[0], checkout, err)
@@ -259,11 +261,73 @@ func gitCommonDir(ctx context.Context, checkout string) (string, error) {
 // RegisteredWorktrees returns Git's live checkout candidates. A registration
 // alone cannot prove that a directory still belongs to this repository.
 func RegisteredWorktrees(ctx context.Context, checkout string) ([]string, error) {
-	raw, err := gitRuleQuery(ctx, checkout, "worktree", "list", "--porcelain", "-z")
+	raw, err := listWorktrees(ctx, checkout)
 	if err != nil {
 		return nil, err
 	}
 	return worktreeRoots(raw), nil
+}
+
+// listWorktrees returns Git's worktree list with each line ended by NUL. Git
+// before 2.36 rejects -z and ends lines with a newline, which a path can hold
+// too, so its list is used only when no worktree path has a line break.
+func listWorktrees(ctx context.Context, checkout string) ([]byte, error) {
+	raw, err := gitRuleQuery(ctx, checkout, "worktree", "list", "--porcelain", "-z")
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 129 || !bytes.Contains(exit.Stderr, []byte("unknown switch `z'")) {
+		return raw, err
+	}
+	if err := checkWorktreePaths(ctx, checkout); err != nil {
+		return nil, err
+	}
+	raw, err = gitRuleQuery(ctx, checkout, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	if runtime.GOOS == "windows" {
+		raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+	}
+	for line := range strings.Lines(string(raw)) {
+		if path, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "worktree "); ok && !filepath.IsAbs(filepath.FromSlash(path)) {
+			return nil, fmt.Errorf("git worktree in %q: cannot read the path %q", checkout, path)
+		}
+	}
+	return bytes.ReplaceAll(raw, []byte("\n"), []byte("\x00")), nil
+}
+
+// checkWorktreePaths refuses a line break in any path that Git's list can
+// show: the main checkout's, which Git derives from its common directory, and
+// each linked one's, which Git keeps unescaped in that directory.
+func checkWorktreePaths(ctx context.Context, checkout string) error {
+	common, err := gitCommonDir(ctx, checkout)
+	if err != nil {
+		return err
+	}
+	paths := []string{checkout, common}
+	links := filepath.Join(common, "worktrees")
+	entries, err := os.ReadDir(links)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Type().IsRegular() {
+			continue // Not a worktree, such as a file the desktop left.
+		}
+		raw, err := os.ReadFile(filepath.Join(links, entry.Name(), "gitdir"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue // Git does not list it either.
+		}
+		if err != nil {
+			return err
+		}
+		paths = append(paths, strings.TrimSpace(string(raw)))
+	}
+	for _, path := range paths {
+		if strings.ContainsAny(path, "\r\n") {
+			return fmt.Errorf("worktree path %q has a line break, which Git before 2.36 cannot list safely", path)
+		}
+	}
+	return nil
 }
 
 // SharesRuleStore checks both sides so a stale registration cannot redirect

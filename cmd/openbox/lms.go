@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/providers"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints/celcheck"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
@@ -112,8 +113,9 @@ func (a *app) runLMSExtract(args []string) int {
 	logger := log.New(a.stderr, "openbox lms extract: ", log.LstdFlags)
 	constraints.SetLogger(logger)
 	if !*compileOnly {
-		ctx, cancel := context.WithTimeout(context.Background(), lms.ExtractionDeadline)
-		err := constraints.RunExtraction(ctx, availabilityRecorder{lmsExtractor(logger)}, scope, *revision)
+		ctx, cancel := context.WithTimeout(context.Background(), lms.ExtractionLimit)
+		extractor := promptOrigins{availabilityRecorder{lmsExtractor(logger)}, providers.DeliveredPrompt(scope.Provider)}
+		err := constraints.RunExtraction(ctx, extractor, scope, *revision)
 		cancel()
 		if err != nil {
 			logger.Printf("session %s revision %d: %v", *session, *revision, err)
@@ -184,6 +186,16 @@ func (r availabilityRecorder) Extract(ctx context.Context, sess lms.Session, p l
 	res, err := r.Extractor.Extract(ctx, sess, p)
 	lms.RecordProviderAvailability(sess.Selection, err)
 	return res, err
+}
+
+// promptOrigins adds the provider's own record of who wrote a prompt.
+type promptOrigins struct {
+	constraints.Extractor
+	delivered func(ctx context.Context, session, id, text string) bool
+}
+
+func (o promptOrigins) Delivered(ctx context.Context, session, id, text string) bool {
+	return o.delivered != nil && o.delivered(ctx, session, id, text)
 }
 
 // Each pass has a fresh budget. A retry reloads the session and skips any

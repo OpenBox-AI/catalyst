@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package hookflow
 
@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -21,6 +22,7 @@ import (
 // before the command: the command and its permission prompt stay as they are.
 // Codex and Muse Code have no such file, and a limit written into the command
 // itself would stop the developer's saved permission rules from matching it.
+// Windows shells have no such limit: there a command is only watched.
 
 // runLimitDir is where the lane publishes the limit while it runs.
 func runLimitDir() string {
@@ -87,7 +89,7 @@ unset __catalyst_n __catalyst_t __catalyst_c || :
 // and ends what runs away.
 func RunLimitSessionStart(logger *log.Logger, session, envFile string) {
 	dir := runLimitDir()
-	if envFile == "" || !filepath.IsAbs(envFile) || dir == "" || strings.ContainsAny(dir, "'\n") || !plainSession.MatchString(session) || resourceSocket() == "" {
+	if runtime.GOOS == "windows" || envFile == "" || !filepath.IsAbs(envFile) || dir == "" || strings.ContainsAny(dir, "'\n") || !plainSession.MatchString(session) || resourceSocket() == "" {
 		return
 	}
 	if b, err := os.ReadFile(envFile); err == nil && strings.Contains(string(b), runLimitHead) {
@@ -113,7 +115,7 @@ func RunLimitSessionStart(logger *log.Logger, session, envFile string) {
 // its run is judged by the tighter limit all the same.
 func writeTrialLimit(logger *log.Logger, ev ResourceEvent, cmd string, limit int) {
 	dir := runLimitDir()
-	if ev.Agent != "claude" || dir == "" || !plainSession.MatchString(ev.Session) {
+	if runtime.GOOS == "windows" || ev.Agent != "claude" || dir == "" || !plainSession.MatchString(ev.Session) {
 		return
 	}
 	path := filepath.Join(dir, ev.Session+".trial")

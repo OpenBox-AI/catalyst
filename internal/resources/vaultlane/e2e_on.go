@@ -13,7 +13,7 @@ import (
 // Mac without the OpenBox app: a caller running this very binary counts as the app for the
 // app's paths. It is never part of a release (release builds take no build tags), and the
 // binary says so when it starts the lane.
-var e2eAppPaths = map[string]bool{"/vault/status": true, "/vault/answer": true, "/vault/accounts": true}
+var e2eAppPaths = map[string]bool{"/vault/status": true, "/vault/offer": true, "/vault/answer": true, "/vault/accounts": true}
 
 func e2eSameBinary(peer int) bool {
 	self, err := os.Executable()

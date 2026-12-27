@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package sysinfo
 
 import (
@@ -12,7 +10,7 @@ import (
 // .git/HEAD (no git process). A worktree's .git is a file naming its git directory. Detached
 // HEAD gives the commit. Both are "" outside a repository.
 func GitHead(dir string) (repo, branch string) {
-	for d := dir; d != "" && d != "/" && d != "."; d = filepath.Dir(d) {
+	for d, last := dir, ""; d != "" && d != "/" && d != "." && d != last; last, d = d, filepath.Dir(d) {
 		g := filepath.Join(d, ".git")
 		fi, err := os.Stat(g)
 		if err != nil {

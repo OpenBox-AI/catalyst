@@ -49,6 +49,7 @@ export interface PlatformStrings {
   /** Under the notifications switch: the operating system still decides whether a notification appears. */
   notificationsSystem: string;
   notificationSettings: string;
+  /** Why memory management is missing on this system, or null. Runaway protection is there either way. */
   resourcesUnavailable: string | null;
   vault: {
     unavailable: string | null;

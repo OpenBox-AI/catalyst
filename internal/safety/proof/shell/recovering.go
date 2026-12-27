@@ -11,6 +11,8 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/internal/bounded"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/internal/workcount"
+	"github.com/openbox-ai/openbox-shift-left/internal/shellcomment"
 )
 
 // ErrParserFault is the error of a recovering parse that the shell parser
@@ -44,7 +46,9 @@ var ErrParserFault = errors.New("shellparse: the recovering shell parser failed 
 // Either fault is reported as ErrParserFault with no tree, and marked on
 // trunc as a reading that stopped in the parse (bounded.Nodes). A caller
 // judges such a command as one that could not be parsed safely: a block in
-// every pack, never a reading it can bound. trunc may be nil.
+// every pack, never a reading it can bound. So is a command with more
+// comments ending in a backslash than shellcomment.End corrects. trunc
+// may be nil.
 func ParseRecovering(command string, maxErrors int, trunc *bounded.Truncated) (*syntax.File, error) {
 	if !utf8.ValidString(command) {
 		if trunc != nil {
@@ -53,7 +57,53 @@ func ParseRecovering(command string, maxErrors int, trunc *bounded.Truncated) (*
 		return nil, ErrParserFault
 	}
 	return containParse(trunc, func() (*syntax.File, error) {
+		command, err := endCommentsRecovering(command, maxErrors)
+		if errors.Is(err, shellcomment.ErrTooMany) {
+			if trunc != nil {
+				trunc.Hit(bounded.Nodes)
+			}
+			return nil, ErrParserFault
+		}
 		return syntax.NewParser(syntax.Variant(syntax.LangBash), syntax.RecoverErrors(maxErrors)).Parse(Reader(command), "")
+	})
+}
+
+// maxCommentErrors bounds the syntax errors EndCommentsBeforeError recovers.
+const maxCommentErrors = 16
+
+// EndCommentsBeforeError is shellcomment.End for a command that has a
+// syntax error, for a reader that parses it statement by statement. ok is
+// false when a comment may still hide the line after it.
+func EndCommentsBeforeError(command string) (ended string, ok bool) {
+	// Invalid UTF-8 never gets a recovering parse (ParseRecovering).
+	if !utf8.ValidString(command) {
+		_, err := endComments(0, command, Reader)
+		return command, err == nil
+	}
+	if _, err := containParse(nil, func() (*syntax.File, error) {
+		var err error
+		ended, err = endCommentsRecovering(command, maxCommentErrors)
+		return nil, err
+	}); err != nil {
+		return command, false
+	}
+	// A comment past an error the parser could not recover is in no tree. The
+	// text is ended when none can be left, or when it now parses.
+	_, err := endComments(0, ended, Reader)
+	return ended, err == nil
+}
+
+// endCommentsRecovering is endComments for a text with syntax errors: it
+// takes the tree the recovering parser read up to an error it could not
+// recover, whose comments its lexer had already found.
+func endCommentsRecovering(command string, maxErrors int) (string, error) {
+	return shellcomment.End(command, func(text string) (*syntax.File, error) {
+		workcount.AddLarge(workcount.LargeParse, len(text))
+		file, err := syntax.NewParser(syntax.Variant(syntax.LangBash), syntax.KeepComments(true), syntax.RecoverErrors(maxErrors)).Parse(Reader(text), "")
+		if file != nil {
+			err = nil
+		}
+		return file, err
 	})
 }
 

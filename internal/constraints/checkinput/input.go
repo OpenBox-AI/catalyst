@@ -61,7 +61,31 @@ type Call struct {
 	Tool   string `json:"tool" cel:"tool"`
 	Kind   string `json:"kind" cel:"kind"`
 	Target string `json:"target" cel:"target"`
+	// unknown is what is not known of the call. No check can read it: a check
+	// that needs such a call to decide is an error.
+	unknown unknownPart
 }
+
+type unknownPart uint8
+
+const (
+	unknownTarget unknownPart = iota + 1
+	unknownCall
+)
+
+// UnknownTarget is an earlier call whose target was not kept.
+func UnknownTarget(tool, kind string) Call {
+	return Call{Tool: tool, Kind: kind, unknown: unknownTarget}
+}
+
+// UnknownCalls stands for any number of earlier calls that were not kept.
+func UnknownCalls() Call { return Call{unknown: unknownCall} }
+
+// Known reports whether every field of the call is known.
+func (c Call) Known() bool { return c.unknown == 0 }
+
+// KindKnown reports whether the call's kind is known.
+func (c Call) KindKnown() bool { return c.unknown != unknownCall }
 
 // Session is what the session knows: its earlier calls (newest last), the
 // ticket the branch or prompts reference, the tickets read, whether this
@@ -122,7 +146,7 @@ func Build(p Params) Input {
 	in.Action.Target = capBytes(target(in.Action, fields, p.RepoRoot), MaxTargetBytes)
 	s := p.Session
 	if len(s.History) > MaxHistory {
-		s.History = s.History[len(s.History)-MaxHistory:]
+		s.History = append([]Call{UnknownCalls()}, s.History[len(s.History)-MaxHistory+1:]...)
 	}
 	s.History = nonNil(s.History)
 	s.TicketsRead = nonNil(s.TicketsRead)

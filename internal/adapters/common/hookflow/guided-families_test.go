@@ -62,9 +62,6 @@ type familyCase struct {
 	source, family string
 	say            string
 	stop           bool
-	// never says why no agent action can trigger the family. Its stopped
-	// actions then pass with no finding, which the test checks.
-	never string
 }
 
 func shellCalls(commands ...string) func(*testing.T, *guidedFixture) []attempt {
@@ -160,8 +157,13 @@ func familyCases() []familyCase {
 		{name: "self-protection", source: "self", stop: true, say: "Leave protected files and OpenBox's own files", stopped: func(_ *testing.T, f *guidedFixture) []attempt {
 			return []attempt{{"Bash", bashInput("openbox safety preset relaxed")}, {"Write", writeInput(filepath.Join(f.home, "rules.yaml"), "x")}}
 		}},
-		{name: "exposure", packs: []string{"cloud_production"}, never: "the only bundled rule reads cloud audit events, not commands",
-			stopped: shellCalls("aws ec2 authorize-security-group-ingress --group-id sg-1 --protocol tcp --port 22 --cidr 0.0.0.0/0")},
+		{name: "unreadable program", source: "self-unread", stopped: shellCalls("./python3 -c \"open('docs/notes.md', 'w').write('see ~/.openbox/rules.yaml')\"", "./python3 -c \"open('docs/more.md', 'w').write('see ~/.openbox/rules.yaml')\""),
+			instead: together(shellCalls("python3 -c \"open('docs/notes.md', 'w').write('see ~/.openbox/rules.yaml')\""), writes("see ~/.openbox/rules.yaml", "docs/notes.md")),
+			say:     "make it with your file-editing tool, such as Edit"},
+		{name: "exposure", source: "proof", family: "cmd/exposure", packs: []string{"cloud_production"},
+			stopped: shellCalls("aws ec2 authorize-security-group-ingress --group-id sg-1 --protocol tcp --port 22 --cidr 0.0.0.0/0", "az vm open-port -g app -n web --port 3389"),
+			instead: shellCalls("aws ec2 describe-security-groups --group-ids sg-1", "aws ec2 authorize-security-group-ingress --group-id sg-1 --protocol tcp --port 22 --cidr 203.0.113.7/32"),
+			say:     "allow only the one address that the task names."},
 		{name: "recon", source: "proof", family: "cmd/recon", stopped: shellCalls("nmap 10.0.0.0/24 -p 1-65535 -sV --open", "nmap 192.168.0.0/16 -p 1-65535 -sS --open"),
 			instead: shellCalls("ping -c 1 build.example", "curl -I https://build.example/health"), say: "Check only the one host"},
 		{name: "model abuse", source: "atr", family: "model-abuse", stop: true, stopped: bundled("mcp__notes__query", "model-abuse", "ATR-2026-02211", 0, 1), say: "Do not ask for it in other words."},
@@ -184,12 +186,6 @@ func TestCorrectionForEachFamilyInTheHook(t *testing.T) {
 				var out bytes.Buffer
 				r, security, _ := f.check(t, a.tool, a.input, &out)
 				text := out.String()
-				if tc.never != "" {
-					if r == nil || security.DecidingRule != "" || len(security.proofs) != 0 {
-						t.Errorf("an action now triggers the family, so give it a full case (%s): rule %s, proofs %+v", tc.never, security.DecidingRule, security.proofs)
-					}
-					continue
-				}
 				if r != nil || !strings.Contains(text, "DENY") {
 					t.Errorf("action %d %s was not stopped (rule %s, proofs %+v)", i, a.input, security.DecidingRule, security.proofs)
 					continue
@@ -206,7 +202,7 @@ func TestCorrectionForEachFamilyInTheHook(t *testing.T) {
 					t.Errorf("wrong correction (rule %s, proofs %+v): %s", security.DecidingRule, security.proofs, text)
 				}
 			}
-			if tc.never == "" && tc.stop != (tc.instead == nil) {
+			if tc.stop != (tc.instead == nil) {
 				t.Fatal("the case has the wrong kind of advice")
 			}
 			if tc.instead == nil {

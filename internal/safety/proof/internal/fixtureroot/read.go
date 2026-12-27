@@ -1,6 +1,9 @@
 package fixtureroot
 
-import "os"
+import (
+	"io"
+	"os"
+)
 
 func Lstat(name string) (os.FileInfo, error) {
 	p := Map(name)
@@ -51,4 +54,23 @@ func Open(name string) (*os.File, error) {
 		return nil, os.ErrInvalid
 	}
 	return file, nil
+}
+
+// ReadText is the content of a regular file of at most limit bytes. It is
+// empty for any other file and for one that cannot be read.
+func ReadText(name string, limit int64) string {
+	info, err := Stat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return ""
+	}
+	f, err := Open(name)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, limit))
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }

@@ -33,6 +33,7 @@ type Receiver struct {
 	warn          func(string, ...any)
 	logSink       io.Writer
 	launchContext func(context.Context, string) context.Context
+	proof         func(nonce string) string
 
 	counts signalCounts
 
@@ -68,6 +69,13 @@ func WithLaunchContext(f func(context.Context, string) context.Context) Option {
 	return func(r *Receiver) { r.launchContext = f }
 }
 
+// WithListenerProof answers GET ListenerProofPath?nonce=N with prove(N), so
+// another OpenBox process can tell this receiver from a program that took its
+// port.
+func WithListenerProof(prove func(nonce string) string) Option {
+	return func(r *Receiver) { r.proof = prove }
+}
+
 // WithLogWriter redirects the collector's own diagnostics (not this package's
 // warnings, which WithWarnFunc owns).
 func WithLogWriter(w io.Writer) Option { return func(r *Receiver) { r.logSink = w } }
@@ -99,7 +107,9 @@ func (r *Receiver) Start(ctx context.Context, host component.Host) error {
 	if err != nil {
 		return err
 	}
-	host = aliasHost{Host: host, launchContext: r.launchContext}
+	host = aliasHost{Host: host, alias: pathAlias{
+		addr: r.cfg.Addr, warn: r.warn, launchContext: r.launchContext, proof: r.proof,
+	}}
 
 	for i, c := range built {
 		if err := c.Start(ctx, host); err != nil {

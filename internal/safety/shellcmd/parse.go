@@ -32,6 +32,8 @@ import (
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/shellcomment"
 )
 
 // MaxCommandLen is the longest command parsed: far beyond any real one (a
@@ -152,6 +154,10 @@ type Call struct {
 	// globs are the Argv indexes of the literal words that hold an unquoted
 	// *, ? or [...], each with the directory its matches lie in (globDir).
 	globs map[int]string
+	// loaderSet reports a call that may run after the command changed what an
+	// interpreter loads (changesInterpreter), or defined a function that takes
+	// its place: a system path no longer says which program runs.
+	loaderSet bool
 	// home is the user's home the command was parsed for, which an inline
 	// program's ~ expands to.
 	home string
@@ -310,10 +316,22 @@ func Parse(cmd, cwd, home string) (p Parsed) {
 	return p
 }
 
+// pwdRead is a plain read of PWD. A command that names PWD in any other way
+// may set it, so its value is then not known.
+var pwdRead = regexp.MustCompile(`\$(?:PWD\b|\{PWD\})`)
+
 // parse reads cmd as Bash; Parse recovers a walker defect.
 func parse(cmd, cwd, home string) Parsed {
 	w := &walker{home: home, tmp: os.Getenv("TMPDIR")}
-	w.script(cmd, &state{cwd: cwd, cwdKnown: cwd != ""}, 0)
+	st := &state{cwd: cwd, cwdKnown: cwd != ""}
+	names := shellQuoting.Replace(cmd)
+	w.loaderNamed = interpreterVar.MatchString(names)
+	if filepath.IsAbs(cwd) && !strings.Contains(pwdRead.ReplaceAllLiteralString(names, ""), "PWD") {
+		// The shell starts with PWD as its folder. It is known until the
+		// folder may change, like any other variable the script sets.
+		st.locals = map[string]string{"PWD": filepath.ToSlash(cwd)}
+	}
+	w.script(cmd, st, 0)
 	return w.result()
 }
 
@@ -381,6 +399,9 @@ type walker struct {
 	homeEdits bool
 	// unreadAssign: see Parsed.UnreadAssign.
 	unreadAssign bool
+	// loaderNamed is set when the text names a variable that may change what
+	// an interpreter loads.
+	loaderNamed bool
 	// nested is set by any construct that makes the command not Flat.
 	nested  bool
 	visited map[*syntax.CallExpr]bool
@@ -402,9 +423,11 @@ func (w *walker) result() Parsed {
 	for i, c := range w.calls {
 		idx[c] = i
 	}
+	loaderSet := w.loaderNamed || slices.ContainsFunc(w.assigned, changesInterpreter)
 	for i, c := range w.calls {
 		out.Calls[i] = *c
 		out.Calls[i].PipeFrom = nil
+		out.Calls[i].loaderSet = c.loaderSet || loaderSet
 	}
 	for i, c := range w.calls {
 		if c.PipeFrom != nil {
@@ -416,6 +439,18 @@ func (w *walker) result() Parsed {
 	return out
 }
 
+// parseSyntax parses src in the grammar of lang, each comment ended at its
+// newline (shellcomment.End).
+func parseSyntax(src string, lang syntax.LangVariant) (*syntax.File, error) {
+	src, err := shellcomment.End(src, func(text string) (*syntax.File, error) {
+		return syntax.NewParser(syntax.Variant(lang), syntax.KeepComments(true)).Parse(strings.NewReader(text), "")
+	})
+	if err != nil {
+		return nil, err
+	}
+	return syntax.NewParser(syntax.Variant(lang)).Parse(strings.NewReader(src), "")
+}
+
 // script parses src and walks it. Every CallExpr in the tree must be reached
 // by the walk; one that is not makes the parse unavailable rather than
 // silently unread.
@@ -424,7 +459,7 @@ func (w *walker) script(src string, st *state, depth int) (head, tail *Call) {
 		w.fail(ReasonTooDeep)
 		return nil, nil
 	}
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
+	f, err := parseSyntax(src, syntax.LangBash)
 	if err != nil {
 		w.fail(ReasonParseFailure)
 		return nil, nil
@@ -542,7 +577,7 @@ func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 		}
 		return nil, nil
 	case *syntax.CallExpr:
-		c := w.callExpr(cmd, s.Redirs, st)
+		c := w.callExpr(cmd, withZshClobbers(cmd.Args, s.Redirs, st), st)
 		return c, c
 	case *syntax.BinaryCmd:
 		if cmd.Op == syntax.Pipe || cmd.Op == syntax.PipeAll {
@@ -637,7 +672,11 @@ func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 		// Calls can now execute a function in this shell.
 		st.forgetLocals()
 	case *syntax.TimeClause:
-		head, tail = w.stmt(cmd.Stmt, st.with("time"))
+		// time runs its command in this shell: a cd there stays.
+		timed := st.with("time")
+		head, tail = w.stmt(cmd.Stmt, timed)
+		timed.wrappers = st.wrappers
+		*st = *timed
 	case *syntax.CoprocClause:
 		head, tail = w.stmt(cmd.Stmt, st.copy())
 	case *syntax.DeclClause:
@@ -796,7 +835,7 @@ func (w *walker) redirects(c *Call, redirs []*syntax.Redirect, st *state) {
 			if st.depth == 0 && r.Hdoc.Pos().IsValid() && r.Hdoc.End().IsValid() {
 				c.HeredocStart, c.HeredocEnd = int(r.Hdoc.Pos().Offset()), int(r.Hdoc.End().Offset())
 			}
-			v, lit, _ := w.wordValue(r.Hdoc, st)
+			v, lit, _ := w.wordValueMode(r.Hdoc, st, heredocMode(r))
 			if lit {
 				c.Heredoc = v
 			} else {
@@ -882,7 +921,21 @@ const (
 	ordinaryWord wordMode = iota
 	assignmentWord
 	redirectWord
+	// heredocBody is a here-document the shell expands, quotedHeredocBody
+	// one it passes on as written because its delimiter is quoted (<<'EOF').
+	heredocBody
+	quotedHeredocBody
 )
+
+// heredocMode is how the shell reads the body of the here-document r.
+func heredocMode(r *syntax.Redirect) wordMode {
+	for _, part := range r.Word.Parts {
+		if l, ok := part.(*syntax.Lit); !ok || strings.Contains(l.Value, `\`) {
+			return quotedHeredocBody
+		}
+	}
+	return heredocBody
+}
 
 func (w *walker) wordValueMode(word *syntax.Word, st *state, mode wordMode) (val string, lit bool, subs []string) {
 	val, lit, subs, _ = w.wordValueGlob(word, st, mode)
@@ -899,12 +952,21 @@ func (w *walker) wordValueGlob(word *syntax.Word, st *state, mode wordMode) (val
 	var b strings.Builder
 	// A word zsh replaces with a command's path is not the text it spells,
 	// nor is an assignment's value with an =name after a : (x=a:=name).
-	lit = !zshEquals(word, st) && (mode != assignmentWord || !zshColonEquals(word, st))
+	heredoc := mode == heredocBody || mode == quotedHeredocBody
+	lit = heredoc || !zshEquals(word, st) && (mode != assignmentWord || !zshColonEquals(word, st))
 	resolvedLocal, glob, tilde := false, false, false
 	for i, part := range word.Parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
 			v := p.Value
+			if heredoc {
+				// No quoting, tilde or glob in a here-document.
+				if mode == heredocBody {
+					v = unescapeHeredoc(v)
+				}
+				b.WriteString(v)
+				break
+			}
 			glob = glob || strings.ContainsAny(v, "*?[{}")
 			if i == 0 {
 				tilde = strings.HasPrefix(v, "~")
@@ -955,7 +1017,7 @@ func (w *walker) wordValueGlob(word *syntax.Word, st *state, mode wordMode) (val
 				}
 			}
 		case *syntax.ParamExp:
-			if v, ok, local := w.param(p, st, mode, false); ok {
+			if v, ok, local := w.param(p, st, mode, heredoc); ok {
 				b.WriteString(v)
 				resolvedLocal = resolvedLocal || local
 			} else {
@@ -1291,19 +1353,27 @@ func unescapeUnquoted(s string) string {
 }
 
 // unescapeDouble applies the escapes that work inside double quotes.
-func unescapeDouble(s string) string {
+func unescapeDouble(s string) string { return unescapeBefore(s, "$`\"\\") }
+
+// unescapeHeredoc applies the escapes that work in a here-document the shell
+// expands: those of double quotes, except that a quote is ordinary text.
+func unescapeHeredoc(s string) string { return unescapeBefore(s, "$`\\") }
+
+// unescapeBefore drops a backslash before any of the characters in special,
+// and a backslash-newline, a line continuation.
+func unescapeBefore(s, special string) string {
 	if !strings.Contains(s, `\`) {
 		return s
 	}
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		if s[i] == '\\' && i+1 < len(s) {
-			switch s[i+1] {
-			case '$', '`', '"', '\\':
-				b.WriteByte(s[i+1])
+			if s[i+1] == '\n' {
 				i++
 				continue
-			case '\n':
+			}
+			if strings.IndexByte(special, s[i+1]) >= 0 {
+				b.WriteByte(s[i+1])
 				i++
 				continue
 			}

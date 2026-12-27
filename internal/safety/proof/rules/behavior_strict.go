@@ -14,6 +14,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/effects"
+	shellparse "github.com/openbox-ai/openbox-shift-left/internal/safety/proof/shell"
 )
 
 // evalStrictAndExtendedRules covers universal Kerberos ticket forgery plus
@@ -816,7 +817,7 @@ func rawCmdDownloadIfScope(rawCmd string) (hasConditional bool, unconditionalURL
 	if !strings.Contains(strings.ToLower(rawCmd), "if ") {
 		return false, nil
 	}
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(rawCmd), "")
+	f, err := shellparse.ParseBashRawErr(rawCmd)
 	if err != nil || f == nil {
 		return false, nil
 	}

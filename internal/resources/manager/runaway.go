@@ -1,5 +1,3 @@
-//go:build darwin || linux
-
 package manager
 
 // Runaway protection (docs/architecture.md). While an agent's command runs, its
@@ -16,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -111,11 +110,13 @@ type guard struct {
 	path   func(pid int) string
 	free   func(dir string) (uint64, bool)
 	signal func(pid int, sig syscall.Signal) error
-	code   func(repo, dir string, named []string, budget time.Duration) string
-	pause  func(time.Duration)
-	retry  time.Duration // before ending is tried again
-	forks  *sysinfo.ForkWatcher
-	files  map[string][]string // command key -> the files its command names
+	// exact replaces signal where the system can tie it to one process, not only to a PID.
+	exact func(p runaway.Proc) error
+	code  func(repo, dir string, named []string, budget time.Duration) string
+	pause func(time.Duration)
+	retry time.Duration // before ending is tried again
+	forks *sysinfo.ForkWatcher
+	files map[string][]string // command key -> the files its command names
 }
 
 // child is a process that an agent started. A shell that puts its work in the background may be
@@ -137,17 +138,7 @@ type marked struct {
 func newGuard() *guard {
 	return &guard{markers: map[uint64]*marked{}, started: map[uint64]*child{}, retired: map[string]bool{}, disks: map[string]*disk{}, done: make(chan struct{}), wake: make(chan struct{}, 1), limit: -1,
 		table: sysinfo.KernelTable, info: sysinfo.ReadProcInfo, usage: sysinfo.Usage, id: sysinfo.ProcessID, path: sysinfo.ExePath,
-		free: freeBytes, signal: syscall.Kill, code: sysinfo.CodePrint, pause: time.Sleep, retry: time.Second, files: map[string][]string{}}
-}
-
-func freeBytes(dir string) (uint64, bool) {
-	var st syscall.Statfs_t
-	if dir == "" || syscall.Statfs(dir, &st) != nil {
-		if syscall.Statfs("/", &st) != nil {
-			return 0, false
-		}
-	}
-	return uint64(st.Bavail) * uint64(st.Bsize), true
+		free: freeBytes, signal: signalProcess, exact: endExact, code: sysinfo.CodePrint, pause: time.Sleep, retry: time.Second, files: map[string][]string{}}
 }
 
 // disk is the free space where a run works. It is read in the background: a network drive that
@@ -189,7 +180,7 @@ func (g *guard) nudge() {
 }
 
 // runawayOn says whether runaways are ended now. Must hold mu.
-func (m *Manager) runawayOn(now time.Time) bool {
+func (m *core) runawayOn(now time.Time) bool {
 	return m.cfg.RunawayStop && (m.st.BypassUntil == nil || !now.Before(*m.st.BypassUntil))
 }
 
@@ -197,7 +188,7 @@ func (m *Manager) runawayOn(now time.Time) bool {
 
 // readCode reads the project's code when an incident needs it to answer req. It runs git, so it
 // is called before the lock is taken for the request.
-func (m *Manager) readCode(req *api.Req) {
+func (m *core) readCode(req *api.Req) {
 	keys := commands.Keys(req.Cmd)
 	m.mu.Lock()
 	i := runaway.Match(m.st.Incidents, project(req.Repo, req.Cwd), keys, m.now())
@@ -217,7 +208,7 @@ func project(repo, cwd string) string {
 
 // judgeCommand answers a command before it runs. It returns why it is refused, or "" and how
 // many processes it may add when that is not the usual number. Must hold mu.
-func (m *Manager) judgeCommand(c api.Caller, r api.Req, now time.Time) (refuse string, limit int) {
+func (m *core) judgeCommand(c api.Caller, r api.Req, now time.Time) (refuse string, limit int) {
 	if !m.runawayOn(now) || c.AgentPID == 0 {
 		return "", 0
 	}
@@ -307,7 +298,7 @@ func (g *guard) runningFor(incident, session string, now time.Time) bool {
 
 // commandDone is the hook's word that a command returned. One that was never seen running was
 // over between two looks, so if it was a trial it stayed within its limits. Must hold mu.
-func (m *Manager) commandDone(session, cmd string, now time.Time) {
+func (m *core) commandDone(session, cmd string, now time.Time) {
 	g := m.guard
 	incident := ""
 	g.mu.Lock()
@@ -332,7 +323,7 @@ func (m *Manager) commandDone(session, cmd string, now time.Time) {
 }
 
 // settle closes an incident whose trial or allowed run ended within its limits. Must hold mu.
-func (m *Manager) settle(id string, now time.Time) {
+func (m *core) settle(id string, now time.Time) {
 	for _, i := range m.st.Incidents {
 		if i.ID == id && i.Finished(now) {
 			m.event("RUNAWAY resolved: %s ran within its limits", i.Command)
@@ -343,7 +334,7 @@ func (m *Manager) settle(id string, now time.Time) {
 // ---- while it runs ----
 
 // startWatch starts the watcher's loop, once.
-func (m *Manager) startWatch(ctx context.Context) {
+func (m *core) startWatch(ctx context.Context) {
 	if m.guard.running.CompareAndSwap(false, true) {
 		ctx, cancel := context.WithCancel(ctx)
 		m.guard.mu.Lock()
@@ -355,7 +346,7 @@ func (m *Manager) startWatch(ctx context.Context) {
 
 // stopWatch waits until the watcher has stopped. A run that is being ended is ended first: what
 // it froze must not stay behind.
-func (m *Manager) stopWatch() {
+func (m *core) stopWatch() {
 	if g := m.guard; g.running.Load() {
 		g.mu.Lock()
 		if g.cancel != nil {
@@ -367,7 +358,7 @@ func (m *Manager) stopWatch() {
 }
 
 // watchRuns is the watcher's loop. With no command running it sleeps until one is let through.
-func (m *Manager) watchRuns(ctx context.Context) {
+func (m *core) watchRuns(ctx context.Context) {
 	g := m.guard
 	defer close(g.done)
 	defer g.endings.Wait()
@@ -414,7 +405,7 @@ func (m *Manager) watchRuns(ctx context.Context) {
 }
 
 // guarded keeps a fault in the watcher from taking the lane down with it.
-func (m *Manager) guarded(what string, f func()) {
+func (m *core) guarded(what string, f func()) {
 	defer func() {
 		if r := recover(); r != nil {
 			m.log.Error("runaway protection failed", "while", what, "panic", r)
@@ -424,7 +415,7 @@ func (m *Manager) guarded(what string, f func()) {
 }
 
 // publishLimit writes how many processes a command may add to where the agents' shells read it.
-func (m *Manager) publishLimit() {
+func (m *core) publishLimit() {
 	m.mu.Lock()
 	want, off := m.cfg.RunProcesses, !m.runawayOn(m.now())
 	m.mu.Unlock()
@@ -439,7 +430,7 @@ func (m *Manager) publishLimit() {
 	if same {
 		return
 	}
-	if m.dir != "" {
+	if m.dir != "" && m.shellLimit {
 		dir := filepath.Join(m.dir, model.RunLimitDir)
 		err := os.MkdirAll(dir, 0o700)
 		if err == nil {
@@ -456,7 +447,7 @@ func (m *Manager) publishLimit() {
 }
 
 // lookAtRuns takes one look at every run and says when to look again (0: not until woken).
-func (m *Manager) lookAtRuns(ctx context.Context) time.Duration {
+func (m *core) lookAtRuns(ctx context.Context) time.Duration {
 	now := m.now()
 	m.mu.Lock()
 	bypassed := m.st.BypassUntil != nil && now.Before(*m.st.BypassUntil)
@@ -502,6 +493,7 @@ func (g *guard) look(r runaway.Reading, now time.Time) (verdicts []verdict, done
 	if len(g.waiting) == 0 && len(g.runs) == 0 {
 		clear(g.markers)
 		clear(g.started)
+		releaseTable()
 		return nil, nil, 0
 	}
 	table := g.table()
@@ -528,7 +520,7 @@ func (g *guard) look(r runaway.Reading, now time.Time) (verdicts []verdict, done
 	return verdicts, done, next
 }
 
-func (m *Manager) reading(now time.Time) runaway.Reading {
+func (m *core) reading(now time.Time) runaway.Reading {
 	r := runaway.Reading{At: now, Critical: m.readPressure() >= 4}
 	m.guardMem.Do(func() { m.guardTotal = m.readFast().TotalMB })
 	r.TotalMB = m.guardTotal
@@ -604,6 +596,9 @@ func (g *guard) member(id uint64) bool {
 // one of the helper apps that run its windows and terminals. The tools that an app brings along
 // (Xcode's make and clang, a bundled java or node) are part of the work that uses them.
 func installedApp(path string) bool {
+	if runtime.GOOS == "windows" {
+		return sysinfo.InstalledWindowsApp(path)
+	}
 	bundle, ok := sysinfo.AppBundle(path)
 	if !ok || sysinfo.AgentKind(&sysinfo.Proc{Exe: path}) != "" {
 		return false
@@ -644,7 +639,7 @@ func (g *guard) startedBy(p runaway.Proc, byID map[uint64]runaway.Proc) (agent u
 
 // watchForks looks for the shells of awaited commands right after an agent started something. It
 // has a goroutine of its own: ending a run takes a while, and a shell may live a few milliseconds.
-func (m *Manager) watchForks(ctx context.Context, forks <-chan struct{}) {
+func (m *core) watchForks(ctx context.Context, forks <-chan struct{}) {
 	g := m.guard
 	t := time.NewTimer(time.Hour)
 	defer t.Stop()
@@ -952,10 +947,17 @@ func (g *guard) judgeRuns(table []runaway.Proc, r runaway.Reading, now time.Time
 
 // endRun freezes the run, records what happened, ends it, and then reads the project's code. The
 // record comes before the end, so that the hook after the command finds it; the code comes last,
-// so that nothing stays frozen meanwhile. It does not give up while processes are left and the
+// so that nothing stays frozen meanwhile. Where nothing can be frozen (exact), the record comes first. It does not give up while processes are left and the
 // lane runs.
-func (m *Manager) endRun(ctx context.Context, x *agentRun, f *runaway.Finding, now time.Time) {
+func (m *core) endRun(ctx context.Context, x *agentRun, f *runaway.Finding, now time.Time) {
 	g := m.guard
+	var meant runaway.Proc // the one that Same has just looked at
+	send := func(pid int, sig syscall.Signal) error {
+		if g.exact != nil {
+			return g.exact(meant)
+		}
+		return g.signal(pid, sig)
+	}
 	machine := runaway.Machine{
 		Members: func() ([]runaway.Proc, bool) {
 			g.mu.Lock()
@@ -967,9 +969,9 @@ func (m *Manager) endRun(ctx context.Context, x *agentRun, f *runaway.Finding, n
 			g.read(table)
 			return x.family.Observe(table), true
 		},
-		Same:   func(p runaway.Proc) bool { return g.id(p.PID) == p.ID },
-		Freeze: func(pid int) error { return g.signal(pid, syscall.SIGSTOP) },
-		Kill:   func(pid int) error { return g.signal(pid, syscall.SIGKILL) },
+		Same:   func(p runaway.Proc) bool { meant = p; return g.id(p.PID) == p.ID },
+		Freeze: func(pid int) error { return send(pid, stopSignal) },
+		Kill:   func(pid int) error { return send(pid, killSignal) },
 		Sleep:  g.pause,
 	}
 	ended := false
@@ -981,7 +983,10 @@ func (m *Manager) endRun(ctx context.Context, x *agentRun, f *runaway.Finding, n
 			_ = machine.KillAll() // never leave anything frozen
 		}
 	}()
-	froze := machine.FreezeAll()
+	froze := 0
+	if g.exact == nil {
+		froze = machine.FreezeAll()
+	}
 
 	n := &runaway.Incident{ID: newID(), Project: x.project, Agent: x.agent, Session: x.session, Command: x.shown, Runs: x.keys,
 		Finding: *f, Peak: max(f.Count, froze), PeakMB: f.MemMB}
@@ -994,6 +999,9 @@ func (m *Manager) endRun(ctx context.Context, x *agentRun, f *runaway.Finding, n
 	m.event("RUNAWAY stopped %s of %s (%s): %d processes, %s, %.1f GB", i.Command, short(x.session), f.Why, i.Peak, i.Program, f.MemMB/1024)
 	m.mu.Unlock()
 
+	if g.exact != nil {
+		machine.FreezeAll() // nothing can be frozen here: this ends them, as fast as they come
+	}
 	ended = machine.KillAll() == nil
 	left := ""
 	if !ended {
@@ -1031,7 +1039,7 @@ func (m *Manager) endRun(ctx context.Context, x *agentRun, f *runaway.Finding, n
 
 // keepCode notes the project's code as it was when the command was stopped, for telling later
 // whether it changed.
-func (m *Manager) keepCode(ctx context.Context, id string, x *agentRun) {
+func (m *core) keepCode(ctx context.Context, id string, x *agentRun) {
 	if x.cwd == "" || ctx.Err() != nil {
 		return
 	}
@@ -1054,7 +1062,7 @@ func (m *Manager) keepCode(ctx context.Context, id string, x *agentRun) {
 }
 
 // onIncident changes one incident. Must hold mu.
-func (m *Manager) onIncident(id string, change func(*runaway.Incident)) {
+func (m *core) onIncident(id string, change func(*runaway.Incident)) {
 	for _, i := range m.st.Incidents {
 		if i.ID == id {
 			change(i)
@@ -1066,7 +1074,7 @@ func (m *Manager) onIncident(id string, change func(*runaway.Incident)) {
 // ---- telling the agent, and the developer's answer ----
 
 // incidentNotes are the messages for a session. Must hold mu.
-func (m *Manager) incidentNotes(session string, now time.Time) []api.IncidentNote {
+func (m *core) incidentNotes(session string, now time.Time) []api.IncidentNote {
 	var out []api.IncidentNote
 	for _, i := range runaway.Untold(m.st.Incidents, session, now) {
 		out = append(out, api.IncidentNote{ID: i.ID, Text: i.Message()})
@@ -1075,7 +1083,7 @@ func (m *Manager) incidentNotes(session string, now time.Time) []api.IncidentNot
 }
 
 // told records the messages that a hook wrote to its agent.
-func (m *Manager) told(c api.Caller, r api.Req) (any, []Effect, error) {
+func (m *core) told(c api.Caller, r api.Req) (any, []Effect, error) {
 	n := 0
 	for _, id := range r.IncidentIDs {
 		m.onIncident(id, func(i *runaway.Incident) {
@@ -1094,7 +1102,7 @@ func (m *Manager) told(c api.Caller, r api.Req) (any, []Effect, error) {
 
 // turnEnd is the reminder for an agent that ends its turn with a runaway open. It counts as given
 // once the hook says it was (/told).
-func (m *Manager) turnEnd(c api.Caller, _ api.Req) (any, []Effect, error) {
+func (m *core) turnEnd(c api.Caller, _ api.Req) (any, []Effect, error) {
 	out := &api.InboxResp{}
 	if text, ids := runaway.Remind(m.st.Incidents, c.Session, m.now()); text != "" {
 		out.Incidents = []api.IncidentNote{{ID: strings.Join(ids, ","), Text: text}}
@@ -1103,7 +1111,7 @@ func (m *Manager) turnEnd(c api.Caller, _ api.Req) (any, []Effect, error) {
 }
 
 // answerIncident is the developer's answer to the one question.
-func (m *Manager) answerIncident(c api.Caller, r api.Req) (any, []Effect, error) {
+func (m *core) answerIncident(c api.Caller, r api.Req) (any, []Effect, error) {
 	if r.Approve == nil {
 		return nil, nil, errors.New("say whether to allow one run or keep it blocked")
 	}
