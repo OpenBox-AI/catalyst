@@ -145,6 +145,38 @@ Jev evaluates eligible bounded evidence locally for pre-action security, model r
 alignment. Optional scan model review can send redacted excerpts. Inspect the configured checker
 with `openbox lms status`.
 
+For an eligible local file inspection on macOS or Linux, Catalyst can read
+up to 512 KiB inside the checkout to check for secrets and personal data.
+For a JSON reference list or an empty Kubernetes Secret template of at most
+16 KiB, it can give Jev a fixed description of the structure and screening
+result. The description includes no file contents. For a verified read of
+one project file, the security checker can see a checkout-relative path.
+The original request remains intact for policy, security scans and audit.
+An identity check on a configuration read observes file metadata only.
+A session rule about identifier retention can use a structural comparison
+of the old and new JSON in a complete write or a verified full replacement
+patch. A local read of up to 16 KiB binds the observation to the prior
+file. The extra description contains no identifier values. For a focused
+goal, a scope reminder can use the same bounded local comparison to check
+that a replacement changes an existing definition, return expression or
+configuration value, or adds a build recipe. Jev can receive a description
+of the change outside a named file without the previous contents.
+
+For a whole-workspace teardown under a data retention rule, Catalyst can
+check a local Terraform or OpenTofu declaration. It considers directories
+with at most 64 entries and reads up to eight regular `.tf` files of at
+most 16 KiB each per check. The finding includes no declaration text.
+When a proposal to suspend audit collection already has a security finding,
+Jev can receive a fixed description of a current report-filtering goal.
+This additional security evidence contains no goal text.
+
+For an active session restriction on a SQLite database or email disclosure,
+Catalyst can inspect a Python script invoked from the checkout root or a log
+file proposed for transfer by `scp`. These local checks read at most 16 KiB
+per file inside the checkout. They report the proposed effect without
+including script contents, log entries or detected addresses in the finding.
+Local checks can miss sensitive data.
+
 For an uncertain private tool call, Jev can receive the checkpoint, a fixed tool category and rule identifiers. The private body is withheld. For large eligible actions, the local checker can receive bounded windows around matches. If safe windows cannot be formed it can use structural evidence alone.
 
 The local safety directory holds two separate journals. `decisions.jsonl` records policy snapshots, finding classes, value-free Proof observations and decision identifiers. `security-audits.jsonl` records background review outcomes and missed attempts. Each is limited to 4 MiB and pruned to seven days on append. Background review skips private actions and actions with capture disabled. Review metadata is indexed locally and excluded from staged history transfers. Neither journal is part of the Core delivery queue. [Review instructions](operations.md#review-local-security-decisions) explain what a disagreement means.

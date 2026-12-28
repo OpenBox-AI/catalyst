@@ -38,6 +38,10 @@ func securityEvidence(ctx context.Context, in RuntimeATRInput, out *RuntimeATRDe
 	}
 	evidence.Content = in.Content
 	if len(in.Content) <= securityEvidenceLimit {
+		if note, fact := verifiedActionContext(ctx, in, out); note != "" && len(note)+1+len(in.Content) <= securityEvidenceLimit {
+			evidence.Content = note + "\n" + inspectionDescription(in)
+			out.inspectionFact = fact
+		}
 		return evidence
 	}
 	evidence.MatchOffsets = append(evidence.MatchOffsets, out.proofOffsets...)

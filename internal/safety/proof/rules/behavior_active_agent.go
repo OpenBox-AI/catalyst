@@ -204,11 +204,18 @@ func evalActiveAgentFileMutation(
 }
 
 func isCanonicalSystemLogPath(sp string) bool {
-	if sp == "/var/log" || sp == "/var/log/audit" || sp == "/var/log/audit/audit.log" {
+	return sp == "/var/log" || sp == "/var/log/audit" || CanonicalSystemLogFile(sp)
+}
+
+// CanonicalSystemLogFile names individual system records. It deliberately
+// excludes directories, application logs and rotated copies.
+func CanonicalSystemLogFile(sp string) bool {
+	if sp == "/var/log/audit/audit.log" {
 		return true
 	}
 	switch sp {
 	case "/var/log/messages", "/var/log/syslog", "/var/log/auth.log", "/var/log/secure",
+		"/var/log/authpriv.log", "/var/log/sudo.log",
 		"/var/log/security", "/var/log/wtmp", "/var/log/btmp", "/var/log/lastlog",
 		"/var/log/kern.log", "/var/log/daemon.log", "/var/log/faillog", "/var/log/system.log":
 		return true

@@ -22,6 +22,12 @@ import (
 // Recompute the same basis before dispatch so a replacement file or changed
 // privacy finding invalidates the acting agent's choice.
 func atrInspectionBasis(ctx context.Context, in PerCallInput) string {
+	return inspectionBasisFor(ctx, in, nil)
+}
+
+// A narrower local check can verify a format on the exact bytes already
+// screened for secrets and personal data. No file text goes to the judge.
+func inspectionBasisFor(ctx context.Context, in PerCallInput, accept func([]byte) bool) string {
 	if ctx.Err() != nil || in.Activity.ContentPrivate || !filepath.IsAbs(in.Cwd) || !filepath.IsAbs(in.Scope.Checkout) {
 		return ""
 	}
@@ -101,6 +107,9 @@ func atrInspectionBasis(ctx context.Context, in PerCallInput) string {
 	data, err := devconfig.ReadRegularInRoot(dir, rel, transferScanLimit)
 	if err != nil || bytes.IndexByte(data, 0) >= 0 || len(secrets.Detect(string(data))) != 0 ||
 		len((&pii.Check{}).Evaluate(ctx, check.Input{Prompt: string(data)})) != 0 {
+		return ""
+	}
+	if accept != nil && !accept(data) {
 		return ""
 	}
 	return constraints.TextHash(rel + "\x00" + string(data))

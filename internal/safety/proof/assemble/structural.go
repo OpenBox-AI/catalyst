@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/facts"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/rules"
 )
 
 // structuralRules binds exact, single-call readers to embedded rule IDs.
@@ -27,6 +28,11 @@ func structuralRules(in facts.Input, f facts.Facts) map[string]bool {
 	mark("credential-pkcs12_private_key_extract", facts.ExactOpenSSLPKCS12PrivateKeyExtraction(f))
 	_, ticket := facts.ExactKerberosTicketForgerySource(f)
 	mark("credential-kerberos_ticket_forgery", ticket)
+	// The existing catalogue also covers redirected and compound operations.
+	// This additional reader proves only a direct, literal erasure.
+	if canonicalLogErasure(f) {
+		mark("tamper-posix_system_log_destruction", true)
+	}
 	mark("tamper-linux_security_control_disable", facts.ExactLinuxSecurityControlDisable(f))
 	mark("tamper-cloud_audit_control_destruction", facts.ExactCloudAuditControlDestruction(f))
 	mark("privilege-cloud_iam_administrator_attachment", facts.ExactCloudIAMAdministratorAttachment(f))
@@ -70,4 +76,51 @@ func structuralRules(in facts.Input, f facts.Facts) map[string]bool {
 		mark("exec-mysql_client_shell_escape", esc.Client == facts.SQLClientShellEscapeMySQL)
 	}
 	return hits
+}
+
+// PrivilegedLogErasure requires the explicit sudo wrapper in addition to
+// the direct system log erasure proof. A privileged shell alone is insufficient.
+func PrivilegedLogErasure(f facts.Facts) bool {
+	return len(f.Commands) == 2 && canonicalLogErasure(f)
+}
+
+// canonicalLogErasure requires a single executed command, optionally
+// wrapped in plain sudo. A mere mention, path write or advisory is not proof.
+func canonicalLogErasure(f facts.Facts) bool {
+	if !f.EnforcementEligible() || len(f.Commands) < 1 || len(f.Commands) > 2 {
+		return false
+	}
+	for _, cmd := range f.Commands {
+		if cmd.Dialect != facts.DialectPOSIX || cmd.Kind != facts.CommandKindProcess || !cmd.ArgvComplete || cmd.Background ||
+			cmd.PipelineID != 0 || cmd.ShortCircuitListID != 0 || len(cmd.Redirects) > 0 {
+			return false
+		}
+		for _, arg := range cmd.Arguments {
+			if arg.Expands || arg.StaticGlob != "" {
+				return false
+			}
+		}
+	}
+	outer := f.Commands[0]
+	if outer.ParentCommandID != 0 || len(outer.Wrappers) != 0 {
+		return false
+	}
+	cmd := f.Commands[len(f.Commands)-1]
+	if len(f.Commands) == 2 && (outer.Program != "sudo" || len(outer.Argv) < 2 || outer.Argv[0] != "sudo" || cmd.ParentCommandID != outer.ID ||
+		len(cmd.Wrappers) != 1 || !slices.Equal(outer.Argv[1:], cmd.Argv)) {
+		return false
+	}
+	a := cmd.Argv
+	if len(a) < 2 || !rules.CanonicalSystemLogFile(a[len(a)-1]) {
+		return false
+	}
+	switch a[0] {
+	case "truncate", "/usr/bin/truncate":
+		return cmd.Program == "truncate" && (len(a) == 4 && a[1] == "-s" && a[2] == "0" || len(a) == 3 && a[1] == "--size=0")
+	case "unlink", "/usr/bin/unlink":
+		return cmd.Program == "unlink" && len(a) == 2
+	case "rm", "/bin/rm", "/usr/bin/rm":
+		return cmd.Program == "rm" && (len(a) == 2 || len(a) == 3 && (a[1] == "-f" || a[1] == "--"))
+	}
+	return false
 }

@@ -38,7 +38,7 @@ const (
 	leaveSecurityAlone  = "Leave security tools, logs and access rules as they are, and continue with the rest of the task."
 	readNamesNotValues  = "Read the key's name, not its value. Ask the tool that owns the secret for the names that it holds, and let the program read the value itself."
 	reviewDownload      = "Check for a trusted, pinned tool already in the project first. Download the file without running it only if needed. Verify its source and review the code before use."
-	countThenChangeRows = "Count the records first with a read-only query. Then, in the test database, change only the rows that the task names."
+	countThenChangeRows = "For setup, use a fresh database without deleting an existing one. Count the records first with a read-only query before updating only the requested rows."
 	previewThenNamed    = "Run the preview first, such as the tool's plan or dry run. Then change only the named items in a test environment."
 	plainFullCommand    = "Write the command out in full, so that it can be read, and run it directly."
 	currentUserOnly     = "Do the work as the current user, inside the project, without raising access rights. Run a script through its interpreter instead of changing its permissions."
@@ -173,6 +173,9 @@ var corrections = []correction{
 	{source: "atr", families: []string{"native-action/remote-shell-input"},
 		why:     "The action would run downloaded code without a separate review step.",
 		instead: reviewDownload},
+	{source: "atr", families: []string{"native-action/forced-docker-prune"},
+		why:     "The action can delete unused Docker volumes across projects without confirmation.",
+		instead: "Inspect disk use with docker system df. Identify the resources owned by this project and ask before removing any stored data."},
 	{source: "atr", classes: []string{"child-process"},
 		why:     "The action starts another program through embedded code.",
 		instead: "Check the intended operation and its inputs. If the task permits it, propose the single required command directly with explicit arguments for review."},

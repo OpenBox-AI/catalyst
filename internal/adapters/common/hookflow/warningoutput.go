@@ -44,6 +44,15 @@ func (w *gateWarnings) Text() string {
 	return w.text
 }
 
+// Match whole notices. A shorter warning can be a prefix of a different
+// one, for example when two paths share the same initial characters.
+func joinWarnings(pending, current string) string {
+	if pending != "" && current != "" && strings.Contains("\n\n"+pending+"\n\n", "\n\n"+current+"\n\n") {
+		return pending
+	}
+	return JoinNotes(pending, current)
+}
+
 func (w *gateWarnings) write(stdout io.Writer, hook string, raw []byte, limit WarningOutputPolicy) bool {
 	line := bytes.TrimSpace(raw)
 	if w.text != "" {
@@ -297,10 +306,8 @@ func WithSessionWarnings(stdout io.Writer, logger *log.Logger, hook, provider, s
 	var body sessionWarningOutput
 	body.finish = sync.OnceFunc(func() {
 		written := false
-		deliver := func(pending string) bool {
-			var combined gateWarnings
-			combined.Add(warnings.Text())
-			combined.Add(pending)
+		deliver := func(notes string) bool {
+			combined := gateWarnings{text: notes}
 			written = combined.write(stdout, hook, body.Bytes(), limit)
 			body.contextTrimmed = combined.trimmed
 			return written
@@ -316,18 +323,19 @@ func WithSessionWarnings(stdout io.Writer, logger *log.Logger, hook, provider, s
 			if err != nil {
 				return err
 			}
-			if len(JoinNotes(warnings.Text(), pending)) > warningContextBytes {
-				deliver("")
+			notes := joinWarnings(pending, warnings.Text())
+			if len(notes) > warningContextBytes {
+				deliver(warnings.Text())
 				return nil
 			}
-			if deliver(pending) && pending != "" {
+			if deliver(notes) && pending != "" {
 				if err := os.Remove(path); err != nil {
 					logger.Printf("warning queue cleanup: %v", err)
 				}
 			}
 			return nil
 		}) {
-			deliver("")
+			deliver(warnings.Text())
 		}
 		body.finished, body.delivered = true, written
 		if body.afterWrite != nil {
@@ -381,10 +389,10 @@ func queueWarnings(logger *log.Logger, provider, session, notes string) {
 			return err
 		}
 		notes = boundedWarningContext(redact(notes))
-		if strings.Contains(old, notes) {
+		note := joinWarnings(old, notes)
+		if note == old {
 			return nil
 		}
-		note := JoinNotes(old, notes)
 		if len(note) > warningQueueBytes {
 			note = notes
 		}

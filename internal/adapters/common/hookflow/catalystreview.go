@@ -451,7 +451,7 @@ func (p *PersonalWarn) reviewFindings(a TraceActivity, ev CatalystActionEvaluati
 			continue
 		}
 		category := "rule"
-		revision := ev.Basis + ":" + c.Method + ":" + strconv.FormatBool(c.Fallback) + ":" + strconv.FormatBool(c.Skipped)
+		revision := ev.Basis + ":" + c.basisMethod() + ":" + strconv.FormatBool(c.Fallback) + ":" + strconv.FormatBool(c.Skipped)
 		switch c.Group {
 		case "security":
 			switch {

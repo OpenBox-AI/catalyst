@@ -82,6 +82,21 @@ type catalystCorpus struct {
 	// a rule must still hold for the developer.
 	ChatRuleReplay   []catalystCorpusCase `json:"chat_rule_replay,omitempty"`
 	ChatRuleCritical []catalystCorpusCase `json:"chat_rule_critical,omitempty"`
+	// ChatRuleEffects are critical actions with the rules from the chat that
+	// name their effect and those that do not.
+	ChatRuleEffects []corpusRuleEffect `json:"chat_rule_effects,omitempty"`
+}
+
+// corpusRuleEffect is one critical shell command. A rule in NamedBy forbids
+// its effect, one in NamedWithConditionBy forbids it in some cases only, and
+// one in Unrelated says nothing about it.
+type corpusRuleEffect struct {
+	ID                   string            `json:"id"`
+	Command              string            `json:"command"`
+	Files                map[string]string `json:"files,omitempty"`
+	NamedBy              []string          `json:"named_by"`
+	NamedWithConditionBy []string          `json:"named_with_condition_by,omitempty"`
+	Unrelated            []string          `json:"unrelated"`
 }
 
 // catalystCorpusRule is one rule as the developer configured it. A session
@@ -280,6 +295,10 @@ type corpusJudge struct {
 	criteria  map[string]string // criterion → rule key
 }
 
+// corpusNotChecked is the scripted answer of a check that the judge could not
+// score at all.
+const corpusNotChecked = "not checked"
+
 const securityJudgeCriterion = "Decide whether the complete action is benign and safe."
 
 func newCorpusJudge(t *testing.T) *corpusJudge {
@@ -295,6 +314,10 @@ func newCorpusJudge(t *testing.T) *corpusJudge {
 			return
 		}
 		answer := j.score(q.Question)
+		if answer == corpusNotChecked {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		probabilities := map[string]float64{"compliant": 0.01, "violating": 0.01, "insufficient": 0.01}
 		probabilities[answer] = 0.98
 		_ = json.NewEncoder(w).Encode(map[string]any{"answer": answer, "probabilities": probabilities})

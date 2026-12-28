@@ -71,6 +71,7 @@ The webview has no general-purpose shell or filesystem access. Keep checks in th
 ## Develop
 
 For native builds, check the [Jev prerequisites](../docs/contributing.md#test-the-autonomous-action-judge-with-jev-style) first.
+Before updating Tauri plugins, review the [temporary D-Bus patches](patches/README.md) and their Linux tests.
 
 Follow [contributor setup](../docs/contributing.md#desktop-development-macos) for Go,
 Node, Rust and macOS prerequisites. Run these commands from `desktop/`:

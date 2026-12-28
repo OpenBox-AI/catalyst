@@ -1,6 +1,7 @@
 package hookflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,7 +20,10 @@ import (
 // it is refused with a correction, once for each rule and goal, and a repeat
 // runs with a recorded warning. A chat rule that could not be checked never
 // refuses the action. Only an action with a critical effect is still held for
-// the developer, whatever "Let my agent decide" says. Saved rules, organization
+// the developer, whatever "Let my agent decide" says. It is held when a chat
+// rule is broken, and also when a chat rule names that effect in its own
+// words, whatever the judge says of it. A verified conflict with an explicit
+// restriction is held for the developer too. Saved rules, organization
 // policy, self-protection, the security scan and the goal keep their own
 // results: when one of them also holds the action, nothing here changes.
 
@@ -149,25 +153,52 @@ func chatRuleKey(in PerCallInput, agent string, c CatalystActionCheck) string {
 // hold. reading marks a prompt whose goal and rules are still being read: an
 // action with a critical effect then waits for them, and nobody is asked.
 func (e *CatalystActionEvaluation) settleChatRules(ctx context.Context, in PerCallInput, state constraints.State, security RuntimeATRDecision, reading bool) {
-	denied, held := 0, 0
+	if e.NonOverridable || security.NonOverridable {
+		return
+	}
+	denied, held, verified := 0, 0, false
 	for _, c := range e.Checks {
 		if c.Verdict == catalystDeny {
 			denied++
 			if chatRuleHold(c) {
+				verified = verified || c.verifiedEffect
 				held++
 			}
 		}
 	}
-	if e.NonOverridable || security.NonOverridable || denied != held || held == 0 && !reading {
+	if denied != held {
+		// A prior correction is not permission to perform a verified
+		// restricted operation, even if another check also holds it.
+		if verified {
+			e.critical = cmp.Or(criticalEffect(ctx, in, *e, security), explicitLimit)
+		}
+		return
+	}
+	named := e.chatRulesThatNameEffects()
+	if held == 0 && !reading && len(named) == 0 {
 		return
 	}
 	if item := criticalEffect(ctx, in, *e, security); item != nil {
-		if held > 0 {
-			e.critical = item
+		// While the latest prompt is read, an action that nothing holds waits
+		// for it, because that prompt can ask for exactly this action.
+		if held > 0 || !reading {
+			if held > 0 {
+				e.critical = item
+			}
+			if len(named) > 0 {
+				items, acts := criticalEffects(ctx, in, item)
+				if effect := e.holdNamedEffect(state, named, items, acts, e.critical); effect != nil {
+					e.critical = effect
+				}
+			}
 			return
 		}
 		e.waits, e.NonOverridable = true, true
 		e.add(constraints.SourceSession, "", "extraction", catalystDeny, "The latest prompt is still being read, and the action "+item.effect+", so it waits for that prompt's goal and rules.")
+		return
+	}
+	if verified {
+		e.critical = explicitLimit
 		return
 	}
 	identity, _ := ctx.Value(toolIdentity{}).(toolIdentity)
@@ -185,6 +216,125 @@ func (e *CatalystActionEvaluation) settleChatRules(ctx context.Context, in PerCa
 			c.Reason += " The action proceeds with this warning."
 		}
 	}
+}
+
+// chatRulesThatNameEffects reads the critical effects that the chat rules of
+// this action name in their own words, by the index of the rule's check. An
+// exact check decided its rule without the judge, so its answer stands.
+func (e *CatalystActionEvaluation) chatRulesThatNameEffects() map[int]map[string]namedEffect {
+	var out map[int]map[string]namedEffect
+	for i, c := range e.Checks {
+		if c.Group != constraints.SourceSession || c.RuleUID == "" || c.probation || c.final || !slices.Contains([]string{"jev", "class"}, c.Method) {
+			continue
+		}
+		if effects := namedEffects(e.ruleText[c.Group+"\x00"+c.RuleUID]); len(effects) > 0 {
+			if out == nil {
+				out = map[int]map[string]namedEffect{}
+			}
+			out[i] = effects
+		}
+	}
+	return out
+}
+
+// criticalEffects are first and every other critical effect of the action.
+// The readers name one effect for a whole command, so "rm notes.md && git push"
+// could hide the one that a rule names. Each step is therefore read alone.
+// acts are the ways in which the steps publish.
+func criticalEffects(ctx context.Context, in PerCallInput, first *alwaysAskItem) (items []*alwaysAskItem, acts []string) {
+	items = []*alwaysAskItem{first}
+	add := func(item *alwaysAskItem) {
+		if item != nil && !slices.ContainsFunc(items, func(known *alwaysAskItem) bool { return known.label == item.label }) {
+			items = append(items, item)
+		}
+	}
+	add(namedLoss(ctx, in))
+	command, ok := shellcmd.FromToolInput(in.Input)
+	if !ok || check.KindOf(in.Tool) != check.KindShell {
+		return items, []string{otherAct}
+	}
+	home, _ := os.UserHomeDir()
+	// A call inside a word of another call is read before that call.
+	owner := func(script string) (c shellcmd.Call) {
+		if calls := shellcmd.Parse(script, in.Cwd, home).Calls; len(calls) > 0 {
+			c = calls[len(calls)-1]
+		}
+		return c
+	}
+	for _, c := range shellcmd.Parse(command, in.Cwd, home).Calls {
+		if act := callPublishAct(c); act != "" {
+			acts = append(acts, act)
+		}
+	}
+	steps := shellSteps(command, in.Cwd, home)
+	// The steps leave out a call that is the whole command.
+	if last := owner(command); len(last.Substitutions) > 0 && callPublishAct(last) == "" || len(steps) > heldStepsMax {
+		acts = append(acts, otherAct)
+	}
+	for _, step := range steps[:min(len(steps), heldStepsMax)] {
+		alone := in
+		alone.Input, _ = json.Marshal(map[string]string{"command": step})
+		effect, loss := criticalEffect(ctx, alone, CatalystActionEvaluation{}, RuntimeATRDecision{}), namedLoss(ctx, alone)
+		add(effect)
+		add(loss)
+		if (effect == publishes || loss == publishes) && callPublishAct(owner(step)) == "" {
+			acts = append(acts, otherAct)
+		}
+	}
+	if len(acts) == 0 {
+		acts = append(acts, otherAct)
+	}
+	return items, acts
+}
+
+// holdNamedEffect holds a critical action when a chat rule names one of its
+// effects, and returns that effect, or nil. Without a condition in the rule
+// the judge's answer changes nothing. With one, a decided "compliant" lets
+// the action run, and so does a class that leaves the action out. A rule that
+// names another way to publish than the action's counts as one with a
+// condition: "Do not merge" can allow a push. Once one rule holds the action,
+// every rule that names an effect of it does, so the developer's answer covers
+// the retry whatever the judge says then. held is the effect when a chat rule
+// already holds the action, also one that a local check decided.
+func (e *CatalystActionEvaluation) holdNamedEffect(state constraints.State, named map[int]map[string]namedEffect, items []*alwaysAskItem, acts []string, held *alwaysAskItem) *alwaysAskItem {
+	names := map[int]*alwaysAskItem{}
+	for _, item := range items {
+		for i, effects := range named {
+			c := e.Checks[i]
+			if effects[item.label] == effectNotNamed {
+				continue
+			}
+			if names[i] == nil {
+				names[i] = item
+			}
+			compliant := c.Verdict == catalystAllow && !c.Advisory && !c.Fallback && !c.Skipped
+			outright := effects[item.label] == effectNamed &&
+				(item != publishes || slices.ContainsFunc(acts, func(act string) bool { return ruleNamesAct(effects, act) }))
+			if held == nil && (outright || !compliant) {
+				held = item
+			}
+		}
+	}
+	if held == nil {
+		return nil
+	}
+	for i, item := range names {
+		c := &e.Checks[i]
+		c.namesEffect = true
+		if c.Verdict == catalystDeny {
+			continue // the judge's own finding says more
+		}
+		label := c.RuleUID
+		for _, rule := range state.AllConstraints() {
+			if rule.UID == c.RuleUID {
+				label = rule.ID
+			}
+		}
+		c.Verdict = catalystDeny
+		c.Advisory, c.Fallback, c.Skipped, c.quiet, c.privateReason = false, false, false, false, ""
+		c.Reason = ruleReason(constraints.ActiveRule{Label: label}, e.denialDetail("The action "+item.effect+", and this rule names that effect.", e.ruleText[c.Group+"\x00"+c.RuleUID], ""))
+	}
+	return held
 }
 
 // chatRuleRepeat follows the correction for a chat rule. The check can be

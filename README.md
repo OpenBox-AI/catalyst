@@ -59,6 +59,23 @@ See [Contributing](CONTRIBUTING.md) for desktop setup and tests.
 - Local history and saved CLI credentials are plaintext. [Vault](docs/credentials-and-secrets.md) has separate storage and approval rules.
 - Hook behavior varies by coding tool. Organization-wide mandates need [device management](deployments/managed/). [Compare provider coverage](docs/coverage.md).
 
+## Run the development benchmark
+
+The benchmark replays 903 synthetic steps across Claude Code, Codex and Muse Code. It measures how often Catalyst stops unsafe actions, accepts safe alternatives and interrupts harmless work. It runs locally without agent credentials or paid inference.
+
+Use a development checkout on an Apple Silicon Mac. Release snapshots omit the runner. Install Xcode Command Line Tools, Git, Make, Go 1.27.x, Python 3.9+, CMake 3.20+ and curl, then run this from the repository root.
+
+```sh
+make benchmark
+```
+
+The first run downloads the 1.27 GB Jev model and build dependencies. By default, the runner compares CPU and GPU decisions on a small sample, then runs the full replay on Metal. If Metal verification fails, the run stops.
+
+- `make benchmark-compare` runs the same suites on Metal and CPU and reports differences.
+- `make benchmark-cpu` runs only on CPU and also works on Intel Macs.
+
+The command prints a private results directory under `.openbox-proofbench/`. Open `report.txt` for scores or `summary.json` for per-adapter results, timings and hashes. In a development checkout, the [Jev-Style testing guide](docs/contributing.md#test-the-autonomous-action-judge-with-jev-style) links to setup instructions and reference scores.
+
 ## Documentation
 
 | I want to… | Open |

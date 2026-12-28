@@ -634,7 +634,7 @@ func TestCatalystUnavailableReason(t *testing.T) {
 			var ev CatalystActionEvaluation
 			in := PerCallInput{Scope: f.scope, Activity: TraceActivity{ContentPrivate: tc.private}}
 			item := catalystJudgeItem(constraints.ActiveRule{UID: "repo-rule", Source: constraints.SourceRepo, Text: "Use the design system for interfaces."}, "contextual", "")
-			ev.judgeItems(ctx, discard(), in, perCallFrame{}, constraints.Attempt{}, []adjudicationItem{item}, nil, lms.ActionJudgeSelection{})
+			ev.judgeItems(ctx, discard(), in, perCallFrame{}, constraints.Attempt{}, []adjudicationItem{item}, nil, lms.ActionJudgeSelection{}, RuntimeATRDecision{})
 			if len(ev.Checks) != 1 || ev.Checks[0].Fallback == tc.private || ev.Checks[0].Skipped != tc.private || !strings.Contains(ev.Checks[0].Reason, tc.want) {
 				t.Fatalf("got %+v, want %s", ev.Checks, tc.want)
 			}
@@ -1066,7 +1066,7 @@ func recordedJudgeRow(t *testing.T, action, answer string, probability float64) 
 		return lms.ActionJudgment{AdjudicationResult: lms.AdjudicationResult{Attempt: in.Attempt, Verdicts: []lms.AdjudicationVerdict{{ID: "1", Result: "flagged", Verdict: "ALLOW"}}}, Scores: []lms.ActionJudgeScore{{Answer: answer, Probabilities: map[string]float64{answer: probability}}}}
 	})
 	var evaluation CatalystActionEvaluation
-	evaluation.judgePass(t.Context(), perCallFrame{external: &constraints.ExternalAction{Tool: action}}, constraints.Attempt{}, scriptedItems("sample"), time.Now().Add(time.Second), &catalystJudging{}, func(context.Context) (lms.ActionJudge, string) { return judge, "" })
+	evaluation.judgePass(t.Context(), perCallFrame{external: &constraints.ExternalAction{Tool: action}}, constraints.Attempt{}, scriptedItems("sample"), time.Now().Add(time.Second), &catalystJudging{}, func(context.Context) (lms.ActionJudge, string) { return judge, "" }, nil)
 	evaluation.trace(PerCallInput{Scope: f.scope, Tool: "Bash", Activity: NewTraceActivity(f.scope.Provider, "PreToolUse")})
 	for _, line := range strings.Split(readTraceFiles(t, dir), "\n") {
 		var r struct {

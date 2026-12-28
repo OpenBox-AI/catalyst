@@ -14,6 +14,8 @@ func TestActionPolicyRequiresClassifiedToolCall(t *testing.T) {
 	for _, tc := range []struct{ action, id string }{
 		{GrantAdminRole, "ATR-9100-00001"},
 		{RemoteShellInput, "ATR-9100-00002"},
+		{PrivilegedLogErasure, "ATR-9100-00003"},
+		{ForcedDockerPrune, "ATR-9100-00004"},
 	} {
 		fired := func(matches []Match) bool {
 			return slices.ContainsFunc(matches, func(m Match) bool { return !m.Unavailable && m.RuleID == tc.id })

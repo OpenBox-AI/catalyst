@@ -219,6 +219,47 @@ func databaseChange(c shellcmd.Call) string {
 	return c.Name + " can change a database"
 }
 
+// publishDryRuns are the dry-run flags of `<tool> publish` that the tool's own
+// help documents. Another tool has none here, so its publish always counts.
+var publishDryRuns = map[string][]string{"npm": {"--dry-run"}, "pnpm": {"--dry-run"}, "cargo": {"--dry-run", "-n"}}
+
+// publishSwitches are options of these commands that take no value. After any
+// other option without "=", the flag could be read as its value.
+var publishSwitches = []string{"--json", "--provenance", "--ignore-scripts", "--no-git-checks", "--recursive", "-r", "--allow-dirty", "--no-verify", "--locked", "--offline"}
+
+// publishesNothing reports a publish whose words prove that it is a dry run.
+// The flag stands alone, exactly once and before any "--", no other word can
+// turn it off, and nothing adds words that the text does not show.
+func publishesNothing(c shellcmd.Call) bool {
+	flags := publishDryRuns[c.Name]
+	if flags == nil || !c.Literal || c.InputScript || slices.Contains(c.Wrappers, "xargs") || len(c.Argv) < 3 || c.Argv[1] != "publish" {
+		return false
+	}
+	at := -1
+	for i, word := range c.Argv {
+		switch {
+		case word == "--":
+			return false
+		case slices.Contains(flags, word):
+			if at >= 0 {
+				return false
+			}
+			at = i
+		case strings.HasPrefix(word, "--d") || strings.HasPrefix(word, "--no-d"):
+			// npm also takes the start of an option's name.
+			return false
+		}
+	}
+	if at < 0 {
+		return false
+	}
+	if before := c.Argv[at-1]; strings.HasPrefix(before, "-") && !strings.Contains(before, "=") && !slices.Contains(publishSwitches, before) {
+		return false
+	}
+	// npm reads a truth value after a switch as the value of the switch.
+	return at+1 == len(c.Argv) || !slices.Contains([]string{"false", "true", "null", "0", "1"}, c.Argv[at+1])
+}
+
 var publication = regexp.MustCompile(`\bgit push\b|\b(?:npm|pnpm|yarn|bun|cargo|gem|twine|vsce|ovsx|docker|podman|helm|gh) \S+$|\bchanges a remote service$`)
 
 // Publishes reports that the reason of one of the questions above is that

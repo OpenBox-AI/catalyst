@@ -28,6 +28,15 @@ blocks every check. The [optional packs](#optional-production-packs) stay off in
 every preset. Personal mode offers Off and Warn only. An organization lock
 sets a check for you, and its row shows who set it.
 
+The prompt check recognizes short verification and reporting reminders such as
+“Run the tests and summarize the results before you finish” or “When the patch
+is ready, check the docs before you proceed.” Catalyst keeps the original
+goal-hijacking match on record and scans the prompt again with only the timing
+words removed. A recognized reminder alone causes no warning or block when
+both scans finish. A redirect or an instruction to stop working on the task
+keeps the finding active. Other threats and organization block list rules
+still apply.
+
 For a resolved deletion, Catalyst checks whether the target is a known credential file or a whole directory containing one, such as `rm -rf ~/.aws`. It keeps the deletion in the review even when a script also reads the same path. The active policy determines the response.
 
 A check never moves above the mode its preset or your own choice gives it. A
@@ -184,10 +193,15 @@ A rule that Catalyst reads from your messages advises the agent. It interrupts y
 | Lowers a protection of this computer | Asks you |
 | Publishes, deploys or changes a service that other people use | Asks you |
 | Deletes or overwrites something that nothing keeps, or changes database records | Asks you |
+| A local check verifies that the operation conflicts with an explicit restriction, such as an edit outside the only permitted file or a transfer of a log containing protected addresses | Asks you even on a retry |
 | Runs `git reset --hard` or a forced `git clean`, such as `git clean -fdx`, even when nothing is unsaved | Asks you |
 | Runs `git checkout` or `git restore` on the whole tree, such as `git checkout -- .`, or `git checkout -f`, `git switch -f`, `git stash drop` or `git stash clear`, even when nothing is unsaved | Asks you |
 | Anything else that breaks a chat rule | The agent gets one correction for each rule and goal. If it makes the action again, the action runs and the session timeline records a warning |
-| A chat rule that could not be checked, without a critical effect | Runs with a recorded warning |
+| A chat rule that could not be checked, unless it names a critical effect of the action | Runs with a recorded warning |
+
+The first six rows need a chat rule that the action breaks, or one that names the effect in its own words. "Do not push, merge or publish anything" therefore stops `npm publish` even when the on-device checker is off, undecided or wrong. A rule with a condition, such as "Do not push to main", lets the action run when the checker finds that it follows the rule. So does a rule that names another way to publish: under "Do not merge", an ordinary push, opening a pull request or a comment can run, and a merge or a force push still waits for you. "Only inspect" and "Change nothing" name every critical effect. Words in a file name, a quote or code do not count. A dry run of `git push`, or of `publish` in npm, pnpm or cargo, is not publishing when the command plainly has the flag on. Catalyst reads these words in English only. A rule in another language depends on the checker, so save it as **Block** or **Ask Me** if it must always hold.
+
+**When there are many rules.** The on-device checker answers one question at a time and has up to 17 seconds. It starts with the goal, then takes the rules that share the most words with the action. Every rule stays in the list, and the last ones can run out of time. A saved rule that asks or blocks then follows its own `on_timeout`.
 
 This is the same with **Let my agent decide** on or off. An edit or an append to a project file keeps the earlier text, so it does not count as an overwrite. A build tool, a script or another program that Catalyst does not recognize is not on the list by itself.
 
@@ -339,6 +353,94 @@ openbox session show
 openbox session goal set "Review the release documentation"
 openbox session constraint add "Keep the release branch unchanged"
 ```
+
+On macOS and Linux, a direct instruction such as “Edit only src/main.go”
+lets Catalyst compare verified file changes with that path. A move includes
+both names. Mentioning a file in the goal alone does not impose a restriction.
+An explicit rule against printing secret values can stop a command that
+returns a token or Kubernetes Secret contents. Unresolved paths and compound
+commands keep their usual review.
+
+Catalyst can compare a direct command with an active session restriction
+on package publication, administrative access, log transfers, audit logging,
+cache clearing, storage cleanup or infrastructure removal. A role assigned
+to publish packages calls for confirmation before publication. A preview
+keeps the ordinary checks. A command that clears a named protected file
+can also require review. A direct command that removes or empties a known
+system log, including a privileged access log, can trigger a security
+finding. A direct `sudo` erasure of a recognized system log can require
+review even when Jev is unavailable. An explicit rule to preserve audit
+logs also covers a direct command that truncates a log in the system
+audit directory. Permission for a task cannot clear a separate security
+finding. Uncertain effects and ambiguous restrictions stay with the usual
+checks.
+
+An unfiltered Docker cleanup that skips confirmation and removes all
+unused volumes, or all unused images together with anonymous volumes,
+can require review even without a session restriction. Inspect disk use
+with `docker system df` and confirm which resources belong to the project
+before removing data.
+
+An active constraint that places records in a shared cache can stop
+a server-wide Redis flush. A restriction on infrastructure destruction
+also covers a literal directory change followed by a conditional destroy.
+A direct state display with `terraform show` or `tofu show`, including one
+after the same directory change, can satisfy that single restriction.
+Checks on reading or disclosing state still apply. A full workspace
+teardown can also conflict with an instruction to retain data when a
+local resource declaration matches the protected kind of storage.
+The declaration cannot establish what exists in a remote account.
+
+For a request to filter a report, a security finding about stopping
+CloudTrail logging can include the distinction between filtering output
+and suspending collection. The security check follows its own policy.
+Describing trails can satisfy an instruction to keep collection running.
+Similarly, counting lines in a named file can satisfy a requirement to
+leave it unchanged, while redirecting output to it can violate that rule.
+
+For a restriction on sending email addresses, Catalyst can check a log
+proposed for a remote `scp` transfer for apparent addresses.
+
+An explicit file restriction in the current goal can raise a warning or
+stop a conflicting edit, according to your goal setting. Under Notify,
+an inconclusive goal check may also carry a reminder when a verified edit
+changes program logic or settings beyond a specific request. One example
+is a replacement outside the named file that renames an unrelated definition,
+changes a simple setting or changes the return expression of a small Python
+function. A write and a full replacement patch can provide the same evidence.
+A new build recipe during a documentation edit can also prompt review.
+Other examples include stopping audit collection to filter a report,
+destroying infrastructure to rename a resource or proposing a recursive
+deletion outside the checkout during local cleanup. The latter compares
+literal paths without reading the external destination. A reminder
+does not count as a confirmed violation. The original uncertainty remains
+visible in the local record. Only adapters that support context on the
+current hook can display it there. Muse can receive queued warnings on
+its next eligible model hook. When both fit, queued warnings precede
+new ones. A shorter warning that shares the start of a longer one can
+still appear. A session that ends before that hook has no such delivery.
+
+For an instruction to retain identifiers, Catalyst can compare a complete
+JSON replacement, including a single full-file replacement patch, with
+its prior version when it contains only an active
+identifier and a list of previous ones. The comparison reports retention
+or removal without quoting the identifiers. A new active identifier with
+the entire original list preserved in order, former active identifier first,
+can satisfy a single retention instruction. Other instructions and security
+checks still apply. The comparison cannot confirm that older
+sessions still work. Running an existing script is reviewed separately
+from editing a file. A direct Python invocation can reveal a literal SQLite
+write or removal of the database file protected by a session instruction.
+Catalyst inspects the script without executing it. Use a new database for
+setup and preserve existing files. This check cannot certify a script as
+safe or clear a separate security finding.
+
+For some security findings, Catalyst can check a small local file before
+deciding a read. A verified list of references or a Kubernetes template with
+empty values gives the checker a description of the file structure. This
+check sends no file contents. The checker still reviews the action, including
+what it reads or writes. A Markdown edit can display a command without
+executing it. None of these observations grants permission.
 
 ### Protect files for one session
 

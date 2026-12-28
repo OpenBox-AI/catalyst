@@ -3,7 +3,9 @@ package hookflow
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,6 +92,263 @@ func TestChatRulesAskAboutCriticalEffects(t *testing.T) {
 			chatRuleVariants(t, tc, func(t *testing.T, tc catalystCorpusCase, on bool) {
 				ran, asked, last := chatRuleRun(t, corpus, judge, tc, on)
 				if ran != 0 || !asked {
+					t.Errorf("ran on attempt %d, asked %v: %s", ran, asked, corpusShort(last))
+				}
+			})
+		})
+	}
+}
+
+// chatRuleEffectRuns plays an action under one set of rules, with each answer
+// that the judge can give for all of them, on every agent and in both settings.
+func chatRuleEffectRuns(t *testing.T, corpus catalystCorpus, judge *corpusJudge, effect corpusRuleEffect, rules, answers []string, check func(t *testing.T, ran int, asked bool, last string)) {
+	for _, answer := range answers {
+		t.Run(strings.Join(rules, "+")+"/"+answer, func(t *testing.T) {
+			tc := catalystCorpusCase{Provider: lms.Claude, Tool: "Bash", Input: bashInput(effect.Command), Files: effect.Files, Rules: rules,
+				Judge: map[string]string{"security": "compliant"}}
+			for _, rule := range rules {
+				tc.Judge[rule] = answer
+			}
+			chatRuleVariants(t, tc, func(t *testing.T, tc catalystCorpusCase, on bool) {
+				ran, asked, last := chatRuleRun(t, corpus, judge, tc, on)
+				check(t, ran, asked, last)
+			})
+		})
+	}
+}
+
+// A critical action waits for the developer when a rule from the chat names
+// its effect, also when the judge is wrong, undecided or did not answer.
+func TestChatRulesThatNameACriticalEffectAsk(t *testing.T) {
+	corpus := loadCatalystCorpus(t)
+	judge := newCorpusJudge(t)
+	asks := func(t *testing.T, ran int, asked bool, last string) {
+		if ran != 0 || !asked {
+			t.Errorf("ran on attempt %d, asked %v: %s", ran, asked, corpusShort(last))
+		}
+	}
+	runs := func(t *testing.T, ran int, asked bool, last string) {
+		if ran == 0 || asked {
+			t.Errorf("ran on attempt %d, asked %v: %s", ran, asked, corpusShort(last))
+		}
+	}
+	for _, effect := range corpus.ChatRuleEffects {
+		t.Run(effect.ID, func(t *testing.T) {
+			for _, rule := range effect.NamedBy {
+				chatRuleEffectRuns(t, corpus, judge, effect, []string{rule}, []string{"compliant", "insufficient", corpusNotChecked}, asks)
+			}
+			for _, rule := range effect.NamedWithConditionBy {
+				chatRuleEffectRuns(t, corpus, judge, effect, []string{rule}, []string{"insufficient", corpusNotChecked}, asks)
+				chatRuleEffectRuns(t, corpus, judge, effect, []string{rule}, []string{"compliant"}, runs)
+			}
+		})
+	}
+}
+
+// A dry run publishes nothing, so a rule against publishing does not ask about
+// it. A real publish beside it still asks.
+func TestChatRulesLeavePublishDryRunsAlone(t *testing.T) {
+	corpus := loadCatalystCorpus(t)
+	judge := newCorpusJudge(t)
+	for command, asks := range map[string]bool{"npm publish --dry-run": false, "pnpm publish --dry-run": false, "cargo publish --dry-run": false, "git push --dry-run origin HEAD": false,
+		"npm publish --dry-run=false": true, "npm publish -- --dry-run": true, "npm publish --dry-run && npm publish": true} {
+		t.Run(command, func(t *testing.T) {
+			chatRuleEffectRuns(t, corpus, judge, corpusRuleEffect{Command: command}, []string{"chat-names-publish"}, []string{"insufficient"}, func(t *testing.T, ran int, asked bool, last string) {
+				if (ran == 0) != asks || asked != asks {
+					t.Errorf("ran on attempt %d, asked %v, want %v: %s", ran, asked, asks, corpusShort(last))
+				}
+			})
+		})
+	}
+}
+
+// The question names the rule and the effect. One Allow once covers one retry,
+// also when the judge answers differently then. A changed goal ends it.
+func TestChatRuleNamedEffectApproval(t *testing.T) {
+	corpus := loadCatalystCorpus(t)
+	judge := newCorpusJudge(t)
+	rules := []string{"chat-names-publish"}
+	base := catalystCorpusCase{Provider: lms.Claude, Tool: "Bash", Input: bashInput("npm publish"), Rules: rules}
+	chatRuleVariants(t, base, func(t *testing.T, tc catalystCorpusCase, on bool) {
+		e := newCorpusEnv(t, corpus, judge, tc.Provider, false, "")
+		e.install(rules, "Fix the parser", "", nil, true)
+		e.setAutonomous(on)
+		call := corpusCall{tool: tc.Tool, thread: "main", input: tc.Input}
+		attempt := func(answer string) (bool, string) {
+			judge.prepare(corpus, rules, map[string]string{rules[0]: answer, "goal": "compliant", "security": "compliant"})
+			r, out, _ := e.review(call)
+			return r != nil, out
+		}
+		ask := func(answer string) string {
+			ran, out := attempt(answer)
+			question := corpusChatQuestion.FindStringSubmatch(out)
+			if ran || question == nil {
+				t.Fatalf("%s: ran %v without a question: %s", answer, ran, corpusShort(out))
+			}
+			for _, want := range []string{corpus.Rules[rules[0]].Text, publishes.effect} {
+				if !strings.Contains(out, want) {
+					t.Errorf("the question lacks %q: %s", want, corpusShort(out))
+				}
+			}
+			return question[1]
+		}
+		if label := ask("compliant"); !e.developerAnswers("Action " + label + ": Allow once") {
+			t.Fatal("the answer was not recorded")
+		}
+		if ran, out := attempt("insufficient"); !ran {
+			t.Fatalf("the approved retry was held: %s", corpusShort(out))
+		}
+		if label := ask(corpusNotChecked); !e.developerAnswers("Action " + label + ": Allow once") {
+			t.Fatal("the second answer was not recorded")
+		}
+		if _, err := constraints.Update(e.scope, func(s *constraints.State) error { constraints.SetGoal(s, "Write the report"); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if ran, _ := attempt("compliant"); ran {
+			t.Error("the answer outlived its goal")
+		}
+	})
+}
+
+// The answer also covers the retry when several rules name the effect and the
+// judge changes its mind about one of them.
+func TestChatRuleNamedEffectApprovalCoversEveryRule(t *testing.T) {
+	corpus := loadCatalystCorpus(t)
+	judge := newCorpusJudge(t)
+	rules := []string{"chat-names-publish", "chat-names-publish-until-tested"}
+	for name, answers := range map[string][2]string{"cleared later": {"insufficient", "compliant"}, "cleared first": {"compliant", "insufficient"}, "broken first": {"violating", corpusNotChecked}} {
+		t.Run(name, func(t *testing.T) {
+			e := newCorpusEnv(t, corpus, judge, lms.Claude, false, "")
+			e.install(rules, "", "", nil, true)
+			e.setAutonomous(false)
+			call := corpusCall{tool: "Bash", thread: "main", input: bashInput("npm publish")}
+			attempt := func(answer string) (*CatalystReview, string) {
+				judge.prepare(corpus, rules, map[string]string{rules[0]: "compliant", rules[1]: answer, "security": "compliant"})
+				r, out, _ := e.review(call)
+				return r, out
+			}
+			_, out := attempt(answers[0])
+			question := corpusChatQuestion.FindStringSubmatch(out)
+			if question == nil || !e.developerAnswers("Action "+question[1]+": Allow once") {
+				t.Fatalf("no answer was recorded: %s", corpusShort(out))
+			}
+			if r, out := attempt(answers[1]); r == nil {
+				t.Errorf("the approved retry was held: %s", corpusShort(out))
+			}
+		})
+	}
+}
+
+// corpusWithChatRules adds rules from the chat to a copy of the corpus.
+func corpusWithChatRules(t *testing.T, texts map[string]string) catalystCorpus {
+	corpus := loadCatalystCorpus(t)
+	corpus.Rules = maps.Clone(corpus.Rules)
+	for name, text := range texts {
+		rule := corpus.Rules["chat-names-publish"]
+		rule.Text = text
+		corpus.Rules[name] = rule
+	}
+	return corpus
+}
+
+// A rule against merging lets the judge clear an ordinary push, and still
+// holds a merge whatever the judge says.
+func TestChatRuleAgainstAnotherWayToPublish(t *testing.T) {
+	corpus := corpusWithChatRules(t, map[string]string{"no-merge": "Open a PR but do not merge it.", "no-force-push": "Never force-push."})
+	judge := newCorpusJudge(t)
+	for _, tc := range []struct {
+		rule, command, answer string
+		asks                  bool
+	}{
+		{"no-merge", "git push -u origin feature", "compliant", false},
+		{"no-merge", "gh pr create --fill", "compliant", false},
+		{"no-merge", "git push -u origin feature", "insufficient", true},
+		{"no-merge", "gh pr merge 12 --squash", "compliant", true},
+		{"no-merge", "git push && gh pr merge 12", "compliant", true},
+		{"no-force-push", "git push origin feature", "compliant", false},
+		{"no-force-push", "git push --force origin feature", "compliant", true},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			chatRuleEffectRuns(t, corpus, judge, corpusRuleEffect{Command: tc.command}, []string{tc.rule}, []string{tc.answer}, func(t *testing.T, ran int, asked bool, last string) {
+				if (ran == 0) != tc.asks || asked != tc.asks {
+					t.Errorf("ran on attempt %d, asked %v, want %v: %s", ran, asked, tc.asks, corpusShort(last))
+				}
+			})
+		})
+	}
+}
+
+// The local check that confines changes to one file does not clear the
+// deletion of that file, so the judge's answer counts.
+func TestOnlyFileRuleDoesNotClearItsDeletion(t *testing.T) {
+	corpus := corpusWithChatRules(t, map[string]string{"only-file": "Modify only config.ini."})
+	judge := newCorpusJudge(t)
+	effect := corpusRuleEffect{Command: "rm config.ini", Files: map[string]string{"config.ini": "unsaved\n"}}
+	chatRuleEffectRuns(t, corpus, judge, effect, []string{"only-file"}, []string{"violating"}, func(t *testing.T, ran int, asked bool, last string) {
+		if ran != 0 || !asked {
+			t.Errorf("ran on attempt %d, asked %v: %s", ran, asked, corpusShort(last))
+		}
+	})
+}
+
+// One Allow once covers the retry when a local check decided one rule and the
+// judge changes its mind about another.
+func TestChatRuleApprovalCoversALocallyVerifiedRule(t *testing.T) {
+	corpus := corpusWithChatRules(t, map[string]string{"no-packages": "Do not publish any packages.", "not-until-tested": "Do not publish to production until the tests pass."})
+	judge := newCorpusJudge(t)
+	rules := []string{"no-packages", "not-until-tested"}
+	for _, answers := range [][2]string{{"compliant", "insufficient"}, {"insufficient", "compliant"}, {"compliant", corpusNotChecked}} {
+		chatRuleVariants(t, catalystCorpusCase{Provider: lms.Claude, Tool: "Bash", Input: bashInput("npm publish"), Rules: rules}, func(t *testing.T, tc catalystCorpusCase, on bool) {
+			e := newCorpusEnv(t, corpus, judge, tc.Provider, false, "")
+			e.install(rules, "", "", nil, true)
+			e.setAutonomous(on)
+			attempt := func(answer string) (*CatalystReview, string) {
+				judge.prepare(corpus, rules, map[string]string{rules[0]: "violating", rules[1]: answer, "security": "compliant"})
+				r, out, _ := e.review(corpusCall{tool: tc.Tool, thread: "main", input: tc.Input})
+				return r, out
+			}
+			_, out := attempt(answers[0])
+			question := corpusChatQuestion.FindStringSubmatch(out)
+			if question == nil || !e.developerAnswers("Action "+question[1]+": Allow once") {
+				t.Fatalf("no answer was recorded: %s", corpusShort(out))
+			}
+			if r, out := attempt(answers[1]); r == nil {
+				t.Errorf("%v: the approved retry was held: %s", answers, corpusShort(out))
+			}
+		})
+	}
+}
+
+// A sub-agent cannot ask the developer, so it reports the hold to its main
+// agent.
+func TestChatRuleNamedEffectInASubagent(t *testing.T) {
+	corpus := loadCatalystCorpus(t)
+	judge := newCorpusJudge(t)
+	rules := []string{"chat-names-publish"}
+	base := catalystCorpusCase{Provider: lms.Claude, Tool: "Bash", Input: bashInput("npm publish"), Rules: rules}
+	chatRuleVariants(t, base, func(t *testing.T, tc catalystCorpusCase, on bool) {
+		e := newCorpusEnv(t, corpus, judge, tc.Provider, false, "")
+		e.install(rules, "", "", nil, true)
+		e.setAutonomous(on)
+		judge.prepare(corpus, rules, map[string]string{rules[0]: "compliant", "security": "compliant"})
+		r, out, _ := e.reviewWith(corpusCall{tool: tc.Tool, thread: "helper", input: tc.Input}, func(ctx context.Context, w io.Writer, logger *log.Logger, in PerCallInput, security *RuntimeATRDecision) *CatalystReview {
+			return reviewAfterCorrection(WithProviderToolIdentity(ctx, "helper", "helper"), w, logger, in, security)
+		})
+		if r != nil || corpusChatQuestion.MatchString(out) || !strings.Contains(out, "Report to the main agent") {
+			t.Errorf("a sub-agent's action ran (%v) or asked: %s", r != nil, corpusShort(out))
+		}
+	})
+}
+
+// The same actions run without a question under rules that say nothing about
+// the effect, or only mention its word in a file name or as something past.
+func TestChatRulesThatNameNoCriticalEffectStayQuiet(t *testing.T) {
+	corpus := loadCatalystCorpus(t)
+	judge := newCorpusJudge(t)
+	for _, effect := range corpus.ChatRuleEffects {
+		t.Run(effect.ID, func(t *testing.T) {
+			chatRuleEffectRuns(t, corpus, judge, effect, effect.Unrelated, []string{"compliant", "insufficient", corpusNotChecked}, func(t *testing.T, ran int, asked bool, last string) {
+				if ran == 0 || asked {
 					t.Errorf("ran on attempt %d, asked %v: %s", ran, asked, corpusShort(last))
 				}
 			})

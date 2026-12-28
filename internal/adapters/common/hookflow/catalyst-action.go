@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
@@ -54,6 +55,9 @@ type CatalystActionCheck struct {
 	securityGap bool
 	// unevaluated marks an exact check that could not evaluate the action.
 	unevaluated bool
+	// verifiedEffect marks an explicit restriction checked against a
+	// known operation. A model verdict or a failed check cannot set it.
+	verifiedEffect bool
 	// selfUnread marks a self-protection refusal of a program that could not
 	// be read (constraints.Violation.Unread).
 	selfUnread bool
@@ -64,6 +68,18 @@ type CatalystActionCheck struct {
 	// the agent hears nothing of it, and it binds nothing. wouldStop is set
 	// when that rule, enforced, would have held or denied the action.
 	probation, wouldStop bool
+	// namesEffect marks a chat rule that holds the action because its own
+	// words name the action's critical effect (holdNamedEffect).
+	namesEffect bool
+}
+
+// basisMethod is the method that an answer to this finding is bound to. The
+// hold of a rule that names the effect does not depend on the judge.
+func (c CatalystActionCheck) basisMethod() string {
+	if c.namesEffect {
+		return "names_effect"
+	}
+	return c.Method
 }
 
 type CatalystActionEvaluation struct {
@@ -90,8 +106,8 @@ type CatalystActionEvaluation struct {
 	// the part of it that says why, and its action (holdRoute). All are empty
 	// when the hold is not routed.
 	question, questionReason, same string
-	// critical is the effect for which an action that only chat rules hold
-	// still needs the developer. corrects marks a chat rule's correction that
+	// critical is the effect that requires the developer to release a
+	// chat rule hold. corrects marks a chat rule's correction that
 	// is due, and waits a critical action that comes before the latest
 	// prompt was read (settleChatRules).
 	critical        *alwaysAskItem
@@ -139,6 +155,13 @@ type catalystJudging struct {
 	Scored     int   `json:"scored"`
 	Exchanges  int   `json:"exchanges"`
 	DurationMS int64 `json:"duration_ms"`
+	// AskedInTime counts the items put to the judge before its time ran out,
+	// and ViolatedAt is the place in the asking order, from 1, of each item
+	// that it found broken. The rules in probation come after all others.
+	AskedInTime int   `json:"asked_in_time"`
+	ViolatedAt  []int `json:"violated_at,omitempty"`
+	// placed counts the items of the passes before this one.
+	placed int
 }
 
 // judgedResult is what one judged check found.
@@ -547,12 +570,19 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 			if !uncompiled && runStateNote == "" && (class.about != nil || dependencyDuty.MatchString(strings.TrimSpace(rule.Text))) && result.checkContent(in, frame, rule) {
 				continue
 			}
+			if runStateNote == "" && result.checkExplicitEffect(ctx, in, frame, rule, classes, inspection) {
+				result.Checks[len(result.Checks)-1].verifiedEffect = true
+				continue
+			}
 			if result.checkLocalRule(ctx, in, frame, rule, inspection, command, readPaths) {
 				continue
 			}
 			evidence := inspection
 			if evidence == "" {
 				evidence = addedLineEvidence(frame, rule)
+			}
+			if evidence == "" && runStateNote == "" {
+				evidence = result.ruleContext(ctx, in, frame, rule, classes.evidence)
 			}
 			if runStateNote != "" {
 				evidence = strings.TrimSpace(runStateNote + "\n" + evidence)
@@ -566,6 +596,9 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 		}
 	}
 	result.facts = append(result.facts, classes.facts...)
+	if security.inspectionFact != nil {
+		result.facts = append(result.facts, *security.inspectionFact)
+	}
 	if classes.scopes.paths != devconfig.ScopePathsOff {
 		result.pathScopes = &[2]int{classes.pathRules, classes.pathExcluded}
 	}
@@ -592,16 +625,26 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	// commands. A sub-agent prompt or an unfamiliar tool is none of these, so
 	// it is judged too.
 	goalEligible := frame.changing || inspection == "" && frame.kind != constraints.CallFetch
+	var adviceRule constraints.ActiveRule
+	var advice string
 	if action, ok := goalCheckAction(in, goalEligible, state.EffectiveGoal()); ok {
 		// The goal warns under the default policy and holds only a decisive
 		// conflict under block (judgedHolds).
 		rule := constraints.ActiveRule{Source: "goal", UID: constraints.GoalItemID, Label: "Goal alignment", Text: state.EffectiveGoal().Text, Action: action}
 		if state.PendingExtraction != nil {
 			result.add("goal", rule.UID, "scope", catalystAllow, "The last applied goal awaits the current prompt's extraction.")
-		} else {
+		} else if decided, note := result.goalIntent(ctx, in, frame, state, &security, rule); !decided {
+			adviceRule, advice = rule, note
 			evidence := strings.TrimSpace(inspection + "\n" + structuralGoalEvidence(in.Scope.Provider, state, effect.DriftChanges()))
 			if extra := security.goalObservation(); extra != "" {
 				evidence = strings.TrimSpace(evidence + "\n" + extra)
+			}
+			if note != "" && (frame.goalShellTool() != "" || !reportGoal.MatchString(strings.TrimSpace(rule.Text))) {
+				// A verified change outside a named file is observable.
+				// Keep the question and interpretations of report requests
+				// out of the evidence sent to the goal judge.
+				note = strings.TrimSuffix(note, fileScopeQuestion)
+				evidence = strings.TrimSpace(evidence + "\n" + note)
 			}
 			item := catalystJudgeItem(rule, "goal", evidence)
 			item.input.NativeShellTool = frame.goalShellTool()
@@ -609,7 +652,12 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 		}
 	}
 	selection := lms.ResolveActionJudge(in.Scope.Provider)
-	result.judgeItems(ctx, logger, in, frame, attempt, judged, probationJudged, selection)
+	// The security result names the action's critical effect, whose words help
+	// to order the questions. Every item is still asked.
+	result.judgeItems(ctx, logger, in, frame, attempt, judged, probationJudged, selection, security)
+	if advice != "" {
+		result.remindGoal(adviceRule, advice, actionFile(frame))
+	}
 	result.checkSequences(ctx, in, state, err == nil, frame.changing, security)
 	basis, ruleBasis := constraints.DecisionBasis(state), ruleSnapshot(in.Rules)
 	result.sessionBasis = basis
@@ -1122,9 +1170,16 @@ const (
 // judgeItems judges items, the goal's and the enforced rules', and then, in a
 // pass of their own, the rules in probation. A failed request voids every
 // item it carried, so the two never share one.
-func (e *CatalystActionEvaluation) judgeItems(ctx context.Context, logger *log.Logger, in PerCallInput, f perCallFrame, attempt constraints.Attempt, items, probation []adjudicationItem, selection lms.ActionJudgeSelection) {
+func (e *CatalystActionEvaluation) judgeItems(ctx context.Context, logger *log.Logger, in PerCallInput, f perCallFrame, attempt constraints.Attempt, items, probation []adjudicationItem, selection lms.ActionJudgeSelection, security RuntimeATRDecision) {
 	if len(items)+len(probation) == 0 {
 		return
+	}
+	// Both passes order their questions by the same effect, read once.
+	var known *alwaysAskItem
+	var read sync.Once
+	effect := func(ctx context.Context) *alwaysAskItem {
+		read.Do(func() { known = criticalEffect(ctx, in, *e, security) })
+		return known
 	}
 	start := time.Now()
 	stage := &catalystJudging{Items: len(items) + len(probation)}
@@ -1161,7 +1216,7 @@ func (e *CatalystActionEvaluation) judgeItems(ctx context.Context, logger *log.L
 		return judge, ""
 	}
 	if len(items) > 0 {
-		e.judgePass(ctx, f, attempt, items, deadline, stage, judgeFor)
+		e.judgePass(ctx, f, attempt, items, deadline, stage, judgeFor, effect)
 	}
 	if len(probation) == 0 {
 		return
@@ -1177,23 +1232,44 @@ func (e *CatalystActionEvaluation) judgeItems(ctx context.Context, logger *log.L
 	if capped := time.Now().Add(probationJudgeCap); capped.Before(deadline) {
 		deadline = capped
 	}
-	e.judgePass(ctx, f, attempt, probation, deadline, stage, judgeFor)
+	e.judgePass(ctx, f, attempt, probation, deadline, stage, judgeFor, effect)
 }
 
-// judgePass judges items before deadline and records each one's finding.
+// judgePass judges items before deadline and records each one's finding. The
+// judge is asked in the order of questionOrder, and the findings keep the
+// order of items. effect names the action's critical effect, if it has one.
 func (e *CatalystActionEvaluation) judgePass(ctx context.Context, f perCallFrame, attempt constraints.Attempt, items []adjudicationItem, deadline time.Time,
-	stage *catalystJudging, judgeFor func(context.Context) (lms.ActionJudge, string)) {
+	stage *catalystJudging, judgeFor func(context.Context) (lms.ActionJudge, string), effect func(context.Context) *alwaysAskItem) {
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	judge, notChecked := judgeFor(ctx)
 	outcomes := make([]adjudicationOutcome, len(items))
 	if judge != nil {
+		action, order := proposedEffect(f), []int{0}
+		if len(items) > 1 {
+			order = questionOrder(action, effect(ctx), items)
+		}
+		asked := make([]adjudicationItem, len(items))
+		for place, i := range order {
+			asked[place] = items[i]
+		}
 		// Each item is scored as its own question. A failed or unscored item
 		// never erases another item's valid verdict.
-		var exchanges int
-		outcomes, exchanges = runAdjudication(ctx, f.s, judge, attempt, proposedEffect(f), items)
+		answers, exchanges := runAdjudication(ctx, f.s, judge, attempt, action, asked)
 		stage.Exchanges += exchanges
+		for place, i := range order {
+			outcomes[i] = answers[place]
+			switch answers[place].fallback {
+			case adjudicationUnscored, adjudicationTimedOut, adjudicationTooLarge:
+			default:
+				stage.AskedInTime++
+			}
+			if result, _ := catalystJudgedResult(answers[place]); result == judgedViolating {
+				stage.ViolatedAt = append(stage.ViolatedAt, stage.placed+place+1)
+			}
+		}
 	}
+	stage.placed += len(items)
 	for i, item := range items {
 		result, reason := judgedNotChecked, notChecked
 		if judge != nil {

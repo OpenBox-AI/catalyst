@@ -19,6 +19,8 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/atr"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/check"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/inventory"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/assemble"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/facts"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/shellcmd"
 )
 
@@ -370,6 +372,14 @@ func shellSurface(command string, input json.RawMessage, cwd, userHome string) a
 	}
 	if slices.ContainsFunc(parsed.Calls, remoteShellInput) {
 		surface.nativeAction = atr.RemoteShellInput
+	} else if len(parsed.Calls) == 1 && parsed.Calls[0].Name == "docker" && parsed.Calls[0].Literal &&
+		forcedDockerPrune(strings.Trim(line, " \t")) && unambiguousToolInput(input) {
+		surface.nativeAction = atr.ForcedDockerPrune
+	} else if strings.HasPrefix(strings.TrimSpace(line), "sudo") && strings.Contains(line, "/var/log/") && unambiguousToolInput(input) {
+		read := facts.Analyze(facts.Input{Tool: "Bash", Command: line, CWD: cwd, ActiveHome: userHome, DialectHint: facts.DialectPOSIX})
+		if assemble.PrivilegedLogErasure(read) {
+			surface.nativeAction = atr.PrivilegedLogErasure
+		}
 	}
 	type span struct{ start, end int }
 	var cut []span

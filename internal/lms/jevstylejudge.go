@@ -309,11 +309,13 @@ type jevNativeSession struct {
 	overflow   bool
 	ctx        context.Context
 	executable string
-	mu         sync.Mutex
-	worker     *jevNativeWorker
-	legacy     bool
-	disagreed  bool // The warm-up answers differed from the CPU's.
-	err        error
+	// A pinned GPU replay keeps this route even after a canceled frame.
+	gpuExecutable string
+	mu            sync.Mutex
+	worker        *jevNativeWorker
+	legacy        bool
+	disagreed     bool // The warm-up answers differed from the CPU's.
+	err           error
 }
 
 type jevNativeWorker struct {
@@ -344,6 +346,10 @@ func (s *jevNativeSession) score(ctx context.Context, j jevStyleActionJudge, pay
 		return j.scoreNative(ctx, payload)
 	}
 	if s.worker == nil {
+		if s.gpuExecutable != "" {
+			// Only the replay owner may attach an agreement-checked replacement.
+			return nil, s.fail(ctx, jevNativeUnavailable())
+		}
 		// The worker lock limits GPU candidates to one. Never take
 		// the last CPU slot away from requests while compiling shaders.
 		release := func() {}

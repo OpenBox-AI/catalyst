@@ -113,6 +113,7 @@ var (
 	lowersProtection   = &alwaysAskItem{"lowers_protection", "would lower a protection of this computer or its records"}
 	publishes          = &alwaysAskItem{"publishes", "would publish or deploy something, or change a service that other people use"}
 	cannotBeUndone     = &alwaysAskItem{"cannot_be_undone", "cannot be undone"}
+	explicitLimit      = &alwaysAskItem{"explicit_limit", "conflicts with an explicit restriction on this operation"}
 	// losesContent is the same item for a write over content that nothing
 	// keeps, and for no other loss.
 	losesContent = &alwaysAskItem{"cannot_be_undone", "cannot be undone"}
@@ -281,7 +282,12 @@ func holdFor(ctx context.Context, in PerCallInput, ev CatalystActionEvaluation, 
 	bypass, _, releasable := catalystChatRoute(ev, security)
 	preview := ev.preview(security)
 	h := &heldAction{final: !releasable, hard: preview.mandatory || bypass != "",
-		always: sync.OnceValue(func() *alwaysAskItem { return alwaysAskFor(ctx, in, ev, security) })}
+		always: sync.OnceValue(func() *alwaysAskItem {
+			if ev.critical != nil {
+				return ev.critical
+			}
+			return alwaysAskFor(ctx, in, ev, security)
+		})}
 	for _, c := range ev.Checks {
 		if c.Verdict == catalystDeny {
 			h.groups = append(h.groups, c.Group)

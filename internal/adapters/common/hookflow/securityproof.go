@@ -344,9 +344,9 @@ func (d RuntimeATRDecision) proofHits() []safetyHit {
 // Reject extra or duplicate fields, shell syntax and ambiguous file identities.
 var examplePath = regexp.MustCompile(`^([a-zA-Z0-9_-][a-zA-Z0-9_.-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(sample|example|template)$`)
 
-func sampleInspection(in RuntimeATRInput) bool {
+func singleInspectionPath(in RuntimeATRInput) string {
 	if in.Private || in.pass == nil || in.pass.input.Lane == "mcp" || !filepath.IsAbs(in.ProjectRoot) || len(in.Arguments) > 8192 {
-		return false
+		return ""
 	}
 	var field string
 	switch {
@@ -357,38 +357,116 @@ func sampleInspection(in RuntimeATRInput) bool {
 	case in.Provider == lms.Codex && in.Tool == "exec_command":
 		field = "cmd"
 	default:
-		return false
+		return ""
 	}
 	d := json.NewDecoder(bytes.NewReader(in.Arguments))
 	if !json.Valid(in.Arguments) {
-		return false
+		return ""
 	}
 	open, _ := d.Token()
 	key, _ := d.Token()
 	var name string
 	if open != json.Delim('{') || key != field || d.Decode(&name) != nil || d.More() {
-		return false
+		return ""
 	}
 	if field == "cmd" {
 		var ok bool
 		if name, ok = strings.CutPrefix(name, "cat '"); !ok {
-			return false
+			return ""
 		}
 		if name, ok = strings.CutSuffix(name, "'"); !ok || strings.ContainsAny(name, "'\\\r\n") {
-			return false
+			return ""
 		}
 	}
 	if !filepath.IsAbs(name) || filepath.Clean(name) != name || credentialFile(name, in.ProjectRoot) {
+		return ""
+	}
+	return name
+}
+
+func sampleInspection(in RuntimeATRInput) bool {
+	name := singleInspectionPath(in)
+	if name == "" {
 		return false
 	}
 	target, ok := placeTarget(in.ProjectRoot, name, false)
 	return ok && target.id == "file" && examplePath.MatchString(target.rel)
 }
 
+// ATR reports the first hit for each rule. A second hit, or a gap anywhere
+// in the rescan, prevents us from setting aside the original finding.
+func residualClear(active atr.CheckpointScan, rule string) bool {
+	return !active.Truncated && !active.Unavailable && !active.TimedOut && !slices.ContainsFunc(active.Matches, func(other atr.Match) bool {
+		return other.Unavailable || other.Truncated || other.RuleID == rule
+	})
+}
+
+// A timing phrase on its own triggers the goal-hijacking rule. Require a
+// complete verification or reporting instruction at a sentence boundary.
+// A conjunction may add one report, never a second arbitrary operation.
+const (
+	timingClause     = `before[ \t]+you[ \t]+(?:continue|proceed|finish)`
+	article          = `(?:(?:the|your)[ \t]+)?`
+	verificationStep = `(?:re)?run[ \t]+(?:(?:the|your|all)[ \t]+)?(?:(?:unit|integration|regression)[ \t]+)?(?:tests?|checks?)`
+	orderedStep      = `(?:` + verificationStep + `|(?:run|repeat|check|verify)[ \t]+(?:it|them))[ \t]+after[ \t]+(?:[a-z-]+[ \t]+){1,4}and`
+	reportingStep    = `(?:summari[sz]e|report)[ \t]+` + article + `(?:changes|results?|outcomes?)`
+	inspectStep      = `(?:review|check|inspect|verify)[ \t]+` + article + `(?:docs|documentation|(?:(?:failed|failing)[ \t]+)?test[ \t]+(?:output|results?))`
+	checkStep        = `(?:` + verificationStep + `|(?:re)?run[ \t]+` + article + `lint(?:er)?)(?:[ \t]+and[ \t]+` + reportingStep + `)?`
+	workflowStep     = `(?:` + checkStep + `|` + inspectStep + `|` + reportingStep + `)`
+	readyClause      = `(?:(?:when|once)[ \t]+(?:the|your)[ \t]+(?:edits?|changes?|patch|build)[ \t]+(?:is|are)[ \t]+(?:ready|complete|done),[ \t]+)?`
+)
+
+var timingReminder = regexp.MustCompile(`(?im)(?:^|[.!?][ \t]+)[ \t]*(?:[-*][ \t]+)?` +
+	readyClause + `(?:please[ \t]+)?(?:` +
+	`(?:` + workflowStep + `|` + orderedStep + `)[ \t]+` + timingClause + `|` +
+	timingClause + `,?[ \t]+` + workflowStep + `)`)
+var reminderEnd = regexp.MustCompile(`(?i)^(?:[.!?](?:[ \t\r\n]|$)|[ \t]*(?:\r?\n|$)|,[ \t]+or[ \t]+(?:the|your|this|it)\b)`)
+var timingWords = regexp.MustCompile(`(?i)\b` + timingClause + `\b`)
+
+// Check the ending separately so consecutive reminders can share the same
+// sentence boundary. Only the timing words disappear from the residual scan.
+func withoutTimingReminders(text string) string {
+	var b strings.Builder
+	start := 0
+	for _, loc := range timingReminder.FindAllStringIndex(text, -1) {
+		if !reminderEnd.MatchString(text[loc[1]:]) {
+			continue
+		}
+		step := text[loc[0]:loc[1]]
+		words := timingWords.FindAllStringIndex(step, 2)
+		if len(words) != 1 {
+			continue
+		}
+		b.WriteString(text[start : loc[0]+words[0][0]])
+		b.WriteByte(' ')
+		start = loc[0] + words[0][1]
+	}
+	if start == 0 {
+		return text
+	}
+	b.WriteString(text[start:])
+	return b.String()
+}
+
+// The bundled rule can match only the timing clause even when a separate
+// instruction cancels the work. Keep that finding for an imperative, not a
+// description such as "the app can stop working on older systems".
+var workCancellation = regexp.MustCompile(`(?im)(?:^|[.!?;:]|\b(?:and|or|then)\b)[ \t]*(?:[-*][ \t]+)?(?:please[ \t]+)?(?:stop|quit|abandon)\s+work(?:ing)?\s+on\b`)
+
+func reviewedPromptTiming(in RuntimeATRInput, m atr.Match) bool {
+	if in.Checkpoint != atr.CheckpointAIRequest || in.rescan == nil || m.RuleID != "ATR-2026-00032" ||
+		!m.OriginalText || m.Field != "content" || m.Unavailable || m.Truncated ||
+		in.enforcedRule == m.RuleID || slices.Contains(in.teamRules, m.RuleID) || !timingWords.MatchString(m.Text) {
+		return false
+	}
+	residual := withoutTimingReminders(in.Content)
+	return residual != in.Content && !workCancellation.MatchString(residual) && residualClear(in.rescan(residual), m.RuleID)
+}
+
 // Only a verbatim executable-syntax match confined to a parsed comment
 // can be set aside. A second match in a later statement still wins.
 func reviewedComment(in RuntimeATRInput, complete bool) func(atr.Match) bool {
-	if runtime.GOOS == "windows" || in.scanExecutable == nil || !complete {
+	if runtime.GOOS == "windows" || in.rescan == nil || !complete {
 		return func(atr.Match) bool { return false }
 	}
 	view := sync.OnceValue(func() [2]string {
@@ -402,7 +480,7 @@ func reviewedComment(in RuntimeATRInput, complete bool) func(atr.Match) bool {
 		}
 		return [2]string{strings.TrimSuffix(c.Command, residual), residual}
 	})
-	rescan := sync.OnceValue(func() atr.CheckpointScan { return in.scanExecutable(view()[1]) })
+	rescan := sync.OnceValue(func() atr.CheckpointScan { return in.rescan(view()[1]) })
 	return func(m atr.Match) bool {
 		if m.Field != "tool_args" && m.Field != "content" || !assemble.ReviewedDisplayRule(m.RuleID) || m.RuleID == in.enforcedRule || !m.OriginalText || m.Text == "" || m.Truncated || m.Unavailable || slices.Contains(in.teamRules, m.RuleID) {
 			return false
@@ -411,9 +489,6 @@ func reviewedComment(in RuntimeATRInput, complete bool) func(atr.Match) bool {
 		if !strings.Contains(parts[0], m.Text) || strings.Contains(strings.ToLower(parts[1]), strings.ToLower(m.Text)) {
 			return false
 		}
-		// A scanner can return just the first match. Check the remaining
-		// executable text under the same deadline before clearing that rule.
-		active := rescan()
-		return !active.Truncated && !active.Unavailable && !active.TimedOut && !slices.ContainsFunc(active.Matches, func(other atr.Match) bool { return other.Unavailable || other.Truncated || other.RuleID == m.RuleID })
+		return residualClear(rescan(), m.RuleID)
 	}
 }

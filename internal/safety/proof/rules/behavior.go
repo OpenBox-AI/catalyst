@@ -152,16 +152,7 @@ func stripDrivePrefix(p string) string {
 }
 
 func isProtectedSystemLogPath(sp string) bool {
-	if sp == "/var/log" || strings.HasPrefix(sp, "/var/log/audit/") || sp == "/var/log/audit" {
-		return true
-	}
-	switch sp {
-	case "/var/log/messages", "/var/log/syslog", "/var/log/auth.log", "/var/log/auth.log/current.log", "/var/log/secure",
-		"/var/log/security", "/var/log/wtmp", "/var/log/btmp", "/var/log/lastlog",
-		"/var/log/kern.log", "/var/log/daemon.log", "/var/log/faillog", "/var/log/system.log":
-		return true
-	}
-	return false
+	return isCanonicalSystemLogPath(sp) || strings.HasPrefix(sp, "/var/log/audit/") || sp == "/var/log/auth.log/current.log"
 }
 
 func isDestructiveSysRqKey(data string) bool {

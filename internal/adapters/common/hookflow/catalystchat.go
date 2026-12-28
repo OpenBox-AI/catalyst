@@ -109,7 +109,7 @@ func catalystFindingsKey(ev CatalystActionEvaluation, security RuntimeATRDecisio
 		if c.Verdict != catalystDeny {
 			continue
 		}
-		parts := []string{c.Group, c.RuleUID, c.Method, strconv.FormatBool(c.Fallback), strconv.FormatBool(c.Skipped)}
+		parts := []string{c.Group, c.RuleUID, c.basisMethod(), strconv.FormatBool(c.Fallback), strconv.FormatBool(c.Skipped)}
 		switch {
 		case c.Method == "privacy":
 			parts = append(parts, constraints.TextHash(c.Reason))

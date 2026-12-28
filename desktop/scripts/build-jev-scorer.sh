@@ -51,6 +51,16 @@ esac
 
 source "$here/jev-target.sh"
 resolve_jev_target "$target"
+case "${OPENBOX_JEV_CPU_REPACK:-0}" in
+  0) ;;
+  1)
+    if [ "$target" != aarch64-apple-darwin ] || [ "$OPENBOX_JEV_GPU" != 0 ] || [ "${OPENBOX_RELEASE_BUILD:-}" = 1 ]; then
+      echo "CPU repacking requires a standalone Apple Silicon development build with OPENBOX_JEV_GPU=0" >&2
+      exit 1
+    fi
+    options+=(-DOPENBOX_JEV_CPU_REPACK=ON) ;;
+  *) echo "OPENBOX_JEV_CPU_REPACK must be 0 or 1" >&2; exit 1 ;;
+esac
 command -v cmake >/dev/null || { echo "Install CMake 3.20+ to build Jev" >&2; exit 1; }
 
 # Everything outside this repository that decides the bytes of a scorer.

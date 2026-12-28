@@ -59,3 +59,9 @@ tokio = { version = "=1.54.1", features = ["process", "io-util", "net", "sync", 
 codegen-units = 1
 lto = true
 strip = true
+
+# Temporary D-Bus fixes for RUSTSEC-2026-0724. See ../patches/README.md.
+[patch.crates-io]
+tauri-plugin-notification = { path = "../patches/notification" }
+tauri-plugin-opener = { path = "../patches/opener" }
+tauri-plugin-single-instance = { path = "../patches/single-instance" }

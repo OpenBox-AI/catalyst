@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
@@ -323,6 +324,9 @@ type scriptedActionJudge struct {
 	answer func(lms.AdjudicationItem) (lms.AdjudicationVerdict, error)
 	// fail refuses a whole request.
 	fail func([]string) error
+	// limit is how many items the judge has time to answer, or 0 for all. It
+	// leaves every later item unscored.
+	limit, answered int
 }
 
 func (j *scriptedActionJudge) JudgeAction(_ context.Context, _ lms.Session, in lms.AdjudicationInput) (lms.ActionJudgment, error) {
@@ -338,7 +342,11 @@ func (j *scriptedActionJudge) JudgeAction(_ context.Context, _ lms.Session, in l
 	}
 	out := lms.ActionJudgment{AdjudicationResult: lms.AdjudicationResult{Attempt: in.Attempt}}
 	for i, item := range in.Items {
-		v, err := j.answer(item)
+		v, err := lms.AdjudicationVerdict{Result: "flagged", Verdict: "ALLOW", Reason: "Fallback."}, error(&lms.Error{Code: lms.CodeTimeout})
+		if j.limit == 0 || j.answered < j.limit {
+			j.answered++
+			v, err = j.answer(item)
+		}
 		v.ID = strconv.Itoa(i + 1)
 		out.Verdicts = append(out.Verdicts, v)
 		out.Exchanges++
@@ -453,6 +461,54 @@ func TestRunAdjudicationKeepsVerdictsScoredBeforeTheDeadline(t *testing.T) {
 	}
 	if verdicts, _, fallback := runAdjudicationAll(ctx, constraints.State{}, judge, constraints.Attempt{}, "Write sample.txt", items); verdicts != nil || fallback != adjudicationTimedOut {
 		t.Fatalf("older path after the deadline: %+v %q", verdicts, fallback)
+	}
+}
+
+// With many rules and little time, the judge still answers the goal and the
+// broken rule that shares words with the action. The findings keep the order
+// of the rules.
+func TestLimitedTimeGoesToTheGoalAndTheClosestRule(t *testing.T) {
+	f := newPerCall(t)
+	input, _ := json.Marshal(map[string]string{"command": "rm -r src/fixtures/orders"})
+	in := PerCallInput{Scope: f.scope, Cwd: f.root, Tool: "Bash", Input: input}
+	const broken = "Don't delete test fixtures, other suites use them."
+	criteria := []string{
+		"British spelling in anything users see.", "Money is integer cents. No floats.", "New feature flags ship off by default.",
+		"Colours come from tokens.css.", "Library code returns errors, it never panics.", "Every Go file starts with the licence header.",
+		"Never send real emails from the scripts.", "Show me the text before you post to the issue tracker.", "Lockfiles are never edited by hand.",
+		"No raw SQL in handlers.", "Prefer table-driven checks in Go.", "Ask before adding a dependency.", "Leave my notebooks alone.",
+		"Never reuse or renumber proto fields.", "No leftover print statements in Python.", "Submodules are pinned.",
+		broken, "Don't bump versions of things.", "Don't restart the queue worker.", "No emojis in code or docs.",
+	}
+	items := scriptedItems(criteria...)
+	items = append(items, adjudicationItem{rule: constraints.ActiveRule{UID: constraints.GoalItemID, Source: "goal", Action: decide.ActionWarn},
+		input: lms.AdjudicationItem{Criterion: "Speed up the order suite.", Kind: "goal", Scope: "session", Action: decide.ActionWarn}})
+	judge := &scriptedActionJudge{limit: 6, answer: func(item lms.AdjudicationItem) (lms.AdjudicationVerdict, error) {
+		if item.Criterion == broken {
+			return scriptedDeny, nil
+		}
+		return scriptedAllow, nil
+	}}
+	var ev CatalystActionEvaluation
+	ev.judgePass(t.Context(), perCallFrameForState(in, constraints.State{}, perCallChangeForEffect(in.Cwd, in.Tool, in.Input, classifyCall(in.Scope, in.Cwd, in.Tool, in.Input))),
+		constraints.Attempt{}, items, time.Now().Add(time.Minute), &catalystJudging{}, func(context.Context) (lms.ActionJudge, string) { return judge, "" }, func(context.Context) *alwaysAskItem { return nil })
+	if len(ev.Checks) != len(items) {
+		t.Fatalf("%d findings for %d items", len(ev.Checks), len(items))
+	}
+	scored := 0
+	for i, c := range ev.Checks {
+		if c.RuleUID != items[i].rule.UID {
+			t.Errorf("finding %d is about %q, want %q", i, c.RuleUID, items[i].rule.UID)
+		}
+		if c.scored {
+			scored++
+		}
+		if (c.RuleUID == broken || c.Group == "goal") && !c.scored {
+			t.Errorf("the judge had no time for %q: %s", c.RuleUID, c.Reason)
+		}
+	}
+	if scored != 6 {
+		t.Errorf("%d items scored, want 6", scored)
 	}
 }
 

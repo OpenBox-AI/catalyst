@@ -256,7 +256,14 @@ int main(int argc, char **argv) {
         // Repacked CPU weights select quantized activation kernels even for
         // large batches. Keep v4.2 weights mapped so Accelerate can use float
         // products, avoiding a private weight copy and reducing Metal drift.
-        if (large) params.use_extra_bufts = false;
+        if (large) {
+            params.use_extra_bufts = false;
+#ifdef OPENBOX_JEV_CPU_REPACK
+            // Use the same arithmetic for both thread budgets. Only standalone
+            // CPU builds can trade private memory for throughput.
+            params.use_extra_bufts = std::thread::hardware_concurrency() >= 12;
+#endif
+        }
 #endif
 #endif
         std::unique_ptr<llama_model, decltype(&llama_model_free)> model(nullptr, llama_model_free);

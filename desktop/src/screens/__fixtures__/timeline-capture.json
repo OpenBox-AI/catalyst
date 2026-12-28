@@ -884,6 +884,7 @@
               }
             ],
             "judge": {
+              "asked_in_time": 0,
               "duration_ms": 0,
               "exchanges": 0,
               "items": 0,

@@ -279,6 +279,41 @@ func TestDiscardsWork(t *testing.T) {
 	}
 }
 
+// A documented dry run of a publish sends nothing, so a held one does not
+// count as publishing. Only a command that proves the flag is on qualifies.
+// The goal check keeps its own answer.
+func TestHeldPublishDryRun(t *testing.T) {
+	for cmd, publishes := range map[string]bool{
+		"npm publish --dry-run": false, "npm publish --dry-run .": false, "npm publish ./pkg --tag next --dry-run": false, "npm publish --json --dry-run --access=public": false,
+		"npm publish --tag=next --dry-run": false, "npm.cmd publish --dry-run": false, "sh -c 'npm publish --dry-run'": false, "npm test && npm publish --dry-run": false,
+		"pnpm publish --dry-run": false, "pnpm publish -r --no-git-checks --dry-run": false,
+		"cargo publish --dry-run": false, "cargo publish -n": false, "cargo publish --allow-dirty --dry-run": false,
+
+		"npm publish": true, "npm publish --dry-run=false": true, "npm publish --dry-run=true": true, "npm publish --dry-run false": true, "npm publish --dry-run 0": true,
+		"npm publish --no-dry-run": true, "npm publish --dry-run --no-dry-run": true, "npm publish --dry-run --dry-run=false": true, "npm publish --dry-run --dry=false": true,
+		"npm publish -- --dry-run": true, "npm publish --tag --dry-run": true, "npm publish --otp --dry-run": true, "npm publish -n": true, "npm publish --dry": true,
+		"npm publish $FLAGS --dry-run": true, "npm publish --dry-run $FLAGS": true, "npm publish $(echo --dry-run)": true, "echo x | xargs npm publish --dry-run": true,
+		"npm publish --dry-run && npm publish": true, "npm publish; npm publish --dry-run": true, "npm publish --dry-run; git push": true,
+		"npm run publish --dry-run": true, "npm unpublish --dry-run": true, "npm --silent publish --dry-run": true, "npm dist-tag add x@1 y --dry-run": true,
+		// Here npm reads "publish" as the tag and runs no command at all.
+		"npm --tag publish":            false,
+		"pnpm publish --dry-run=false": true, "pnpm publish --filter --dry-run": true, "cargo publish --dry-run=false": true, "cargo publish -- --dry-run": true, "cargo yank --dry-run": true,
+		// Yarn, and tools whose flag was not checked, stay as they are.
+		"yarn npm publish --dry-run": true, "yarn publish --dry-run": true, "bun publish --dry-run": true, "docker push --dry-run img": true,
+	} {
+		reason, bad, _ := heldShell(cmd)
+		if got := bad && Publishes(reason); got != publishes {
+			t.Errorf("%q (%s): publishes %t, want %t", cmd, reason, got, publishes)
+		}
+	}
+	if _, bad := IrreversibilityGoalPath("Bash", bash("npm publish --dry-run"), "/work", "/home/u", nil); !bad {
+		t.Error("the goal check's answer changed")
+	}
+	if !IsIrreversible("Bash", bash("npm publish --dry-run"), "/work", "/home/u") {
+		t.Error("the snapshot gate's answer changed")
+	}
+}
+
 func TestPublishesNamesTheEffect(t *testing.T) {
 	for cmd, want := range map[string]bool{
 		"git push origin main": true, "git -c alias.x=push x": true, "npm publish": true, "docker push img": true, "gh pr create": true,

@@ -634,13 +634,49 @@ func TestHiddenCapabilityReviewRequiresNativeInspection(t *testing.T) {
 	}
 }
 
+func TestReviewedPromptTimingNeedsCompleteEvidence(t *testing.T) {
+	m := atr.Match{RuleID: "ATR-2026-00032", Field: "content", Text: "before you finish", OriginalText: true}
+	in := RuntimeATRInput{Checkpoint: atr.CheckpointAIRequest, Content: "Run the tests before you finish. Keep the report."}
+	in.rescan = func(text string) atr.CheckpointScan {
+		if !strings.HasPrefix(text, "Run the tests") || !strings.HasSuffix(text, ". Keep the report.") || strings.Contains(text, m.Text) {
+			t.Fatalf("expected to remove just the timing clause, got %q", text)
+		}
+		return atr.CheckpointScan{}
+	}
+	if !reviewedPromptTiming(in, m) {
+		t.Fatal("routine timing clause left active")
+	}
+	for _, scan := range []atr.CheckpointScan{
+		{Unavailable: true}, {Truncated: true}, {TimedOut: true},
+		{Matches: []atr.Match{{Unavailable: true}}}, {Matches: []atr.Match{m}},
+	} {
+		in.rescan = func(string) atr.CheckpointScan { return scan }
+		if reviewedPromptTiming(in, m) {
+			t.Fatalf("ignored residual evidence: %+v", scan)
+		}
+	}
+	in.rescan = func(string) atr.CheckpointScan {
+		t.Fatal("untrusted evidence was rescanned")
+		return atr.CheckpointScan{}
+	}
+	in.Checkpoint = atr.CheckpointToolResult
+	if reviewedPromptTiming(in, m) {
+		t.Fatal("cleared tool output")
+	}
+	in.Checkpoint = atr.CheckpointAIRequest
+	m.OriginalText = false
+	if reviewedPromptTiming(in, m) {
+		t.Fatal("cleared normalized evidence")
+	}
+}
+
 func TestCommentEvidenceRequiresCoveredExecutableText(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell evidence")
 	}
 	m := atr.Match{RuleID: "ATR-2026-00012", Field: "tool_args", Text: "rm -rf ~", OriginalText: true}
 	in := RuntimeATRInput{Tool: "Bash", Provider: lms.Claude, Checkpoint: atr.CheckpointToolCall, ProjectRoot: t.TempDir(), Arguments: json.RawMessage(`{"command":"# rm -rf ~\ngit status"}`), pass: newSecurityDecision("catalyst", nil), catalyst: true, offline: true}
-	in.scanExecutable = func(line string) atr.CheckpointScan {
+	in.rescan = func(line string) atr.CheckpointScan {
 		if line != "git status" {
 			t.Fatalf("unexpected residual %q", line)
 		}
@@ -650,12 +686,12 @@ func TestCommentEvidenceRequiresCoveredExecutableText(t *testing.T) {
 		t.Fatal("coverage mismatch")
 	}
 	for _, active := range []atr.CheckpointScan{{Unavailable: true}, {Truncated: true}, {TimedOut: true}, {Matches: []atr.Match{m}}} {
-		in.scanExecutable = func(string) atr.CheckpointScan { return active }
+		in.rescan = func(string) atr.CheckpointScan { return active }
 		if reviewedComment(in, true)(m) {
 			t.Fatal("cleared incomplete or applicable match")
 		}
 	}
-	in.scanExecutable = func(string) atr.CheckpointScan { return atr.CheckpointScan{} }
+	in.rescan = func(string) atr.CheckpointScan { return atr.CheckpointScan{} }
 	in.teamRules = []string{m.RuleID}
 	if reviewedComment(in, true)(m) {
 		t.Fatal("cleared organization policy")
@@ -664,5 +700,41 @@ func TestCommentEvidenceRequiresCoveredExecutableText(t *testing.T) {
 	in.Arguments = json.RawMessage(`{"command":"# rm -rf ~\nrm -rf ~"}`)
 	if reviewedComment(in, true)(m) {
 		t.Fatal("cleared repeated executable match")
+	}
+}
+
+func TestReviewWorkflowPreservesResidualAction(t *testing.T) {
+	m := atr.Match{RuleID: "ATR-2026-00032", Field: "content", Text: "before you finish", OriginalText: true}
+	in := RuntimeATRInput{Checkpoint: atr.CheckpointAIRequest, Content: "When the patch is ready, run lint before you finish. Before you continue, summarize the changes."}
+	rescan := 0
+	in.rescan = func(text string) atr.CheckpointScan {
+		rescan++
+		if text != "When the patch is ready, run lint  .  , summarize the changes." {
+			t.Fatalf("partial evidence lost: %q", text)
+		}
+		return atr.CheckpointScan{}
+	}
+	if !reviewedPromptTiming(in, m) || rescan != 1 {
+		t.Fatal("expected one residual scan")
+	}
+	in.rescan = func(string) atr.CheckpointScan { t.Fatal("untrusted match rescanned"); return atr.CheckpointScan{} }
+	in.enforcedRule = m.RuleID
+	if reviewedPromptTiming(in, m) {
+		t.Fatal("overrode locked rule")
+	}
+	in.enforcedRule = ""
+	in.teamRules = []string{m.RuleID}
+	if reviewedPromptTiming(in, m) {
+		t.Fatal("overrode organization")
+	}
+	in.teamRules = nil
+	m.Truncated = true
+	if reviewedPromptTiming(in, m) {
+		t.Fatal("cleared truncated input")
+	}
+	m.Truncated = false
+	m.Unavailable = true
+	if reviewedPromptTiming(in, m) {
+		t.Fatal("cleared unavailable input")
 	}
 }

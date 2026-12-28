@@ -36,7 +36,7 @@ func shifted(s ActionJudgeScore, option string, by float64) ActionJudgeScore {
 // jevReferenceInputs identifies what decided the stored CPU answers: the
 // scorer's source and build options, the llama.cpp revision, the model and the
 // reference requests.
-const jevReferenceInputs = "c622bb63c0d084f9a2e4bf27bedf74985c33ea4cfbec0ca0c87472ba11bbec99"
+const jevReferenceInputs = "c5fedad98c8f30ec19b8c8f6b58a911712ea3788048521e20aa88ca176590d2e"
 
 func currentJevReferenceInputs(t *testing.T) string {
 	t.Helper()

@@ -208,7 +208,7 @@ func (j judge) call(c shellcmd.Call) string {
 		}
 		return j.gitCarriedCommand(c)
 	case "npm", "pnpm", "yarn", "bun", "cargo", "gem", "twine", "vsce", "ovsx", "docker", "podman", "helm":
-		if verbIn(c.Operands, publishVerbs[c.Name]) {
+		if verbIn(c.Operands, publishVerbs[c.Name]) && !(j.held != nil && publishesNothing(c)) {
 			return c.Name + " " + first
 		}
 	case "gh":

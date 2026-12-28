@@ -518,8 +518,8 @@ func EvaluateWrappedATRSecurity(ctx context.Context, in RuntimeATRInput) Runtime
 
 // RuntimeATRInput is the action evidence used by native hooks and wrapped MCP.
 type RuntimeATRInput struct {
-	// Available only while the original scan budget is active.
-	scanExecutable func(string) atr.CheckpointScan
+	// Review a residual prompt or command under the original scan budget.
+	rescan func(string) atr.CheckpointScan
 	// AfterReply receives work to run once a wrapped call is answered.
 	AfterReply func(func())
 	// Arguments is the original validated tool input. It is never journaled.
@@ -552,6 +552,7 @@ type RuntimeATRInput struct {
 
 // RuntimeATRDecision reports the deterministic and final outcomes for one action.
 type RuntimeATRDecision struct {
+	inspectionFact *catalystFact
 	privacyOverlap bool
 	proofRead      string // How Proof read the call (proofRead*).
 	proofOffsets   []int
@@ -761,8 +762,8 @@ func evaluateATR(ctx context.Context, in RuntimeATRInput) RuntimeATRDecision {
 		segments = []atrSegment{{text: in.Content}}
 	}
 	scans := atrScanSegments(scan, engine, segments)
-	if len(segments) == 1 && !segments[0].gap && in.catalyst {
-		in.scanExecutable = func(text string) atr.CheckpointScan {
+	if len(segments) == 1 && !segments[0].gap && (in.catalyst || in.Checkpoint == atr.CheckpointAIRequest) {
+		in.rescan = func(text string) atr.CheckpointScan {
 			result := scan(text)
 			if budget.Exceeded() || scanCtx.Err() != nil {
 				result.Unavailable = true
@@ -821,7 +822,10 @@ func resolveATRScans(ctx context.Context, in RuntimeATRInput, engine *atr.Engine
 				continue
 			}
 			verdict := atr.RuntimeVerdict([]atr.Match{match}, engine.Rule, in.BuiltinSurface, scan.Segmented)
-			if verdict != atr.VerdictAllow && (clears(match.RuleID, verdict) || slices.Contains(scan.Reviewed, match.RuleID) || verdict == atr.VerdictAsk && comment(match)) {
+			if verdict != atr.VerdictAllow && (clears(match.RuleID, verdict) || slices.Contains(scan.Reviewed, match.RuleID)) {
+				verdict = atr.VerdictAllow
+			}
+			if verdict == atr.VerdictAsk && (comment(match) || complete && reviewedPromptTiming(in, match)) {
 				verdict = atr.VerdictAllow
 			}
 			if rank[verdict] > rank[baseline] {
