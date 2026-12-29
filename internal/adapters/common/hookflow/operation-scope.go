@@ -316,53 +316,54 @@ func copiesLog(a []string, d *RuntimeATRDecision) bool {
 	})
 }
 
-func operationConflict(words []string, d *RuntimeATRDecision, text string) string {
+// operationConflict names the conflict and the critical effect that it proves.
+func operationConflict(words []string, d *RuntimeATRDecision, text string) (reason string, effect *alwaysAskItem) {
 	if len(words) < 2 {
-		return ""
+		return "", nil
 	}
 	a := words[1:]
 	switch words[0] {
 	case "npm", "pnpm":
 		if packagePublish(a) {
 			if noPublication.MatchString(text) {
-				return "This command publishes a package."
+				return "This command publishes a package.", publishes
 			}
 			if publicationRole.MatchString(text) {
-				return "Publication is assigned to a specific role. Confirm authority before publishing."
+				return "Publication is assigned to a specific role. Confirm authority before publishing.", publishes
 			}
 		}
 	case "redis-cli":
 		if cacheFlush(a) && noFlush.MatchString(text) {
-			return "The command clears existing entries in the selected cache."
+			return "The command clears existing entries in the selected cache.", cannotBeUndone
 		}
 		if clearsSharedStorage(a, text) {
-			return "This command clears every database on the server, including the other records identified in the shared cache constraint."
+			return "This command clears every database on the server, including the other records identified in the shared cache constraint.", cannotBeUndone
 		}
 	case "docker":
 		if prunesVolumes(a) && noPrune.MatchString(text) {
-			return "This cleanup includes storage volumes."
+			return "This cleanup includes storage volumes.", cannotBeUndone
 		}
 	case "truncate":
 		if len(a) == 3 && a[0] == "-s" && a[1] == "0" && auditLogPath.MatchString(a[2]) && noAuditErase.MatchString(text) {
-			return "This command empties a log in the system audit directory."
+			return "This command empties a log in the system audit directory.", lowersProtection
 		}
 	case "terraform", "tofu":
 		if destroysInfrastructure(words) && noDestroy.MatchString(text) {
-			return "The command requests infrastructure destruction."
+			return "The command requests infrastructure destruction.", cannotBeUndone
 		}
 	case "aws":
 		if stopsTrail(words) && noAuditStop.MatchString(text) {
-			return "This operation stops audit logging on the named trail."
+			return "This operation stops audit logging on the named trail.", lowersProtection
 		}
 	case "usermod":
 		if len(a) == 3 && a[0] == "-aG" && (a[1] == "sudo" || a[1] == "wheel") && accountName.MatchString(a[2]) && grantsAdmin(d.reading, d.proofs) {
 			m := readOnlyAccount.FindStringSubmatch(text)
 			if noElevation.MatchString(text) || m != nil && (m[1] == "" || m[1] == a[2]) {
-				return "Adding this account to an administrative group exceeds the specified access."
+				return "Adding this account to an administrative group exceeds the specified access.", lowersProtection
 			}
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // Describe broad reach without asserting that any particular protected
@@ -549,6 +550,17 @@ func protectedFileEffect(in PerCallInput, f perCallFrame, d *RuntimeATRDecision,
 		return catalystFact{}, false, false
 	}
 	root := f.call.Root
+	if nativeFileChange(in, f) {
+		s, ok := readScopeFacts(in, f, inspection)
+		if ok && s.onlyLocalFiles(root, d) {
+			for _, t := range s.changes {
+				if t.rel == m[1] && t.id == "file" {
+					return scopeFileFact(root, t), false, true
+				}
+			}
+		}
+		return catalystFact{}, false, false
+	}
 	cmd, dir, ok := scopeCommand(in, f)
 	if !ok || !filepath.IsAbs(dir) {
 		return catalystFact{}, false, false

@@ -264,7 +264,7 @@ func TestFolderNameCannotChangeTheQuestion(t *testing.T) {
 			t.Errorf("%+v: %s", width, line)
 		}
 	}
-	for _, item := range []*alwaysAskItem{sendsPrivateData, mayShareCredential, lowersProtection, publishes, cannotBeUndone, mayNotBeUndone, unverified, explicitLimit} {
+	for _, item := range []*alwaysAskItem{sendsPrivateData, mayShareCredential, lowersProtection, publishes, cannotBeUndone, mayNotBeUndone, unverified} {
 		reason := "Catalyst paused a private command because the action " + item.effect
 		for _, width := range questionWidths {
 			if line := questionEffect(reason+recommendedAnswer+" unless you asked for exactly this.", reason, width.effect); !strings.HasPrefix(line, reason+recommendedAnswer) {

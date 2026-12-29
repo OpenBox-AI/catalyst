@@ -72,6 +72,11 @@ var (
 	effectGeneral = wordSet(`a an the any all anything everything something it them this that these those my our your of new user yet now please today for at
 		file change work code package branch commit remote repository repo`)
 	effectListed = wordSet(", or and nor")
+	// effectActs before an article turn a noun into the verb, as in "do a push".
+	effectActs     = wordSet("do make perform run start trigger")
+	effectArticles = wordSet("a an the any")
+	// effectAside is a list that goes on in parentheses: "publish (or push)".
+	effectAside = regexp.MustCompile(`\(((?:or|and|nor)[ \w,-]*)\)`)
 	// effectAsked are the people whose answer a rule asks for.
 	effectAsked = wordSet("me us my our approval permission user developer")
 	// effectSlash are verbs that can share a slash with an effect.
@@ -123,6 +128,15 @@ func namedEffects(text string) map[string]namedEffect {
 	if strings.ContainsAny(clean, "`\"“'") {
 		clean = effectQuoted.ReplaceAllString(clean, " §quote ")
 	}
+	clean = effectAside.ReplaceAllStringFunc(clean, func(aside string) string {
+		list := strings.Trim(aside, "()")
+		for _, w := range strings.Fields(strings.ReplaceAll(list, ",", " ")) {
+			if !effectListed[w] && !effectLeads[w] && !effectTools[w] && !effectSlash[w] && !effectArticles[w] && !effectActs[w] && !effectVerb(effectBase(w)) {
+				return aside // another thought, as in "(and tell me why)"
+			}
+		}
+		return list
+	})
 	var sentences [][]string
 	nothing, noWrites := false, false
 	for _, sentence := range effectSentences(clean) {
@@ -202,25 +216,94 @@ func publishAct(verb string) string {
 }
 
 // callPublishAct is the way in which one call publishes, or "" for a call that
-// is not told apart here. A push that can remove commits or a branch, and one
-// whose words are not all known, counts as a force push.
+// is not told apart here. A push that can remove commits or a branch, one that
+// can run another command, and one whose words are not all known, count as a
+// force push.
 func callPublishAct(c shellcmd.Call) string {
-	literal := func(n int) bool {
-		return len(c.Argv) > n && !slices.ContainsFunc(c.NonLiteral, func(i int) bool { return i <= n })
-	}
 	switch {
 	case c.Name == "git" && len(c.Operands) > 0 && c.OperandLiteral(0) && c.Operands[0] == "push":
-		// A setting given with -c can force the push or run another command.
-		if !c.Literal || slices.ContainsFunc(c.Argv[1:], removesOnPush) || slices.Contains(c.Argv, "-c") || slices.ContainsFunc(c.Argv, func(w string) bool { return strings.HasPrefix(w, "--config-env") }) {
+		known := !slices.ContainsFunc(c.NonLiteral, func(i int) bool { return !currentBranch.MatchString(c.Argv[i]) })
+		if !known || slices.ContainsFunc(c.Argv[1:], removesOnPush) || slices.ContainsFunc(c.Argv[1:], runsOnPush) {
 			return forcePushAct
 		}
 		return pushAct
-	case c.Name == "gh" && literal(2) && c.Argv[1] == "pr" && c.Argv[2] == "create":
-		return pullRequestAct
-	case c.Name == "gh" && literal(2) && (c.Argv[1] == "pr" || c.Argv[1] == "issue") && c.Argv[2] == "comment":
-		return commentAct
+	case c.Name == "gh":
+		switch group, verb := githubVerb(c); {
+		case group == "pr" && (verb == "create" || verb == "edit"):
+			return pullRequestAct
+		case (group == "pr" || group == "issue") && verb == "comment":
+			return commentAct
+		}
 	}
 	return ""
+}
+
+// currentBranch is a word that names the branch of the work tree, which an
+// ordinary push can take.
+var currentBranch = regexp.MustCompile(`^"?(?:HEAD:)?(?:refs/heads/)?\$\(git (?:branch --show-current|rev-parse --abbrev-ref HEAD|symbolic-ref --short HEAD)\)"?$`)
+
+// githubVerb is the group and the verb of a gh call, such as "pr" and "create".
+// A repository can stand before each of them.
+func githubVerb(c shellcmd.Call) (group, verb string) {
+	for i := 1; i < len(c.Argv) && !slices.Contains(c.NonLiteral, i); i++ {
+		switch w := c.Argv[i]; {
+		case w == "-R" || w == "--repo":
+			if i++; slices.Contains(c.NonLiteral, i) {
+				return "", ""
+			}
+		case strings.HasPrefix(w, "--repo="):
+		case strings.HasPrefix(w, "-"):
+			return "", ""
+		case group == "":
+			group = w
+		default:
+			return group, w
+		}
+	}
+	return "", ""
+}
+
+// unreadPublishAct is the way to publish of a call that callPublishAct does not
+// tell apart. Git can run a push through an alias, a hook of its own or another
+// program, and that push can be forced.
+func unreadPublishAct(c shellcmd.Call) string {
+	_, nested := shellcmd.NestedCommand(c)
+	if c.Name == "git" || nested && slices.ContainsFunc(c.Argv, gitWord.MatchString) {
+		return forcePushAct
+	}
+	return otherAct
+}
+
+var (
+	gitWord = regexp.MustCompile(`(?:^|[\s;&|(/])git(?:\s|$)`)
+	// gitVariable sets a variable that Git reads. gitQuiet are those that
+	// neither run a program nor change what a push does.
+	gitVariable = regexp.MustCompile(`(?:^|[\s;&|("'])GIT_([A-Z_0-9]+)\+?=`)
+	gitQuiet    = regexp.MustCompile(`^(?:TRACE.*|TERMINAL_PROMPT|OPTIONAL_LOCKS|(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL|DATE))$`)
+)
+
+// changesGit reports that a script sets a Git variable or a shell alias, so
+// that a plain push in it can run something else.
+func changesGit(script string, calls []shellcmd.Call) bool {
+	return slices.ContainsFunc(gitVariable.FindAllStringSubmatch(script, -1), func(m []string) bool { return !gitQuiet.MatchString(m[1]) }) ||
+		slices.ContainsFunc(calls, func(c shellcmd.Call) bool {
+			return c.Name == "alias" && slices.ContainsFunc(c.Argv[1:], func(w string) bool { return strings.Contains(w, "=") })
+		})
+}
+
+// trapHandler is the command that a trap runs later. known is false when its
+// words cannot be read.
+func trapHandler(c shellcmd.Call) (script string, known bool) {
+	if c.Name != "trap" || len(c.Operands) < 2 || c.Operands[0] == "-" {
+		return "", true
+	}
+	return c.Operands[0], c.OperandLiteral(0)
+}
+
+// runsOnPush reports a word of git push that names a command to run, or a
+// setting that can. Git takes the start of a long option for the whole option.
+func runsOnPush(word string) bool {
+	return word == "-c" || strings.HasPrefix(word, "--config-env") || strings.HasPrefix(word, "--e") || strings.HasPrefix(word, "--rece") || strings.HasPrefix(word, "ext::")
 }
 
 // removesOnPush reports a word of git push that lets it remove something. Git
@@ -408,6 +491,9 @@ func effectGoverned(words []string, start, i int, label string) bool {
 	}
 	for i > start && effectTools[words[i-1]] {
 		i-- // "run git push"
+	}
+	if i-2 >= start && effectArticles[words[i-1]] && effectActs[words[i-2]] {
+		i -= 2 // "do a push"
 	}
 	if i <= start {
 		return true

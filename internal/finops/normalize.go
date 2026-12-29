@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 )
 
 func dimensions(t Tokens) []*int64 {
@@ -316,7 +317,7 @@ func ProjectIDContext(ctx context.Context, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", abs, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	cmd := gitexec.CommandContext(ctx, "-C", abs, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if out, e := cmd.Output(); e == nil {
 		common := strings.TrimSpace(string(out))
 		if common != "" {

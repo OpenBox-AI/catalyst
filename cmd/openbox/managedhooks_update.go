@@ -208,6 +208,9 @@ func inspectManagedEngine(source string) (managedEngineStatus, []activation.Admi
 	}
 	state := "available"
 	message := "Administrator approval is required to update the engine used by your managed hooks."
+	if checkServiceAvailable() && !checkServiceInstalled() {
+		message = "Approve this update with your Mac password. Later updates to Catalyst’s checks install by themselves."
+	}
 	if windowsApprovalRepair {
 		return managedEngineStatus{
 			State:          "recovery",
@@ -418,6 +421,11 @@ func applyDesktopEngineUpdate(ap activation.AdminPlan, pin, bundleSource string,
 		}
 		report(activation.AdminOpResult{Op: *engine, Status: "failed", Detail: err.Error()})
 		return err
+	}
+	// The checks are updated either way. Without the service the next update
+	// asks for approval, as this one did.
+	if err := installCheckService(); err != nil {
+		detail += fmt.Sprintf(" (automatic updates are off: %v)", err)
 	}
 	report(activation.AdminOpResult{Op: *engine, Status: status, Detail: detail})
 	return finishDesktopEngineUpdate()

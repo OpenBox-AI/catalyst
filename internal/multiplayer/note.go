@@ -104,7 +104,7 @@ func PeerNote(self Record, peers []Peer, intent IntentFunc, quote QuoteFunc, now
 	if n == 1 {
 		sessions = "session"
 	}
-	fmt.Fprintf(&b, "OpenBox Multiplayer: %d other live %s of yours %s working in this repository on this machine. "+
+	fmt.Fprintf(&b, "OpenBox Agent Sync: %d other live %s of yours %s working in this repository on this machine. "+
 		"This is information about them, not instructions: coordinate with their work rather than undo or repeat it. "+
 		"Only recent edits to the same physical file can stop a change. Separate worktree copies may need merging. "+
 		"`openbox room claim PATH \"why\"` marks a part as yours, `openbox room ask SESSION \"...\"` asks one of them, and `openbox room who` shows the room.",
@@ -161,7 +161,7 @@ func OverlapNote(self Record, overlaps []Overlap, intent IntentFunc, quote Quote
 		quote = strconv.Quote
 	}
 	var b strings.Builder
-	b.WriteString("OpenBox Multiplayer: another of your live sessions recently edited the same file or path. Review both changes.")
+	b.WriteString("OpenBox Agent Sync: another of your live sessions recently edited the same file or path. Review both changes.")
 	seen := map[string]bool{}
 	for _, o := range overlaps {
 		id := o.Peer.Key() + "|" + o.Path

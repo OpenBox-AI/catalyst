@@ -124,7 +124,20 @@ pub(super) fn select(path: PathBuf) -> Result<Selection, ()> {
     if !path.is_absolute() || !path.is_dir() {
         return Err(());
     }
-    let canonical = fs::canonicalize(&path).map_err(|_| ())?;
+    // Without the \\?\ prefix Windows adds: agents, shells and recorded sessions
+    // use the plain path, and a prefixed one would match none of them.
+    let canonical = dunce::canonicalize(&path).map_err(|_| ())?;
+    // File previews and reviews read local drives only, and the Windows command
+    // interpreter can't work in a network folder.
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        if !matches!(canonical.components().next(), Some(Component::Prefix(p))
+            if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        {
+            return Err(());
+        }
+    }
     #[cfg(unix)]
     let identity = {
         use std::os::unix::fs::OpenOptionsExt;
@@ -239,6 +252,16 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_folders_keep_their_plain_path() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, display) = Projects::default()
+            .insert("main", select(root.path().to_owned()).unwrap())
+            .unwrap();
+        assert!(!display.starts_with(r"\\"), "{display}");
+    }
+
     #[test]
     fn handles_are_opaque_window_scoped_and_bounded() {
         let root = tempfile::tempdir().unwrap();
@@ -248,7 +271,7 @@ mod tests {
         let (token, display) = projects
             .insert("main", select(dir.clone()).unwrap())
             .unwrap();
-        assert_eq!(PathBuf::from(&display), dir.canonicalize().unwrap());
+        assert_eq!(PathBuf::from(&display), dunce::canonicalize(&dir).unwrap());
         assert_eq!(
             projects.resolve("main", &token).unwrap(),
             PathBuf::from(&display)
@@ -325,7 +348,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             projects.resolve("main", &token).unwrap(),
-            root.path().join("first").canonicalize().unwrap()
+            dunce::canonicalize(root.path().join("first")).unwrap()
         );
         #[cfg(unix)]
         fs::remove_file(&alias).unwrap();

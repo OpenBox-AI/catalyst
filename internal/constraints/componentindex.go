@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -27,6 +26,7 @@ import (
 	"github.com/gofrs/flock"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 )
 
 // IndexSchemaVersion is the cached file's shape; a file of another version
@@ -159,6 +159,8 @@ func canonicalRepo(root string) string {
 
 // runGit runs git in dir with a deadline, ignoring any GIT_DIR-style
 // variables inherited from a git hook so the repo is always dir's.
+// It starts no monitor program the repository configures (gitexec.Args): a
+// session start reads the index before the developer has asked for anything.
 func runGit(dir string, args ...string) ([]byte, error) {
 	return runGitContext(context.Background(), dir, args...)
 }
@@ -166,9 +168,9 @@ func runGit(dir string, args ...string) ([]byte, error) {
 func runGitContext(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	env := make([]string, 0, len(os.Environ()))
-	for _, kv := range os.Environ() {
+	cmd := gitexec.CommandContext(ctx, append([]string{"-C", dir}, args...)...)
+	env := make([]string, 0, len(cmd.Env))
+	for _, kv := range cmd.Env {
 		switch strings.SplitN(kv, "=", 2)[0] {
 		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX":
 			continue

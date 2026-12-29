@@ -887,6 +887,46 @@ type corpusCheck struct {
 	Fallback    bool   `json:"fallback,omitempty"`
 }
 
+// The high band is Jev's acceptance threshold. Cut refers to input truncation.
+// Never export free-form diagnostics or infer acceptance from a policy hold.
+func corpusAttribution(c CatalystActionCheck) string {
+	if c.Method != "jev" {
+		return "no_call"
+	}
+	if c.observation.Answer != "" {
+		switch {
+		case c.observation.Answer == "insufficient":
+			return "insufficient"
+		case c.observation.Band != "high":
+			return "below_threshold"
+		case c.observation.Answer == "violating":
+			return "accepted_violation"
+		default:
+			return "accepted_compliance"
+		}
+	}
+	reason := c.privateReason
+	switch {
+	case c.Skipped && (c.Group == "security" || strings.Contains(c.Reason, withheldCheckReason)):
+		return "withheld"
+	case c.Skipped:
+		return "skipped"
+	case strings.Contains(reason, "canceled"):
+		return "canceled"
+	case strings.Contains(reason, "time ran out"):
+		return "unscored_before_deadline"
+	case strings.Contains(reason, "timed out"):
+		return "timeout"
+	case strings.Contains(reason, "too large"):
+		return "input_too_large"
+	case strings.Contains(reason,
+		adjudicationInvalid):
+		return "invalid_response"
+	default:
+		return "unavailable"
+	}
+}
+
 func recordCorpusCheck(c CatalystActionCheck) corpusCheck {
 	return corpusCheck{Attribution: corpusAttribution(c), Key: corpusCheckKey(c), Verdict: c.Verdict, Warning: corpusWarning(c), Fallback: c.Fallback,
 		Answer: c.observation.Answer, Band: c.observation.Band, Cut: c.observation.Cut,

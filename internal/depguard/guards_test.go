@@ -352,6 +352,11 @@ func guards() []subtreeGuard {
 				// leaf: the standard library and nothing else).
 				repoPrefix + "/internal/approvalsig": true,
 			},
+			exactRepoEdges: []repoEdge{
+				// It already ran Git to read a change. This picks a trusted Git
+				// and switches off the repository's monitor program.
+				{repoPrefix + "/internal/constraints", repoPrefix + "/internal/gitexec"},
+			},
 			why: "the session store is imported by hookflow and must never import it back; " +
 				"an entry for hookflow here is that cycle starting",
 		},
@@ -416,9 +421,12 @@ func guards() []subtreeGuard {
 				{repoPrefix + "/internal/resources/vaultlane", repoPrefix + "/internal/approvalsig"},
 				// Tests only: the test approval key the lane's offers are signed with.
 				{repoPrefix + "/internal/resources/vaultlane", repoPrefix + "/internal/approvalsig/approvalsigtest"},
+				// It already ran Git to tell copies of a repository apart. This
+				// picks a trusted Git and switches off the monitor program.
+				{repoPrefix + "/internal/resources/sysinfo", repoPrefix + "/internal/gitexec"},
 			},
 			why: "the resource lane watches memory and the heavy work agents start on this device; " +
-				"beyond one text-only shell helper it reaches no other OpenBox subtree, and no server except the vault's providers (GitHub, AWS STS, " +
+				"beyond one text-only shell helper and the runner for local Git commands it reaches no other OpenBox subtree, and no server except the vault's providers (GitHub, AWS STS, " +
 				"and the APIs a developer saved), so nothing it learns leaves the machine except through the CLI " +
 				"that reads its socket",
 		},
@@ -445,6 +453,16 @@ func guards() []subtreeGuard {
 			why: "storage cleanup decides which paths a session created and moves them to the trash; " +
 				"it reaches no server and no other OpenBox subtree, so hooks, the CLI and the lane " +
 				"share one implementation of what may be moved",
+		},
+		{
+			name:     "internal/gitexec",
+			external: map[string]bool{},
+			repoLocal: map[string]bool{
+				// The administrator-only file check that decides which Git to trust.
+				repoPrefix + "/internal/adapters/common/devconfig": true,
+			},
+			why: "stores, rules and the resource lane may import it only because it starts local Git " +
+				"and reaches nothing else",
 		},
 		{
 			name: "internal/localcore",
@@ -476,6 +494,11 @@ func guards() []subtreeGuard {
 				// Grant records are signed and checked (approvalsig is a
 				// leaf: the standard library and nothing else).
 				repoPrefix + "/internal/approvalsig": true,
+			},
+			exactRepoEdges: []repoEdge{
+				// It already ran Git to find the repository's rule store. This
+				// picks a trusted Git and switches off the monitor program.
+				{repoPrefix + "/internal/localcore", repoPrefix + "/internal/gitexec"},
 			},
 			why: "standalone rule decisions; client is imported for its value types only, " +
 				"and the standalone egress tripwire fails on any client construction",

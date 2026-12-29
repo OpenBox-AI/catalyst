@@ -118,7 +118,7 @@ A read command can ingest journals on demand when the services are idle.
 
 ### Coordination and Vault
 
-Personal Multiplayer groups live
+Agent Sync groups live
 sessions by repository across linked worktrees. The hooks maintain a local
 registry, so sessions can see their peers even without a resource lane.
 Peer notes are context for the coding agent and cannot authorize an action.
@@ -338,7 +338,7 @@ The CLI and desktop use the [history query schema](../api/history-query.v1.schem
 | Rules, goal memory or local safety | [Constraints](../internal/constraints/), [session state](../internal/sessionstate/), [Jev and model selection](../internal/lms/) and [safety](../internal/safety/) |
 | Policy delivery or event shape | [Core client](../internal/client/), [organization constraints](../internal/orgconstraints/) and [conformance](../internal/conformance/) |
 | History or cost | [Trace](../internal/trace/), [read index](../internal/readindex/) and [FinOps](../internal/finops/) |
-| Coordination, leases or grants | [Multiplayer](../internal/multiplayer/), [resources](../internal/resources/), [storage](../internal/storage/) and [Team Vault](../internal/teamvault/) |
+| Coordination, leases or grants | [Agent Sync](../internal/multiplayer/), [resources](../internal/resources/), [storage](../internal/storage/) and [Team Vault](../internal/teamvault/) |
 
 [Dependency guards](../internal/depguard/) enforce package boundaries. Hooks must work without the desktop app.
 

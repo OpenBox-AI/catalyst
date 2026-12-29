@@ -30,11 +30,37 @@ struct FileReview {
     original: std::fs::Metadata,
 }
 
+// A second link would let an edit inside the project change a file outside it.
+#[cfg(windows)]
+fn single_link(path: &std::path::Path) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: file owns a live handle and info is writable for this call.
+    let read = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+    read != 0 && info.nNumberOfLinks == 1
+}
+
 impl FileReview {
+    // The folder and the file must both still be where they say, with no link in
+    // between. Compare in one form: Windows prefixes only some canonical paths.
+    fn in_place(&self, root: &str) -> Option<bool> {
+        let root = std::path::Path::new(root);
+        let relative = self.path.strip_prefix(root).ok()?;
+        let canonical = self.path.canonicalize().ok()?;
+        Some(
+            dunce::canonicalize(root).ok()? == root
+                && canonical == root.canonicalize().ok()?.join(relative),
+        )
+    }
+
     fn current(&self, root: &str) -> bool {
-        if !self.path.starts_with(root)
-            || self.path.canonicalize().as_ref().ok() != Some(&self.path)
-        {
+        if self.in_place(root) != Some(true) {
             return false;
         }
         let Ok(now) = self.path.symlink_metadata() else {
@@ -51,6 +77,10 @@ impl FileReview {
             {
                 return false;
             }
+        }
+        #[cfg(windows)]
+        if !single_link(&self.path) {
+            return false;
         }
         now.is_file()
             && now.len() == self.original.len()
@@ -921,7 +951,7 @@ mod tests {
     #[test]
     fn file_approval_requires_a_current_scoped_diff() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
         let path = root.join("demo.txt");
         std::fs::write(&path, "old\n").unwrap();
         let diff = "@@ -1 +1 @@\n-old\n+new\n";

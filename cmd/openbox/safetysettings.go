@@ -116,6 +116,9 @@ type safetySettingsView struct {
 	ProxySecretEnforce       bool     `json:"proxy_secret_enforce"`
 	ProxySecretEnforceEffect string   `json:"proxy_secret_enforce_effect"`
 	Ignored                  []string `json:"ignored"`
+	// WarnOnlyTools are the installed tools in Personal mode, whose hooks warn
+	// where a check says enforce, unless the managed config locks it there.
+	WarnOnlyTools []string `json:"warn_only_tools,omitempty"`
 }
 
 // safetySettingsMain runs `openbox safety show|preset|set`. All three read
@@ -165,7 +168,7 @@ func safetyShow(args []string, dir string, checks []string, stdout, stderr io.Wr
 	if changes, err := settings.Sync(dir, now); err == nil {
 		hookflow.TraceModeChanges("", "", changes)
 	}
-	s, err := settings.ResolveAt(dir, now)
+	s, err := settings.ResolveInForce(dir, now)
 	if err != nil {
 		fmt.Fprintln(stderr, "safety show:", err)
 		return exitError
@@ -174,6 +177,8 @@ func safetyShow(args []string, dir string, checks []string, stdout, stderr io.Wr
 		PresetSource: safetySourceLabel(s.PresetSource), File: filepath.Join(dir, settings.FileName),
 		FileState: s.FileState, Checks: []safetyCheckView{}, Rules: []safetyRuleNote{}, Ignored: []string{},
 		ProxySecretEnforce: s.ProxySecretEnforce, ProxySecretEnforceEffect: proxySecretEnforceEffect}
+	personal, others := devconfig.PersonalTools()
+	v.WarnOnlyTools = personal
 	cat, err := builtin.Catalogue()
 	if err != nil {
 		fmt.Fprintln(stderr, "safety show:", err)
@@ -231,6 +236,13 @@ func safetyShow(args []string, dir string, checks []string, stdout, stderr io.Wr
 		fmt.Fprintln(tw)
 	}
 	tw.Flush()
+	switch {
+	case devconfig.Personal():
+		fmt.Fprintln(stdout, "note: Personal mode warns and does not block: only a check your administrator locks to enforce blocks here.")
+	case len(personal) > 0 && len(others) > 0:
+		fmt.Fprintf(stdout, "note: these modes apply to %s. %s runs in Personal mode, which warns where a check says enforce, unless your administrator locks it.\n",
+			strings.Join(others, ", "), strings.Join(personal, ", "))
+	}
 	for _, line := range v.Ignored {
 		fmt.Fprintf(stdout, "note: %s\n", line)
 	}
@@ -396,7 +408,7 @@ func safetySetSwitch(key, value, dir string, stdout, stderr io.Writer) int {
 // layer (an environment override that tightens) keeps a different value in
 // force.
 func safetyReportEffective(stdout, stderr io.Writer, dir string, get func(settings.Settings) (string, string), what, wrote string) int {
-	s, err := settings.Resolve(dir)
+	s, err := settings.ResolveInForce(dir, time.Now())
 	if err != nil {
 		fmt.Fprintln(stderr, "safety:", err)
 		return exitError
@@ -404,7 +416,7 @@ func safetyReportEffective(stdout, stderr io.Writer, dir string, get func(settin
 	got, source := get(s)
 	switch {
 	case got == wrote:
-	case wrote == settings.Enforce && got == settings.Monitor && source == settings.SourceFile && devconfig.Standalone():
+	case wrote == settings.Enforce && got == settings.Monitor && source == settings.SourceFile && devconfig.Personal():
 		fmt.Fprintf(stdout, "Note: Personal mode offers Off and Warn only, so %s warns; Block applies in Cloud mode.\n", what)
 	default:
 		fmt.Fprintf(stdout, "Note: %s stays %s while the %s value is in force.\n", what, got, safetySourceLabel(source))

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/check"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/shellcmd"
 )
@@ -1547,7 +1548,7 @@ func gitDiffKeepsNames(dir string, paths []string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), gitDiffTimeout)
 	defer cancel()
 	git := func(args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false"}, args...)...)
+		cmd := gitexec.CommandContext(ctx, args...)
 		cmd.Dir = dir
 		cmd.WaitDelay = 100 * time.Millisecond
 		return cmd.Output()

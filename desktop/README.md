@@ -45,9 +45,9 @@ Use **Personal** and **Organization** for modes, **Protected** for an active age
 
 Use `useDevice()` for “this Mac” or “this PC” and [platform strings](src/platform/strings.ts) for system prompts and keyboard shortcuts. The browser preview follows the browser’s operating system. To check both sets of wording on one computer, open [the Windows simulation](http://127.0.0.1:1430/?data=sim&os=windows) or [the macOS simulation](http://127.0.0.1:1430/?data=sim&os=macos). The same `os` option works with fixtures. It changes the wording only.
 
-In the Windows desktop app, Resources, Vault and Settings → Browser Chats are disabled. Hover or focus a disabled entry to see **Upcoming**. Windows setup skips Vault and goes directly from **First scan** to **Multiplayer**. The [Tauri platform](src/platform/tauri.ts) controls availability separately from preview wording.
+In the Windows desktop app, Resources, Vault and Settings → Browser Chats are disabled. Hover or focus a disabled entry to see **Upcoming**. Windows setup skips Vault and goes directly from **First scan** to **Agent Sync**. The [Tauri platform](src/platform/tauri.ts) controls availability separately from preview wording.
 
-The Multiplayer switch in setup saves the choice for each selected agent, including when only Codex is selected. If a save fails, setup names the affected agents. Toggling again retries those agents.
+The Agent Sync switch in setup saves the choice for each selected agent, including when only Codex is selected. If a save fails, setup names the affected agents. Toggling again retries those agents.
 
 ## Appearance
 
@@ -63,9 +63,9 @@ The webview has no general-purpose shell or filesystem access. Keep checks in th
 
 ## Administrator steps and notifications
 
-1. Startup inspects prerequisites. **Protect My Agents** starts the [native setup transaction](src-tauri/src/setup.rs) after any model confirmation. Personal setup prepares Jev alongside local installation. Organization setup prepares any required Jev model before the first administrator step, which provisions the protected engine and signing key before login. A separate administrator step installs the selected hooks after agent initialization. Interrupted setup uses the saved recovery journal.
+1. Startup inspects prerequisites. **Continue** on **Allow background checks?** starts the [native setup transaction](src-tauri/src/setup.rs) after any model confirmation. Personal setup prepares Jev alongside local installation. Organization setup prepares any required Jev model before the first administrator step, which provisions the protected engine and signing key before login. A separate administrator step installs the selected hooks after agent initialization. Interrupted setup uses the saved recovery journal.
 2. An existing install compares its CLI and helpers with the bundle and preserves a newer compatible runtime. On a configured Mac with active protection, upgrade also repairs a missing resource service. [Startup upgrade](src-tauri/src/startup_upgrade.rs)
-3. Use the [administrator boundary](src-tauri/src/admin.rs) for managed hooks or protected changes. Quitting Desktop leaves protection active. Explicit Pause persists until Resume.
+3. Use the [administrator boundary](src-tauri/src/admin.rs) for managed hooks or protected changes. On macOS a root service installs later check updates without a prompt. Update decision Quitting Desktop leaves protection active. Explicit Pause persists until Resume.
 4. Test [notifications](src-tauri/src/notify.rs), optional analytics and [user-submitted feedback](src-tauri/src/feedback.rs) with their own consent and delivery paths. Browser fixtures do not exercise native prompts.
 
 ## Develop
@@ -163,7 +163,7 @@ These examples use in-memory scenarios. Browser live mode and nested practice
 sessions cannot launch agents.
 
 The native trial uses [runtime qualification](src-tauri/src/workspace/qualification.rs).
-Only verified debug configurations can start a conversation. Muse Code requires
+The macOS and Windows apps can start a conversation with a verified agent installation. Release and debug builds follow the same rule. Muse Code requires
 a verified Meta subscription with Keychain sign-in and no API key override. Check the account and trusted folder before
 starting. The first message is optional. After starting, select a command with
 the arrow keys and Enter or Tab, then press Enter to send. Shift+Enter adds a

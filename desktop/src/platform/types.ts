@@ -36,6 +36,8 @@ export interface PlatformStrings {
     waitingAction: string;
     /** Under the agents, before the prompt: it is asked for once, for every agent ticked. */
     asksOnce: string;
+    /** What the approval allows from then on, or null when every update asks again. */
+    laterUpdates: string | null;
     /** The administrator-owned engine's path. */
     enginePath: string;
     /** Muse Code's row once found: where its hooks go on this system. */
@@ -247,7 +249,7 @@ export interface StartupUpgradeState {
 }
 
 export interface ManagedEngineStatus {
-  state: "unmanaged" | "current" | "available" | "recovery" | "blocked";
+  state: "unmanaged" | "current" | "available" | "updating" | "recovery" | "blocked";
   message: string;
   recovery_impact?: string;
   components?: Array<{ name: string; state: "current" | "stale" | "missing" | "unverified" }>;
@@ -256,6 +258,8 @@ export interface ManagedEngineStatus {
 export interface ManagedEngineBridge {
   status(): Promise<ManagedEngineStatus>;
   reconcile(update: boolean, recover?: boolean): Promise<ManagedEngineStatus>;
+  /** The result of an update that ran in the background. */
+  subscribe?(listener: (status: ManagedEngineStatus) => void): Promise<() => void>;
 }
 
 export interface StartupUpgradeBridge {

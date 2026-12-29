@@ -1,0 +1,10 @@
+{
+  "available": false,
+  "event": "organization_review",
+  "locks": [],
+  "organization": "acme",
+  "reason": "not_supported_by_server",
+  "required_rules": [],
+  "reviewer": null,
+  "schema_version": 1
+}

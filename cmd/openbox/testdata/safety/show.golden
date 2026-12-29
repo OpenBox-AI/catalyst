@@ -18,6 +18,7 @@ cloud_production            off      preset
 database_destruction        off      preset
 infrastructure_destruction  off      preset
 kubernetes_production       off      preset
+note: Personal mode warns and does not block: only a check your administrator locks to enforce blocks here.
 
 Change with: openbox safety preset relaxed|recommended|lockdown, openbox safety set <check> off|monitor|enforce,
 openbox safety set enabled|earned on|off. A value that lowers protection counts only when set this way,

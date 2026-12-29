@@ -169,9 +169,12 @@ impl Host {
         if path != t.path {
             return Err(Reason::ProjectChanged);
         }
-        let now = r
+        let mut now = r
             .inspect(t.provider, &path, t.session_ref.as_deref())
             .await?;
+        // The chat keeps the environment it started with. Only the login PATH can
+        // differ later, when a slow shell answers a second try.
+        now.env.clone_from(&t.profile.env);
         now.validate(&path, t.session_ref.as_deref())?;
         if now.agent_version != t.profile.agent_version
             || now.source != t.profile.source

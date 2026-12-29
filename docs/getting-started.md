@@ -29,7 +29,8 @@ repository that has a line break in a worktree path.
 3. When you see **Signed in · Ready**, choose a model under **AI check**.
    Review **What is sent?**, then choose **Turn on Catalyst**.
 4. Review **Allow background checks?** and choose **Continue**. Complete
-   the system prompt. Initial setup can download a local Jev model.
+   the system prompt. App analytics start on. To turn them off, open
+   **Settings → Privacy → Share app analytics**. Initial setup can download a local Jev model.
 5. Check **Agents** for **Checks on**, then start a fresh chat in your coding
    tool and look for it in **Overview → Recent chats**.
    [Try a first session](user-guide.md#set-up-and-verify-your-first-session)
@@ -55,22 +56,29 @@ of those builds to a newer RC, install it once from
 
 Reopen Desktop yourself. On a configured Mac with active protection, an update
 installs the resource service if it was missing. A paused setup stays paused.
-If launch reports **Reopen OpenBox Outside the Agent**, quit and launch from
+If launch reports **Reopen Catalyst yourself**, quit and launch from
 the Dock or Finder. Follow the recovery message if a background check times out.
 
-In **Agents**, choose **Update Protection** if offered.
-Compatible updates retain approvals and authenticated rule modes. **Recover
-Protection** can replace the macOS approval key. Read the impact before
+On a Mac, Catalyst updates its checks in the background after you approve this
+once. If it asks, choose **Update checks** and enter your Mac password. It asks
+when the [browser relay](operations.md#the-relay-is-optional-macos) is on, or
+when its service is turned off in **System Settings → Login Items & Extensions**.
+Turn the relay off before you choose **Update checks**.
+
+**Agents → Catalyst background service** shows the result. On Windows, approve
+each update there. Compatible updates retain approvals and authenticated rule modes.
+
+**Repair checks** can replace the macOS approval key. Read the impact before
 approving and re-confirm affected approvals or rule modes afterward. For
 interrupted recovery, reopen the same build. If asked for a signed package,
 install a trusted signed release. Verify a fresh session after the card
 shows **Up to date**.
 
-On Windows, if the Codex row offers **Protect** after an update, select it
+On Windows, if the Codex row offers **Set up** after an update, select it
 and approve the administrator prompt. This replaces older hook commands that
-can open a console for each Codex event. Choose **Verify Protection → Start
-Bundled Session** to confirm that Codex sends a fresh event. To see when each
-hook ran, open a recorded session’s **Timeline → Raw Trace** and inspect a
+can open a console for each Codex event. Choose **Verify → Use
+Catalyst’s copy** to confirm that Codex sends a fresh event. To see when each
+hook ran, open a recorded session’s **Timeline → Technical log** and inspect a
 `hook.in` row for its event type and timestamp. Codex hooks also run when
 Windows PowerShell is locked to Constrained Language mode. Only in that mode
 does a missing Catalyst engine let Codex tool calls through instead of
@@ -79,8 +87,22 @@ blocking them.
 ### Windows: install for all users
 
 Windows may show **Unknown publisher** for a self-signed installer. Before
-granting administrator access, verify the signing certificate's SHA-256
-fingerprint with your administrator or the publisher through a trusted channel.
+granting administrator access, compare the signing certificate's SHA-256
+fingerprint with the one below. It applies to v0.3.2 and stays the same until
+a release announces a new certificate.
+
+```text
+14:7B:14:07:98:2F:9B:6C:87:4D:5F:71:16:8D:2F:E3:74:69:A8:E9:B8:60:41:CC:41:4D:A2:04:B1:3B:5B:8B
+```
+
+In PowerShell, this prints the installer's fingerprint without the colons.
+
+```powershell
+(Get-AuthenticodeSignature .\OpenBox_0.3.2_windows-x64-setup.exe).SignerCertificate.GetCertHashString('SHA256')
+```
+
+If they differ, do not run the installer. If you got this page and the installer
+from the same place, confirm the fingerprint with your administrator too.
 Catalyst checks the pinned signer without installing a Windows root certificate.
 
 The Windows installer installs the Catalyst app for every account on the
@@ -164,16 +186,18 @@ export PATH="$HOME/.local/bin:$PATH"
 
 **Linux and standalone macOS releases.** Install GitHub CLI independently
 with support for `gh release verify` and `gh release verify-asset`. Authenticate
-to github.com if needed. Choose an immutable release whose release notes
-confirm installer attestation checks and Mac CLI signing. Earlier installers
-(including v0.3.0-rc.11) do not enforce these checks. Enter the chosen tag
-when prompted. The following commands verify the installer before running it.
+to github.com if needed. Choose the [immutable v0.3.2 release](https://github.com/OpenBox-AI/catalyst/releases/tag/v0.3.2)
+or a later immutable release that retains the same installer checks. Earlier
+installers, including v0.3.0-rc.11, lack these checks. In Bash or zsh, paste
+the following block and enter the tag when prompted. The commands verify the
+installer before running it.
 
 ```bash
 (
   set -eu
   repo=github.com/OpenBox-AI/catalyst
-  read -r -p "Release tag (vX.Y.Z): " tag </dev/tty
+  printf '%s' 'Release tag (vX.Y.Z) ' >&2
+  IFS= read -r tag </dev/tty
   [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || exit 1
   gh release verify "$tag" --repo "$repo"
   work=$(mktemp -d)
@@ -222,8 +246,9 @@ the administrator prompt. If your organization requires MFA, complete the
 additional browser login on the same machine.
 
 If the Terminal CLI needs Jev-Style files that are missing beside it,
-setup checks the standard Desktop installation in `/Applications/OpenBox.app`
-on macOS or `OpenBox Desktop` under Program Files on Windows. It uses that
+setup checks `/Applications/Catalyst.app` on macOS, followed by the older
+`/Applications/OpenBox.app` location. On Windows it checks `OpenBox Desktop`
+under Program Files. It uses that
 package only when the two CLI files match byte for byte. If setup reports a
 missing matching bundle, run setup from the installed app.
 
@@ -266,7 +291,7 @@ command printed by `install.sh` for the CLI it installed. A rebuilt development
 engine has a different identity. A plain `go build` does not supply the
 hardened signed engine and confirmation helper.
 
-For a development **Desktop** build, use **Recover Protection** when offered.
+For a development **Desktop** build, use **Repair checks** when offered.
 If the outgoing engine cannot transfer authenticated rule choices, Desktop
 stops before replacing it. Keep the installed engine or use a compatible
 signed build. Deliberately re-enrolling with a new key invalidates old

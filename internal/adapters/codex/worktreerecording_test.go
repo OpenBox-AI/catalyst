@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 )
 
 func codexWorktree(t *testing.T, home string) string {
@@ -89,7 +91,7 @@ func TestVerifiedCodexWorktree(t *testing.T) {
 			t.Errorf("accepted unverified directory %q", dir)
 		}
 	}
-	t.Setenv("PATH", t.TempDir())
+	t.Cleanup(gitexec.SetForTest(filepath.Join(t.TempDir(), "git")))
 	if verifiedCodexWorktree(root) {
 		t.Error("accepted checkout with unavailable Git")
 	}

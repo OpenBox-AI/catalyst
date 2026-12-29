@@ -18,7 +18,11 @@ These files are plaintext. Muse keeps its own provider credentials separately.
 ### What protects them
 
 On macOS and Linux the files have owner-only permissions. Any process running as
-you, including your coding agent, can read them. On Windows the Unix mode bits
+you can read them. Catalyst's hooks refuse a governed agent's file tool or shell
+command that names one of these files, searches the Catalyst home, or copies a
+folder that holds it. A search of a folder above it is allowed and can show them.
+That is a check of what the call says, not isolation: a program the
+agent runs can still work out the path and read them. On Windows the Unix mode bits
 do not provide equivalent isolation. Protect backups as well as the live files.
 A signed event establishes possession of a key, not who controlled the account.
 
@@ -45,10 +49,10 @@ follow the [re-enrollment steps](../deployments/managed/README.md#organization-d
 Existing credentials stay offline until the deployment can be verified.
 
 Exporting a URL alone cannot redirect a stored identity. On an enrolled
-account, managed hooks also ignore an exported identity, a moved
-`OPENBOX_HOME` and moved state folders. An administrator can
+account, and on one with a personal install, managed hooks also ignore an
+exported identity, a moved `OPENBOX_HOME` and moved state folders. An administrator can
 [allow them](../deployments/managed/README.md#environment-overrides). Without a stored
-enrollment, a complete CI identity provides its own agent ID, API key and
+install, a complete CI identity provides its own agent ID, API key and
 workload signing key. It can affect **every** connected tool. Keep it scoped to the intended job. The saved
 login is read only from the organization-level file. Never paste its value into a
 command, issue, transcript or diagnostic report.

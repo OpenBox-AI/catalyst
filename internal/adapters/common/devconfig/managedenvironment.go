@@ -6,15 +6,15 @@ import (
 	"strings"
 )
 
-// The administrator-owned engine answers for an organization, but the agent
-// it governs chooses the environment it starts in: a project's own settings
-// can set variables for every hook. So on an account that is enrolled, that
-// engine takes its home, its identity and the folders its decisions are kept
+// A hook answers for the account, but the agent it governs chooses the
+// environment it starts in: a project's own settings can set variables for
+// every hook. So on an account with an install, the administrator-owned
+// engine, and any released engine a user-level hook runs, takes its home, its identity and the folders its decisions are kept
 // in from the account, never from the environment. An administrator who needs
 // the environment to decide says so in the managed config
 // (allow_environment_override).
 
-// pinnedEnv are the variables that would move an enrolled hook to another
+// pinnedEnv are the variables that would move a pinned hook to another
 // identity, deployment or mode, or its enforcement state to another folder.
 // The certificate variables are here because Go replaces the system's trusted
 // certificates with theirs on every system: with a proxy, that would let a
@@ -96,6 +96,23 @@ func Enrolled(home string) bool {
 	return false
 }
 
+// personalInstall reports whether home holds a personal (standalone) install
+// for any tool. It has no enrollment to lose, but its self-protection, rules,
+// halts and safety settings are kept in that home all the same.
+func personalInstall(home string) bool {
+	for _, tool := range ManagedProviders() {
+		cfg, err := Load(filepath.Join(home, tool, "dev.json"))
+		if err == nil && strings.EqualFold(strings.TrimSpace(cfg.Mode), ModeStandalone) {
+			return true
+		}
+	}
+	return false
+}
+
+// installed reports whether home holds an install a managed hook must keep:
+// an enrollment or a personal install.
+func installed(home string) bool { return Enrolled(home) || personalInstall(home) }
+
 // EnvironmentOverrideAllowed reports the administrator's setting that lets the
 // environment choose a managed hook's home, identity and state folders. It
 // counts only in the managed config, which only an administrator can write.
@@ -123,18 +140,26 @@ func OrganizationGoverns() bool {
 	return err != nil || Enrolled(filepath.Join(account, ".openbox"))
 }
 
-// PinManagedEnvironment makes the administrator-owned engine use the
-// account's own enrollment, and reports whether it did. home is the directory
+// followsAccount reports whether this engine, run as a hook, takes its install
+// from the account and not from the environment. Every released engine does,
+// wherever it is: Muse on macOS and Linux has no administrator-owned hooks, so
+// it runs the developer's copy, as a hook left by an earlier release does. A
+// development build outside the administrator's folder keeps the environment,
+// which is how contributors and tests give it a home of its own.
+func followsAccount() bool { return RunningAdminEngine() || ReleaseBuild() }
+
+// PinManagedEnvironment makes a hook's engine use the account's own install,
+// and reports whether it did. home is the directory
 // the managed command names (--home), "" for none. It clears pinnedEnv and
 // sets OPENBOX_HOME in this process's environment, and must run before
-// anything reads a path. It does nothing in any other binary, on an account
-// with no enrollment, or where the administrator allows the override.
+// anything reads a path. It does nothing in a development build, on an account
+// with no install, or where the administrator allows the override.
 //
 // HOME, USERPROFILE, APPDATA and XDG_CONFIG_HOME keep the values they came
 // with: the agent's shell expands ~ from them, and the checks must read a
 // command the way that shell will.
 func PinManagedEnvironment(home string) bool {
-	if !RunningAdminEngine() || EnvironmentOverrideAllowed() {
+	if !followsAccount() || EnvironmentOverrideAllowed() {
 		return false
 	}
 	account, err := AccountHome()
@@ -144,7 +169,7 @@ func PinManagedEnvironment(home string) bool {
 	if home == "" {
 		home = filepath.Join(account, ".openbox")
 	}
-	if !Enrolled(home) {
+	if !installed(home) {
 		return false
 	}
 	accountPin.suppliedHome = os.Getenv(EnvHome)
@@ -163,7 +188,7 @@ func PinManagedEnvironment(home string) bool {
 }
 
 // ManagedHookVariables are the variables a managed hook ignores on an
-// enrolled account.
+// account with an install.
 func ManagedHookVariables() []string { return append([]string{EnvHome}, pinnedEnv...) }
 
 // environmentOverrides says what the environment of this process would do to
@@ -182,7 +207,10 @@ func environmentOverrides() []string {
 	}
 	home := filepath.Join(account, ".openbox")
 	if Enrolled(home) {
-		out = append(out, enrolledNetworkNotes(home, account)...)
+		out = append(out, proxyNotes()...)
+	}
+	if installed(home) {
+		out = append(out, configFolderNotes(home, account)...)
 	}
 	if env, err := os.UserHomeDir(); err == nil && CanonicalPath(env) != CanonicalPath(account) {
 		set = append(set, "the home directory variable")
@@ -202,17 +230,20 @@ func environmentOverrides() []string {
 		return out
 	case Enrolled(home):
 		return append(out, "set here and ignored by managed hooks, because this account is enrolled: "+names)
+	case personalInstall(home):
+		return append(out, "set here and ignored by managed hooks, because this account has a personal install: "+names)
 	case Enrolled(suppliedOrDefaultHome()):
 		return []string{"the enrollment is only in the home the environment names, so managed hooks follow: " + names + "; lock mode, base_url and backend_url in the managed config"}
+	case personalInstall(suppliedOrDefaultHome()):
+		return []string{"the personal install is only in the home the environment names, so managed hooks follow: " + names + "; run `openbox init` without OPENBOX_HOME to keep them on this account"}
 	case explicitWorkload():
 		return []string{"set here and followed by managed hooks, because this account has no stored enrollment: " + names}
 	}
 	return nil
 }
 
-// enrolledNetworkNotes names what an enrolled account's hooks do with the
-// proxy and with a moved config folder.
-func enrolledNetworkNotes(home, account string) (out []string) {
+// proxyNotes names what an enrolled account's hooks do with the proxy.
+func proxyNotes() (out []string) {
 	var proxies []string
 	for _, name := range proxyEnv {
 		if strings.TrimSpace(os.Getenv(name)) != "" {
@@ -222,6 +253,12 @@ func enrolledNetworkNotes(home, account string) (out []string) {
 	if len(proxies) > 0 {
 		out = append(out, "set here and followed by managed hooks: "+strings.Join(proxies, ", ")+"; the proxy can stop a policy check, which then denies, but cannot read one")
 	}
+	return out
+}
+
+// configFolderNotes names a config folder the environment moved and the
+// account's managed hooks do not use.
+func configFolderNotes(home, account string) (out []string) {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
 		uses := recordedConfigFolder(home)
 		if uses == "" {

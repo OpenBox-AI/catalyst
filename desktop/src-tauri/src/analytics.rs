@@ -1,5 +1,5 @@
-//! Usage analytics, sent only with the developer's consent. The answer is
-//! the CLI's (`openbox analytics enable|disable`, kept in
+//! Usage analytics. Setup turns them on and says so; Settings turns them off
+//! at any time, and setup never turns them back on. The answer is the CLI's (`openbox analytics enable|disable`, kept in
 //! `analytics-consent.json` in the OpenBox home); this module reads that file
 //! itself each time it takes or sends an event, so a "no" given anywhere,
 //! the terminal included, stops the next send and drops what was waiting.
@@ -71,6 +71,23 @@ struct State {
 /// `analytics-consent.json` in the OpenBox home.
 pub fn consent_path(openbox_home: Option<String>, home: Option<PathBuf>) -> Option<PathBuf> {
     Some(crate::install::openbox_home(openbox_home, home)?.join("analytics-consent.json"))
+}
+
+/// What setup records for sharing. It asks for sharing by default, but someone
+/// who turned it off keeps that answer when they set Catalyst up again. A record
+/// that exists but cannot be read counts as off.
+pub fn setup_share(requested: bool, consent: Option<PathBuf>) -> bool {
+    #[derive(Deserialize)]
+    struct Record {
+        consent: String,
+    }
+    let Some(path) = consent.filter(|_| requested) else {
+        return false;
+    };
+    match std::fs::read(path) {
+        Ok(raw) => serde_json::from_slice::<Record>(&raw).is_ok_and(|r| r.consent == "granted"),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 
 fn grant_time(path: &Path) -> Option<String> {
@@ -359,13 +376,14 @@ impl Analytics {
         if waiting.is_empty() {
             return;
         }
-        let mut waiting = waiting.into_iter();
+        let mut waiting = std::collections::VecDeque::from(waiting);
         let id = self.install_id(&grant);
-        while waiting.len() > 0 {
+        let mut size = BATCH_SIZE;
+        while !waiting.is_empty() {
             if self.with_consent(|_, stamp| stamp == grant) != Some(true) {
                 return;
             }
-            let mut chunk: Vec<_> = waiting.by_ref().take(BATCH_SIZE).collect();
+            let mut chunk: Vec<_> = waiting.drain(..size.min(waiting.len())).collect();
             let events: Vec<_> = chunk.iter().map(|(event, _)| event).collect();
             let body = serde_json::json!({
                 "schema_version": 1, "install_id": id, "app_version": version, "events": events,
@@ -376,6 +394,27 @@ impl Analytics {
                 .send()
                 .await
                 .and_then(|response| response.error_for_status());
+            // The receiver refuses a whole batch for one event it does not know,
+            // such as a screen newer than itself. Narrow it down to that event
+            // and drop it, so it cannot hold back everything after it.
+            let refused =
+                matches!(&sent, Err(e) if e.status() == Some(reqwest::StatusCode::BAD_REQUEST));
+            if refused && chunk.len() > 1 {
+                size = chunk.len().div_ceil(2);
+                chunk.extend(waiting);
+                waiting = chunk.into();
+                continue;
+            }
+            if refused {
+                eprintln!(
+                    "openbox-desktop: the analytics receiver refused an event; it was dropped"
+                );
+                if let Some((_, Some(path))) = chunk.pop() {
+                    let _ = std::fs::remove_file(path);
+                }
+                size = BATCH_SIZE;
+                continue;
+            }
             if let Err(error) = sent {
                 eprintln!(
                     "openbox-desktop: analytics delivery failed ({:?}), will retry",
@@ -581,6 +620,90 @@ mod tests {
             assert_eq!(grant_time(&path).is_some(), want, "{record}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn setup_shares_by_default_but_keeps_an_earlier_no() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("analytics-consent.json");
+        assert!(setup_share(true, Some(path.clone())), "a fresh machine");
+        assert!(!setup_share(false, Some(path.clone())));
+        assert!(!setup_share(true, None), "no usable OpenBox home");
+        for (record, want) in [
+            (r#"{"consent":"granted"}"#, true),
+            (r#"{"consent":"declined"}"#, false),
+            ("not json", false),
+        ] {
+            std::fs::write(&path, record).unwrap();
+            assert_eq!(setup_share(true, Some(path.clone())), want, "{record}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_event_is_dropped_without_holding_back_the_others() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let endpoint = format!("http://{}/e", listener.local_addr().unwrap());
+        let accepted = std::sync::Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        let seen = accepted.clone();
+        // Like the backend, refuses the whole batch for one screen it does not know.
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut raw = Vec::new();
+                let body = loop {
+                    let mut buf = [0; 4096];
+                    let n = socket.read(&mut buf).await.unwrap();
+                    assert_ne!(n, 0, "the request ended early");
+                    raw.extend_from_slice(&buf[..n]);
+                    let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+                        continue;
+                    };
+                    if let Ok(body) = serde_json::from_slice::<serde_json::Value>(&raw[end + 4..]) {
+                        break body;
+                    }
+                };
+                let events = body["events"].as_array().unwrap().clone();
+                let status = if events.iter().any(|e| e["props"]["screen"] == "vault") {
+                    "400 Bad Request"
+                } else {
+                    lock(&seen).extend(events);
+                    "204 No Content"
+                };
+                let reply =
+                    format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                socket.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let a = Analytics {
+            endpoint: tauri::Url::parse(&endpoint).unwrap(),
+            consent: dir.path().join("consent.json"),
+            data_dir: dir.path().to_owned(),
+            pending: Mutex::default(),
+            delivery: tokio::sync::Mutex::new(()),
+        };
+        std::fs::write(
+            &a.consent,
+            r#"{"consent":"granted","disclosure_version":2,"decided_at":"2026-12-01T00:00:00Z"}"#,
+        )
+        .unwrap();
+        for i in 0..40 {
+            let screen = if i == 7 || i == 30 { "vault" } else { "rules" };
+            a.queue(accept("screen_viewed", props(&[("screen", screen)]), 50_000 + i).unwrap());
+        }
+        let client = crate::net::client(Duration::from_secs(3)).unwrap();
+        a.flush(&client, "0.1.1").await;
+        server.abort();
+        assert!(lock(&a.pending).events.is_empty());
+        let times: Vec<_> = lock(&accepted)
+            .iter()
+            .map(|e| e["at"].as_u64().unwrap() - 50_000)
+            .collect();
+        let want: Vec<_> = (0..40).filter(|i| *i != 7 && *i != 30).collect();
+        assert_eq!(times, want, "each accepted once, in order");
     }
 
     #[test]

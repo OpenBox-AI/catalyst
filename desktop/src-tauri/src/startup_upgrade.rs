@@ -16,8 +16,10 @@ use tokio::time::Instant;
 use crate::{install, setup, store};
 
 const EVENT: &str = "openbox://startup-upgrade";
+const ENGINE_EVENT: &str = "openbox://managed-engine";
 const PENDING: &str = "desktop-upgrade-pending.json";
 const PREPARING_PROTECTION: &str = "preparing_protection";
+const UPDATING: &str = "updating";
 const STARTUP_LIMIT: Duration = Duration::from_secs(60);
 const STARTUP_TIMEOUT: &str = "startup_timeout";
 const USE_NEWER_APP: &str =
@@ -85,6 +87,7 @@ pub struct StartupUpgrade {
     managed_engine: Mutex<ManagedEngineStatus>,
     serial: Arc<tokio::sync::Mutex<()>>,
     closing: AtomicBool,
+    quit: tokio::sync::Notify,
     jev_started: AtomicBool,
 }
 
@@ -118,6 +121,61 @@ impl ManagedEngineStatus {
             message,
             ..Self::default()
         }
+    }
+
+    /// Marks an update the app tries by itself, before a window can offer it.
+    /// Only macOS has the service that installs it without a prompt.
+    fn begin_background_update(&mut self, macos: bool) -> bool {
+        let begin = macos && self.state == "available";
+        if begin {
+            self.state = UPDATING.into();
+            self.message = "Updating Catalyst’s checks…".into();
+        }
+        begin
+    }
+}
+
+/// Lets the root service install newer checks after the workspace opens. When
+/// it can't, the status goes back to an update the developer approves.
+async fn update_in_background(app: AppHandle) {
+    let state = app.state::<StartupUpgrade>();
+    let _serial = state.serial.lock().await;
+    // Shared: the workspace is already open and reads its data meanwhile. This
+    // still keeps out setup, restore and uninstall.
+    let operation = setup::wait_ordinary_operation(&app).await;
+    if state.closing.load(Ordering::SeqCst)
+        || state.managed_engine.lock().unwrap().state != UPDATING
+    {
+        return;
+    }
+    let ready = operation.is_ok()
+        && !setup::recovery_pending(&app)
+        && crate::backup::recovery_allows_operation(&app);
+    let updated = if ready {
+        // The root service finishes or rolls back by itself, so quitting does
+        // not wait for its answer.
+        let Some(answer) = state
+            .until_quit(setup::auto_update_managed_engine(&app))
+            .await
+        else {
+            return;
+        };
+        answer
+            .and_then(|value| serde_json::from_value(value).map_err(|error| error.to_string()))
+            .ok()
+    } else {
+        None
+    };
+    let status = match updated {
+        Some(status) => status,
+        None => inspect_managed_engine(&app)
+            .await
+            .unwrap_or_else(ManagedEngineStatus::blocked),
+    };
+    *state.managed_engine.lock().unwrap() = status.clone();
+    let _ = app.emit(ENGINE_EVENT, &status);
+    if status.state == "current" {
+        warm_jev_once(&app);
     }
 }
 
@@ -218,6 +276,7 @@ pub(crate) fn busy(app: &AppHandle) -> bool {
 pub(crate) async fn shutdown(app: &AppHandle) {
     let state = app.state::<StartupUpgrade>();
     state.closing.store(true, Ordering::SeqCst);
+    state.quit.notify_one();
     let _operation = state.serial.lock().await;
 }
 
@@ -246,9 +305,12 @@ pub(crate) async fn prepare_workspace(app: &AppHandle, retry: bool) -> Status {
             }
         })
         .await;
-        let (status, engine) = outcome.unwrap_or_else(|| (Status::timed_out(false), None));
+        let (status, mut engine) = outcome.unwrap_or_else(|| (Status::timed_out(false), None));
         let resume = engine.is_some();
         let current = engine.as_ref().is_some_and(|e| e.state == "current");
+        let update = engine
+            .as_mut()
+            .is_some_and(|e| e.begin_background_update(cfg!(target_os = "macos")));
         if let Some(engine) = engine {
             *app.state::<StartupUpgrade>().managed_engine.lock().unwrap() = engine;
         }
@@ -265,7 +327,15 @@ pub(crate) async fn prepare_workspace(app: &AppHandle, retry: bool) -> Status {
         if current {
             warm_jev_once(app);
         }
-        if resume {
+        if update {
+            // Automatic resume needs the setup gate alone. Waiting for it
+            // behind the update would block every read of the workspace.
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                crate::protection::startup(&app).await;
+                update_in_background(app).await;
+            });
+        } else if resume {
             crate::protection::ready_to_inspect(app);
         }
         if let Some(send) = send {
@@ -278,6 +348,14 @@ pub(crate) async fn prepare_workspace(app: &AppHandle, retry: bool) -> Status {
 }
 
 impl StartupUpgrade {
+    /// The result of `work`, or None as soon as Catalyst quits.
+    async fn until_quit<T>(&self, work: impl std::future::Future<Output = T>) -> Option<T> {
+        tokio::select! {
+            result = work => Some(result),
+            _ = self.quit.notified() => None,
+        }
+    }
+
     fn claim_jev_start(&self, setup_ready: bool) -> bool {
         setup_ready
             && self.status.lock().unwrap().phase == "ready"
@@ -1102,6 +1180,33 @@ mod tests {
         .await;
         assert!(outcome.unwrap().helper_ready());
         assert_eq!(Instant::now() - start, Duration::from_secs(2));
+    }
+
+    #[test]
+    fn only_an_available_update_on_macos_starts_in_the_background() {
+        for (state, macos, begins) in [
+            ("available", true, true),
+            ("available", false, false),
+            ("recovery", true, false),
+            ("blocked", true, false),
+            ("current", true, false),
+            ("unmanaged", true, false),
+        ] {
+            let mut status = ManagedEngineStatus {
+                state: state.into(),
+                ..ManagedEngineStatus::default()
+            };
+            assert_eq!(status.begin_background_update(macos), begins, "{state}");
+            assert_eq!(status.state, if begins { UPDATING } else { state });
+        }
+    }
+
+    #[tokio::test]
+    async fn quitting_stops_waiting_for_a_background_update() {
+        let state = StartupUpgrade::default();
+        assert_eq!(state.until_quit(async { 1 }).await, Some(1));
+        state.quit.notify_one();
+        assert_eq!(state.until_quit(std::future::pending::<u8>()).await, None);
     }
 
     #[test]

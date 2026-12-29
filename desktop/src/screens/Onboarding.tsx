@@ -25,6 +25,7 @@ import { useSetupPrerequisites } from "./setup-prerequisites";
 import { AdminStepFailure, WhatChanges, adminFailureKind, adminStepDetailOf } from "./AdminStep";
 import { SetupRollbackNote } from "./SetupRollback";
 import { requestStart } from "./workspace/start-request";
+import { ANALYTICS_NOTICE } from "./Analytics";
 import { OpenInTerminal } from "./open-agent";
 import { AgentNotSupported, useAgentSupport } from "./workspace/support";
 import { SUGGESTIONS } from "./workspace/NewSession";
@@ -43,7 +44,7 @@ const https = (value: string) => {
 };
 
 /** Choices remain in memory; native owns installation and recovery after Turn on Catalyst. */
-export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSettings, initialStep = "welcome", initialMode = "standalone", initialOrganization = "", initialAnalytics = false, onBackFromAgents }: {
+export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSettings, initialStep = "welcome", initialMode = "standalone", initialOrganization = "", initialAnalytics = true, onBackFromAgents }: {
   discovery?: ReturnType<typeof useSetupPrerequisites>;
   onFinish: (section: Section | undefined, mode: OnboardingMode) => void;
   onUninstall?: () => void;
@@ -65,7 +66,7 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
   const [choice, setChoice] = useState<string | null>(null);
   // On unless turned off: being told when an agent waits on you is most of what OpenBox is for.
   const [notifications] = useState(true);
-  // Analytics is not asked in setup: it is one switch in Settings, off unless already granted.
+  // On unless turned off in Settings: setup says so instead of asking, and native setup keeps an earlier "off".
   const [analytics] = useState(initialAnalytics);
   const [organization, setOrganization] = useState(initialOrganization);
   const [selfHosted, setSelfHosted] = useState(false);
@@ -410,8 +411,8 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
                 </Select>
               </div>
               <p className="text-xs text-muted-foreground">
-                Uses your {plan} plan. {mode === "org" ? "Your organization sees what your agents try to do and what Catalyst decided." : `History stays on this ${platform.strings.device}.`}{" "}
-                <Explain question="What is sent?" className="text-xs" wide><WhatIsSent provider={plan} organization={mode === "org"} /></Explain>
+                Uses your {plan} plan. {mode === "org" ? "Your organization sees what your agents try to do and what Catalyst decided." : `Prompts, replies and commands are saved on this ${platform.strings.device}, unencrypted.`}{" "}
+                <Explain question="What is sent?" className="text-xs" wide><WhatIsSent provider={plan} organization={mode === "org"} analytics={analytics} /></Explain>
               </p>
               {/* A chosen agent with no model to offer says why here, in the Model section, not as a row of its own. */}
               {unmodelled.map((t) => (
@@ -454,6 +455,7 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
         {requiresModelCheck && !modelConfirmed && <Card>{modelCheck.row}</Card>}
         <ErrorNote title="Setup couldn’t start" message={error} />
         <p className="text-sm"><Explain question={`What changes on this ${platform.strings.device}?`}><WhatChanges agents={agentNames} /></Explain></p>
+        {analytics && <Note className="text-xs">{ANALYTICS_NOTICE}</Note>}
         {uninstall}
       </SetupPage>
     );
@@ -575,7 +577,7 @@ const asWorkspaceProvider = (provider: string) => (["claude-code", "codex", "mus
  * changed, as declining the prompt would. Why? explains what the access is for.
  */
 function AdminAccessDialog({ phase, onAnswer }: { phase: "hooks" | "enrollment"; onAnswer: (allow: boolean) => void }) {
-  const { device } = useApp().platform.strings;
+  const { device, adminStep } = useApp().platform.strings;
   const system = device === "Mac" ? "macOS" : "Windows";
   const [answered, setAnswered] = useState(false);
   const answer = (allow: boolean) => { setAnswered(true); onAnswer(allow); };
@@ -590,6 +592,7 @@ function AdminAccessDialog({ phase, onAnswer }: { phase: "hooks" | "enrollment";
           ? `To connect to your organization securely, Catalyst needs an administrator’s approval on this ${device}.`
           : `The local checks are ready. To finish turning on Catalyst, it needs an administrator’s approval on this ${device}.`}{" "}
           {system} asks for your password when you choose Continue.</p>
+        {adminStep.laterUpdates && <p>{adminStep.laterUpdates}</p>}
         <p><Explain question="Why does Catalyst need administrator access?" wide>
           <p>Catalyst’s checks are installed where only an administrator can change them, so an agent can’t switch them off or edit them while it works.</p>
           <WhatChanges />

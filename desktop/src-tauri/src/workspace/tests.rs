@@ -195,7 +195,7 @@ async fn refusal_and_changed_disclosures_never_spawn() {
 async fn resume_requires_matching_exclusive_evidence() {
     let (h, dir, key) = setup();
     let mut p = profile();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     let b = Binding {
         session_ref: "ref".into(),
         thread: "thread".into(),

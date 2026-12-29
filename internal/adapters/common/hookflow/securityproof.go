@@ -316,6 +316,17 @@ func appendProofs(ctx context.Context, in RuntimeATRInput, out *RuntimeATRDecisi
 		out.proofModes[f.Check] = in.pass.input.Modes[f.Check].Mode
 		out.proofs = append(out.proofs, f)
 	}
+	// The region can make the pause itself exact, or leave only an
+	// advisory effect. Neither settles its scope under a reporting task.
+	// An existing uncertain effect already routes to the same judge.
+	if in.catalyst && !out.proofGap && len(out.proofs) == 1 && in.mode != settings.Off {
+		if question, ok := assemble.AuditScopeQuestion(out.proofs[0]); ok {
+			if _, fact := verifiedActionContext(ctx, in, out); fact != nil {
+				out.inspectionFact = fact
+				in.pass.add(question)
+			}
+		}
+	}
 }
 
 func (d RuntimeATRDecision) proofHits() []safetyHit {

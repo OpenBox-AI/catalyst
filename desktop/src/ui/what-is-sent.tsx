@@ -4,11 +4,12 @@ import { Button } from "./controls";
 import { Modal } from "./parts";
 
 /**
- * What is sent, in three rows: what the model provider receives, what happens on this device, and
- * what reaches an organization. The same rows sit under setup's "What gets sent?" and in Settings ›
- * Privacy's "What is sent?" dialog, so the two can never say different things. `provider` names the
+ * What is sent, in rows: what the model provider receives, what happens on this device, what app
+ * analytics count while they are on, and what reaches an organization. The same rows sit under
+ * setup's "What gets sent?" and in Settings › Privacy's "What is sent?" dialog, so the two can never say different things. `provider` names the
  * model the checks use; `organization` is true once an organization receives activity; `analytics`
- * is whether anonymous app analytics are on.
+ * is whether app analytics are shared. Saving and sending chat content are on by default
+ * (devconfig.ResolveContentCapture), so these rows say what turning them off changes.
  */
 export function WhatIsSent({ provider, organization = false, analytics = false }: { provider: string; organization?: boolean; analytics?: boolean }) {
   const { device } = useApp().platform.strings;
@@ -20,10 +21,11 @@ export function WhatIsSent({ provider, organization = false, analytics = false }
       />
       <SettingsItem
         title={`On this ${device}`}
-        description={`Jev, a model downloaded to this ${device}, helps check actions. Records on this ${device} aren’t encrypted. Saving full chat content is off.${analytics ? " Anonymous app analytics are shared: which screens are used, never your code or prompts." : ""}`}
+        description={`Jev, a model downloaded to this ${device}, helps check actions. Prompts, replies, commands and file text are saved here unless you turn off Save chat content in Settings › Privacy. Saved records and command line sign-ins aren’t encrypted.`}
       />
+      {analytics && <SettingsItem title="App analytics" description="OpenBox receives counts of the screens and features you use through Google Analytics, under a random ID for this install. Never your code, prompts or file names. Turn it off in Settings → Privacy." />}
       {organization ? (
-        <SettingsItem title="Your organization" description="Your organization may receive account details, tool names, operations and file paths even when optional reporting is off. If you turn on Send prompts and command text, your code, prompts and commands may also be shared, sometimes in full." />
+        <SettingsItem title="Your organization" description="Your organization may receive account details, tool names, operations and file paths even when optional reporting is off. Unless you turn off Send prompts and command text, your code, prompts and commands are also shared, sometimes in full." />
       ) : (
         <SettingsItem title="Personal use" description="Your history isn’t sent to OpenBox. Your agent still talks to its own AI provider as usual." />
       )}

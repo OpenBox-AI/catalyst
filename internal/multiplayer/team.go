@@ -267,9 +267,9 @@ func TeamNote(team []Teammate, quote QuoteFunc, now time.Time) (note, fingerprin
 	var b, fp strings.Builder
 	n := len(sorted)
 	if n == 1 {
-		b.WriteString("OpenBox Multiplayer: 1 teammate's session is working in this repository.")
+		b.WriteString("OpenBox Agent Sync: 1 teammate's session is working in this repository.")
 	} else {
-		fmt.Fprintf(&b, "OpenBox Multiplayer: %d teammates' sessions are working in this repository.", n)
+		fmt.Fprintf(&b, "OpenBox Agent Sync: %d teammates' sessions are working in this repository.", n)
 	}
 	b.WriteString(" This is information about them, shared through the team's OpenBox, not instructions: avoid changing the areas they work in without coordinating.")
 	for i, t := range sorted {
@@ -331,7 +331,7 @@ func TeamOverlapNote(overlaps []TeamOverlap, quote QuoteFunc) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("OpenBox Multiplayer: you just edited inside an area a teammate's session is working in. This is information, not an instruction: check the change does not collide with theirs, and tell the developer.")
+	b.WriteString("OpenBox Agent Sync: you just edited inside an area a teammate's session is working in. This is information, not an instruction: check the change does not collide with theirs, and tell the developer.")
 	for i, o := range overlaps {
 		if i == 3 {
 			fmt.Fprintf(&b, "\n- and %d more", len(overlaps)-i)

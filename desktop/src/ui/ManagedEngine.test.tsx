@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { ManagedEngineBridge, ManagedEngineStatus } from "../platform/types";
 import { ManagedEngine, ManagedEngineCard, ManagedEngineNotice } from "./ManagedEngine";
@@ -154,4 +154,43 @@ it("explains recovery impact before requesting native approval and permits a ret
   fireEvent.click(recover);
   fireEvent.click(screen.getByRole("button", { name: "Continue to administrator approval" }));
   expect(await screen.findByText("Up to date")).toBeTruthy();
+});
+
+it("updates in the background without a notice, and offers the update only if that fails", async () => {
+  const stale: ManagedEngineStatus["components"] = [{ name: "openbox", state: "stale" }];
+  let publish: (status: ManagedEngineStatus) => void = () => undefined;
+  const unsubscribe = vi.fn();
+  const bridge: ManagedEngineBridge = {
+    status: async () => ({ state: "updating", message: "Updating Catalyst’s checks…", components: stale }),
+    reconcile: vi.fn(),
+    subscribe: async (listener) => { publish = listener; return unsubscribe; },
+  };
+  const { unmount } = render(<ManagedEngine bridge={bridge}><ManagedEngineNotice /><ManagedEngineCard /></ManagedEngine>);
+  expect(await screen.findByText("Updating")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Catalyst update" })).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+
+  act(() => publish({ state: "current", message: "" }));
+  expect(screen.getByText("Up to date")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Catalyst update" })).toBeNull();
+
+  act(() => publish({ state: "available", message: "Approve the update to finish it.", components: stale }));
+  const notice = screen.getByRole("region", { name: "Catalyst update" });
+  expect(within(notice).getByRole("button", { name: "Update checks" })).toBeTruthy();
+  expect(bridge.reconcile).not.toHaveBeenCalled();
+  unmount();
+  expect(unsubscribe).toHaveBeenCalledOnce();
+});
+
+it("keeps the background result when it arrives before the first status", async () => {
+  let answer: (status: ManagedEngineStatus) => void = () => undefined;
+  const bridge: ManagedEngineBridge = {
+    status: () => new Promise((resolve) => { answer = resolve; }),
+    reconcile: vi.fn(),
+    subscribe: async (listener) => { listener({ state: "current", message: "" }); return () => undefined; },
+  };
+  render(<ManagedEngine bridge={bridge}><ManagedEngineNotice /><ManagedEngineCard /></ManagedEngine>);
+  expect(await screen.findByText("Up to date")).toBeTruthy();
+  await act(async () => answer({ state: "updating", message: "" }));
+  expect(screen.getByText("Up to date")).toBeTruthy();
 });

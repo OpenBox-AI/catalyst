@@ -309,10 +309,16 @@ func FreeBytes(dir string) (uint64, bool) {
 
 // Run runs name with args and ends it when it outlives timeout.
 func Run(timeout time.Duration, name string, args ...string) (string, error) {
+	return runEnv(timeout, nil, name, args...)
+}
+
+// runEnv is Run with env as the child's whole environment; nil inherits.
+func runEnv(timeout time.Duration, env []string, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	cmd.Env = env
 	cmd.WaitDelay = time.Second
 	var out bytes.Buffer
 	cmd.Stdout = &out

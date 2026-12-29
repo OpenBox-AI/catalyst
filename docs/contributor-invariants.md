@@ -222,6 +222,11 @@ The owners are [`internal/transport`](../internal/transport),
   its own caller asked for; the installed CLI is a file the agent can replace,
   so nothing it prints about a plan is evidence. It also passes its version,
   so an older signed CLI does not act as root.
+- The macOS check update service takes
+  requests from any local program, so a request may cause only an upgrade to a
+  newer signed release. Decide on root's own copy of the whole app, never on a
+  field of the request or a file the developer can write. Repairs, recovery and
+  equal or older versions stay with the administrator prompt.
 - Root runs only a copy in a folder nobody else can write, checked there: by
   code signature in a macOS release, and by the hash of the CLI that started
   the step from a terminal. Name `sudo` and every tool root runs by a fixed

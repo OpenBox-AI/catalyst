@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -142,21 +141,8 @@ func sessionIDs(resolved []ResolvedSession) []string {
 	return ids
 }
 
-// commandContext and outputContext mirror command/run (trailer.go) with a
-// caller-supplied context, for the one caller (patchID) that must not let a
-// slow git subprocess hold the post-commit hook open.
-func (g Git) commandContext(ctx context.Context, args []string) *exec.Cmd {
-	full := args
-	if g.Dir != "" {
-		full = append([]string{"-C", g.Dir}, args...)
-	}
-	cmd := exec.CommandContext(ctx, g.bin(), full...)
-	if g.Env != nil {
-		cmd.Env = g.Env
-	}
-	return cmd
-}
-
+// outputContext mirrors run (trailer.go) with a caller-supplied context, for
+// the callers that must not let a slow git subprocess hold a hook open.
 func (g Git) outputContext(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := g.commandContext(ctx, args)
 	var out, errb bytes.Buffer

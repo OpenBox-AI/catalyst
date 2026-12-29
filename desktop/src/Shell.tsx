@@ -731,7 +731,7 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
             onUninstall={connectionMode === null && hasInstallToRemove(prerequisites) ? () => setSetupUninstall(true) : undefined}
             onOpenSettings={connectionMode === null && platform.backupTransfer ? () => setSetupSettings(true) : undefined}
             initialStep={connectionMode === null ? firstSetupStep : "agents"}
-            initialAnalytics={connectionMode !== null && s?.analytics?.consent === "granted" && s.analytics.disclosure_version === 2}
+            initialAnalytics={connectionMode === null || s?.analytics?.consent !== "declined"}
             initialMode={connectionMode ?? (prerequisites.doc ? setupModeOf({ tools: prerequisites.doc.tools, mode: prerequisites.doc.mode ?? "standalone" }) : "standalone")}
             onBackFromAgents={connectionMode === null ? undefined : () => setConnectionMode(null)}
             onFinish={(section, mode) => {

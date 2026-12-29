@@ -93,6 +93,15 @@ func EngineRequirement(devCDHash string) (string, error) {
 	return "", ErrEngineNotPinned
 }
 
+// TeamRequirement is the requirement of any code OpenBox's team signed. A
+// build with no team has none.
+func TeamRequirement() (string, error) {
+	if !TeamIDLinked() {
+		return "", ErrEngineNotPinned
+	}
+	return `anchor apple generic and certificate leaf[subject.OU] = "` + TeamID + `"`, nil
+}
+
 // VerifyRequirement requires path to carry a valid code signature, checked
 // strictly, that satisfies requirement.
 func VerifyRequirement(ctx context.Context, run Codesign, path, requirement string) error {

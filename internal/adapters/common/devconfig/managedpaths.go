@@ -228,6 +228,20 @@ func AdminEnginePathFor(goos string) string {
 // AdminEnginePath is AdminEnginePathFor this system.
 func AdminEnginePath() string { return AdminEnginePathFor(runtime.GOOS) }
 
+// AdminCheckServicePath is the launchd definition of the root service that
+// updates the administrator-owned engine without a prompt. "" on any other
+// system than macOS.
+func AdminCheckServicePath() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	path := "/Library/LaunchDaemons/ai.openbox.check-updates.plist"
+	if managedRoot != "" {
+		return filepath.Join(managedRoot, filepath.FromSlash(path))
+	}
+	return path
+}
+
 // AdminEngineDowngradeFlagPath is the administrator-owned file with which an
 // administrator lets the next install put an older engine in place of the
 // administrator-owned one. It holds the exact version allowed, as that

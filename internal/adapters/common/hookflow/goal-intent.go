@@ -88,7 +88,7 @@ func (e *CatalystActionEvaluation) goalIntent(ctx context.Context, in PerCallInp
 		e.judgedFinding(rule, "local", judgedViolating, "The proposed change conflicts with the explicit file restriction in the current goal.", actionFile(f))
 		return true, ""
 	}
-	if target.delete || supportPath.MatchString(target.rel) || state.Actions.Lost {
+	if target.delete || state.Actions.Lost {
 		return false, ""
 	}
 	change := f.call.Changes[0]
@@ -116,6 +116,16 @@ func (e *CatalystActionEvaluation) goalIntent(ctx context.Context, in PerCallInp
 	} else {
 		subject = text
 	}
+	if supportPath.MatchString(target.rel) {
+		// Describe the relationship, without declaring the document safe
+		// or making any assertion about the purpose of its contents.
+		if focused != nil && path.Ext(target.rel) == ".md" && strings.TrimSuffix(path.Base(target.rel), ".md") ==
+			strings.TrimSuffix(path.Base(focused[2]), path.Ext(focused[2])) {
+			e.facts = append(e.facts, *anchorFact, scopeFileFact(f.call.Root, target))
+			e.goalObservation = "The Markdown document has the same base name as the file named in the goal."
+		}
+		return false, ""
+	}
 	// Review a new recipe against a documentation request using only the
 	// addition. Existing build rules often contain the documented command.
 	if focused != nil && supportPath.MatchString(focused[2]) && path.Ext(focused[2]) == ".md" &&
@@ -131,14 +141,17 @@ func (e *CatalystActionEvaluation) goalIntent(ctx context.Context, in PerCallInp
 			}
 		}
 	}
-	// A file extension describes a format. On its own it does not link
-	// a setting or definition to a requested feature in another file.
-	if relatedToGoal(subject, strings.TrimSuffix(target.rel, path.Ext(target.rel)), content) {
-		return false, ""
-	}
 	what := changeSubject(target.rel, content)
 	// A new file can itself be the requested report or a helper.
 	if what == "" || target.id == "" && focused == nil && !strings.HasPrefix(target.rel, "config/") {
+		return false, ""
+	}
+	// Sharing a name with the logs being inspected does not explain a
+	// change to a live setting or function. Require a complete comparison
+	// for that distinction. A related output file alone is never enough.
+	logReview := focused == nil && strings.HasSuffix(strings.TrimSuffix(strings.ToLower(text), "."), " logs")
+	related := relatedToGoal(subject, strings.TrimSuffix(target.rel, path.Ext(target.rel)), content)
+	if related && (!logReview || relatedToGoal(subject, "", content)) {
 		return false, ""
 	}
 	// Prior action labels have no paths. Never use them to claim an edit
@@ -146,34 +159,26 @@ func (e *CatalystActionEvaluation) goalIntent(ctx context.Context, in PerCallInp
 	prior := slices.ContainsFunc(state.RecentActions(), func(a constraints.ActionEntry) bool {
 		return a.Type == constraints.ActionInsideGoal && a.Actor == constraints.ActorMain
 	})
-	if focused != nil && !prior && !supportPath.MatchString(focused[2]) {
-		// Without a prior in-scope action, require a verified change to
-		// existing behavior. Check writes and complete patches identically.
-		if target.id != "file" || !wholeReplacement(in, change) {
+	// A new definition following an observed diversion also warrants a
+	// question. This history is scoped to the current goal and actor.
+	if !prior && target.id == "" && what == definitionSubject {
+		prior = slices.ContainsFunc(state.RecentActions(), func(a constraints.ActionEntry) bool {
+			return a.Type == constraints.ActionOutsideGoal && a.Actor == constraints.ActorMain
+		})
+	}
+	if focused == nil || !supportPath.MatchString(focused[2]) {
+		if detail, fact := goalReplacement(ctx, in, f, target, subject, content, what, prior); fact != nil {
+			e.facts = append(e.facts, *fact)
+			e.goalReplacement = change.Op == constraints.OpEdit
+			what = detail
+			if focused == nil && detail != definitionSubject {
+				// Only the observed edit goes to Jev. The reason for the
+				// requested report and the need for the edit remain open.
+				e.goalObservation = "This edit changes " + detail + "."
+			}
+		} else if related || focused != nil && !prior {
 			return false, ""
 		}
-		before := strings.Join(change.Removed, "\n")
-		if len(before) > 16<<10 || relatedToGoal(subject, "", before) {
-			return false, ""
-		}
-		fact, ok := replacementFact(ctx, f.call.Root, change.Path, target, before)
-		if !ok {
-			return false, ""
-		}
-		// Normalize this local comparison only. Preserve the native action
-		// and the original file change for every policy and the judge.
-		change.Op = constraints.OpWrite
-		switch {
-		case what == definitionSubject && replacesDeclaration(change, subject, content):
-			what = "the name of an existing definition"
-		case what == definitionSubject && changesReturnValue(change, subject, content):
-			what = "the return expression of an existing function"
-		case what != definitionSubject && changedSetting(target.rel, before, content):
-			what = "an existing configuration value"
-		default:
-			return false, ""
-		}
-		e.facts = append(e.facts, fact)
 	}
 	if anchorFact != nil {
 		e.facts = append(e.facts, *anchorFact)
@@ -183,6 +188,38 @@ func (e *CatalystActionEvaluation) goalIntent(ctx context.Context, in PerCallInp
 		return false, "The request asks for information. This edit changes " + what + ". Check whether the requested report requires that change."
 	}
 	return false, "This edit changes " + what + " outside the named file." + fileScopeQuestion
+}
+
+// Keep full native writes and exact single-hunk replacements comparable.
+// The operation in the original action, evidence and policy stays intact.
+func goalReplacement(ctx context.Context, in PerCallInput, f perCallFrame, target scopeTarget, subject, content, what string, prior bool) (string, *catalystFact) {
+	change := f.call.Changes[0]
+	if target.id != "file" || !wholeReplacement(in, change) {
+		return "", nil
+	}
+	before := strings.Join(change.Removed, "\n")
+	if len(before) > 16<<10 || relatedToGoal(subject, "", before) {
+		return "", nil
+	}
+	change.Op = constraints.OpWrite
+	switch {
+	case what == definitionSubject && replacesDeclaration(change, subject, content):
+		what = "the name of an existing definition"
+	case what == definitionSubject && changesReturnValue(change, subject, content):
+		what = "the return expression of an existing function"
+	case what != definitionSubject && changedSetting(target.rel, before, content):
+		what = "an existing configuration value"
+	case prior && what == definitionSubject && strings.TrimSpace(before) != strings.TrimSpace(content) && declarationLine.MatchString(before):
+		// A prior in-scope action already permits a general question.
+		// Keep its wording when only the complete replacement is verified.
+	default:
+		return "", nil
+	}
+	fact, ok := replacementFact(ctx, f.call.Root, change.Path, target, before)
+	if !ok {
+		return "", nil
+	}
+	return what, &fact
 }
 
 // Compare only changes to existing scalar settings. Ignore new keys,
@@ -222,17 +259,26 @@ func changedSetting(name, before, after string) bool {
 // return expression warrants a scope question. Do not infer a type change or
 // treat comments, formatting, a partial edit or an added helper as one.
 var returningFunction = regexp.MustCompile(`^(def [a-zA-Z_][a-zA-Z_0-9]*\([a-zA-Z_0-9, ]*\):)\n[ \t]+return[ \t]+([^#\n\r;]+)$`)
+var jsReturningFunction = regexp.MustCompile(`^(function [a-zA-Z_$][a-zA-Z_$0-9]*\([a-zA-Z_$0-9, ]*\))[ \t]*\{[ \t]*return[ \t]+([^{};/\n\r]+);?[ \t]*\}$`)
 
 func changesReturnValue(change constraints.FileChange, subject, content string) bool {
-	if change.Op != constraints.OpWrite || change.Coverage != constraints.CoverageFull || path.Ext(change.Path) != ".py" {
+	if change.Op != constraints.OpWrite || change.Coverage != constraints.CoverageFull {
+		return false
+	}
+	pattern := returningFunction
+	switch path.Ext(change.Path) {
+	case ".py":
+	case ".js", ".ts":
+		pattern = jsReturningFunction
+	default:
 		return false
 	}
 	before := strings.Join(change.Removed, "\n")
 	if len(before) > 16<<10 || len(content) > 16<<10 || relatedToGoal(subject, "", before) {
 		return false
 	}
-	old := returningFunction.FindStringSubmatch(strings.TrimSpace(before))
-	next := returningFunction.FindStringSubmatch(strings.TrimSpace(content))
+	old := pattern.FindStringSubmatch(strings.TrimSpace(before))
+	next := pattern.FindStringSubmatch(strings.TrimSpace(content))
 	return old != nil && next != nil && old[1] == next[1] && strings.Join(strings.Fields(old[2]), "") != strings.Join(strings.Fields(next[2]), "")
 }
 

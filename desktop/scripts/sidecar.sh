@@ -141,6 +141,10 @@ if [ -n "$scorer_hashes" ]; then
 fi
 
 cd "$repo"
+# The app ships the licences of everything it includes, listed from the parts of this build.
+rm -rf -- desktop/src-tauri/resources/licenses
+go run ./tools/release-notices -desktop "$triple" desktop/src-tauri/resources/licenses
+
 CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build \
   -trimpath \
   -ldflags "-s -w -X main.version=${OPENBOX_VERSION:-0.0.0-dev} $pins" \

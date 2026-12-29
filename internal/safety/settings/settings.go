@@ -263,6 +263,16 @@ func ResolveAt(dir string, now time.Time) (Settings, error) {
 	return resolve(dir, in)
 }
 
+// ResolveInForce is ResolveAt for a command that tells the developer what the
+// hooks do. The hooks act for one tool each and such a command for none, so
+// Personal mode counts when every installed tool is in it (devconfig.Personal).
+func ResolveInForce(dir string, now time.Time) (Settings, error) {
+	in := ambient()
+	in.standalone = devconfig.Personal()
+	in.now = func() time.Time { return now }
+	return resolve(dir, in)
+}
+
 // ResolveWith is Resolve with f in place of settings.json: what a change
 // that sets keys would resolve to, before it is written. The values of keys
 // count as sealed, since SaveConfirmed seals them when it writes; every other

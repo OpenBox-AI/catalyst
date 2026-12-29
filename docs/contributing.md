@@ -31,7 +31,7 @@ cargo test --locked --manifest-path native/Cargo.toml
 npm run tauri build -- --debug --bundles app
 ```
 
-The result is `desktop/src-tauri/target/debug/bundle/macos/OpenBox.app`. A debug bundle is for local testing. Follow the [desktop guide](../desktop/README.md) for fixture mode. Review generated fixture changes and rerun synchronization to ensure they are stable.
+The result is `desktop/src-tauri/target/debug/bundle/macos/Catalyst.app`. A debug bundle is for local testing. Follow the [desktop guide](../desktop/README.md) for fixture mode. Review generated fixture changes and rerun synchronization to ensure they are stable.
 
 ### Test the autonomous action judge with Jev-Style
 

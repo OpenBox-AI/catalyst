@@ -9,7 +9,9 @@ import { SettingsItem } from "./settings-rows";
 const SHARE = "Share app analytics";
 const ASK = "Share app analytics to help improve Catalyst?";
 /** What is counted, who receives it and what is left out, shared by the question and the setting. */
-const ANALYTICS_WHAT = "Catalyst uses Google Analytics to count which screens you use and whether setup works. It never sends your code, prompts or file names. (Details: app opens, setup steps, tours, checked agents, chats, Security Checks, decisions, rule changes, cost views and feedback.)";
+const ANALYTICS_WHAT = "Catalyst uses Google Analytics to count which screens you use and whether setup works. It uses a random ID for this install, and never sends your code, prompts or file names. (Details: app opens, setup steps, tours, checked agents, chats, Security Checks, decisions, rule changes, cost views and feedback.)";
+/** Setup's one line: sharing starts on, and where to turn it off. */
+export const ANALYTICS_NOTICE = "Catalyst shares app analytics by default, never your code or prompts. To turn this off, go to Settings → Privacy → Share app analytics.";
 export const analyticsDescription = `${ANALYTICS_WHAT} You can turn sharing off in Settings.`;
 /** The setting's own description: what turning it off changes, in place of where to find it. */
 const analyticsSetting = `${ANALYTICS_WHAT} Off: Catalyst stops sending usage data.`;

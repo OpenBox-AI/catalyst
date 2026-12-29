@@ -19,6 +19,7 @@ import (
 	"github.com/gofrs/flock"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/atomicfile"
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/rulefile"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/rulelock"
 )
@@ -172,17 +173,18 @@ func checkStoreDirectory(path string) error {
 }
 
 func gitRuleQuery(ctx context.Context, checkout string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := gitexec.CommandContext(ctx, args...)
 	cmd.Dir = checkout
+	var env []string
 	for _, entry := range cmd.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		switch strings.ToUpper(name) {
 		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR":
 		default:
-			cmd.Env = append(cmd.Env, entry)
+			env = append(env, entry)
 		}
 	}
-	cmd.Env = append(cmd.Env, "LC_ALL=C", "LANGUAGE=C") // listWorktrees reads an error message
+	cmd.Env = append(env, "LC_ALL=C", "LANGUAGE=C") // listWorktrees reads an error message
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("git %s in %q: %w", args[0], checkout, err)

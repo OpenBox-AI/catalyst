@@ -29,6 +29,7 @@ export const windowsStrings: PlatformStrings = {
     waiting: "Approve the Windows administrator prompt. If this account isn’t an administrator, an administrator enters their name and password there.",
     waitingAction: "Waiting for approval…",
     asksOnce: "Windows will ask you for administrator approval.",
+    laterUpdates: null,
     enginePath: "C:\\Program Files\\OpenBox\\openbox.exe",
     museFound: "Found on this PC",
     cancelledTitle: "The administrator prompt was closed",

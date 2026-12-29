@@ -36,7 +36,7 @@ flowchart LR
 
 1. Where available, choose **Settings → General → Export backup**. Store the passphrase separately. The snapshot includes committed history. Pending journal activity can be missing.
 2. On the destination, open **Settings → General → Restore backup**. Unlock the archive and review retention, personal rules, what it will replace and what the backup leaves out.
-3. Confirm **Pause OpenBox** if offered. Removing or weakening a rule can require system approval. Cancel to leave current data unchanged. Choose **Replace Data** or **Restore Data** to proceed.
+3. Confirm **Pause Catalyst** if offered. Removing or weakening a rule can require system approval. Cancel to leave current data unchanged. Choose **Replace data** or **Restore data** to proceed.
 4. Inspect **Workspace**, reconnect coding tools if requested and resume paused protection. New or changed blocking personal rules return in probation. Re-arm deliberately. A failed or interrupted replacement rolls back the previous files. No extra backup ZIP is created.
 
 Move working trees, native transcripts and provider sign-ins separately.
@@ -135,7 +135,7 @@ their own [network and credential boundaries](data-and-privacy.md#team-presence)
 |---|---|
 | Catalyst home, normally `~/.openbox/` | Settings, plaintext credentials, session memory, safety findings, rule snapshots and downloaded agent runtimes |
 | `store/openbox.db` under Catalyst home | Local history, search index and FinOps data |
-| `resources/`, `storage/`, `multiplayer/` | Workload and grant metadata, scratch trash, local peer records, the Multiplayer room (claims, and agent questions and replies kept 2 hours), and cached team presence |
+| `resources/`, `storage/`, `multiplayer/` | Workload and grant metadata, scratch trash, local peer records, the Agent Sync room (claims, and agent questions and replies kept 2 hours), and cached team presence |
 | OS runtime directory | Trace and delivery queue. Default roots are `~/Library/Application Support/openbox/` on macOS, `~/.config/openbox/` on Linux and `%AppData%\openbox\` on Windows. |
 | Git common directory | Private repository rules shared by linked worktrees |
 

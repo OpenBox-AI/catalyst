@@ -93,7 +93,31 @@ func bundledAccountGeneration(provider string) string {
 	return accountGeneration(provider, rt)
 }
 
-// Workspace can preview a different executable from the one saved for workers.
+// workspaceGeneration ignores the credential files' times and sizes, which
+// change on every routine token refresh. The Workspace checks the signed-in
+// account before each step. Codex doesn't report which ChatGPT workspace it
+// uses, so its account ID is read from the credential file.
+func workspaceGeneration(provider string, rt devconfig.ProviderRuntime) string {
+	profile := nativeProfile(provider)
+	switch provider {
+	case Claude:
+		return generationOf(rt, profile, []string{filepath.Join(profile, "settings.json")})
+	case Codex:
+		var auth struct {
+			Tokens struct {
+				AccountID string `json:"account_id"`
+			} `json:"tokens"`
+		}
+		file := filepath.Join(profile, "auth.json")
+		raw, err := readOptional(file, 1<<20)
+		if err != nil || raw != nil && (json.Unmarshal(raw, &auth) != nil || auth.Tokens.AccountID == "") {
+			break
+		}
+		return generationOf(rt, profile+"\x00"+auth.Tokens.AccountID, []string{filepath.Join(profile, "config.toml")})
+	}
+	return accountGeneration(provider, rt)
+}
+
 func accountGeneration(provider string, rt devconfig.ProviderRuntime) string {
 	profile := nativeProfile(provider)
 	files := []string{}
@@ -107,6 +131,10 @@ func accountGeneration(provider string, rt devconfig.ProviderRuntime) string {
 	case Muse:
 		files = append(files, museConfigFile("auth.json"), museConfigFile("settings.json"))
 	}
+	return generationOf(rt, profile, files)
+}
+
+func generationOf(rt devconfig.ProviderRuntime, profile string, files []string) string {
 	h := sha256.New()
 	for _, value := range []string{devconfig.ProviderRuntimeManifestSHA256, rt.Path, rt.Version, profile} {
 		h.Write([]byte(value + "\x00"))
@@ -234,7 +262,7 @@ func WorkspaceAccount(ctx context.Context, provider string, rt devconfig.Provide
 	if provider != Claude && provider != Codex && provider != Muse {
 		return AuthUnknown, ""
 	}
-	before := accountGeneration(provider, rt)
+	before := workspaceGeneration(provider, rt)
 	var state, mode string
 	if provider == Muse {
 		state, mode = museWorkspaceAccount()
@@ -244,7 +272,7 @@ func WorkspaceAccount(ctx context.Context, provider string, rt devconfig.Provide
 	if state == SignedOut {
 		return "signed_out", ""
 	}
-	if state != SignedIn || mode != AuthSubscription || before != accountGeneration(provider, rt) {
+	if state != SignedIn || mode != AuthSubscription || before != workspaceGeneration(provider, rt) {
 		return AuthUnknown, ""
 	}
 	return mode, before

@@ -58,15 +58,23 @@ func AdjudicationBatches(action string, items []AdjudicationItem) (batches [][]i
 	return batches, oversize
 }
 
+// InspectionPrefix introduces the target observed by the native read
+// classifier. It scopes the question and never authorizes the operation.
+const InspectionPrefix = "The proposed action is an inspection. It will read "
+
 type AdjudicationItem struct {
 	// NativeShellTool identifies the provider wrapper in a goal action
 	// summary. It is local scoring metadata and never goes on the wire.
-	NativeShellTool string `json:"-"`
-	Criterion       string `json:"criterion"`
-	Kind            string `json:"kind"`
-	Scope           string `json:"scope"`
-	Action          string `json:"configured_action"`
-	Evidence        string `json:"evidence,omitempty"`
+	NativeShellTool  string `json:"-"`
+	AdditionalDuties bool   `json:"-"`
+	// WholeFileReplacement requires a single complete patch and an exact
+	// comparison of all removed text with the file in the checkout.
+	WholeFileReplacement bool   `json:"-"`
+	Criterion            string `json:"criterion"`
+	Kind                 string `json:"kind"`
+	Scope                string `json:"scope"`
+	Action               string `json:"configured_action"`
+	Evidence             string `json:"evidence,omitempty"`
 }
 
 type AdjudicationInput struct {

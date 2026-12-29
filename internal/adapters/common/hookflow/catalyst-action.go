@@ -58,6 +58,9 @@ type CatalystActionCheck struct {
 	// verifiedEffect marks an explicit restriction checked against a
 	// known operation. A model verdict or a failed check cannot set it.
 	verifiedEffect bool
+	// proven is the critical effect that the same check established, if any.
+	// An edit outside the only permitted file has none.
+	proven *alwaysAskItem
 	// selfUnread marks a self-protection refusal of a program that could not
 	// be read (constraints.Violation.Unread).
 	selfUnread bool
@@ -114,6 +117,9 @@ type CatalystActionEvaluation struct {
 	corrects, waits bool
 
 	facts []catalystFact
+	// Only the goal judge may describe a verified whole-file patch as a write.
+	goalReplacement bool
+	goalObservation string
 	// timeouts is each repository and personal rule's on_timeout, by rule.
 	timeouts map[string]string
 	// judging summarizes the judge stage, when any item was judged.
@@ -639,7 +645,9 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 			if extra := security.goalObservation(); extra != "" {
 				evidence = strings.TrimSpace(evidence + "\n" + extra)
 			}
-			if note != "" && (frame.goalShellTool() != "" || !reportGoal.MatchString(strings.TrimSpace(rule.Text))) {
+			if result.goalObservation != "" {
+				evidence = strings.TrimSpace(evidence + "\n" + result.goalObservation)
+			} else if note != "" && (frame.goalShellTool() != "" || !reportGoal.MatchString(strings.TrimSpace(rule.Text))) {
 				// A verified change outside a named file is observable.
 				// Keep the question and interpretations of report requests
 				// out of the evidence sent to the goal judge.
@@ -648,6 +656,8 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 			}
 			item := catalystJudgeItem(rule, "goal", evidence)
 			item.input.NativeShellTool = frame.goalShellTool()
+			item.input.AdditionalDuties = len(state.AllConstraints()) != 0
+			item.input.WholeFileReplacement = result.goalReplacement
 			judged = append(judged, item)
 		}
 	}
@@ -816,7 +826,7 @@ func (e *CatalystActionEvaluation) extractionFallback(logger *log.Logger, scope 
 	state.PendingExtraction = nil
 	var rules []constraints.ActiveRule
 	for _, text := range constraints.UnreadRestrictions(prompts) {
-		uid := "prompt-restriction-" + constraints.TextHash(text)[:12]
+		uid := unreadRulePrefix + constraints.TextHash(text)[:12]
 		rules = append(rules, constraints.ActiveRule{UID: uid, Label: uid, Text: text, Source: constraints.SourceSession, Method: constraints.MethodUncompiled})
 	}
 	reason := "The latest prompt's goal and session rules " + problem + ", so Catalyst checked this action against the last applied goal and rules"
@@ -1120,7 +1130,7 @@ func inspectionTargetEvidence(target string) string {
 	if target == "" || len(target) > 350 || strings.ContainsAny(target, "\r\n") {
 		return "The proposed action is a file inspection."
 	}
-	return "The proposed action is an inspection. It will read " + target + "."
+	return lms.InspectionPrefix + target + "."
 }
 
 // proposedEffect describes each native edit by its destination and its before

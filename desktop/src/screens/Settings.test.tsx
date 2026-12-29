@@ -193,13 +193,15 @@ describe("Settings", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Privacy" }));
     await screen.findByText(/To understand your requests, Catalyst sends them to /);
     expect(screen.queryByRole("switch", { name: "Let my agent decide" })).toBeNull();
-    // What is sent?, in three rows: the model provider, this device, and the organization or personal use.
+    // What is sent?: the model provider, this device, and the organization or personal use. App analytics only while shared.
     fireEvent.click(screen.getByRole("button", { name: "What is sent?" }));
     const sent = within(screen.getByRole("dialog", { name: "What is sent?" })).getByRole("region", { name: "What is sent" });
     expect(within(sent).getByText("Your model provider")).toBeTruthy();
     expect(within(sent).getByText("On this Mac")).toBeTruthy();
     expect(within(sent).getByText("Personal use")).toBeTruthy();
+    expect(within(sent).queryByText("App analytics")).toBeNull();
     expect(sent.textContent).toMatch(/Catalyst may miss some private details/);
+    expect(sent.textContent).toMatch(/are saved here unless you turn off Save chat content/);
   });
 
   it("uses the managed autonomous judging value and disables edits", async () => {

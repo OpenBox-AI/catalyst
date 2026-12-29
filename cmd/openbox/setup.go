@@ -90,6 +90,12 @@ func (a *app) runSetup(args []string) int {
 		}
 		return a.desktopManagedEngineAction(op == "update-managed-engine", op == "recover-managed-engine")
 	}
+	if op == "auto-update-managed-engine" {
+		if *id != "" {
+			return exitUsage
+		}
+		return a.autoUpdateManagedEngine()
+	}
 	if op == "prerequisites" {
 		return a.setupPrerequisites()
 	}

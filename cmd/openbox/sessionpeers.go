@@ -171,7 +171,7 @@ func (a *app) runSessionPeers(args []string) int {
 		return a.printJSON(out)
 	}
 	if !out.Enabled {
-		fmt.Fprintln(a.stdout, "Multiplayer is off (`openbox config set multiplayer true` turns it on).")
+		fmt.Fprintln(a.stdout, "Agent Sync is off (`openbox config set multiplayer true` turns it on).")
 	}
 	if out.Team == multiplayer.TeamStateNeedsPlan {
 		fmt.Fprintln(a.stdout, "Team presence is not on your organization's plan: it is part of Catalyst's team plan. Your own sessions still share with each other. "+

@@ -48,8 +48,9 @@ deployment addresses from the environment. Managed locks still apply.
 
 ## Environment overrides
 
-A project's settings can set variables for the hooks it runs. On an enrolled
-account, hooks that run the administrator-owned engine therefore ignore
+A project's settings can set variables for the hooks it runs. On an account
+that is enrolled or has a personal install, hooks that run the administrator-owned engine
+or any released engine therefore ignore
 `OPENBOX_HOME`, an identity or address in the environment, `OPENBOX_MODE`,
 `OPENBOX_SNAPSHOTS`, `OPENBOX_CHECK_READS`, `SSL_CERT_FILE`, `SSL_CERT_DIR` and
 the variables that move halts, approvals, sessions, traces and audit files. They use the home folder the
@@ -63,7 +64,8 @@ a trusted certificate can stop a policy check, which then denies, but cannot
 read or answer it. `openbox doctor` reports both.
 
 An account counts as enrolled when any tool is enrolled in that folder. A
-saved login alone does not count. A managed hook that finds no identity on such an account, or under
+saved login alone does not count. An account has a personal install when any
+tool there is set up in standalone mode. A managed hook that finds no identity on such an account, or under
 a policy that locks `mode` to `cloud`, denies gated actions. An account with
 neither keeps only the local safety check.
 
@@ -81,7 +83,15 @@ Limits:
 
 - An enrollment kept only in a custom `OPENBOX_HOME` is not recognized, so
   hooks follow the environment. Lock `mode`, `base_url` and `backend_url` there.
-- Muse on macOS and Linux runs user-level hooks, which this does not cover.
+- A personal install kept only in a custom `OPENBOX_HOME` is not recognized
+  either, so a project can move its hooks. Run `openbox init` without
+  `OPENBOX_HOME`. If the account's own folder also has an install, hooks use
+  that one.
+- Muse on macOS and Linux, and any hook left from an earlier release, runs the
+  developer's own copy of the engine. A released copy ignores these variables
+  too, but the agent runs as the same user and can replace the copy. Copies
+  older than 0.3.3 and development builds follow the environment. Update
+  Catalyst and run `openbox init`.
 - On Linux, hooks look the account up in `/etc/passwd`, then with `getent`. If
   neither knows it, hooks follow the environment and deny when they find no
   identity. Lock `mode` where accounts come from a directory service.

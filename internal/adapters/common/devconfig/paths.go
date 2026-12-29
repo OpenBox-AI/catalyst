@@ -86,6 +86,20 @@ func BindProvider(name string) (release func(), err error) {
 	}, nil
 }
 
+// UnbindForTest leaves this process acting for no one tool, as a command the
+// developer types does, and returns the function that puts the binding back.
+func UnbindForTest() (restore func()) {
+	bound.mu.Lock()
+	defer bound.mu.Unlock()
+	previous := bound.name
+	bound.name = ""
+	return func() {
+		bound.mu.Lock()
+		defer bound.mu.Unlock()
+		bound.name = previous
+	}
+}
+
 // BoundProvider reports the tool this process is acting for, or "" when
 // nothing is bound.
 func BoundProvider() string {

@@ -2,11 +2,14 @@ package git
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 )
 
 // TrailerKey is the commit-message trailer that binds a commit to its OpenBox
@@ -20,26 +23,27 @@ const MaxSessionIDLen = 512
 
 // Git runs the git binary against a working tree.
 type Git struct {
-	Bin string   // git binary; "" => "git"
+	Bin string   // git binary; "" => gitexec.Path()
 	Dir string   // repo working dir passed via `-C`; "" => current dir
-	Env []string // full environment for the child; nil => inherit
+	Env []string // full environment for the child; nil => gitexec.Environ()
 }
 
-func (g Git) bin() string {
-	if g.Bin != "" {
-		return g.Bin
-	}
-	return "git"
-}
-
-// command assembles the git child: the -C working directory and the inherited
+// command assembles the git child: the -C working directory and the
 // environment, so run and runLimited cannot disagree about either.
 func (g Git) command(args []string) *exec.Cmd {
+	return g.commandContext(context.Background(), args)
+}
+
+// commandContext is command, bound to ctx.
+func (g Git) commandContext(ctx context.Context, args []string) *exec.Cmd {
 	full := args
 	if g.Dir != "" {
 		full = append([]string{"-C", g.Dir}, args...)
 	}
-	cmd := exec.Command(g.bin(), full...)
+	cmd := gitexec.CommandContext(ctx, full...)
+	if g.Bin != "" {
+		cmd = exec.CommandContext(ctx, g.Bin, full...)
+	}
 	if g.Env != nil {
 		cmd.Env = g.Env
 	}

@@ -21,7 +21,9 @@ organization policy.
 
 3. On **Allow background checks?**, open **What changes on this Mac?**.
    Choose **Continue** and complete the administrator prompt. Checks continue
-   when you close the window. **Decline** cancels this step.
+   when you close the window. **Decline** cancels this step. App analytics
+   start on. You can [turn them off](#manage-privacy-evidence-and-backups) after setup.
+   On a Mac, this approval also covers [later updates to the checks](getting-started.md#after-an-update).
 
    ![Allow background checks for Claude Code with Decline and Continue](images/user-guide/background-checks.webp)
 
@@ -45,7 +47,7 @@ For a walkthrough of the current page, choose **Help → Tour this page**.
 
 In **Workspace**, choose **New chat**. Check the project and agent below the
 message box before sending. A live agent can run commands and change files.
-Starting a chat requires a [supported build and agent](capabilities.md#workspace-desktop-trial).
+Starting a chat requires a [supported agent](capabilities.md#workspace-desktop-trial).
 You can still inspect a recorded conversation when it’s read-only.
 
 In the simulator, select Claude Code, type `Update README` and send it.
@@ -57,9 +59,11 @@ Catalyst still checks the action. The simulation leaves your files unchanged.
 
 ## Review work and answer decisions
 
-1. In **Workspace**, search by chat name or filter by **Waiting**, **On track**
-   or **Done**. Expand a project and open a chat. The example uses **Invoice
-   export to CSV** in **billing-api**.
+1. In **Workspace**, search by chat name or filter by agent, **Waiting**,
+   **On track** or **Done**. Expand a project and open a chat. The example uses
+   **Invoice export to CSV** in **billing-api**. If a chat is missing, try
+   another view in the **Legacy list** menu.
+   [What each view shows](../desktop/README.md#workspace-conversation-trial)
 2. Open **More actions** (the three dots at the top right) and choose **Goal &
    rules**. Compare the main goal with the rules. Choose **Open the full goal
    and rules** to edit the goal, add a rule or protect files for this chat.
@@ -74,16 +78,18 @@ Catalyst still checks the action. The simulation leaves your files unchanged.
    ![Timeline showing an allowed Bash command, a failed edit and a stopped write](images/user-guide/timeline.webp)
 
 4. For actions waiting on you, select **Review now** on Overview or open
-   **Decisions → Waiting**. Filter by agent and expand a row to see the reason.
+   **Decisions → Waiting**. The first action is already open. Expand another
+   row to see its reason, or filter by agent.
    Check the target and folder, then choose **Open chat** for context,
    **Allow one retry** for that attempt or **Keep blocked**. A retry leaves
    the rule unchanged. Look under **Answered** to review your choice.
 
-   ![Decisions grouped by project, with Waiting selected, Answered and the agent filter](images/user-guide/decisions.jpg)
+   ![Decisions with the first waiting action open, showing its reason, Open chat, Allow one retry and Keep blocked](images/user-guide/decisions.jpg)
 
 5. Open **Activity** to compare **Goal checks**, **Findings** and **Rule activity**.
-   Choose **Today** or **Last 7 days**, filter by agent and select **View**
-   beside an entry to investigate.
+   In **Goal checks**, choose **Today** or **Last 7 days** and filter by agent.
+   Select **View** beside a goal check or finding to investigate.
+   **Rule activity** covers the last 7 or 30 days.
 
 ![Activity showing Goal checks, period and agent filters, and View beside each result](images/user-guide/activity.webp)
 
@@ -122,7 +128,7 @@ The example shows two agents working on invoice changes in different branches.
 Catalyst can stop an edit to a file another agent recently changed. A possible
 merge conflict between separate checkouts is advisory. From your terminal,
 run `openbox session peers --json` to list eligible sessions.
-[Coordinate work and hand off a session](operations.md#several-sessions-in-one-repository-multiplayer) ·
+[Coordinate work and hand off a session](operations.md#several-sessions-in-one-repository-agent-sync) ·
 [What teammates can see](operations.md#teammates-in-the-same-repository-team-presence)
 
 ## Manage resources, scratch files, and account access
@@ -189,10 +195,12 @@ Turning off **Save chat content** affects future records across agents. It
 leaves older records and each agent’s own history intact. Local checks still
 inspect eligible actions. Redaction can miss secrets.
 
-**Share app analytics** is a separate choice. Under **History**, choose
-**Keep detailed records for** to set retention. Local history is unencrypted.
+**Share app analytics** starts on. To stop sharing, switch it off and choose
+**Save**. See [what is counted](data-and-privacy.md#app-analytics). Under
+**History**, choose **Keep detailed records for** to set retention. Local
+history is unencrypted.
 
-![Privacy showing Save chat content on, Share app analytics off and one week of detailed history](images/user-guide/privacy.webp)
+![Privacy showing Save chat content on, Share app analytics on and one week of detailed history](images/user-guide/privacy.webp)
 
 Where **Backup and restore** is available in **Settings → General**, use
 **Export backup** before moving devices. Store the passphrase separately.
@@ -207,6 +215,9 @@ agents if prompted. [What a backup includes](local-data-and-privacy.md#move-or-r
 
 ## Maintain or remove Catalyst
 
+- After an app update on Windows, open **Agents → Catalyst background service**
+  and choose **Update checks** if offered. A Mac asks only when it can’t
+  update the checks by itself. [After an update](getting-started.md#after-an-update)
 - **Agents** shows connection status. Choose **Set up** for a disconnected
   agent or **Settings** for a connected one. For errors, use **Open diagnostics**.
 - Choose **Run Security Check** to inspect agent settings, instructions and

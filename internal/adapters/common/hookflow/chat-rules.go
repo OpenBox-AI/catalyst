@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
@@ -22,10 +23,15 @@ import (
 // refuses the action. Only an action with a critical effect is still held for
 // the developer, whatever "Let my agent decide" says. It is held when a chat
 // rule is broken, and also when a chat rule names that effect in its own
-// words, whatever the judge says of it. A verified conflict with an explicit
-// restriction is held for the developer too. Saved rules, organization
+// words, whatever the judge says of it. A local check that verifies a conflict
+// with an explicit restriction also says whether the effect is critical. A
+// harmless one is the agent's to settle, like any other. Saved rules, organization
 // policy, self-protection, the security scan and the goal keep their own
 // results: when one of them also holds the action, nothing here changes.
+
+// unreadRulePrefix starts the name of a restriction that a prompt states before
+// its goal and rules were read.
+const unreadRulePrefix = "prompt-restriction-"
 
 // criticalEffect is the proven effect that only the developer may allow, or
 // nil. An action that OpenBox does not recognize, such as a build tool or a
@@ -38,6 +44,30 @@ func criticalEffect(ctx context.Context, in PerCallInput, ev CatalystActionEvalu
 	home, _ := os.UserHomeDir()
 	if safety.DiscardsWork(in.Tool, in.Input, in.Cwd, home) {
 		return cannotBeUndone
+	}
+	return trappedEffect(ctx, in, home)
+}
+
+// trappedEffect is the critical effect of a command that a trap runs later, if
+// any. The readers of effects take a trap for a harmless call.
+func trappedEffect(ctx context.Context, in PerCallInput, home string) *alwaysAskItem {
+	command, ok := shellcmd.FromToolInput(in.Input)
+	if !ok || check.KindOf(in.Tool) != check.KindShell {
+		return nil
+	}
+	for _, c := range shellcmd.Parse(command, in.Cwd, home).Calls {
+		handler, _ := trapHandler(c)
+		if handler == "" {
+			continue
+		}
+		later := in
+		later.Input, _ = json.Marshal(map[string]string{"command": handler})
+		if item := cmp.Or(namedLoss(ctx, later), criticalStep(ctx, later)); item != nil {
+			return item
+		}
+		if safety.DiscardsWork(later.Tool, later.Input, later.Cwd, home) {
+			return cannotBeUndone
+		}
 	}
 	return nil
 }
@@ -150,27 +180,33 @@ func chatRuleKey(in PerCallInput, agent string, c CatalystActionCheck) string {
 }
 
 // settleChatRules applies the table above to an action that only chat rules
-// hold. reading marks a prompt whose goal and rules are still being read: an
-// action with a critical effect then waits for them, and nobody is asked.
+// hold. reading marks a prompt whose goal and rules are still being read. An
+// action with a critical effect then waits for them, and so does one that a
+// local check found to break an earlier rule, because that prompt can lift the
+// rule. Nobody is asked.
 func (e *CatalystActionEvaluation) settleChatRules(ctx context.Context, in PerCallInput, state constraints.State, security RuntimeATRDecision, reading bool) {
 	if e.NonOverridable || security.NonOverridable {
 		return
 	}
-	denied, held, verified := 0, 0, false
+	denied, held, liftable := 0, 0, false
+	var proven *alwaysAskItem
 	for _, c := range e.Checks {
 		if c.Verdict == catalystDeny {
 			denied++
 			if chatRuleHold(c) {
-				verified = verified || c.verifiedEffect
 				held++
+				if c.verifiedEffect {
+					proven = cmp.Or(proven, c.proven)
+					liftable = liftable || !strings.HasPrefix(c.RuleUID, unreadRulePrefix)
+				}
 			}
 		}
 	}
 	if denied != held {
-		// A prior correction is not permission to perform a verified
-		// restricted operation, even if another check also holds it.
-		if verified {
-			e.critical = cmp.Or(criticalEffect(ctx, in, *e, security), explicitLimit)
+		// A prior correction is not permission for a proven critical
+		// effect, even if another check also holds the action.
+		if proven != nil {
+			e.critical = cmp.Or(criticalEffect(ctx, in, *e, security), proven)
 		}
 		return
 	}
@@ -178,27 +214,28 @@ func (e *CatalystActionEvaluation) settleChatRules(ctx context.Context, in PerCa
 	if held == 0 && !reading && len(named) == 0 {
 		return
 	}
-	if item := criticalEffect(ctx, in, *e, security); item != nil {
-		// While the latest prompt is read, an action that nothing holds waits
-		// for it, because that prompt can ask for exactly this action.
-		if held > 0 || !reading {
-			if held > 0 {
-				e.critical = item
-			}
-			if len(named) > 0 {
-				items, acts := criticalEffects(ctx, in, item)
-				if effect := e.holdNamedEffect(state, named, items, acts, e.critical); effect != nil {
-					e.critical = effect
-				}
-			}
-			return
+	item := cmp.Or(criticalEffect(ctx, in, *e, security), proven)
+	if reading && (item != nil || liftable) {
+		// The latest prompt can ask for exactly this action, or lift the rule
+		// that holds it, so neither a question nor a correction is due yet.
+		why := "the action breaks an earlier rule that this prompt can change"
+		if item != nil {
+			why = "the action " + item.effect
 		}
 		e.waits, e.NonOverridable = true, true
-		e.add(constraints.SourceSession, "", "extraction", catalystDeny, "The latest prompt is still being read, and the action "+item.effect+", so it waits for that prompt's goal and rules.")
+		e.add(constraints.SourceSession, "", "extraction", catalystDeny, "The latest prompt is still being read, and "+why+", so it waits for that prompt's goal and rules.")
 		return
 	}
-	if verified {
-		e.critical = explicitLimit
+	if item != nil {
+		if held > 0 {
+			e.critical = item
+		}
+		if len(named) > 0 {
+			items, acts := criticalEffects(ctx, in, item)
+			if effect := e.holdNamedEffect(state, named, items, acts, e.critical); effect != nil {
+				e.critical = effect
+			}
+		}
 		return
 	}
 	identity, _ := ctx.Value(toolIdentity{}).(toolIdentity)
@@ -261,15 +298,31 @@ func criticalEffects(ctx context.Context, in PerCallInput, first *alwaysAskItem)
 		}
 		return c
 	}
-	for _, c := range shellcmd.Parse(command, in.Cwd, home).Calls {
+	calls := shellcmd.Parse(command, in.Cwd, home).Calls
+	steps := shellSteps(command, in.Cwd, home)
+	if changesGit(command, calls) {
+		acts = append(acts, forcePushAct)
+	}
+	for _, c := range calls {
 		if act := callPublishAct(c); act != "" {
 			acts = append(acts, act)
 		}
+		switch handler, known := trapHandler(c); {
+		case !known:
+			acts = append(acts, forcePushAct)
+		case handler != "":
+			steps = append(steps, handler)
+			for _, later := range shellcmd.Parse(handler, in.Cwd, home).Calls {
+				if act := callPublishAct(later); act != "" {
+					acts = append(acts, act)
+				}
+			}
+		}
 	}
-	steps := shellSteps(command, in.Cwd, home)
 	// The steps leave out a call that is the whole command.
-	if last := owner(command); len(last.Substitutions) > 0 && callPublishAct(last) == "" || len(steps) > heldStepsMax {
-		acts = append(acts, otherAct)
+	last := owner(command)
+	if len(last.Substitutions) > 0 && callPublishAct(last) == "" || len(steps) > heldStepsMax {
+		acts = append(acts, unreadPublishAct(last))
 	}
 	for _, step := range steps[:min(len(steps), heldStepsMax)] {
 		alone := in
@@ -277,12 +330,15 @@ func criticalEffects(ctx context.Context, in PerCallInput, first *alwaysAskItem)
 		effect, loss := criticalEffect(ctx, alone, CatalystActionEvaluation{}, RuntimeATRDecision{}), namedLoss(ctx, alone)
 		add(effect)
 		add(loss)
-		if (effect == publishes || loss == publishes) && callPublishAct(owner(step)) == "" {
-			acts = append(acts, otherAct)
+		call := owner(step)
+		// The command of a trap is a step of its own.
+		handler, _ := trapHandler(call)
+		if (effect == publishes || loss == publishes) && handler == "" && callPublishAct(call) == "" {
+			acts = append(acts, unreadPublishAct(call))
 		}
 	}
 	if len(acts) == 0 {
-		acts = append(acts, otherAct)
+		acts = append(acts, unreadPublishAct(last))
 	}
 	return items, acts
 }

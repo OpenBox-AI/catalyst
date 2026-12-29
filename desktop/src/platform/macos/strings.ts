@@ -41,6 +41,7 @@ export const macosStrings: PlatformStrings = {
     waiting: "Enter an administrator’s name and password in the macOS prompt.",
     waitingAction: "Waiting for your password…",
     asksOnce: "macOS will ask you for administrator approval.",
+    laterUpdates: "Later updates to these checks install by themselves. Catalyst accepts only newer versions signed by OpenBox.",
     enginePath: "/Library/Application Support/OpenBox/bin/openbox",
     museFound: "Found · set up in your own settings",
     cancelledTitle: "The password prompt was closed",

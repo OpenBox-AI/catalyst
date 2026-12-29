@@ -30,8 +30,8 @@ type ManagedConfig struct {
 	// Locked names the fields the org requires.
 	Locked []string `json:"locked,omitempty"`
 	// AllowEnvironmentOverride lets the environment choose a managed hook's
-	// home, identity and state folders on an enrolled account, for a CI job
-	// that brings its own identity (PinManagedEnvironment). It is not a
+	// home, identity and state folders on an account with an install, for a CI
+	// job that brings its own identity (PinManagedEnvironment). It is not a
 	// DevConfig field, so a developer's own dev.json cannot carry it.
 	AllowEnvironmentOverride bool `json:"allow_environment_override,omitempty"`
 }

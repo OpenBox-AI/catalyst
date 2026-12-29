@@ -5,10 +5,10 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/usageanalytics"
 )
 
-// Sharing usage data with OpenBox is opt-in: nothing is sent until the
-// developer agrees, once per machine, through `openbox analytics enable` (the
-// desktop app asks during onboarding, or once at launch on a machine set up
-// before the question existed). `openbox analytics disable` withdraws it.
+// Sharing usage data with OpenBox: nothing is sent until this machine's record
+// says granted. Desktop setup records that by default, says so on screen and
+// keeps an earlier "declined"; the desktop app asks once on a machine set up
+// before then. The command line alone never turns it on. `openbox analytics disable` withdraws it.
 // Every sender reads the same answer, and sends only while it reads granted.
 const (
 	analyticsGranted  = "granted"
@@ -51,7 +51,7 @@ func (a *app) runAnalytics(args []string) int {
 	if len(args) > 1 || !ok {
 		fmt.Fprintln(a.stderr, "usage: openbox analytics enable|disable [--json]")
 		fmt.Fprintln(a.stderr, "       openbox analytics          (shows your answer)")
-		fmt.Fprintln(a.stderr, "Opt in to Google Analytics counts of opens, screens, setup, tours, agent use and protection,")
+		fmt.Fprintln(a.stderr, "Google Analytics counts of opens, screens, setup, tours, agent use and protection,")
 		fmt.Fprintln(a.stderr, "scans, decisions, rule changes, cost receipt views and feedback submissions. Includes a random")
 		fmt.Fprintln(a.stderr, "installation ID, version and timing. Excludes prompts, code, paths, answers, costs and feedback content.")
 		return exitUsage
@@ -64,7 +64,7 @@ func (a *app) runAnalytics(args []string) int {
 		return a.errorf("recording your answer: %v", err)
 	}
 	if consent == analyticsGranted {
-		a.row("analytics", "shared with OpenBox, turned on by you")
+		a.row("analytics", "shared with OpenBox")
 	} else {
 		a.row("analytics", "not shared, turned off by you")
 	}

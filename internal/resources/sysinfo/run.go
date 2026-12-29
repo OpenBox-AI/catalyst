@@ -23,6 +23,11 @@ var ErrTimeout = errors.New("timed out")
 // Run runs name with args, killing its whole process group if it outlives timeout (0 means
 // DefaultTimeout). A hung docker or simctl can therefore never hang the daemon.
 func Run(timeout time.Duration, name string, args ...string) (string, error) {
+	return runEnv(timeout, nil, name, args...)
+}
+
+// runEnv is Run with env as the child's whole environment; nil inherits.
+func runEnv(timeout time.Duration, env []string, name string, args ...string) (string, error) {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
@@ -37,6 +42,7 @@ func Run(timeout time.Duration, name string, args ...string) (string, error) {
 		}
 		return nil
 	}
+	cmd.Env = env
 	cmd.WaitDelay = time.Second
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

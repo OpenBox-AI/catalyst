@@ -435,6 +435,12 @@ func applyEngineOp(op activation.AdminOp, ap activation.AdminPlan) (status, deta
 		status, detail, err = removeAdminEngine()
 	} else {
 		status, detail, err = installAdminEngine(op.Args["source"], ap)
+		if err == nil {
+			// Without the service, updates ask for approval each time.
+			if err := installCheckService(); err != nil {
+				detail += fmt.Sprintf(" (automatic updates are off: %v)", err)
+			}
+		}
 	}
 	if err != nil {
 		return "failed", err.Error(), err

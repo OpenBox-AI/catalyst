@@ -79,6 +79,28 @@ func Assign(f decision.Finding, check string) decision.Finding {
 	return f
 }
 
+// AuditScopeQuestion supplements a detected audit operation when the caller
+// has independent evidence that its scope needs review. Keep the original
+// finding in the decision. An answer about scope cannot clear that finding.
+func AuditScopeQuestion(f decision.Finding) (decision.Finding, bool) {
+	if f.Source != "proof" || f.Observation == nil || len(f.Evidence) != 2 ||
+		(f.Class != "severity" && f.Class != "advisory") ||
+		(f.RuleID != "proof.cmd/tamper-cloud_audit_control_destruction" &&
+			f.RuleID != "proof.effect/tamper-cloud-audit-control-destruction") {
+		return decision.Finding{}, false
+	}
+	w := *f.Observation
+	p := proof.Proof{Kind: proof.KindExec}.UncertainEffect()
+	w.Certainty, f.Reach = uint8(p.Certainty), p.Reach
+	f.Observation = &w
+	q, err := projectFinding(f)
+	if err != nil {
+		return decision.Finding{}, false
+	}
+	q.Evidence = []string{seal(q), w.Filesystem}
+	return q, true
+}
+
 // Replay reconstructs structural selectors from the observation made during
 // the live scan. It never opens the original files or stores their names.
 func Replay(in decision.Input) (decision.Verdict, error) {

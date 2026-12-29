@@ -10,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -24,6 +23,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints/checkinput"
 	"github.com/openbox-ai/openbox-shift-left/internal/decision"
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/check"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/shellcmd"
 	"github.com/openbox-ai/openbox-shift-left/internal/sessionstate"
@@ -517,9 +517,9 @@ func scanWorktreeSnapshot(ctx context.Context, root string, capture bool, prior 
 	}
 	defer dir.Close()
 	next("git")
-	git := exec.CommandContext(ctx, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", root,
+	git := gitexec.CommandContext(ctx, "--no-optional-locks", "-C", root,
 		"ls-files", "--cached", "--others", "--exclude-standard", "-z")
-	git.Env = slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(strings.ToUpper(v), "GIT_") })
+	git.Env = slices.DeleteFunc(git.Env, func(v string) bool { return strings.HasPrefix(strings.ToUpper(v), "GIT_") })
 	var output boundedPathOutput
 	git.Stdout = &output
 	if git.Run() != nil {

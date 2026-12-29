@@ -1,0 +1,24 @@
+{
+  "available": true,
+  "event": "organization_review",
+  "locks": [
+    {
+      "key": "safety.checks.threat_in_prompt",
+      "value": "enforce"
+    }
+  ],
+  "organization": "acme",
+  "reason": "",
+  "required_rules": [
+    {
+      "action": "block",
+      "id": "r-1",
+      "title": "Never push to main"
+    }
+  ],
+  "reviewer": {
+    "email": "dana@acme.dev",
+    "name": "Dana Lee"
+  },
+  "schema_version": 1
+}

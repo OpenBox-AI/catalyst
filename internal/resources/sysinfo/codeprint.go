@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 )
 
 const (
@@ -18,6 +20,11 @@ const (
 	codePrintRead  = 500     // so does every file after this many
 	codePrintFiles = 5000
 )
+
+// runGit is Run of the Git gitexec picks, with its arguments and environment.
+func runGit(timeout time.Duration, args ...string) (string, error) {
+	return runEnv(timeout, gitexec.Environ(), gitexec.Path(), gitexec.Args(args...)...)
+}
 
 // CodePrint fingerprints the code a command runs: the files it names, and in a Git repository
 // the commit and every changed or new file. Outside one, the files under dir. It changes when
@@ -34,12 +41,12 @@ func CodePrint(repo, dir string, named []string, budget time.Duration) string {
 	if repo == "" {
 		return walkPrint(h, dir, late)
 	}
-	head, err := Run(max(time.Until(end), time.Millisecond), "git", "-C", repo, "rev-parse", "HEAD^{tree}")
+	head, err := runGit(max(time.Until(end), time.Millisecond), "-C", repo, "rev-parse", "HEAD^{tree}")
 	if err != nil {
 		head = "" // no commit yet
 	}
 	fmt.Fprintln(h, head)
-	out, err := Run(max(time.Until(end), time.Millisecond), "git", "-C", repo, "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
+	out, err := runGit(max(time.Until(end), time.Millisecond), "-C", repo, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
 	if err != nil {
 		return ""
 	}

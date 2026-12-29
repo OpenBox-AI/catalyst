@@ -75,6 +75,48 @@ func TestPinLeavesEveryOtherBinaryAlone(t *testing.T) {
 	}
 }
 
+// A personal install has no enrollment, but the engine keeps its home and
+// state folders all the same.
+func TestPinKeepsAPersonalInstall(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"personal", `{"mode":"standalone","agent_id":"local-a"}`, true},
+		{"no install", "", false},
+		{"addresses only", `{"base_url":"https://core.example.com"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateConfig(t)
+			root := t.TempDir()
+			t.Cleanup(SetManagedRootForTest(root))
+			home := filepath.Join(root, "account", ".openbox")
+			if tc.body != "" {
+				writeJSON(t, filepath.Join(home, "codex", "dev.json"), tc.body)
+			}
+			t.Setenv("HOME", filepath.Dir(home))
+			t.Setenv("USERPROFILE", filepath.Dir(home))
+			t.Setenv(EnvHome, "/moved")
+			t.Setenv(EnvHaltDir, "/halts")
+			prev := executable
+			executable = func() (string, error) { return AdminEnginePath(), nil }
+			t.Cleanup(func() {
+				executable, accountPin.configBase, accountPin.suppliedHome, accountPin.suppliedConfigDir = prev, "", "", ""
+			})
+			if got := PinManagedEnvironment(""); got != tc.want {
+				t.Fatalf("pinned = %v, want %v", got, tc.want)
+			}
+			wantHome, wantHalts := "/moved", "/halts"
+			if tc.want {
+				wantHome, wantHalts = home, ""
+			}
+			if os.Getenv(EnvHome) != wantHome || os.Getenv(EnvHaltDir) != wantHalts {
+				t.Fatalf("home %q, halts %q; want %q, %q", os.Getenv(EnvHome), os.Getenv(EnvHaltDir), wantHome, wantHalts)
+			}
+		})
+	}
+}
+
 // With no home to look in, nothing shows the account is not enrolled, so a
 // managed hook that finds no identity must deny.
 func TestAnUnknownAccountHomeCountsAsGoverned(t *testing.T) {
@@ -132,5 +174,12 @@ func TestDoctorNamesProxyCertificatesAndConfigFolder(t *testing.T) {
 	}
 	if strings.Contains(text, "synthetic-value") {
 		t.Error("doctor shows the proxy's password")
+	}
+	writeJSON(t, filepath.Join(accountHome, ".openbox", "codex", "dev.json"), `{"mode":"standalone","agent_id":"local-a"}`)
+	text = strings.Join(LooseningSources(), "\n")
+	for _, want := range []string{"ignored by managed hooks, because this account has a personal install", "SSL_CERT_FILE", "XDG_CONFIG_HOME names another config folder"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("doctor on a personal install lacks %q:\n%s", want, text)
+		}
 	}
 }

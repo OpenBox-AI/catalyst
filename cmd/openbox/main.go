@@ -250,6 +250,13 @@ func main() {
 	if len(os.Args) == 2 && runtime.GOOS == "darwin" && (os.Args[1] == "relay-worker" || os.Args[1] == "relay-supervisor" || os.Args[1] == "relay-create" || os.Args[1] == "relay-check-trust") {
 		os.Exit(runRelayProcess(os.Args[1]))
 	}
+	// Root runs both, so they come before anything that writes a trace.
+	if len(os.Args) == 2 && os.Args[1] == checkServiceCommand {
+		os.Exit(runCheckService())
+	}
+	if len(os.Args) == 3 && os.Args[1] == checkServiceApplyCommand {
+		os.Exit(runCheckServiceApply(os.Args[2]))
+	}
 	if len(os.Args) == 2 && os.Args[1] == "jev-warmup" {
 		if !warmDesktopJev() {
 			os.Exit(exitError)
@@ -302,7 +309,7 @@ func main() {
 }
 
 // pinHookEnvironment keeps a managed hook, and the approval watcher beside it,
-// on the account's own enrollment (devconfig.PinManagedEnvironment).
+// on the account's own install (devconfig.PinManagedEnvironment).
 func pinHookEnvironment(args []string) bool {
 	if len(args) < 2 || args[0] != "hook" && args[0] != "rewake" {
 		return false
@@ -1181,7 +1188,7 @@ Setup is two commands, in this order:
 Usage:
   openbox auth
   %s
-  %s --standalone   no OpenBox account; everything stays on this machine
+  %s --standalone   no OpenBox account; records stay on this machine
 `, w, "openbox auth", w, initCmd, w, "", w, "", initCmd, initCmd)
 	fmt.Fprint(a.stderr, `  openbox doctor
   openbox uninstall [--keep-data]
@@ -1202,7 +1209,7 @@ Usage:
   openbox finops mutate|settings --request-stdin --json
   openbox session show [--session <id>|--session-ref <ref>] [--json]
   openbox session goal set "<text>" | goal release | constraint add "<text>" | constraint remove C-n
-  openbox session peers [--json]                   (your live sessions by repository: the Multiplayer room)
+  openbox session peers [--json]                   (your live sessions by repository: Agent Sync)
   openbox room who|claim|unclaim|ask|reply ...     (run by an agent; its hook carries it out for that session)
   openbox rules show --provider <claude-code|codex|muse> [--json]
   openbox rules show --local [--json]

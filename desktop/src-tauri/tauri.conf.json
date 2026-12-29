@@ -36,7 +36,7 @@
     "active": true,
     "targets": ["app"],
     "category": "DeveloperTool",
-    "resources": { "resources/jev-bundle": "jev-style" },
+    "resources": { "resources/jev-bundle": "jev-style", "resources/licenses": "licenses" },
     "externalBin": ["binaries/openbox"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "macOS": {

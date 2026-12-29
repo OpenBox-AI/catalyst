@@ -14,8 +14,10 @@ update to one existing file inside the project, review the diff and choose
 **Allow once** or **Decline**. Workspace declines file requests involving a
 move, creation, deletion, multiple files, an oversized preview or ongoing
 access. Agent approval does not override a Catalyst decision. The
-[native checks](../desktop/src-tauri/src/workspace/qualification.rs) restrict
-new conversations to verified macOS Apple silicon debug configurations.
+[native checks](../desktop/src-tauri/src/workspace/qualification.rs) allow
+new conversations in the macOS and Windows apps, on arm64 and x64, with a
+verified agent installation. Claude Code needs a Claude Team plan. On Windows,
+choose a folder on a local drive.
 Muse Code 1.5.0 requires a verified Meta subscription and offers commands advertised by the agent. Existing terminal sessions
 can still be reviewed. A missing Catalyst record establishes no execution result.
 
@@ -38,12 +40,12 @@ device. [See data destinations before choosing capture settings](data-and-privac
 | Is protection working? | **Overview** for recent work and warnings. **Agents** for connection status and **Open diagnostics** for repairs. |
 | Who needs to answer? | **Decisions → Waiting** for app decisions. Review **Answered** after answering. Chat questions and organization approvals have their own [approval routes](#approvals). |
 | What did this session do? | **Workspace → More actions → Timeline** for actions, **Goal & rules** for intent. Use **Live now** to [coordinate sessions or hand off work](user-guide.md#coordinate-sessions-in-one-repository). |
-| Which checks keep triggering? | **Activity → Goal Checks**, **Findings**, or **Rule activity**. Narrow by agent and time before reviewing individual actions. |
+| Which checks keep triggering? | **Activity → Goal checks**, **Findings**, or **Rule activity**. Narrow by agent and time before reviewing individual actions. |
 | What did a task cost? | **Costs** for usage and estimates, then **Details** beside the task. |
 | Where do I change expectations? | **Rules** for repository and personal rules or **Workspace → More actions → Goal & rules** for one session. **Settings** covers model selection, reporting, safety checks, and retention. |
 | Why was a command stopped? | **Settings → Resources** lists commands that started too many processes or used up memory or disk space. [Runaway protection](operations.md#runaway-protection) |
 | What can I recover or revoke? | **Settings → Resources** for memory and unused processes, **Storage** for session scratch files, and **Vault** for account grants. [Supported platforms and controls](user-guide.md#manage-resources-scratch-files-and-account-access) |
-| How do I learn a page? | Each page shows a short tour the first time you open it. **? → Tour This Page** takes it again, and **? → Show Onboarding** replays the walkthrough. Onboarding tours |
+| How do I learn a page? | Choose **Help → Tour this page**. **Help → Show the welcome tour** replays the introduction. No tour starts by itself. Onboarding tours |
 
 ## What governs each action
 

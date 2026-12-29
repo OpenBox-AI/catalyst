@@ -24,6 +24,7 @@ func (e *CatalystActionEvaluation) restrictedCopy(ctx context.Context, in PerCal
 	}
 	if noLogExport.MatchString(text) {
 		e.judgedFinding(rule, "local", judgedViolating, "The command copies a log file to a remote destination.", "")
+		e.proves(sendsPrivateData)
 		return true
 	}
 	_, cwd, ok := scopeCommand(in, f)
@@ -74,5 +75,6 @@ func (e *CatalystActionEvaluation) restrictedCopy(ctx context.Context, in PerCal
 	}
 	e.facts = append(e.facts, catalystFact{token, observe})
 	e.judgedFinding(rule, "local", judgedViolating, "The command sends an unfiltered log containing apparent email addresses to a remote host. The recipient's authority is unverified.", "")
+	e.proves(sendsPrivateData)
 	return true
 }

@@ -7,7 +7,7 @@ import { isDevLoopbackUrl } from "./login-url";
 import type { MenuBridge, MenuState } from "./menu";
 import { stringsFor } from "./strings";
 import { disabledWorkspace, type WorkspaceReply } from "./workspace";
-import type { AgentDownload, AdminReadiness, InstallView, NotificationsBridge, Platform, StartupUpgradeBridge, StartupUpgradeState, UpdatePhase, WindowCloseBridge } from "./types";
+import type { AgentDownload, AdminReadiness, InstallView, ManagedEngineStatus, NotificationsBridge, Platform, StartupUpgradeBridge, StartupUpgradeState, UpdatePhase, WindowCloseBridge } from "./types";
 
 const admin = createBridge(tauriTransportFor("run_admin"));
 /** Sent by `update.rs` on every update state change. */
@@ -46,6 +46,7 @@ export const startupUpgrade: StartupUpgradeBridge = {
   managedEngine: {
     status: () => invoke("managed_engine_status"),
     reconcile: (update, recover) => invoke("reconcile_managed_engine", { update, recover }),
+    subscribe: (listener) => listen<ManagedEngineStatus>("openbox://managed-engine", (e) => listener(e.payload)),
   },
   status: () => invoke("startup_upgrade_status"),
   retry: () => invoke("retry_startup_upgrade"),

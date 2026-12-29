@@ -52,7 +52,7 @@ func settingsHookVariables() []string {
 			}
 		}
 		if len(names) > 0 {
-			out = append(out, fmt.Sprintf("Claude Code %s settings %s set %s; managed hooks on an enrolled account ignore them unless the managed config allows it", level.label, level.path, strings.Join(names, ", ")))
+			out = append(out, fmt.Sprintf("Claude Code %s settings %s set %s; managed hooks on an account with an install ignore them unless the managed config allows it", level.label, level.path, strings.Join(names, ", ")))
 		}
 	}
 	return out

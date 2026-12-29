@@ -9,6 +9,7 @@
 | Area | What changes |
 |---|---|
 | Hooks and services | Coding tools launch short-lived hooks. Setup installs the applicable telemetry receiver, safety scanner and resource service. Quitting Desktop leaves active protection running. [Resource service platforms](operations.md#the-resource-lane) |
+| Check updates (macOS) | An administrator step adds a root service, `ai.openbox.check-updates`. It installs newer checks signed by OpenBox without asking again, and runs only while it handles a request. Its files are `/Library/LaunchDaemons/ai.openbox.check-updates.plist` and `/var/run/ai.openbox.check-updates.sock`. Uninstall removes both. How updates are checked |
 | Coding tools | Desktop downloads selected runtimes. Setup registers provider-native hooks and telemetry settings. Claude Code and Codex use managed hook settings. Muse uses user settings on macOS/Linux and managed hooks on Windows. [Provider setup](getting-started.md#where-the-hooks-go) |
 | Local files | Catalyst home holds settings, rules, history, workloads, trash and downloaded tools. The OS runtime folder holds trace records. The managed engine and hooks have separate installation paths. [Find local data](local-data-and-privacy.md#local-files) |
 | Repositories | Governed repositories can acquire Git hooks, commit trailers and notes. Private repository rules live under Git’s common directory. These can survive uninstall. [Commit stamping](lineage.md#commit-stamping-is-automatic) |

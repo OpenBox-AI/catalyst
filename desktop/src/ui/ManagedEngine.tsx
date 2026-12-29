@@ -52,14 +52,32 @@ export function ManagedEngine({ bridge, children }: { bridge: ManagedEngineBridg
   const running = useRef(false);
   useEffect(() => {
     let active = true;
-    void bridge.status().then((next) => {
-      if (!active) return;
+    let finished = false;
+    let unsubscribe: (() => void) | undefined;
+    const show = (next: ManagedEngineStatus) => {
       setStatus(next);
-      setNotice(canUpdate(next) || hasComponentIssues(next));
-    }).catch((error: unknown) => {
-      if (active) setStatus({ state: "blocked", message: String(error) });
+      setNotice(next.state !== "updating" && (canUpdate(next) || hasComponentIssues(next)));
+    };
+    const connect = async () => {
+      // Listen first, so an update that ends in between is not missed.
+      unsubscribe = await bridge.subscribe?.((next) => {
+        finished = true;
+        if (active) show(next);
+      });
+      if (!active) {
+        unsubscribe?.();
+        return;
+      }
+      const current = await bridge.status();
+      if (active && !finished) show(current);
+    };
+    void connect().catch((error: unknown) => {
+      if (active && !finished) setStatus({ state: "blocked", message: String(error) });
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
   }, [bridge]);
 
   async function reconcile(update: boolean, recover = false) {
@@ -147,6 +165,13 @@ export function ManagedEngineCard() {
   const engine = useContext(ManagedEngineContext);
   const status = engine?.status;
   if (!engine || !status || status.state === "unmanaged") return null;
+  if (status.state === "updating") {
+    return (
+      <Card title="Catalyst background service">
+        <SettingRow title="Updating" description={status.message || undefined} />
+      </Card>
+    );
+  }
   return (
     <Card title="Catalyst background service">
       <SettingRow

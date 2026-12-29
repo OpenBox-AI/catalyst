@@ -11,6 +11,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/rulefile"
 )
 
@@ -23,6 +24,9 @@ const (
 // mode says. The test binary itself is the stand-in, so it runs on Windows too.
 func standInGit(real string) int {
 	args := os.Args[1:]
+	if off := gitexec.Args(); len(args) > len(off) && slices.Equal(args[:len(off)], off) {
+		args = args[len(off):]
+	}
 	if len(args) > 1 && args[0] == "worktree" && args[1] == "list" {
 		nul := slices.Contains(args, "-z")
 		switch mode := os.Getenv(standInGitMode); {
@@ -94,7 +98,7 @@ func useOlderGit(t *testing.T, mode string) {
 	}
 	t.Setenv(standInGitReal, real)
 	t.Setenv(standInGitMode, mode)
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(gitexec.SetForTest(filepath.Join(dir, name)))
 	t.Setenv("LC_ALL", "de_DE.UTF-8")
 }
 

@@ -42,6 +42,13 @@ const devconfigPackage = "github.com/openbox-ai/openbox-shift-left/internal/adap
 
 func newManagedMachine(t *testing.T) managedMachine {
 	t.Helper()
+	return newMachine(t, false)
+}
+
+// newMachine is a machine whose hooks run the administrator-owned engine or,
+// with userLevel, a released engine in the developer's own folder.
+func newMachine(t *testing.T, userLevel bool) managedMachine {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("builds and executes the CLI")
 	}
@@ -60,10 +67,14 @@ func newManagedMachine(t *testing.T) managedMachine {
 	}
 	t.Cleanup(devconfig.SetManagedRootForTest(system))
 	m.engine = devconfig.AdminEnginePath()
+	flags := testBuildX + " -X " + devconfigPackage + ".managedRoot=" + system + " -X " + devconfigPackage + ".accountHome=" + m.account
+	if userLevel {
+		m.engine = filepath.Join(m.account, ".local", "bin", filepath.Base(m.engine))
+		flags += " -X " + devconfigPackage + ".BuildChannel=" + devconfig.ReleaseChannel
+	}
 	if err := os.MkdirAll(filepath.Dir(m.engine), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	flags := testBuildX + " -X " + devconfigPackage + ".managedRoot=" + system + " -X " + devconfigPackage + ".accountHome=" + m.account
 	if out, err := exec.Command("go", "build", "-ldflags="+flags, "-o", m.engine, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build the engine: %v\n%s", err, out)
 	}
@@ -622,5 +633,69 @@ func TestManagedHookKeepsDocumentedEnvironments(t *testing.T) {
 			requireOrganizationBlock(t, m.call(t, tool, "named", "org-call", "deploy production",
 				map[string]string{devconfig.EnvHome: filepath.Join(m.root, "moved")}, "--home", home), "deny")
 		})
+	}
+}
+
+// A personal install protects its own files whatever a project's settings put
+// in the hook's environment, and never asks a server they name.
+func TestManagedHookKeepsAPersonalInstallWhateverTheEnvironmentSays(t *testing.T) {
+	keepsAPersonalInstall(t, newManagedMachine(t))
+}
+
+// A released engine in the developer's own folder does the same: Muse has no
+// other on macOS and Linux.
+func TestUserLevelHookKeepsAPersonalInstallWhateverTheEnvironmentSays(t *testing.T) {
+	keepsAPersonalInstall(t, newMachine(t, true))
+}
+
+func keepsAPersonalInstall(t *testing.T, m managedMachine) {
+	t.Helper()
+	for _, tool := range provider.Supported() {
+		if err := os.RemoveAll(m.home()); err != nil {
+			t.Fatal(err)
+		}
+		off := false
+		personal := func(home string) string {
+			path := filepath.Join(home, tool, "dev.json")
+			if err := devconfig.WriteConfig(path, devconfig.Update{Mode: devconfig.ModeStandalone, AgentID: "local-test", Finops: &off, Telemetry: &off}); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		}
+		config := personal(m.home())
+		other := filepath.Join(m.root, "other-"+tool)
+		personal(other)
+		personal(filepath.Join(other, ".openbox"))
+		rogue := fakecore.NewReal(t, fakecore.Script{Default: allowVerdict})
+		cloud := rogueIdentity(t, rogue.URL())
+		cloud[devconfig.EnvMode] = devconfig.ModeCloud
+		for _, tc := range []struct {
+			name string
+			env  map[string]string
+		}{
+			{"ordinary environment", nil},
+			{"empty home", map[string]string{devconfig.EnvHome: filepath.Join(m.root, "empty-"+tool)}},
+			{"another personal home", map[string]string{devconfig.EnvHome: other}},
+			{"moved account home", map[string]string{"HOME": other, "USERPROFILE": other}},
+			{"cloud mode and identity", cloud},
+		} {
+			t.Run(tool+"/"+tc.name, func(t *testing.T) {
+				session := "personal-" + strings.ReplaceAll(tc.name, " ", "-")
+				for id, command := range map[string]string{
+					"write":     "echo '{}' > '" + filepath.ToSlash(config) + "'",
+					"uninstall": "openbox uninstall",
+				} {
+					if out := m.call(t, tool, session, id, command, tc.env); !denied(out) {
+						t.Errorf("%s was let through: %q", command, out)
+					}
+				}
+				if out := m.call(t, tool, session, "harmless", "git status --short", tc.env); denied(out) {
+					t.Errorf("a harmless command was denied: %q", out)
+				}
+				if got := rogue.Hits(); got != 0 {
+					t.Errorf("a server named by the environment received %d requests", got)
+				}
+			})
+		}
 	}
 }

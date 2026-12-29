@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 )
 
 // gitRunWriteEvidence tells the judge why a rule limited to some commands is
@@ -346,7 +347,7 @@ type gitConfigEntry struct{ origin, key, value string }
 func gitConfigEntries(dir, keys string) ([]gitConfigEntry, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitRunTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "config", "--includes", "--show-origin", "-z", "--get-regexp", keys)
+	cmd := gitexec.CommandContext(ctx, "config", "--includes", "--show-origin", "-z", "--get-regexp", keys)
 	cmd.Dir = dir
 	cmd.WaitDelay = 100 * time.Millisecond
 	out, err := cmd.Output()

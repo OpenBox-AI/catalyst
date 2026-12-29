@@ -4,12 +4,12 @@ import (
 	"context"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/effects"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/shellcmd"
 )
@@ -445,11 +445,11 @@ func (c *catalystClasses) boundedGitStages(f perCallFrame, cmd, dir string, d *R
 func leavesFilesOut(ctx context.Context, root string, named []string) bool {
 	ctx, cancel := context.WithTimeout(ctx, gitRunTimeout)
 	defer cancel()
-	args := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."}
+	args := []string{"--no-optional-locks", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."}
 	for _, name := range named {
 		args = append(args, ":(top,exclude,literal)"+name)
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := gitexec.CommandContext(ctx, args...)
 	cmd.Dir = root
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {

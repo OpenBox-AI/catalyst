@@ -37,6 +37,7 @@ rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled
 zstd = { version = "=0.14.3", default-features = false }
 time = { version = "=0.3.55", features = ["formatting", "local-offset", "parsing"] }
 same-file = "=1.0.6"
+dunce = "=1.0.5"
 sha2 = "=0.10.9"
 tempfile = "=3.27.0"
 zeroize = "=1.9.1"

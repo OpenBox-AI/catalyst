@@ -665,6 +665,23 @@ pub(crate) async fn inspect_managed_engine(app: &tauri::AppHandle) -> Result<Val
     Ok(result["managed_engine"].clone())
 }
 
+/// Updates the protected checks without a prompt where the root service is
+/// installed, and returns the status that remains.
+pub(crate) async fn auto_update_managed_engine(app: &tauri::AppHandle) -> Result<Value, String> {
+    let program = crate::install::app_paths(app)?.bundled_cli;
+    let result = invoke(
+        app,
+        &crate::cli::Runner::new(),
+        &program,
+        "auto-update-managed-engine",
+        None,
+        None,
+        false,
+    )
+    .await?;
+    Ok(result["managed_engine"].clone())
+}
+
 pub(crate) async fn update_managed_engine(
     app: &tauri::AppHandle,
     recover: bool,
@@ -1271,6 +1288,13 @@ async fn apply(
         stage(app, "Saving your default model");
         run_choice(app, runner, &program, &id, vec!["config".into(),"set".into()], Some(json!({"verify_inference":true,"changes":{"inference.default.provider":model.provider,"inference.default.model":model.model,"inference.default.effort":model.effort}}))).await?;
         stage(app, "Saving your preferences");
+        let share = crate::analytics::setup_share(
+            request.analytics,
+            crate::analytics::consent_path(
+                std::env::var("OPENBOX_HOME").ok(),
+                app.path().home_dir().ok(),
+            ),
+        );
         run_choice(
             app,
             runner,
@@ -1278,17 +1302,12 @@ async fn apply(
             &id,
             vec![
                 "analytics".into(),
-                if request.analytics {
-                    "enable"
-                } else {
-                    "disable"
-                }
-                .into(),
+                if share { "enable" } else { "disable" }.into(),
             ],
             None,
         )
         .await?;
-        if request.analytics {
+        if share {
             usage.consent_saved(app);
         }
         store

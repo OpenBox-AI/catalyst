@@ -48,6 +48,10 @@ fn main() {
         merged["bundle"]["resources"]["resources/jev-bundle"] = serde_json::Value::Null;
         relaxed = true;
     }
+    if !strict && !Path::new("resources/licenses").exists() {
+        merged["bundle"]["resources"]["resources/licenses"] = serde_json::Value::Null;
+        relaxed = true;
+    }
     if !strict
         && (!Path::new(&sidecar).exists()
             || (triple.contains("windows") && !Path::new(&lane).exists()))

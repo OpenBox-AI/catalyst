@@ -45,6 +45,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 )
 
 // The caps G4 measured: a snapshot is worth taking only while it is cheap.
@@ -172,13 +174,13 @@ func runGitInput(ctx context.Context, dir, input string, args ...string) ([]byte
 }
 
 // runGitIn is the one place this package starts git. core.fsmonitor is always
-// off: the checkout's own configuration names that program, and git starts it
-// on most reads of the index.
+// off (gitexec.Args): the checkout's own configuration names that program, and
+// git starts it on most reads of the index.
 func runGitIn(ctx context.Context, dir string, env []string, stdin io.Reader, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false"}, args...)...)
+	cmd := gitexec.CommandContext(ctx, args...)
 	cmd.Stdin = stdin
 	cmd.Dir = dir
-	cmd.Env = append(cleanGitEnv(os.Environ()), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	cmd.Env = append(cleanGitEnv(gitexec.Environ()), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	cmd.Env = append(cmd.Env, env...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

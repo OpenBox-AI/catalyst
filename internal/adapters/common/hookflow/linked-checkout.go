@@ -3,7 +3,6 @@ package hookflow
 import (
 	"context"
 	"errors"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/git/worktree"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 	"github.com/openbox-ai/openbox-shift-left/internal/sessionstate"
 )
 
@@ -27,7 +27,7 @@ func cleanupCheckout(session string, changes []constraints.FileChange, cleanup c
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	discover := func(dir string) (worktree.Paths, bool) {
-		return worktree.Discover(exec.CommandContext(ctx, "git", "-C", dir))
+		return worktree.Discover(gitexec.CommandContext(ctx, "-C", dir))
 	}
 	target, ok := discover(cleanup.Target)
 	if !ok || target.Root != constraints.Canonical(cleanup.Target) || !target.RegisteredLink() {

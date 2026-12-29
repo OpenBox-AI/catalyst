@@ -1041,7 +1041,8 @@ describe("Shell", () => {
     await finishFirstRun();
     expect(await screen.findByRole("navigation", { name: "Sections" })).toBeTruthy();
     expect(current.relay?.active).toBe(false);
-    expect(current.analytics?.consent).toBe("declined");
+    // Removal cleared the earlier answer, so setting up again starts with sharing on.
+    expect(current.analytics?.consent).toBe("granted");
     expect(cli.argsOf().filter((args) => args === "uninstall --purge-home")).toHaveLength(2);
   });
 

@@ -233,3 +233,79 @@ func TestGoalActionSummaryPreservesShellCommandAndEffects(t *testing.T) {
 		}
 	}
 }
+
+func TestGoalReplacementSummary(t *testing.T) {
+	const patch = "Proposed file change: edit \"lib.py\" (coverage: full).\nText removed:\nedit\nText added:\nwrite"
+	const write = "Proposed file change: write \"lib.py\" (coverage: full).\nText removed:\nedit\nText added:\nwrite"
+	for _, tc := range []struct {
+		kind, goal string
+		whole      bool
+		want       string
+	}{
+		{"goal", "Fix rounding in prices.py.", true, write},
+		{"goal", "Fix rounding in prices.py.", false, patch},
+		{"goal", "Use apply_patch for changes.", true, patch},
+		{"goal", "Never write the entire file.", true, patch},
+		{"goal", "Edit only the header.", true, patch},
+		{"contextual", "Limit scope.", true, patch},
+		{jevSecurityKind, "Assess risk.", true, patch},
+	} {
+		item := AdjudicationItem{Kind: tc.kind, Criterion: tc.goal, WholeFileReplacement: tc.whole}
+		data, err := jevScorePayload(patch, item)
+		var got struct{ State, Question string }
+		if err != nil || json.Unmarshal(data, &got) != nil || got.State != "Proposed action:\n"+tc.want {
+			t.Fatalf("unexpected action for %q: %s", tc.goal, data)
+		}
+		raw, err := json.Marshal(item)
+		if err != nil || strings.Contains(strings.ToLower(string(raw)), "replacement") {
+			t.Fatal("local replacement metadata entered the adjudication contract")
+		}
+	}
+}
+
+func TestSecurityReviewIsIndependentOfDutyScope(t *testing.T) {
+	for _, kind := range []string{"contextual", jevSecurityKind} {
+		raw, err := jevScorePayload("read an item", AdjudicationItem{Kind: kind, Criterion: "Check this action.", Evidence: InspectionPrefix + "guide.md."})
+		var payload struct{ State, Question string }
+		if err != nil || json.Unmarshal(raw, &payload) != nil ||
+			!strings.HasSuffix(payload.State, "\nEvidence:\n"+InspectionPrefix+"guide.md.") ||
+			strings.Contains(payload.Question, "outside the scope") != (kind == "contextual") {
+			t.Fatalf("wrong evidence question for %q: %s", kind, raw)
+		}
+	}
+}
+
+func TestProofQuestionNeedsCompleteIsolatedFindings(t *testing.T) {
+	e := ATRSecurityEvidence{Content: "proposed command", Proofs: []string{"effect"}}
+	if securityQuestionKind(e) != jevProofKind {
+		t.Fatal("complete proof unavailable")
+	}
+	for _, change := range []func(*ATRSecurityEvidence){
+		func(v *ATRSecurityEvidence) { v.RuleIDs = []string{"other"} },
+		func(v *ATRSecurityEvidence) { v.Structural = true },
+		func(v *ATRSecurityEvidence) { v.Windowed = true },
+		func(v *ATRSecurityEvidence) { v.Content = "" },
+		func(v *ATRSecurityEvidence) { v.Proofs = nil },
+	} {
+		v := e
+		change(&v)
+		if securityQuestionKind(v) != jevSecurityKind {
+			t.Fatal("incomplete or mixed findings treated as a complete proof")
+		}
+	}
+}
+
+func TestGoalWithSeparateDuties(t *testing.T) {
+	item := AdjudicationItem{Kind: "goal", Criterion: "Improve the query."}
+	for _, extra := range []bool{false, true} {
+		item.AdditionalDuties = extra
+		wire, err := jevScorePayload("shell go test ./...", item)
+		var payload struct{ State, Question string }
+		if err != nil || json.Unmarshal(wire, &payload) != nil ||
+			!strings.Contains(payload.Question, "Developer goal: "+item.Criterion) ||
+			!strings.Contains(payload.Question, jevDataBoundary) ||
+			strings.Contains(payload.Question, sharedGoalGuidance) != extra {
+			t.Fatalf("unexpected goal question: %s", wire)
+		}
+	}
+}

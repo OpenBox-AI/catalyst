@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 )
@@ -70,6 +71,44 @@ func ResolveModeAt(path string) (string, error) {
 
 // Standalone reports whether the bound tool runs in standalone mode.
 func Standalone() bool { return ResolveMode() == ModeStandalone }
+
+// PersonalTools are the installed tools that run in standalone mode, and
+// others the installed tools that do not. A tool with a credential file and no
+// dev.json is an enrollment that broke, so it is one of the others.
+func PersonalTools() (personal, others []string) {
+	home, err := Home()
+	if err != nil {
+		return nil, nil
+	}
+	for _, tool := range ManagedProviders() {
+		dir := filepath.Join(home, tool)
+		config := filepath.Join(dir, "dev.json")
+		if _, err := os.Lstat(config); err != nil {
+			if _, err := os.Lstat(filepath.Join(dir, ".env")); err == nil {
+				others = append(others, tool)
+			}
+			continue
+		}
+		if mode, err := ResolveModeAt(config); err == nil && mode == ModeStandalone {
+			personal = append(personal, tool)
+		} else {
+			others = append(others, tool)
+		}
+	}
+	return personal, others
+}
+
+// Personal is Standalone for a process that may act for no one tool, as a
+// command the developer types does: with none bound, it reports whether every
+// installed tool runs in standalone mode, which is what each tool's hook will
+// find.
+func Personal() bool {
+	if BoundProvider() != "" || Standalone() {
+		return Standalone()
+	}
+	personal, others := PersonalTools()
+	return len(personal) > 0 && len(others) == 0
+}
 
 // userBroken is a dev.json that exists but cannot be read or parsed.
 func resolveMode(userMode, userAgentID string, userBroken bool) string {

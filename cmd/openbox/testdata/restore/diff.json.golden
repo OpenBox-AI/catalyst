@@ -1,0 +1,18 @@
+{
+  "action": "conflict",
+  "added": 1,
+  "diff": "--- a/a.txt (now)\n+++ b/a.txt (after restore)\n@@ -1 +1 @@\n-newer\n+one edited\n",
+  "path": "a.txt",
+  "reason": "changed_after_command",
+  "removed": 1,
+  "schema_version": 1,
+  "snapshot": {
+    "created": "2026-11-30T09:00:00Z",
+    "files": 2,
+    "id": "3fa9c1d2b4e6",
+    "repo": "/workspace/app",
+    "trigger": [
+      "dangerous_commands/git-checkout-discard"
+    ]
+  }
+}

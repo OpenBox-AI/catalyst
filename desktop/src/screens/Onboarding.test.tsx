@@ -108,7 +108,7 @@ describe("prerequisite-only onboarding", () => {
   it("uses Windows administrator approval and names this PC when an agent is missing", async () => {
     setup("welcome", { strings: windowsStrings, setupPrerequisites: vi.fn(async () => ready()) });
     expect(await screen.findByText(/Not installed on this PC/)).toBeTruthy();
-    expect(screen.getByText(/History stays on this PC\./)).toBeTruthy();
+    expect(screen.getByText(/saved on this PC, unencrypted\./)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/Your password|\bMac\b|macOS/);
     await waitFor(() => expect(button("Turn on Catalyst").disabled).toBe(false));
     fireEvent.click(button("Turn on Catalyst"));
@@ -416,10 +416,13 @@ describe("prerequisite-only onboarding", () => {
     expect(screen.queryByLabelText("Organization")).toBeNull();
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByText(/analytics/i)).toBeNull();
-    expect(screen.getByText(/Uses your Claude Code plan\. History stays on this Mac\./)).toBeTruthy();
+    expect(screen.getByText(/Uses your Claude Code plan\. Prompts, replies and commands are saved on this Mac, unencrypted\./)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "What is sent?" }));
     const sent = await screen.findByRole("dialog", { name: "What is sent?" });
-    expect(within(sent).getByRole("region", { name: "What is sent" })).toBeTruthy();
+    expect(within(sent).getByRole("region", { name: "What is sent" }).textContent).toContain("App analytics");
+    // Saving chat content is on by default, so setup must never say that it is off.
+    expect(sent.textContent).toMatch(/are saved here unless you turn off Save chat content/);
+    expect(sent.textContent).toMatch(/aren’t encrypted/);
     fireEvent.click(within(sent).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await only("Claude Code", "Codex");
@@ -433,6 +436,8 @@ describe("prerequisite-only onboarding", () => {
     // Allow background checks: what changes, before the administrator prompt, and nothing installed yet.
     await heading(APPROVAL);
     expect(screen.getByText("macOS will ask you for administrator approval.")).toBeTruthy();
+    // Sharing starts on: one line says so, and where to turn it off, before anything is installed.
+    expect(screen.getByText("Catalyst shares app analytics by default, never your code or prompts. To turn this off, go to Settings → Privacy → Share app analytics.")).toBeTruthy();
     expect(screen.getByText("Catalyst installs a background service and connects it to Claude Code and Codex. Checks continue when you close the app.")).toBeTruthy();
     expect(within(screen.getByRole("list", { name: "Setup progress" })).getByText("Turn on").closest("li")?.getAttribute("aria-current")).toBe("step");
     fireEvent.click(screen.getByRole("button", { name: "What changes on this Mac?" }));
@@ -453,7 +458,7 @@ describe("prerequisite-only onboarding", () => {
     expect(platform.finishOnboarding).not.toHaveBeenCalled();
     expect(readOnboardingProgress()).toBeNull();
     fireEvent.click(button("Continue"));
-    await waitFor(() => expect(platform.finishOnboarding).toHaveBeenCalledExactlyOnceWith({ providers: ["claude-code", "codex"], mode: "standalone", default_model: { provider: "claude-code", model: "claude-opus-5-5", effort: "default" }, notifications: true, analytics: false }));
+    await waitFor(() => expect(platform.finishOnboarding).toHaveBeenCalledExactlyOnceWith({ providers: ["claude-code", "codex"], mode: "standalone", default_model: { provider: "claude-code", model: "claude-opus-5-5", effort: "default" }, notifications: true, analytics: true }));
   });
 
   it("declines background checks without installing anything, then tries approval again or goes back to the agents", async () => {
@@ -600,6 +605,7 @@ describe("prerequisite-only onboarding", () => {
     emit({ phase: "running", message: "Installing protection", progress: { done: 5, total: 7, label: "Installing protection" }, awaiting_admin: "hooks" });
     const dialog = await screen.findByRole("dialog", { name: "Allow administrator access" });
     expect(dialog.textContent).toContain("macOS asks for your password when you choose Continue.");
+    expect(dialog.textContent).toContain("Later updates to these checks install by themselves.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Why does Catalyst need administrator access?" }));
     const why = await screen.findByRole("dialog", { name: "Why does Catalyst need administrator access?" });
     expect(why.textContent).toContain("so an agent can’t switch them off");

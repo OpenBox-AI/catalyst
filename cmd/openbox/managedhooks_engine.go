@@ -108,6 +108,16 @@ const maxEngineBytes = 512 << 20
 
 const maxJevBundleBytes = 1400 << 20
 
+// engineFolderCost is what a folder takes from the copy budget, so a source
+// cannot make the elevated step create folders without end.
+const engineFolderCost = 64 << 10
+
+// unsealedName reports a file codesign leaves out of an app's seal. Finder
+// writes .DS_Store into folders it shows.
+func unsealedName(name string) bool {
+	return strings.EqualFold(name, ".DS_Store") || strings.EqualFold(name, "locversion.plist")
+}
+
 // engineItemCopyBudget gives the bundled model its own bounded allowance.
 // The engine and the other helpers share the caller's remaining budget.
 func engineItemCopyBudget(dest string, remaining *int64) *int64 {
@@ -357,7 +367,11 @@ func stageEngineItem(it engineItem, isEngine bool, ap activation.AdminPlan,
 		tmp += ".app"
 	}
 	isJev := filepath.Base(it.dst) == lms.JevBundleDir
-	copied, err = copyEngineTree(it.src, tmp, isEngine, srcCheck, engineItemCopyBudget(it.dst, budget))
+	// The confirmation helper is a program too. A source without the
+	// executable bit would leave one that cannot run, and the digest of a
+	// single file does not show it.
+	isProgram := isEngine || filepath.Base(it.dst) == confirm.Binary
+	copied, err = copyEngineTree(it.src, tmp, isProgram, srcCheck, engineItemCopyBudget(it.dst, budget))
 	if err == nil && isJev {
 		err = stageJevWeight(it.dst, tmp, ap)
 		if err == nil {
@@ -591,6 +605,9 @@ func adminEngineRemovalPending(dest string) bool {
 		return true
 	}
 	if runtime.GOOS == "darwin" {
+		if checkServiceInstalled() {
+			return true
+		}
 		dir := filepath.Dir(dest)
 		for _, name := range macDesktopEngineRemovalNames(dest) {
 			if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
@@ -650,6 +667,10 @@ func removeAdminEngine() (status, detail string, err error) {
 	if dest == "" {
 		return "skipped", "this system has no administrator-owned engine location", nil
 	}
+	// The service runs the engine, so it goes first.
+	if err := removeCheckService(); err != nil {
+		return "", "", fmt.Errorf("removing the update service: %w", err)
+	}
 	dir := filepath.Dir(dest)
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 		return "skipped", "no administrator-owned engine", nil
@@ -704,6 +725,9 @@ func engineOpConfirmed(op activation.AdminOp) (bool, string) {
 		}
 		if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
 			return false, dest + " is still there"
+		}
+		if checkServiceInstalled() {
+			return false, devconfig.AdminCheckServicePath() + " is still there"
 		}
 		return true, dest
 	}
@@ -800,9 +824,9 @@ func checkedTreeDigest(root string, check func(*os.File, os.FileInfo) error, wei
 }
 
 // copyEngineTree copies root to tmp (which must not exist), returning the
-// digest engineTreeDigest gives the bytes copied. The engine is 0755; inside
-// a folder a file keeps whether it runs (0755) or not (0644).
-func copyEngineTree(root, tmp string, isEngine bool, check func(*os.File, os.FileInfo) error, budget *int64) (string, error) {
+// digest engineTreeDigest gives the bytes copied. A single program is 0755;
+// inside a folder a file keeps whether it runs (0755) or not (0644).
+func copyEngineTree(root, tmp string, isProgram bool, check func(*os.File, os.FileInfo) error, budget *int64) (string, error) {
 	h := sha256.New()
 	limit := *budget
 	err := walkEngineTree(root, check, func(rel string, isDir, exec bool, r io.Reader) error {
@@ -811,6 +835,9 @@ func copyEngineTree(root, tmp string, isEngine bool, check func(*os.File, os.Fil
 			dst = filepath.Join(tmp, filepath.FromSlash(rel))
 		}
 		if isDir {
+			if *budget -= engineFolderCost; *budget < 0 {
+				return fmt.Errorf("%s exceeds its remaining copy budget of %d bytes", root, limit)
+			}
 			if err := os.Mkdir(dst, 0o755); err != nil {
 				return err
 			}
@@ -820,7 +847,7 @@ func copyEngineTree(root, tmp string, isEngine bool, check func(*os.File, os.Fil
 			return digestEntry(h, rel, true, false, nil)
 		}
 		mode := os.FileMode(0o644)
-		if exec || isEngine {
+		if exec || isProgram {
 			mode = 0o755
 		}
 		f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -881,7 +908,8 @@ func fileSum(r io.Reader) ([]byte, error) {
 // walkEngineTree visits root (a file, or a folder and everything in it, in
 // name order) with each entry's slash path relative to root ("." for root).
 // Every file is opened without following a link and passed to check before
-// it is read.
+// it is read. A name no signature covers is skipped, in a copy and in a
+// comparison alike.
 func walkEngineTree(root string, check func(*os.File, os.FileInfo) error,
 	visit func(rel string, isDir, exec bool, r io.Reader) error) error {
 	var walk func(path, rel string) error
@@ -903,7 +931,9 @@ func walkEngineTree(root string, check func(*os.File, os.FileInfo) error,
 			}
 			names := make([]string, 0, len(entries))
 			for _, e := range entries {
-				names = append(names, e.Name())
+				if !unsealedName(e.Name()) {
+					names = append(names, e.Name())
+				}
 			}
 			sort.Strings(names)
 			for _, name := range names {

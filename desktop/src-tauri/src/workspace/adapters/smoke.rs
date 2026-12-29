@@ -43,7 +43,7 @@ impl Trial<'_> {
             .envs([("HOME", home)]);
             Session::new(*provider, root.to_str().unwrap(), resume)
         } else {
-            let vars = environment(*provider);
+            let vars = environment(*provider).await;
             let (_, identity) = timeout(Duration::from_secs(12), account(*provider, &exe, &vars))
                 .await
                 .unwrap()

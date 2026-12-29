@@ -101,7 +101,9 @@ func homeRelative(dir, p string) (string, error) {
 // $HOME/.openbox, $OPENBOX_HOME or its resolved path), or unloads an
 // ai.openbox.* launchd job; any file change under a sessions directory, to
 // an lms* file in the home, or to a protectedConfigNames file in the home or
-// a tool's directory is refused too. A relative path (a file tool's, an
+// a tool's directory is refused too, and so is a call of any tool that reads
+// one of the home's credentials or signing keys (secretToolRead,
+// secretShellRead). A relative path (a file tool's, an
 // apply_patch file's) is placed in cwd before it is compared.
 func SelfAckViolation(toolName string, input json.RawMessage, cwd, home string) (bool, Violation) {
 	if isShellTool(toolName) {
@@ -119,7 +121,15 @@ func SelfAckViolation(toolName string, input json.RawMessage, cwd, home string) 
 		}
 	}
 	// Paths only: the guard never needs a file's content, so nothing is read.
-	return ProtectedChange(ClassifyCall(toolName, input, cwd, noRead, nil).ProtectionChanges(), home)
+	if bad, v := ProtectedChange(ClassifyCall(toolName, input, cwd, noRead, nil).ProtectionChanges(), home); bad {
+		return bad, v
+	}
+	if !isShellTool(toolName) {
+		if v := secretToolRead(toolName, input, cwd, home); v.hit() {
+			return true, v
+		}
+	}
+	return false, Violation{}
 }
 
 func noRead(string) ([]byte, error) { return nil, fs.ErrNotExist }
@@ -187,7 +197,7 @@ func selfAckScript(script, cwd, home string) Violation {
 		func(r findRoot) bool { return homeAtOrBelow(r.dir, home) || underHome(r.dir, home) }) {
 		return violation(ruleHomeFolder, "the command runs a program whose name is only known when it runs, on a path in "+subjectHomeFolder)
 	}
-	return Violation{}
+	return secretShellRead(script, parsed, cwd, userHome, home)
 }
 
 // shellUnknownProgramWrites is unknownProgramWrites of a shell tool call.
@@ -1151,7 +1161,8 @@ func sessionVerbViolation(verb string) Violation {
 
 // ProtectedChange reports whether any change (either path of a rename)
 // lies under <home>/<tool>/sessions, is an lms* file in the home, is one of
-// protectedConfigNames in the home or <home>/<tool>, or lies under one of
+// protectedConfigNames in the home or <home>/<tool>, holds a credential, a
+// signing key or a key OpenBox trusts (secretRel, trustRel), or lies under one of
 // protectedSafetyPaths.
 func ProtectedChange(changes []FileChange, home string) (bool, Violation) {
 	forms := homeForms(home)
@@ -1204,7 +1215,7 @@ func protectedUnder(p, home string) bool {
 		return false
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
-	if parts[0] == "storage" {
+	if parts[0] == "storage" || parts[0] == approvalKeysDir || secretRel(strings.Join(parts, "/")) || trustRel(strings.Join(parts, "/")) {
 		return true
 	}
 	if len(parts) <= 2 && protectedConfigNames[parts[len(parts)-1]] {

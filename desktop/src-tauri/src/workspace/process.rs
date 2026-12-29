@@ -137,6 +137,35 @@ impl Process {
         result.map_err(|_| ())?
     }
 
+    // Text printed between two marks. Stop at the second one: a program the
+    // shell profile started can hold the output open long after the answer.
+    pub(super) async fn marked_output(command: Command, mark: &str) -> Result<String, ()> {
+        let mut process = Self::spawn(command).await?;
+        process.child.stdin.take();
+        // Callers allow 12 seconds for every check together.
+        let result = timeout(Duration::from_secs(4), async {
+            let mut seen = Vec::new();
+            loop {
+                let bytes = process.stdout.fill_buf().await.map_err(|_| ())?;
+                if bytes.is_empty() || seen.len() + bytes.len() > 65536 {
+                    return Err(());
+                }
+                let n = bytes.len();
+                seen.extend_from_slice(bytes);
+                process.stdout.consume(n);
+                let text = String::from_utf8_lossy(&seen);
+                let mut parts = text.split(mark);
+                if let (Some(_), Some(found), Some(_)) = (parts.next(), parts.next(), parts.next())
+                {
+                    return Ok(found.trim().to_owned());
+                }
+            }
+        })
+        .await;
+        process.stop().await;
+        result.map_err(|_| ())?
+    }
+
     fn terminate(&mut self) {
         #[cfg(unix)]
         if let Some(pid) = self.child.id() {

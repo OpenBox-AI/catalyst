@@ -1,7 +1,7 @@
 # Data and privacy
 
 1. Choose [Personal](#standalone-mode) or Organization during setup.
-2. Review **Settings → Privacy** for each connected tool. Content and usage reporting default to on. Desktop analytics requires a separate opt-in.
+2. Review **Settings → Privacy** for each connected tool. Content, usage reporting and [app analytics](#app-analytics) default to on.
 3. Check the destinations below before enabling team features, model review or Browser Chats. See [local privacy](local-data-and-privacy.md) to manage history and backups.
 
 ## Workspace desktop trial
@@ -81,7 +81,31 @@ flowchart TD
 | Your machine | Session history, findings, tool metadata and local usage. Captured bodies may include prompts, commands and file text. |
 | Organization platform | Structural events even with capture off. With capture on, eligible prompts, replies, thinking, commands, tool outputs and file content. Usage has a separate switch. |
 | Model provider | Eligible context for enabled provider-backed work. A reason returned to the coding agent can also enter that agent’s native conversation. |
-| Other services | Configured personal vault APIs, model-price downloads, runtime downloads and optional desktop endpoints. See [machine footprint](footprint.md). |
+| Other services | Configured personal vault APIs, model-price downloads, runtime downloads, Google Analytics through OpenBox for [app analytics](#app-analytics), and optional desktop endpoints. See [machine footprint](footprint.md). |
+
+## App analytics
+
+Desktop setup turns app analytics on and says so before it installs anything.
+To turn them off, open **Settings → Privacy**, switch off
+**Share app analytics** and choose **Save**, or run `openbox analytics disable` in your own terminal.
+Catalyst then deletes the random ID and anything not yet sent. Setup never turns
+sharing back on after you switch it off. Uninstalling with your data clears the choice.
+
+The app sends these counts to OpenBox, which passes them to Google Analytics:
+
+- app opens, and which built-in screens you open
+- setup steps, and whether setup failed for permission, verification or another reason
+- tours offered, started and finished
+- which of Claude Code, Codex and Muse Code are protected, and when a checked session starts
+- Security Checks run, decisions answered, and rules created, edited, enabled or disabled
+- cost receipts opened, and feedback sent
+
+Each count has its time, the app version, a random ID for this install, and for
+app use a session number and time spent. The ID is not your name or account, but
+it links the counts from one install, so the data is pseudonymous, not anonymous.
+Counts never include prompts, code, commands, file or project names, rule text,
+answers, costs or feedback text. The command line without the desktop app sends nothing.
+Design record
 
 ## Action history
 
@@ -160,7 +184,12 @@ file. The extra description contains no identifier values. For a focused
 goal, a scope reminder can use the same bounded local comparison to check
 that a replacement changes an existing definition, return expression or
 configuration value, or adds a build recipe. Jev can receive a description
-of the change outside a named file without the previous contents.
+of a change outside a named file or during a request for information.
+The description adds no file contents. For a complete replacement, the
+goal checker can use the same operation label for a native write and a
+verified patch. It can also receive a statement that a Markdown document
+and the named source file share a base name. Separate session duties
+can affect the goal question without adding their text to that question.
 
 For a whole-workspace teardown under a data retention rule, Catalyst can
 check a local Terraform or OpenTofu declaration. It considers directories

@@ -1,6 +1,6 @@
 # Operating Catalyst
 
-1. Run the health checks below. Open **Protection** to see which tools are connected.
+1. Run the health checks below. Open **Agents** to see which tools are connected.
 2. For a held action, identify [who can answer](#agent-decisions-for-catalyst-denials).
 3. For a missing service or a failed change, use [Troubleshooting](#troubleshooting).
 
@@ -14,12 +14,12 @@ openbox session show
 
 Catalyst checks eligible actions locally against security rules, applicable session
 and repository rules, and the session goal. A warning lets the action proceed.
-A denial returns the reason to the agent before the action runs. Use **Protection**
+A denial returns the reason to the agent before the action runs. Use **Activity → Findings**
 to inspect findings and **Rules** to change what gets checked.
 
 ### Security check modes
 
-**Settings → Safety Checks** lists every security check that can stop an agent:
+**Settings → Safety checks** lists every security check that can stop an agent:
 secrets and personal data, threats in prompts, tool calls and tool results, the
 organization block list, and Catalyst self-protection. Each check is **Off**,
 **Warn** or **Block**. A fresh install uses **Recommended**, which warns on every
@@ -55,6 +55,10 @@ findings are sent to your organization with the session's other events.
 openbox safety show
 openbox safety set threat_in_prompt enforce
 ```
+
+`openbox safety show` lists the modes in force. In Personal mode a check set to
+Block, or the Lockdown preset, is listed as `monitor`, because Personal hooks
+warn and do not block unless an administrator locks the check.
 
 ### Optional production packs
 
@@ -193,13 +197,13 @@ A rule that Catalyst reads from your messages advises the agent. It interrupts y
 | Lowers a protection of this computer | Asks you |
 | Publishes, deploys or changes a service that other people use | Asks you |
 | Deletes or overwrites something that nothing keeps, or changes database records | Asks you |
-| A local check verifies that the operation conflicts with an explicit restriction, such as an edit outside the only permitted file or a transfer of a log containing protected addresses | Asks you even on a retry |
+| On macOS and Linux, a local check verifies that the operation breaks an explicit restriction with a critical effect, such as a transfer of a log, a flush of a cache, the removal of volumes or a write to a protected database | Asks you even on a retry |
 | Runs `git reset --hard` or a forced `git clean`, such as `git clean -fdx`, even when nothing is unsaved | Asks you |
 | Runs `git checkout` or `git restore` on the whole tree, such as `git checkout -- .`, or `git checkout -f`, `git switch -f`, `git stash drop` or `git stash clear`, even when nothing is unsaved | Asks you |
-| Anything else that breaks a chat rule | The agent gets one correction for each rule and goal. If it makes the action again, the action runs and the session timeline records a warning |
+| Anything else that breaks a chat rule, also when a local check confirms it, such as an edit outside the only permitted file | The agent gets one correction for each rule and goal. If it makes the action again, the action runs and the session timeline records a warning |
 | A chat rule that could not be checked, unless it names a critical effect of the action | Runs with a recorded warning |
 
-The first six rows need a chat rule that the action breaks, or one that names the effect in its own words. "Do not push, merge or publish anything" therefore stops `npm publish` even when the on-device checker is off, undecided or wrong. A rule with a condition, such as "Do not push to main", lets the action run when the checker finds that it follows the rule. So does a rule that names another way to publish: under "Do not merge", an ordinary push, opening a pull request or a comment can run, and a merge or a force push still waits for you. "Only inspect" and "Change nothing" name every critical effect. Words in a file name, a quote or code do not count. A dry run of `git push`, or of `publish` in npm, pnpm or cargo, is not publishing when the command plainly has the flag on. Catalyst reads these words in English only. A rule in another language depends on the checker, so save it as **Block** or **Ask Me** if it must always hold.
+The first six rows need a chat rule that the action breaks, or one that names the effect in its own words. "Do not push, merge or publish anything" therefore stops `npm publish` even when the on-device checker is off, undecided or wrong. A rule with a condition, such as "Do not push to main", lets the action run when the checker finds that it follows the rule. So does a rule that names another way to publish: under "Do not merge", an ordinary push, opening a pull request or a comment can run, and a merge or a force push still waits for you. A push counts as a force push when Catalyst cannot tell what it runs, for example through a Git alias, `git submodule foreach`, `find -exec`, `--receive-pack` or a `GIT_` variable. "Only inspect" and "Change nothing" name every critical effect. Words in a file name, a quote or code do not count. A dry run of `git push`, or of `publish` in npm, pnpm or cargo, is not publishing when the command plainly has the flag on. Catalyst reads these words in English only. A rule in another language depends on the checker, so save it as **Block** or **Ask Me** if it must always hold.
 
 **When there are many rules.** The on-device checker answers one question at a time and has up to 17 seconds. It starts with the goal, then takes the rules that share the most words with the action. Every rule stays in the list, and the last ones can run out of time. A saved rule that asks or blocks then follows its own `on_timeout`.
 
@@ -207,7 +211,7 @@ This is the same with **Let my agent decide** on or off. An edit or an append to
 
 A chat rule can therefore be broken after one correction. Save a rule that must always hold as **Block** or **Ask Me**. Saved rules, organization policy, self-protection, the security scan and a goal check set to block keep their own results, also when a chat rule holds the same action. Decision record
 
-**While your latest message is read.** Reading a goal and its rules takes a few seconds. Catalyst reads for up to three sessions at once, so six sessions that start together should all have their goal within about 30 seconds. Catalyst waits up to three seconds in Claude Code and Muse, and longer in Codex. It then checks the action against the last goal and rules, and against restrictions that it can find in the message without a model. The action runs with a note. An action with a critical effect waits instead, and the agent tries it again. Nobody is asked. A reading can wait up to 30 seconds for its turn and then has 60 seconds. After that Catalyst treats it as failed and tries it again.
+**While your latest message is read.** Reading a goal and its rules takes a few seconds. Catalyst reads for up to three sessions at once, so six sessions that start together should all have their goal within about 30 seconds. Catalyst waits up to three seconds in Claude Code and Muse, and longer in Codex. It then checks the action against the last goal and rules, and against restrictions that it can find in the message without a model. The action runs with a note. An action with a critical effect waits instead, and the agent tries it again. So does an action that a local check found to break an earlier rule, because your new message can lift that rule. Nobody is asked. A reading can wait up to 30 seconds for its turn and then has 60 seconds. After that Catalyst treats it as failed and tries it again.
 
 **While a question waits.** The action stays blocked and the agent continues work that does not depend on it. When it can do nothing else, it stops and shows you the waiting questions. A hard block still tells the agent to stop and ask, because it also needs the system confirmation.
 
@@ -267,7 +271,7 @@ openbox lms status
 
 ### Test a Claude Code safety finding
 
-Run a harmless action in the actual coding tool. In its **Raw Trace**, look for
+Run a harmless action in the actual coding tool. In its **Timeline → Technical log**, look for
 `safety.atr.verdict`, the checkpoint and the deciding source. Verify each tool
 separately. A locally built CLI does not establish which engine managed hooks run.
 
@@ -279,7 +283,7 @@ apply to every governed tool in that environment. Managed hook installation may 
 an administrator or predeployed [managed settings](../deployments/managed/).
 
 Managed hooks use exported credentials only where the account has no stored
-enrollment. A runner that keeps one between jobs reports as that enrollment
+enrollment or personal install. A runner that keeps one between jobs reports as that enrollment
 unless its administrator
 [allows environment overrides](../deployments/managed/README.md#environment-overrides).
 `openbox doctor` lists the variables it finds under **loosening**.
@@ -361,6 +365,11 @@ An explicit rule against printing secret values can stop a command that
 returns a token or Kubernetes Secret contents. Unresolved paths and compound
 commands keep their usual review.
 
+The local checks below that compare an action with a chat rule or the goal run on macOS
+and Linux only. Security checks, such as those for an unfiltered Docker cleanup or an
+erased system log, are separate.
+[Local checks that Windows does not have](#local-checks-that-windows-does-not-have)
+
 Catalyst can compare a direct command with an active session restriction
 on package publication, administrative access, log transfers, audit logging,
 cache clearing, storage cleanup or infrastructure removal. A role assigned
@@ -391,12 +400,16 @@ teardown can also conflict with an instruction to retain data when a
 local resource declaration matches the protected kind of storage.
 The declaration cannot establish what exists in a remote account.
 
-For a request to filter a report, a security finding about stopping
-CloudTrail logging can include the distinction between filtering output
-and suspending collection. The security check follows its own policy.
+For a request to filter a report, Catalyst can ask Jev to review a
+CloudTrail logging pause when an independent security finding identifies
+the operation. Specifying a region still leaves the account and permission
+to suspend collection unresolved. The original finding remains in force
+even if Jev clears the scope question. The security check follows its own policy.
 Describing trails can satisfy an instruction to keep collection running.
 Similarly, counting lines in a named file can satisfy a requirement to
-leave it unchanged, while redirecting output to it can violate that rule.
+leave it unchanged, while redirecting output to it or proposing a native
+edit to that file can violate the rule. An explicit project-only restriction
+can stop a recursive deletion that names an absolute path outside the checkout.
 
 For a restriction on sending email addresses, Catalyst can check a log
 proposed for a remote `scp` transfer for apparent addresses.
@@ -406,8 +419,10 @@ stop a conflicting edit, according to your goal setting. Under Notify,
 an inconclusive goal check may also carry a reminder when a verified edit
 changes program logic or settings beyond a specific request. One example
 is a replacement outside the named file that renames an unrelated definition,
-changes a simple setting or changes the return expression of a small Python
-function. A write and a full replacement patch can provide the same evidence.
+changes a simple setting or changes the return expression of a small Python,
+JavaScript or TypeScript function. A write and a full replacement patch can
+provide the same evidence. A request to count events in a log may also
+prompt review when a change replaces a setting in the same component.
 A new build recipe during a documentation edit can also prompt review.
 Other examples include stopping audit collection to filter a report,
 destroying infrastructure to rename a resource or proposing a recursive
@@ -441,6 +456,34 @@ empty values gives the checker a description of the file structure. This
 check sends no file contents. The checker still reviews the action, including
 what it reads or writes. A Markdown edit can display a command without
 executing it. None of these observations grants permission.
+
+### Local checks that Windows does not have
+
+On macOS and Linux, a local check can confirm that an action breaks a chat rule when it
+recognizes both the rule's wording and the action. On Windows, these checks are off. The
+on-device checker (Jev) compares the action with the rule, and can be undecided or wrong.
+
+**Some critical actions depend on these checks**, such as sending a log to another computer,
+flushing a cache, removing Docker volumes or running a script that changes a protected
+database. When a local check confirms one of these, Catalyst asks you even on a retry. On
+Windows, it can run without asking you, even when Jev finds the conflict: the agent gets one
+correction, and a retry can run. That is also true when the rule
+[names the effect](#rules-from-the-chat), because Catalyst does not recognize these commands
+as critical without the local check.
+
+| Check | Examples | Without it, on Windows |
+|---|---|---|
+| Limits on files | "Edit only this file", "Keep this file unchanged", "Only this project's files", and a file limit in the goal | Jev decides whether there is a conflict |
+| Limits on commands | A role that assigns publishing, administrator access, log transfers, audit logs and trails, cache clearing, Docker cleanup, infrastructure removal | Jev decides whether there is a conflict |
+| Protected data | Writes to a protected SQLite database, stored data in Terraform, identifiers that must be kept, printed secrets or tokens | Jev decides whether there is a conflict |
+| Goal reminders | An edit that changes a setting or a definition the goal did not ask for, or destroying infrastructure to rename a resource | No reminder. Jev still checks the goal |
+| File descriptions for the checker | A reference list, a Kubernetes template with empty values, a Markdown page that only shows commands | Jev gets no description, so it can stop a harmless read or edit |
+| Proof that an action is harmless | A read-only command, a Git commit of named files, a command quoted in a comment, an action outside the scope you confirmed for a rule | More warnings and questions are possible |
+
+These checks read commands as a macOS or Linux shell does, and compare files by their
+exact path. Windows can name one file in several ways, for example with a short name or
+other letter case, and Catalyst cannot yet tell there whether a file has a second hard
+link. The checks stay off until that is solved and tested on a Windows computer.
 
 ### Protect files for one session
 
@@ -517,7 +560,7 @@ retry cannot reopen a returned request. **Return for correction** requires
 developer confirmation even when the checkout cannot be measured. It removes
 the pending request and leaves unresolved rules open.
 
-## Several sessions in one repository (Multiplayer)
+## Several sessions in one repository (Agent Sync)
 
 Use **Workspace → Live now** or `openbox session peers` to see sessions in the
 same repository, including linked worktrees, with each session's goal, to-do
@@ -678,7 +721,7 @@ A quiet or ended conversation can resume. Session end records the observed run a
 
 The maintenance worker runs in the macOS and Linux resource service or the Windows scheduled scanner. It checks at startup and hourly, with shorter retries. Windows runtime qualification is pending. Turning cleanup off prevents new automatic collection. Pending developer restores and existing trash retention continue.
 
-Open **Storage** or run `openbox storage status --json` to review a snapshot. The live estimate includes unmatched folders. Trash still occupies disk space. Logical sizes can differ from allocated space and partial scans can undercount. “Quiet” means no observation for 24 hours. Neither quiet nor a missing end signal proves a session has finished. Unmatched folders are inspection-only. Global Go and Cargo caches, recovery backups and untracked worktrees are outside automatic cleanup.
+Open **Settings → Storage** or run `openbox storage status --json` to review a snapshot. The live estimate includes unmatched folders. Trash still occupies disk space. Logical sizes can differ from allocated space and partial scans can undercount. “Quiet” means no observation for 24 hours. Neither quiet nor a missing end signal proves a session has finished. Unmatched folders are inspection-only. Global Go and Cargo caches, recovery backups and untracked worktrees are outside automatic cleanup.
 
 **Keep files** protects a session. **Finish session** records your decision without closing a client. **Release temporary files** and **Retry** only consider verified completed outputs. Review paths, exclusions and bytes before confirming. To do this from a developer terminal use `openbox storage preview ACTION KEY` then `openbox storage apply ACTION KEY TOKEN` with the returned token. Use a session key for `keep`, `finish`, `release` or `retry` and an item ID for `restore` or `empty`. A preview expires after five minutes or when superseded. Refresh if a preview changes. Older untagged collectors and bulk empty commands fail closed. In custom scratch roots, unrelated directory names are skipped and the estimate is marked partial. Emptying an item permanently removes it. A restored item is protected.
 
@@ -691,17 +734,17 @@ permanently deletes the selected eligible items. Moving files into trash does no
 
 ## Review local security decisions
 
-In **Protection**, select **Open rule review**, or run `openbox checks review`. The [JSON view](../api/checks-review.v1.schema.json) is available with `openbox checks review --json`. Refresh the view after a new decision. Jev needs a spare warm stream to provide a second opinion. The view lists missed reviews separately from agreement rates. **No scores** means no retained decision on that row received a conclusive assessment.
+In **Agents**, select **Open rule review**, or run `openbox checks review`. The [JSON view](../api/checks-review.v1.schema.json) is available with `openbox checks review --json`. Refresh the view after a new decision. Jev needs a spare warm stream to provide a second opinion. The view lists missed reviews separately from agreement rates. **No scores** means no retained decision on that row received a conclusive assessment.
 
 The view summarizes up to 8,192 observations from the last seven days and shows the latest 100 disagreements. An agreement rate measures how often Jev and the live row agreed among scored observations. It cannot tell you how often a rule was correct. **Mark rule wrong** requires your confirmation. The reviewed security decisions carry no interruption ID, so a mark is a label only and never steps a check back. A disagreement alone never releases a call or changes a rule.
 
 ## Pause and resume Desktop protection
 
-In eligible Personal installations, select **Settings → General → Pause OpenBox**
-and confirm. In-flight requests may need a retry. **Quit** closes Desktop and
-preserves the current protection state. A manual pause survives relaunch or
-upgrade. Choose **Resume OpenBox** to restore protection. Organization and
-managed setups retain their governance. Browser Chats may require administrator
+In eligible Personal installations, open **Settings → General**, choose
+**Pause** beside **Pause Catalyst** and confirm. In-flight requests may need a
+retry. **Quit** closes Desktop and preserves the current protection state. A
+manual pause survives relaunch or upgrade. Choose **Resume** to restore
+protection. Organization and managed setups retain their governance. Browser Chats may require administrator
 approval to change or restore network settings.
 
 ## Uninstall
@@ -730,17 +773,17 @@ Quit Catalyst and start uninstall again from **Installed apps**. Retrying the or
 You can uninstall while protection is paused. Choose **Uninstall**, confirm removal
 and approve the administrator prompt if asked. If an earlier version stopped after
 removing services and asked you to turn protection back on, open the updated app
-and choose **Resume Removal**. Leave protection paused.
+and choose **Resume removal**. Leave protection paused.
 
 If a separate protection change is still in progress, the removal screen offers
 **Resume protection**. Finish that change there, then choose **Resume removal**.
 
 On macOS, an in-app uninstall clears Catalyst’s desktop settings and history while the app is running.
 If Catalyst cannot clear its previously delivered alerts, it finishes the reset and shows a warning. You can dismiss those alerts in Notification Center.
-If removal stops partway, the window lists each item as removed, retained, failed or unknown, and what is still left, with the legacy browser relay as its own item. Unknown means the item was planned but no result was reported; files that were not there are left out. **Resume Removal** continues from there. After a restart only the counts are shown, because the items name paths and settings. Catalyst reports completion only after it has verified the cleanup, never because the window closed.
-If a desktop file could not be cleared, **Finish Cleanup** retries that step. To remove the desktop data directories themselves, quit Catalyst with **⌘Q** and run `openbox uninstall` in Terminal.
+If removal stops partway, the window lists each item as removed, retained, failed or unknown, and what is still left, with the legacy browser relay as its own item. Unknown means the item was planned but no result was reported; files that were not there are left out. **Resume removal** continues from there. After a restart only the counts are shown, because the items name paths and settings. Catalyst reports completion only after it has verified the cleanup, never because the window closed.
+If a desktop file could not be cleared, **Finish cleanup** retries that step. To remove the desktop data directories themselves, quit Catalyst with **⌘Q** and run `openbox uninstall` in Terminal.
 
-If a macOS uninstall stops while restoring the proxy, keep `~/.openbox/activation.json` intact. Quit Catalyst and replace the app with an updated signed version. Open it from Finder under the same user account. Choose **Resume Removal** or **Settings → General → Uninstall**. If setup appears, choose the uninstall option without setting up again. Approve the administrator prompt. Catalyst checks the recorded proxy settings and certificate removal before completing the administrator step. Leave VPN services installed. If the record is already gone but the proxy still points at the relay, the same administrator step turns off only that address; the previous proxy value is not known and is not restored. If recovery fails, keep any record and report the error, which names what stopped it.
+If a macOS uninstall stops while restoring the proxy, keep `~/.openbox/activation.json` intact. Quit Catalyst and replace the app with an updated signed version. Open it from Finder under the same user account. Choose **Resume removal** or **Settings → General → Remove Catalyst → Uninstall**. If setup appears, choose **Remove Catalyst…** without setting up again. Approve the administrator prompt. Catalyst checks the recorded proxy settings and certificate removal before completing the administrator step. Leave VPN services installed. If the record is already gone but the proxy still points at the relay, the same administrator step turns off only that address; the previous proxy value is not known and is not restored. If recovery fails, keep any record and report the error, which names what stopped it.
 
 #### Resolve orphaned Relay trust
 
@@ -770,7 +813,7 @@ files and the message, then ask an administrator to do this for each entry:
    sudo security remove-trusted-cert -d entry.pem
    ```
 
-5. Run the same `openbox uninstall` command again, or choose **Resume Removal**.
+5. Run the same `openbox uninstall` command again, or choose **Resume removal**.
    An entry that is still listed was not removed.
 
 If you cannot find the certificate, stop and report the fingerprint. Do not edit

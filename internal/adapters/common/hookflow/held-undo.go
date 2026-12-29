@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/check"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/inventory"
@@ -433,13 +433,9 @@ func gitHolds(ctx context.Context, path string, info fs.FileInfo) bool {
 	if info.Size() > heldFileMax {
 		return false
 	}
-	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "ls-files", "--stage", "-z", "--", filepath.Base(path))
+	cmd := gitexec.CommandContext(ctx, "--no-optional-locks", "--literal-pathspecs", "ls-files", "--stage", "-z", "--", filepath.Base(path))
 	cmd.Dir = filepath.Dir(path)
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(strings.ToUpper(kv), "GIT_") {
-			cmd.Env = append(cmd.Env, kv)
-		}
-	}
+	cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(strings.ToUpper(kv), "GIT_") })
 	out, err := cmd.Output()
 	if err != nil {
 		return false

@@ -108,14 +108,16 @@ lane and is the same for every agent. What was tested so far:
 
 | | macOS arm64 | macOS x64 | Windows arm64 | Windows x64 |
 |---|---|---|---|---|
-| Claude Code | Automated tests only | Not tested | Not supported | Not supported |
-| Codex | Automated tests only, stop only | Not tested | Not supported | Not supported |
-| Muse Code | Automated tests only, stop only | Not tested | Not supported | Not supported |
+| Claude Code | Automated tests only | Not tested | Not tested | Not tested |
+| Codex | Automated tests only, stop only | Not tested | Not tested | Not tested |
+| Muse Code | Automated tests only, stop only | Not tested | Not tested | Not tested |
 
 The automated tests end real, capped groups of processes and drive each agent's
 hook code. A capped replay of the incident behind this feature ended in about
-three seconds on macOS arm64. None of this runs a live agent session. Linux is
-built but not tested.
+three seconds on macOS arm64. None of this runs a live agent session. Windows
+support is built and tested only with made-up processes, not on a real Windows
+computer. On Linux x64, the same automated tests pass, including those that end
+real, capped groups of processes. Linux arm64 is built but not tested.
 
 ## 3. Bounded non-goals
 

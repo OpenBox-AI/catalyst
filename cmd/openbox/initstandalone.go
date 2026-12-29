@@ -47,6 +47,9 @@ func (a *app) runInitStandalone(tool string) int {
 	if err := prepareInitSafetyDir(home); err != nil {
 		return a.errorf("%v", err)
 	}
+	if err := devconfig.RecordConfigFolder(); err != nil {
+		return a.errorf("record the config folder for managed hooks: %v", err)
+	}
 	id, err := identity.Ensure(home)
 	if err != nil {
 		return a.errorf("%v", err)

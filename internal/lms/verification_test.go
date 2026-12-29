@@ -95,6 +95,53 @@ func TestWorkspaceAccountBindsPreviewedRuntime(t *testing.T) {
 	}
 }
 
+func TestWorkspaceAccountSurvivesTokenRefresh(t *testing.T) {
+	root := loginFixture(t, map[string]string{"claude": `printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"team"}'`})
+	profile := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", profile)
+	rt := devconfig.ProviderRuntime{Path: filepath.Join(root, "claude"), Version: "2.1.352"}
+	generation := func(file, contents string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(profile, file), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, got := WorkspaceAccount(t.Context(), Claude, rt)
+		if got == "" {
+			t.Fatal("verified subscription was not recognized")
+		}
+		return got
+	}
+	first := generation(".credentials.json", "synthetic")
+	if generation(".credentials.json", "synthetic refreshed") != first {
+		t.Fatal("a token refresh must not look like an account change")
+	}
+	if generation("settings.json", `{"env":{}}`) == first {
+		t.Fatal("changed settings must be checked again")
+	}
+}
+
+func TestCodexWorkspaceGenerationTracksTheAccount(t *testing.T) {
+	profile := t.TempDir()
+	t.Setenv("CODEX_HOME", profile)
+	generation := func(auth string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(profile, "auth.json"), []byte(auth), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return workspaceGeneration(Codex, devconfig.ProviderRuntime{Path: "codex", Version: "1"})
+	}
+	first := generation(`{"tokens":{"account_id":"one","access_token":"synthetic"}}`)
+	if generation(`{"tokens":{"account_id":"one","access_token":"synthetic refreshed"}}`) != first {
+		t.Fatal("a token refresh must not look like an account change")
+	}
+	if generation(`{"tokens":{"account_id":"two","access_token":"synthetic"}}`) == first {
+		t.Fatal("another ChatGPT workspace must be checked again")
+	}
+	if generation(`{"tokens":{}}`) == first {
+		t.Fatal("an unknown account must not match a known one")
+	}
+}
+
 func TestWorkspaceSignedOutClearsIdentity(t *testing.T) {
 	root := loginFixture(t, map[string]string{"claude": `printf '%s\n' '{"loggedIn":false}'`})
 	if mode, generation := WorkspaceAccount(t.Context(), Claude, devconfig.ProviderRuntime{Path: filepath.Join(root, "claude")}); mode != "signed_out" || generation != "" {
