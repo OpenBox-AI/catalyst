@@ -3,11 +3,14 @@ package codex
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 )
 
 // The admin-owned requirements.toml is IT's file. OpenBox appends one marked
@@ -239,6 +242,66 @@ func TestWindowsManagedRequirementsUpgrade(t *testing.T) {
 	restored, removed, err := RemoveManagedRequirements([]byte(fresh))
 	if err != nil || !removed || string(restored) != itRequirementsWithFeatures {
 		t.Fatalf("uninstall changed IT's document: %v", err)
+	}
+}
+
+// An install written before the fallback still governs, so it reads as
+// installed. Setup must rewrite it, and the rewrite must converge.
+func TestManagedRequirementsWithoutTheFallbackAreOutdated(t *testing.T) {
+	fresh := mustMergeRequirements(t, itRequirementsWithFeatures, testEngine)
+	old := strings.ReplaceAll(fresh, strings.Trim(tomlBasicString(devconfig.CodexGateFallback), `"`), "")
+	if strings.Contains(old, "/bin/sh") || old == fresh {
+		t.Fatal("the fixture still carries the fallback")
+	}
+	if ManagedRequirementsOutdated([]byte(fresh)) || !ManagedRequirementsOutdated([]byte(old)) {
+		t.Fatal("outdated: want true for the old form only")
+	}
+	template := strings.ReplaceAll(old, `\"`+testEngine+`\"`, testEngine)
+	if template == old || ManagedRequirementsOutdated([]byte(template)) {
+		t.Fatal("the fleet template's own spelling was called outdated")
+	}
+	for _, doc := range []string{old, fresh} {
+		if !ManagedRequirementsInstalled([]byte(doc)) {
+			t.Fatal("a governing install was reported missing")
+		}
+		if got := ManagedRequirementsEngines([]byte(doc)); !slices.Equal(got, []string{testEngine}) {
+			t.Fatalf("engines = %v", got)
+		}
+		if mustMergeRequirements(t, doc, testEngine) != fresh {
+			t.Fatal("the upgrade did not converge")
+		}
+	}
+}
+
+// Codex refuses an action only on exit 2 with a message on stderr.
+func TestGatedCommandStopsWhenTheEngineCannotRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has its own launcher")
+	}
+	engine := filepath.Join(t.TempDir(), "open box")
+	for name, script := range map[string]string{"missing": "", "killed": "kill -9 $$", "broken": "exit 1", "refuses": "exit 2", "answers": "echo '{}'"} {
+		os.Remove(engine)
+		if script != "" {
+			if err := os.WriteFile(engine, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for ev := range gatedHooks {
+			cmd := exec.Command("/bin/sh", "-c", managedCodexCommand(engine, string(ev)))
+			var out, errOut strings.Builder
+			cmd.Stdout, cmd.Stderr = &out, &errOut
+			_ = cmd.Run()
+			code, want := cmd.ProcessState.ExitCode(), 2
+			if name == "answers" {
+				want = 0
+			}
+			if code != want || strings.Contains(errOut.String(), "could not check this") != (want == 2) {
+				t.Errorf("%s %s: exit %d, stderr %q", name, ev, code, errOut.String())
+			}
+			if name == "answers" && out.String() != "{}\n" {
+				t.Errorf("%s: the engine's answer changed: %q", ev, out.String())
+			}
+		}
 	}
 }
 

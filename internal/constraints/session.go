@@ -38,14 +38,24 @@ const (
 	GoalReleased = "released"
 )
 
+// CloudThread is what the cloud link knows about a session on a cloud machine.
+type CloudThread struct {
+	Repo string    `json:"repo,omitempty"`
+	At   time.Time `json:"at"`
+}
+
 // State is everything the hook remembers about one coding session.
 type State struct {
 	// WorkspaceInteraction records only a Catalyst send bound to this exact scope.
 	// It is a display hint, never authority for a decision or approval.
-	WorkspaceInteraction string                 `json:"workspace_interaction,omitempty"`
-	TransferReview       *TransferReview        `json:"transfer_review,omitempty"`
-	FollowThrough        FollowThroughState     `json:"follow_through,omitzero"`
-	PersonalWarn         []PersonalWarnDecision `json:"personal_warn,omitempty"`
+	WorkspaceInteraction string          `json:"workspace_interaction,omitempty"`
+	TransferReview       *TransferReview `json:"transfer_review,omitempty"`
+	// CloudThread marks a session that runs on a cloud machine and is recorded
+	// here through the developer's cloud link (internal/cloudlink). Its
+	// questions live in that link's store, not in Asks.
+	CloudThread   *CloudThread           `json:"cloud_thread,omitempty"`
+	FollowThrough FollowThroughState     `json:"follow_through,omitzero"`
+	PersonalWarn  []PersonalWarnDecision `json:"personal_warn,omitempty"`
 	// CatalystChat is the Catalyst holds asked in the coding-agent chat and
 	// the developer's answers (catalyst_chat.go). An older engine ignores
 	// it, and one that saves the state drops it, which only asks again.
@@ -59,7 +69,11 @@ type State struct {
 	Actions ActionHistory `json:"actions,omitzero"`
 	// Calls is the earlier calls that rules may read (call-history.go). An
 	// older engine drops it, and it starts again.
-	Calls      CallHistory      `json:"calls,omitzero"`
+	Calls CallHistory `json:"calls,omitzero"`
+	// LateChecks are the exact file rules that wait for the files an action
+	// left (late-rule-check.go). An older engine drops them, and holds such an
+	// action instead.
+	LateChecks []LateRuleCheck  `json:"late_checks,omitempty"`
 	Protection *ProtectionState `json:"protection,omitempty"`
 	Selection  lms.Selection    `json:"inference,omitzero"`
 	// The provider correlator and a local nonce bind a grant to this live turn.

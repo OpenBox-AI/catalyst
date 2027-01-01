@@ -89,6 +89,9 @@ const (
 	StageCheckMode = "check.mode"
 )
 
+// ProcCloud is the Proc of a record that a linked cloud machine sent.
+const ProcCloud = "cloud"
+
 // Record is one trace line. Emit always overwrites TS/PID/Proc regardless of
 // what the caller set, so a record's provenance (when, which process) can
 // never be forged by a caller that forgot to fill them in.

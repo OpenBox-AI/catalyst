@@ -38,7 +38,8 @@ const unreadRulePrefix = "prompt-restriction-"
 // script, has none. A hard reset and a forced clean always have one, also when
 // nothing is unsaved: the developer decides each time.
 func criticalEffect(ctx context.Context, in PerCallInput, ev CatalystActionEvaluation, security RuntimeATRDecision) *alwaysAskItem {
-	if item := shownEffect(ctx, in, ev, security); item != nil {
+	// criticalStep already checks for discarded work in each PowerShell call.
+	if item := shownEffect(ctx, in, ev, security); item != nil || check.KindOf(in.Tool) == check.KindPowerShell {
 		return item
 	}
 	home, _ := os.UserHomeDir()
@@ -109,6 +110,12 @@ func namedLoss(ctx context.Context, in PerCallInput) *alwaysAskItem {
 // reason for the whole command, so an earlier step whose effect is only
 // possible could stand before a push or a deletion.
 func criticalStep(ctx context.Context, in PerCallInput) *alwaysAskItem {
+	if check.KindOf(in.Tool) == check.KindPowerShell {
+		if items, _ := powerShellCritical(in); len(items) > 0 {
+			return items[0]
+		}
+		return nil
+	}
 	command, ok := shellcmd.FromToolInput(in.Input)
 	if !ok || check.KindOf(in.Tool) != check.KindShell {
 		return nil
@@ -284,6 +291,13 @@ func criticalEffects(ctx context.Context, in PerCallInput, first *alwaysAskItem)
 		if item != nil && !slices.ContainsFunc(items, func(known *alwaysAskItem) bool { return known.label == item.label }) {
 			items = append(items, item)
 		}
+	}
+	if check.KindOf(in.Tool) == check.KindPowerShell {
+		more, acts := powerShellCritical(in)
+		for _, item := range more {
+			add(item)
+		}
+		return items, acts
 	}
 	add(namedLoss(ctx, in))
 	command, ok := shellcmd.FromToolInput(in.Input)

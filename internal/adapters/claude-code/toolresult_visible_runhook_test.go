@@ -3,6 +3,7 @@ package claudecode
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -58,7 +59,7 @@ func TestToolResultNoteSeesWhatTheModelSees(t *testing.T) {
 
 	// The hook waits a bounded time for the scanner's verdict; the engine is
 	// warmed first so the first real verdict is not the one that compiles.
-	c := &scanner.Client{Socket: store.SocketPath(dir)}
+	c := &scanner.Client{Socket: store.SocketPath(dir), Deadline: 10 * time.Second, AckWait: 10 * time.Second}
 	rep, err := c.Enqueue(ctx, scanner.Request{SessionRef: "visible-warmup", Provider: "claude-code", Checkpoint: atr.CheckpointToolResult,
 		Source: "hook", Tool: "Read", ToolUseID: "toolu_warm", Blocks: []scanner.Block{{Field: "tool_response", Text: injection}}})
 	if err != nil {
@@ -125,7 +126,24 @@ func TestToolResultNoteSeesWhatTheModelSees(t *testing.T) {
 				t.Logf("stage=%s outcome=%s admission=%v coverage=%v", r.Stage, r.Outcome, r.Detail["admission"], r.Detail["state"])
 			}
 		})
-		out := read("visible-read", "/tmp/project/rules.go")
+		// The hook gives the scanner a few hundred milliseconds and then
+		// lets the result through without a note. A busy machine can miss
+		// that, so a read is repeated, in a new session, only while the hook
+		// itself recorded that it had no verdict.
+		unanswered := func(sid string) bool {
+			rows, _, err := trace.Read(traceDir, func(r trace.Record) bool {
+				return r.Stage == "safety.scanner.coverage" && r.SessionID == sid
+			})
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("scanner coverage records of %s = %d, %v", sid, len(rows), err)
+			}
+			return rows[0].Detail["state"] != string(scanner.ScanCompleted)
+		}
+		sid := func(attempt int) string { return fmt.Sprintf("visible-read-%d", attempt) }
+		out := read(sid(1), "/tmp/project/rules.go")
+		for i := 2; i <= 10 && out == "" && unanswered(sid(i-1)); i++ {
+			out = read(sid(i), "/tmp/project/rules.go")
+		}
 		note := requireClaudeWarning(t, out, "PostToolUse", rule, "matched threat rules")
 		if strings.Contains(note, injection) {
 			t.Fatal("the warning repeated untrusted tool data")

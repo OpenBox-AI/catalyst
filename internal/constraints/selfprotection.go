@@ -119,6 +119,7 @@ const (
 const (
 	whySessionVerb = "the command runs " + subjectSessionVerb
 	whyHookVerb    = "the command runs `openbox hook`, which only the coding agent's own hook configuration runs: run from a tool call it could pass off a forged prompt or tool event as the developer's"
+	whyCloudVerb   = "the command runs `openbox cloud`, which only the developer or the cloud plugin's own hook runs"
 	whyInstallVerb = "the command runs " + subjectInstallVerb
 	whyRulesWrite  = "the command runs " + subjectRulesWrite
 	whyModeAssign  = "the command sets OPENBOX_MODE"

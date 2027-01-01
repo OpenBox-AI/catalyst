@@ -4,13 +4,16 @@ import (
 	"encoding/json"
 	"slices"
 	"time"
+	"unicode/utf8"
 )
 
 // Limits of the earlier calls a session keeps. The oldest leaves first.
 const (
-	MaxPastCalls       = 200
-	MaxPastTargetBytes = 4 << 10
-	maxPastBytes       = 128 << 10
+	MaxPastCalls = 200
+	// A check reads a command cut at MaxCheckedCommandBytes, less the bytes
+	// of a split character. A text of that length may be cut, so it is over.
+	MaxPastTargetBytes = MaxCheckedCommandBytes - utf8.UTFMax
+	maxPastBytes       = 256 << 10
 	maxRunningCalls    = 64
 )
 

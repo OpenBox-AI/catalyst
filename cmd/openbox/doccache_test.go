@@ -251,6 +251,7 @@ func TestDocCacheDocumentsAreTheCLIOutput(t *testing.T) {
 	want := map[[2]string]bool{
 		{docKindSessionList, "session\x00list"}:                                               true,
 		{docKindSessionList, "session\x00list\x00--all"}:                                      true,
+		{docKindSessionList, "session\x00list\x00--workspace-view\x00all\x00--all"}:           true,
 		{docKindSessionList, "session\x00list\x00--state\x00needs-you"}:                       true,
 		{docKindSessionList, "session\x00list\x00--state\x00on-track"}:                        true,
 		{docKindSessionList, "session\x00list\x00--state\x00released"}:                        true,
@@ -317,10 +318,10 @@ func TestDocCacheRebuildsOnlyWhatChanged(t *testing.T) {
 	// Seconds into a minute, so the steps below stay inside it.
 	w := newDocCacheWorld(t, time.Now().Truncate(time.Minute).Add(10*time.Second))
 	first := w.refresh(t)
-	if first.Built != 8 {
+	if first.Built != 9 {
 		t.Fatalf("first pass: %+v", first)
 	}
-	if st := w.refresh(t); st.Built != 0 || st.Updated != 0 || st.Deleted != 0 || st.Kept != 8 {
+	if st := w.refresh(t); st.Built != 0 || st.Updated != 0 || st.Deleted != 0 || st.Kept != 9 {
 		t.Fatalf("nothing changed, yet: %+v", st)
 	}
 
@@ -333,7 +334,7 @@ func TestDocCacheRebuildsOnlyWhatChanged(t *testing.T) {
 	w.activity(t, w.refs[0], "call-2", w.now)
 	w.now = w.now.Add(time.Second)
 	st := w.refresh(t)
-	if st.Built != 6 || st.Updated != 1 || st.Kept != 1 {
+	if st.Built != 7 || st.Updated != 1 || st.Kept != 1 {
 		t.Fatalf("after new evidence: %+v", st)
 	}
 	after := storedDoc(t, w.home, docKindTimelineList, older)
@@ -352,14 +353,14 @@ func TestDocCacheRebuildsOnlyWhatChanged(t *testing.T) {
 	w.usage(t, store, "unit-2")
 	store.Close()
 	w.now = w.now.Add(time.Second)
-	if st := w.refresh(t); st.Built != 1 || st.Kept != 7 {
+	if st := w.refresh(t); st.Built != 1 || st.Kept != 8 {
 		t.Fatalf("after new usage: %+v", st)
 	}
 
 	// A minute later the session lists are rebuilt: their recent-block
 	// counts look back from now.
 	w.now = w.now.Add(time.Minute)
-	if st := w.refresh(t); st.Built != 5 || st.Kept != 3 {
+	if st := w.refresh(t); st.Built != 6 || st.Kept != 3 {
 		t.Fatalf("a minute later: %+v", st)
 	}
 }
@@ -418,7 +419,7 @@ func TestDocCacheFixtures(t *testing.T) {
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if manifest.ReadContract != "1" || len(manifest.Documents) != 8 {
+	if manifest.ReadContract != "1" || len(manifest.Documents) != 9 {
 		t.Fatalf("manifest: %+v", manifest)
 	}
 	docs := viewDocs(t, filepath.Join(dir, manifest.Store))
@@ -624,7 +625,7 @@ func TestDocCacheMixedPassOvertakenByIngest(t *testing.T) {
 	w.refresh(t)
 	path := readindex.Path(w.home)
 	initial := viewDocs(t, path)
-	if len(initial) != 8 {
+	if len(initial) != 9 {
 		t.Fatalf("initial documents = %d", len(initial))
 	}
 	cli := func(key string, extra ...string) []byte {
@@ -655,7 +656,7 @@ func TestDocCacheMixedPassOvertakenByIngest(t *testing.T) {
 			return nil, err
 		}
 		// Keep list 0, rebuild list 1, fail list 2, exhaust the read
-		// budget for list 3 and remove list 4.
+		// budget for list 3 and remove the others.
 		for i := 1; i <= 3; i++ {
 			plans[i].Inputs = "new"
 		}
@@ -704,7 +705,7 @@ func TestDocCacheMixedPassOvertakenByIngest(t *testing.T) {
 		return nil, nil
 	}}
 	st, err := db.RefreshDocs([]readindex.DocBuilder{lists, timelines, ingest}, w.now)
-	if err == nil || st != (readindex.DocStats{Built: 1, Kept: 1, Updated: 1, Deferred: 1, Deleted: 3}) {
+	if err == nil || st != (readindex.DocStats{Built: 1, Kept: 1, Updated: 1, Deferred: 1, Deleted: 4}) {
 		t.Fatalf("mixed pass: %+v, %v", st, err)
 	}
 	assertFallback()

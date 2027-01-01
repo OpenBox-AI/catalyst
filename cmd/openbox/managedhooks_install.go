@@ -286,10 +286,12 @@ func (a *app) removeManagedHooks() bool {
 }
 
 // managedUpToDate reports whether tool's managed file already holds OpenBox's
-// complete install, every entry at the administrator-owned engine.
+// complete install, every entry at the administrator-owned engine and in the
+// form this version writes.
 func managedUpToDate(tool string) bool {
 	raw, err := os.ReadFile(devconfig.ManagedHooksFileHere(tool).Path)
-	return err == nil && providers.ManagedHooksAt(tool, raw, devconfig.AdminEnginePath(), providers.ManagedHome(tool))
+	return err == nil && providers.ManagedHooksAt(tool, raw, devconfig.AdminEnginePath(), providers.ManagedHome(tool)) &&
+		!providers.ManagedHooksOutdated(tool, raw)
 }
 
 // userHooksLeft reports OpenBox entries an older user-level install left in

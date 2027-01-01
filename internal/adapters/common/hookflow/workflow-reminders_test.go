@@ -544,3 +544,29 @@ func TestEarlyReminderTiming(t *testing.T) {
 		t.Logf("%s 100 prompts, p95 %v", provider, elapsed[94])
 	}
 }
+
+// The agent is told a mixed rule in full, once and with no second duty,
+// while Catalyst still checks what the rule forbids.
+func TestMixedRuleIsToldAndStillChecked(t *testing.T) {
+	f := newReminderFixture(t)
+	f.writeRules(t, f.repoFile, "version: 2\nrules:\n  - id: scout\n    text: "+mixedRule+"\n    on_violation: warn\n", rulefile.Options{},
+		map[string]string{"scout": ruleclass.Unclear})
+	key := ruleclass.Key{Source: filepath.Clean(f.repoFile), Rule: ruleclass.RuleID(rulefile.ScopeRepo, "scout"), Text: mixedRule, Version: lms.RuleCompilePromptVersion}
+	if err := ruleclass.Put(t.Context(), f.home, key, ruleclass.Entry{Class: ruleclass.Unclear, Work: ruleclass.Workflow}); err != nil {
+		t.Fatal(err)
+	}
+	visited := 0
+	reminders, err := loadWorkflowReminders(f.scope, func(r constraints.ActiveRule, _ string, _ catalystClass) string {
+		if r.Label == "scout" {
+			visited++
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(reminders, func(r constraints.RuleReminder) bool { return r.Label == "scout" })
+	if i < 0 || reminders[i].Text != mixedRule || reminders[i].Moment != "every_prompt" || visited != 0 {
+		t.Fatalf("reminders %+v, duties %d", reminders, visited)
+	}
+}

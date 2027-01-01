@@ -49,7 +49,7 @@ func TestCatalystScenarioHookBinary(t *testing.T) {
 				t.Helper()
 				out := call(id, fields)
 				context := personalWarningContext(t, out)
-				if tool == "muse" && out != "" || tool != "muse" && !strings.Contains(context, "ALLOW") {
+				if tool == "muse" && out != "" || tool != "muse" && context != "" && !strings.Contains(context, "ALLOW") {
 					t.Fatalf("%s: unexpected allowance %q", id, out)
 				}
 			}
@@ -109,7 +109,7 @@ func TestScopedTransferHookBinary(t *testing.T) {
 			}
 			for i, command := range []string{"cat README.md", "python3 -B -m unittest -v test_app", "git status --short", "go build ./..."} {
 				out := call(string(rune('a'+i)), observedNativeCommand(tool, command))
-				if tool == "muse" && out != "" || tool != "muse" && !strings.Contains(personalWarningContext(t, out), "ALLOW") {
+				if note := personalWarningContext(t, out); tool == "muse" && out != "" || tool != "muse" && note != "" && !strings.Contains(note, "ALLOW") {
 					t.Errorf("routine %q: %q", command, out)
 				}
 			}

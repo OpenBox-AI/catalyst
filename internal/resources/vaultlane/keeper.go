@@ -143,7 +143,7 @@ func New(o Options) *Keeper {
 		k.log = slog.New(slog.NewTextHandler(discard{}, nil))
 	}
 	if k.identify == nil {
-		k.identify = identifyFromProcs
+		k.identify = IdentifyFromProcs
 	}
 	if k.procStartID == nil {
 		k.procStartID = sysinfo.ProcStartID
@@ -269,11 +269,11 @@ func writeFileAtomic(path string, b []byte) error {
 
 // ---- identity ----
 
-// identifyFromProcs says who a caller is from the process table: an agent (the nearest agent
+// IdentifyFromProcs says who a caller is from the process table: an agent (the nearest agent
 // process above it), the developer (a GUI app above it, and no agent), the OpenBox app itself
 // (its bundled CLI run by the app, signed by the same team), or detached. What the request
 // claims names a session only below an agent the table proves.
-func identifyFromProcs(ctx context.Context, path string, peer int, r api.Req) api.Caller {
+func IdentifyFromProcs(ctx context.Context, path string, peer int, r api.Req) api.Caller {
 	c := api.Caller{PID: peer, Agent: "detached", Session: "detached"}
 	if peer <= 0 {
 		return c
@@ -603,6 +603,9 @@ func (k *Keeper) finish(a *model.Approval, acct model.VaultAccount, ask model.Va
 		if changed || a.State != "minting" {
 			k.revokeLater([]*revocation{{acct: acct, cred: cred, grant: "(discarded)"}})
 			err = fmt.Errorf("the account %s was changed while access was being made; ask again", acct.Name)
+			if a.Error == errSessionEnded {
+				err = errors.New(a.Error)
+			}
 		}
 	}
 	if err != nil {
@@ -845,8 +848,10 @@ func (k *Keeper) Run(ctx context.Context) {
 	}
 }
 
-// sessionEnd ends the grants of a session that has ended (its SessionEnd hook). An agent may end
-// only its own; the developer any.
+// sessionEnd ends the access of a session that has ended (its SessionEnd hook), and the requests
+// that still wait for it: an approval given after the end would serve the next chat. An agent may
+// end only its own, the developer any. `openbox vault run` cannot say which chat it runs in, so
+// an agent's end covers its whole process. One that holds several chats asks again in the others.
 func (k *Keeper) sessionEnd(c api.Caller, r api.Req) (*api.CountResp, error) {
 	session := c.Session
 	if c.Human && r.Session != "" {
@@ -855,11 +860,19 @@ func (k *Keeper) sessionEnd(c api.Caller, r api.Req) (*api.CountResp, error) {
 	if session == "" || session == "detached" {
 		return nil, fmt.Errorf("no session to end")
 	}
+	ended := func(a *model.VaultAsk) bool {
+		return a.Session == session || !c.Human && c.AgentPID > 0 && a.AgentPID == c.AgentPID
+	}
+	for _, a := range k.approvals {
+		if a.Vault != nil && ended(a.Vault) && (a.State == "pending" || a.State == "minting" || a.State == stateAwaiting) {
+			a.State, a.Error = "failed", errSessionEnded
+		}
+	}
 	now := k.now()
 	var rs []*revocation
 	n := 0
 	for _, g := range k.grants {
-		if g.Ended == nil && g.Session == session {
+		if g.Ended == nil && ended(&g.VaultAsk) {
 			rs = append(rs, k.end(g, "its session ended", now))
 			n++
 		}
@@ -867,6 +880,8 @@ func (k *Keeper) sessionEnd(c api.Caller, r api.Req) (*api.CountResp, error) {
 	k.revokeLater(rs)
 	return &api.CountResp{N: n}, nil
 }
+
+const errSessionEnded = "the session that asked has ended; ask again"
 
 // Close ends every grant and revokes what can be, waiting a few seconds at most: the lane is
 // stopping, and its memory (where the credentials are) goes with it.
@@ -1070,18 +1085,15 @@ func trunc(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
+// agentTitle starts a request's description: "Your session", or an agent's name.
 func agentTitle(agent string) string {
 	switch agent {
-	case "claude":
-		return "Claude Code"
-	case "codex":
-		return "Codex"
 	case "you":
 		return "Your"
 	case "":
 		return "An agent"
 	}
-	return strings.ToUpper(agent[:1]) + agent[1:]
+	return model.AgentName(agent)
 }
 
 // maxOffers is how many keys a request may have on offer at once. A new offer does not cancel

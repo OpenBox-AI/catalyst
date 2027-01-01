@@ -25,8 +25,6 @@ type StopSession struct {
 	Cwd      string
 	// MaxReason is the most bytes the provider takes as the reason.
 	MaxReason int
-	// Correct makes the first held call, which gets a correction.
-	Correct func()
 	// Hold makes a call that waits for the developer and returns its label.
 	// The same id is the same action. A released call fails the test.
 	Hold func(id string) string
@@ -89,7 +87,6 @@ func OneStopMessage(t *testing.T, s StopSession) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s.Correct()
 	label := s.Hold("held")
 	made := filepath.Join(t.TempDir(), "agent-build")
 	input, _ := json.Marshal(map[string]string{"command": "mkdir " + made})
@@ -176,7 +173,6 @@ func ManyQuestionsAtStop(t *testing.T, s StopSession) {
 // question.
 func StopWithLockedState(t *testing.T, s StopSession) {
 	t.Helper()
-	s.Correct()
 	label := s.Hold("held")
 	locked, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() {

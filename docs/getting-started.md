@@ -42,7 +42,17 @@ installations need both backend and core URLs.
 ### Check for updates
 
 Choose **Check for Updates…** in the Catalyst menu, or wait for the automatic
-check at launch and then daily. Stable builds offer only newer stable releases.
+check at launch and then every hour. When there is a new version, Catalyst
+opens a window with three choices:
+
+- **Update now** downloads the update, installs it and restarts Catalyst. If a
+  Workspace session is open, close it, then choose **Install and relaunch**.
+- **Cancel** hides the window for one day. Cancelling the download does the same.
+- **Skip this version** hides that version for good. Catalyst asks again when a
+  later version is out. To install a skipped version, choose
+  **Check for Updates…**.
+
+Stable builds offer only newer stable releases.
 A release candidate (RC) checks the public GitHub release list at
 `api.github.com` and offers the newest stable version above your installed
 version. If none qualifies, it offers the newest higher RC. For example,

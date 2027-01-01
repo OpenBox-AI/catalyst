@@ -875,6 +875,8 @@ export interface AttentionItem {
   provider: string;
   kind: string;
   target?: string;
+  /** `target` is the whole action a cloud thread asks for, not a path. */
+  cloud_action?: boolean;
   /** Every path a drift pause names; target is the first. */
   paths?: string[];
   summary: string;

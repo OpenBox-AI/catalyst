@@ -91,7 +91,7 @@ export function RestoreDialog({ snapshot, part, onClose }: { snapshot: { id: str
   const close = <Button key="close" variant="secondary" onClick={onClose} disabled={busy}>{done ? "Done" : "Cancel"}</Button>;
 
   // Whatever the CLI answered with the restore is the end of it; a restore with nothing left to do says so.
-  if (done) return <Modal label={title} title={title} icon="check" actions={close}>
+  if (done) return <Modal label={title} title={title} icon="check" onClose={onClose} actions={close}>
     <Result result={done.result ?? { restored: [], deleted: [], refused: [], failed: [] }} plan={done.plan} stagedRemovals={done.staged_removals ?? []} />
   </Modal>;
 
@@ -106,7 +106,7 @@ export function RestoreDialog({ snapshot, part, onClose }: { snapshot: { id: str
   const changed = [...changedAfter, ...unverified];
   const count = back.length + removed.length + (overwrite ? changed.length : 0);
 
-  if (preview.plan.length === 0) return <Modal label={title} title={title} icon="check" actions={close}>
+  if (preview.plan.length === 0) return <Modal label={title} title={title} icon="check" onClose={onClose} actions={close}>
     <p className="text-sm text-secondary-foreground">Nothing to restore. Every file already matches what Catalyst saved.</p>
   </Modal>;
 

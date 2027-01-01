@@ -177,6 +177,13 @@ func scanHumanSummary(result systemscan.Result) string {
 		fmt.Fprintf(&out, "Coverage is partial (skipped: %d, truncated: %d, unavailable: %d).\n",
 			result.Summary.Skipped, result.Summary.Truncated, result.Summary.Unavailable)
 	}
+	if len(result.NotCovered) > 0 {
+		surfaces := make([]string, len(result.NotCovered))
+		for i, gap := range result.NotCovered {
+			surfaces[i] = fmt.Sprintf("%s (%s)", strings.ReplaceAll(gap.Surface, "_", " "), gap.Provider)
+		}
+		fmt.Fprintf(&out, "Not covered by this scan: %s.\n", strings.Join(surfaces, ", "))
+	}
 	printed := make(map[string]bool)
 	for _, skip := range result.Skips {
 		if (skip.Reason == systemscan.SkillDeepScanUnavailable || skip.Reason == systemscan.ProjectDeepScanUnavailable) &&

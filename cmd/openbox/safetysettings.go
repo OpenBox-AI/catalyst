@@ -197,6 +197,9 @@ func safetyShow(args []string, dir string, checks []string, stdout, stderr io.Wr
 			cv.Presets = map[string]safetyPresetCheck{}
 			for _, p := range safetyPresets {
 				pc := safetyPresetCheck{Mode: cat.Default(id, p)}
+				if id == builtin.CheckClearHarm && devconfig.Personal() {
+					pc.Mode = cat.PersonalDefault(id, p)
+				}
 				// An active measured change shows in the preview too: the
 				// preset would give this mode, and the answers still move it.
 				if m, ok := s.Measured[id]; ok && m.Kind == earned.Demotion && pc.Mode == settings.Enforce {
@@ -238,9 +241,9 @@ func safetyShow(args []string, dir string, checks []string, stdout, stderr io.Wr
 	tw.Flush()
 	switch {
 	case devconfig.Personal():
-		fmt.Fprintln(stdout, "note: Personal mode warns and does not block: only a check your administrator locks to enforce blocks here.")
+		fmt.Fprintln(stdout, "note: Personal mode warns and does not block, except for clear_harm and any check your administrator locks to enforce.")
 	case len(personal) > 0 && len(others) > 0:
-		fmt.Fprintf(stdout, "note: these modes apply to %s. %s runs in Personal mode, which warns where a check says enforce, unless your administrator locks it.\n",
+		fmt.Fprintf(stdout, "note: these modes apply to %s. %s runs in Personal mode, which warns where a check other than clear_harm says enforce, unless your administrator locks it.\n",
 			strings.Join(others, ", "), strings.Join(personal, ", "))
 	}
 	for _, line := range v.Ignored {
@@ -417,7 +420,7 @@ func safetyReportEffective(stdout, stderr io.Writer, dir string, get func(settin
 	switch {
 	case got == wrote:
 	case wrote == settings.Enforce && got == settings.Monitor && source == settings.SourceFile && devconfig.Personal():
-		fmt.Fprintf(stdout, "Note: Personal mode offers Off and Warn only, so %s warns; Block applies in Cloud mode.\n", what)
+		fmt.Fprintf(stdout, "Note: Personal mode offers Off and Warn for this check, so %s warns; Block applies in Cloud mode.\n", what)
 	default:
 		fmt.Fprintf(stdout, "Note: %s stays %s while the %s value is in force.\n", what, got, safetySourceLabel(source))
 	}

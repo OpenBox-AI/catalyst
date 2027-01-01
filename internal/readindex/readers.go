@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -36,7 +39,8 @@ type TraceScan struct {
 	Headers bool
 	// Prefilter, when set, skips a row whose header line (as Headers reads
 	// it) it rejects, before any body is loaded. It may test only what a
-	// record's short fields hold: a string longer than 4 KiB reads as "".
+	// record's short fields hold: a string longer than 4 KiB reads as "". It
+	// is called from several goroutines at once and must keep no state.
 	Prefilter func(header []byte) bool
 	// Deadline, when set, stops the scan once it has passed, checked before
 	// each batch, with ErrTraceScanDeadline.
@@ -78,6 +82,13 @@ func (d *DB) EachTrace(q TraceScan, each func(line []byte) bool) error {
 		if cur != nil {
 			query += after
 			batchArgs = append(batchArgs, cur.ts, cur.key, cur.off)
+			// The time index alone finds where to go on. With the window's own
+			// bound every batch would walk all the rows before it again.
+			if q.Newest {
+				batchArgs[1] = cur.ts
+			} else {
+				batchArgs[0] = cur.ts
+			}
 		}
 		query += order + ` LIMIT ?`
 		batchArgs = append(batchArgs, traceScanBatch)
@@ -93,10 +104,11 @@ func (d *DB) EachTrace(q TraceScan, each func(line []byte) bool) error {
 		}, batchArgs...); err != nil {
 			return err
 		}
-		for _, b := range blobs {
-			line := d.traceLine(b, q.Headers || q.Prefilter != nil)
+		headers := d.traceHeaders(blobs, q)
+		for i, b := range blobs {
+			line := headers[i]
 			if q.Prefilter != nil {
-				if !q.Prefilter(line) {
+				if line == nil {
 					continue
 				}
 				if !q.Headers && hasBodies(b) {
@@ -112,6 +124,31 @@ func (d *DB) EachTrace(q TraceScan, each func(line []byte) bool) error {
 		}
 		cur = &last
 	}
+}
+
+// traceHeaders decodes a batch as a scan first sees it, with nil for each row
+// the prefilter skips. Rows do not depend on each other, and decoding them is
+// most of a long scan, so the batch is shared among the processors.
+func (d *DB) traceHeaders(blobs [][]byte, q TraceScan) [][]byte {
+	out := make([][]byte, len(blobs))
+	var next atomic.Int64
+	var group sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), 8, len(blobs)/16+1) {
+		group.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(blobs) {
+					return
+				}
+				line := d.traceLine(blobs[i], q.Headers || q.Prefilter != nil)
+				if q.Prefilter == nil || q.Prefilter(line) {
+					out[i] = line
+				}
+			}
+		})
+	}
+	group.Wait()
+	return out
 }
 
 // untilKey is until in Unix nanoseconds; the zero time means no bound.

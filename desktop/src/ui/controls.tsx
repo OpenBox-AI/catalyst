@@ -1,4 +1,4 @@
-import { type ComponentPropsWithRef, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ComponentPropsWithRef, type ReactNode, createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import { cn } from "cn";
 import { Button as ShadButton } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -71,7 +71,7 @@ export function Button({ variant = "secondary", size = "md", className, type = "
       type={type}
       variant={BUTTON_VARIANT[variant]}
       size={BUTTON_SIZE[size]}
-      className={cn(variant === "danger-secondary" && "text-tint-error-foreground hover:text-tint-error-foreground", className)}
+      className={cn(variant === "danger-secondary" && "text-tint-error-foreground hover:text-badge-error-fg", className)}
       {...rest}
     />
   );
@@ -203,11 +203,12 @@ export const SEARCH_DELAY_MS = 250;
 /**
  * A screen's search field, for its toolbar: placeholder "Search", results as you type (reported once
  * typing pauses for 250ms; clearing reports at once), and `data-search`, so ⌘F (Edit → Find…)
- * focuses it. 224px wide, 128px in a window narrower than 900px. With `fold` it folds to its
+ * focuses it. 224px wide (160px in a compact toolbar), 128px in a window narrower than 900px. With `fold` it folds to its
  * magnifier there instead, and opens when focused (by a click or ⌘F), staying open while it holds a
  * search. `value` is the search the screen applies; setting it (to "" for a reset) updates the field.
  */
 export function SearchField({ value, onChange, fold, label = "Search", className, tour }: { value: string; onChange: (value: string) => void; fold?: boolean; label?: string; className?: string; /** The product tour's name for it (`data-tour`). */ tour?: string }) {
+  const compact = useContext(CompactToolbar);
   const [text, setText] = useState(value);
   const [applied, setApplied] = useState(value);
   if (applied !== value) {
@@ -232,7 +233,8 @@ export function SearchField({ value, onChange, fold, label = "Search", className
     <div
       data-tour={tour}
       className={cn(
-        "relative w-56 flex-none",
+        "relative flex-none",
+        compact ? "w-40" : "w-56",
         // Folded, the box holds the whole field (its icon's padding and its border), so nothing beside it
         // is overlapped.
         fold ? cn("transition-[width] motion-reduce:transition-none @max-window-narrow:w-9 @max-window-narrow:focus-within:w-40", text && "@max-window-narrow:w-40") : "@max-window-narrow:w-32",
@@ -254,6 +256,9 @@ export function SearchField({ value, onChange, fold, label = "Search", className
 }
 
 export type PopUpItem = { value: string; label: string; disabled?: boolean };
+
+/** True inside a toolbar too narrow for its segmented filters (Toolbar's `compactBelow`). */
+export const CompactToolbar = createContext(false);
 
 /** Radix Select keeps "" for "nothing chosen", so the trailing item is carried under this value. */
 const OTHER = "openbox:other";

@@ -83,7 +83,7 @@ func TestStandaloneAcceptanceStandIn(t *testing.T) {
 		for _, id := range []string{"toolu_a_1", "toolu_a_2"} {
 			assertSafetyDenyLine(t, id, runHookOut(t, "PreToolUse", bashPreTool(sid, cwd, atrTestCommand, id)))
 		}
-		if out := runHookOut(t, "PreToolUse", bashPreTool(sid, cwd, "echo hello", "toolu_clean")); !conformance.ContextOnlyToolAllow(out) {
+		if out := runHookOut(t, "PreToolUse", bashPreTool(sid, cwd, "echo hello", "toolu_clean")); out != "" {
 			t.Fatalf("a clean call received a safety response: %s", out)
 		}
 		assertSpoolEmpty(t, DefaultSpoolDir())

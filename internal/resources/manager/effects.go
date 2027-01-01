@@ -141,8 +141,8 @@ func (m *Manager) applyEffects(results []EffectResult) {
 			delete(m.st.Resources, e.Res.ID)
 			delete(m.st.Questions, e.Res.ID)
 			m.activity.Forget(e.Res.ID)
-			m.event("STOPPED %s (%s, %.1f GB): %s. Restore: openbox resources restore %s", e.Res.ID, e.Res.Name, e.Res.MemMB/1024, e.Why, e.Res.ID)
-			m.notify("Stopped "+e.Res.Name, "Freed ~"+gb(e.Res.MemMB)+". Restore: openbox resources restore "+e.Res.ID)
+			m.event("STOPPED %s (%s, %.1f GB): %s. To bring it back: %s", e.Res.ID, e.Res.Name, e.Res.MemMB/1024, e.Why, discover.HowToRestore(&e.Res))
+			m.notify("Stopped "+e.Res.Name, "Freed ~"+gb(e.Res.MemMB)+". To bring it back: "+discover.HowToRestore(&e.Res))
 		case "restore":
 			if res.Err != nil {
 				if e.Stopped != nil && !m.hasStopped(e.Stopped) {
@@ -188,15 +188,13 @@ func (m *Manager) recordStopped(r model.Resource, why, by string, now time.Time)
 	// start, never from whatever has the PID now.
 	if r.PID > 0 && discover.Restartable(&r) {
 		if len(r.RestartArgv) == 0 && m.infos != nil {
-			if info := m.infos.getStarted(r.PID, r.ProcStart); len(info.Argv) > 0 {
-				r.RestartArgv, r.RestartEnv = info.Argv, info.EnvList()
-			}
+			r.RestartArgv, r.RestartEnv, r.RestartWithout = m.infos.getStarted(r.PID, r.ProcStart).Restart()
 		}
 		if len(r.RestartArgv) > 0 && (r.Restart == "" || strings.HasPrefix(r.Restart, "re-run")) {
 			r.Restart = "openbox resources restore " + r.ID
 		}
 	} else {
-		r.RestartArgv, r.RestartEnv = nil, nil
+		r.RestartArgv, r.RestartEnv, r.RestartWithout = nil, nil, nil
 	}
 	r.PausedAt, r.OrphanSince, r.LeaseID, r.Urgent = nil, nil, "", false
 	r.NextStep, r.NextAt, r.NextFrom, r.NextDry = "", nil, nil, false

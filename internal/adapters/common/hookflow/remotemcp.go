@@ -25,6 +25,9 @@ func normaliseCall(scope constraints.Scope, cwd, tool string, input json.RawMess
 
 // classifyCall is normaliseCall with the evidence that decided.
 func classifyCall(scope constraints.Scope, cwd, tool string, input json.RawMessage) constraints.MCPEffect {
+	if check.KindOf(tool) == check.KindPowerShell {
+		return powerShellChanges(cwd, tool, input)
+	}
 	return constraints.ClassifyCall(tool, input, cwd, nil, mcpFacts(scope.Provider, cwd, scope.Checkout))
 }
 

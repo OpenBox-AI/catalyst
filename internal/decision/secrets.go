@@ -102,8 +102,9 @@ var namedPatterns = []namedPattern{
 	// an assignment it is caught by shape (redactAWSSecretKeys).
 	{category: "aws_secret_key", format: true, valueGroup: 2, re: regexp.MustCompile(`(?i)((?:aws[_-]?)?secret[_-]?access[_-]?key[\\"']*\s*[:=]\s*[\\"']*)([A-Za-z0-9/+]{40})(["']?)`)},
 	// The generic assignment: a credential word, then any value of 8 or
-	// more characters. It recognises a name, not a format.
-	{category: "secret_assignment", valueGroup: 2, re: regexp.MustCompile(`(?i)((?:api[_-]?key|secret|token|password|passwd|pwd|access[_-]?key|auth[_-]?token|client[_-]?secret)[\\"']*\s*[:=]\s*[\\"']*)([^\s"',;]{8,})(["']?)`)},
+	// more characters. It recognises a name, not a format. Code that gets
+	// the value from elsewhere holds none (assignedByCode).
+	{category: "secret_assignment", valueGroup: 2, notSecret: assignedByCode, re: regexp.MustCompile(`(?i)((?:api[_-]?key|secret|token|password|passwd|pwd|access[_-]?key|auth[_-]?token|client[_-]?secret)[\\"']*\s*[:=]\s*[\\"']*)([^\s"',;]{8,})(["']?)`)},
 	// private[_-]?key gets its own entry rather than joining the generic
 	// list above: the generic value group is charset-agnostic at 8+ chars,
 	// which would also match this plan's own Go source
@@ -196,6 +197,10 @@ var passDetectors = []struct {
 	format   bool
 }{{category: "entropy"}, {category: "aws_secret_key", format: true}}
 
+// macUserFolder is the folder macOS makes for each account's temporary files.
+// Its random name is in every such path, and is no secret.
+var macUserFolder = regexp.MustCompile(`^(?:/private)?/var/folders/[a-z0-9_]{2}/[a-z0-9_]{28,32}/[CT](?:/|$)`)
+
 func (d *secretDetector) redactEntropy(text string, catSet map[string]struct{}) string {
 	var b strings.Builder
 	b.Grow(len(text))
@@ -211,7 +216,12 @@ func (d *secretDetector) redactEntropy(text string, catSet map[string]struct{}) 
 		for j < n && isSecretChar(text[j]) {
 			j++
 		}
-		tok := text[i:j]
+		start := i
+		if loc := macUserFolder.FindStringIndex(text[i:j]); loc != nil {
+			start += loc[1] // only what follows the folder is judged
+			b.WriteString(text[i:start])
+		}
+		tok := text[start:j]
 		if len(tok) >= minEntropyTokenLen &&
 			!strings.Contains(tok, redactedPrefix) &&
 			precededByAssignment(text, i) &&
@@ -359,6 +369,31 @@ func redactJudged(text string, p namedPattern, catSet map[string]struct{}) strin
 	}
 	b.WriteString(text[last:])
 	return b.String()
+}
+
+// codeValue is the right side of an assignment in program code that holds no
+// value of its own: a call whose arguments are plain names or short numbers,
+// or a read of a named environment variable. A quoted argument, other than
+// the variable's name, may be the credential, so it is not matched.
+var codeValue = func() *regexp.Regexp {
+	const (
+		name = `[A-Za-z_][A-Za-z0-9_]{0,39}(?:\.[A-Za-z_][A-Za-z0-9_]{0,39})*`
+		arg  = `(?:[A-Za-z_][A-Za-z0-9_]{0,39}=)?(?:` + name + `|[0-9]{1,6})`
+		args = `\([ ]*(?:` + arg + `(?:,[ ]*` + arg + `)*)?[ ]*\)`
+		env  = `\\?["'][A-Z][A-Z0-9_]{0,63}\\?["']`
+	)
+	return regexp.MustCompile(`^(?:` + name + args + `(?:\.` + name + `|` + args + `|\[[0-9]{1,6}\])*` +
+		`|os\.environ\[` + env + `\]|(?:os\.environ\.get|os\.getenv|os\.Getenv)\(` + env + `\)|process\.env\.[A-Z][A-Z0-9_]{0,63}` +
+		`)(?:[\s;,)\]}"]|\\n|$)`)
+}()
+
+// assignedByCode reports a secret_assignment match whose value is program
+// code, as in "secret = store.cursor_secret(db)". Only an unquoted value
+// after "= " is read as code: KEY=value and "key: value" are how settings
+// files write a credential. loc are the match's submatch indexes in text:
+// group 1 is the name with its separator, group 2 the value.
+func assignedByCode(text string, loc []int) bool {
+	return strings.HasSuffix(text[loc[2]:loc[3]], "= ") && codeValue.MatchString(text[loc[4]:])
 }
 
 // urlPasswordReference is a password written as a reference the shell or

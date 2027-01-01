@@ -27,11 +27,12 @@ const (
 
 // Kinds of tool call, independent of the agent that made it.
 const (
-	KindShell     = "shell"
-	KindFile      = "file"
-	KindFileWrite = "file_write"
-	KindMCP       = "mcp"
-	KindOther     = "other"
+	KindShell      = "shell" // Shell tools read with the POSIX parser.
+	KindPowerShell = "powershell"
+	KindFile       = "file"
+	KindFileWrite  = "file_write"
+	KindMCP        = "mcp"
+	KindOther      = "other"
 )
 
 // Severities, lowest to highest.
@@ -55,7 +56,7 @@ type Input struct {
 	// ToolName is the function part of Tool: the MCP tool after its server
 	// prefix, otherwise Tool itself.
 	ToolName string
-	Kind     string // KindShell, KindFile, KindFileWrite, KindMCP or KindOther
+	Kind     string // KindShell, KindPowerShell, KindFile, KindFileWrite, KindMCP or KindOther
 	Input    json.RawMessage
 	Prompt   string
 	Cwd      string
@@ -189,6 +190,9 @@ func StructuralPath(p, home string) string {
 // KindOf classifies a tool name the way the adapters do: shell tools, file
 // reads, file writes, MCP tools and everything else.
 func KindOf(tool string) string {
+	if strings.EqualFold(tool, "PowerShell") || strings.EqualFold(tool, "pwsh") {
+		return KindPowerShell
+	}
 	switch tool {
 	// "bash" is Muse's own spelling of its shell tool.
 	case "Bash", "bash", "shell", "exec_command", "local_shell":

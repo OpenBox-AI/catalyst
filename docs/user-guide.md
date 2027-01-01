@@ -61,9 +61,13 @@ Catalyst still checks the action. The simulation leaves your files unchanged.
 
 1. In **Workspace**, search by chat name or filter by agent, **Waiting**,
    **On track** or **Done**. Expand a project and open a chat. The example uses
-   **Invoice export to CSV** in **billing-api**. If a chat is missing, try
-   another view in the **Legacy list** menu.
-   [What each view shows](../desktop/README.md#workspace-conversation-trial)
+   **Invoice export to CSV** in **billing-api**. The list opens on **Chats**:
+   sessions you wrote in, their subagents and anything that waits for your
+   answer. If a chat is missing, choose **All activity** in the same menu. It
+   adds sessions that an agent or a program started, and those without a record
+   of who wrote in them. Restored chats are there too, and Claude Code chats
+   whose transcript is gone. The Claude Code command line deletes transcripts
+   after 30 days unless you change its `cleanupPeriodDays` setting.
 2. Open **More actions** (the three dots at the top right) and choose **Goal &
    rules**. Compare the main goal with the rules. Choose **Open the full goal
    and rules** to edit the goal, add a rule or protect files for this chat.
@@ -221,7 +225,9 @@ agents if prompted. [What a backup includes](local-data-and-privacy.md#move-or-r
 - **Agents** shows connection status. Choose **Set up** for a disconnected
   agent or **Settings** for a connected one. For errors, use **Open diagnostics**.
 - Choose **Run Security Check** to inspect agent settings, instructions and
-  connected tools. **Mark reviewed** records that you saw a finding. After
+  connected tools. **Partly checked** means something in that area couldn’t
+  be read. The full report also lists what the check does not cover.
+  **Mark reviewed** records that you saw a finding. After
   fixing the cause, select **Retry Security Check**.
 - To remove the app, back up any history you want to keep. In the desktop app,
   choose **Settings → General → Remove Catalyst → Uninstall**. Windows also

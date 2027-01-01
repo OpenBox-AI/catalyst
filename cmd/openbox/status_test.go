@@ -364,7 +364,7 @@ func TestStatusWarnsPastTheStoreSoftLimit(t *testing.T) {
 			}
 			if tc.warn {
 				summary, _ := reason["summary"].(string)
-				if reason["severity"] != "attention" || !strings.Contains(summary, "retention_days") || !strings.Contains(summary, "nothing is deleted") {
+				if reason["severity"] != "attention" || !strings.Contains(summary, "fewer days in Settings") || !strings.Contains(summary, "deletes nothing early") {
 					t.Fatalf("soft-limit reason = %v", reason)
 				}
 			}

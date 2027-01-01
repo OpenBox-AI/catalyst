@@ -272,6 +272,29 @@ func TestTaskDutyMatchesCurrentWork(t *testing.T) {
 	}
 }
 
+// A request that only asks what is there starts no planning, implementation or
+// bug duty. One that also changes something does.
+func TestTaskDutyOfAListingRequest(t *testing.T) {
+	for _, rule := range []string{
+		"When planning for a new feature or bug fixes, always specify the definition of done with expected evidence to prove when finished.",
+		"Start a sub-session from the planning session to work on the implementation and have the planning session review the work.",
+		"All implementation must be supported for both MacOS and Windows.",
+		"Always check every capabilities and features on this product must able to work across all integrated coding agent providers",
+		"All bug need to debug to understand the root cause. Then propose a solution to fix the root cause",
+	} {
+		for _, goal := range []string{"List the files in this project.", "please list the files in this project.", "Count all the tests"} {
+			if taskDuty(constraints.Goal{Text: goal}, rule) {
+				t.Errorf("%q started %q", goal, rule)
+			}
+		}
+	}
+	for _, goal := range []string{"List the files and fix the broken one", "List the files and delete the unused ones", "List view shows the wrong order", "List the files folder in the sidebar and add an icon"} {
+		if !taskDuty(constraints.Goal{Text: goal}, "All implementation must support macOS and Windows") {
+			t.Errorf("%q lost an implementation duty", goal)
+		}
+	}
+}
+
 func TestHandoffActionOpportunity(t *testing.T) {
 	c := catalystClass{class: ruleclass.Workflow}
 	r := constraints.ActiveRule{Text: "All UI work must follow the design system", Method: constraints.MethodJudged}

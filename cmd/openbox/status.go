@@ -56,6 +56,9 @@ type statusTool struct {
 	HooksState string `json:"hooks_state,omitempty"`
 	// HooksDetail is the sentence behind HooksState, as doctor prints it.
 	HooksDetail string `json:"hooks_detail,omitempty"`
+	// HooksOutdated: managed, but written by an older version, so an action
+	// still runs if the engine is missing or killed. Setup rewrites them.
+	HooksOutdated bool `json:"hooks_outdated,omitempty"`
 	// hooksFile is the file holding the hooks HooksState describes.
 	hooksFile string
 	// SignIn is the tool's own CLI sign-in, the one OpenBox lists models and
@@ -262,6 +265,7 @@ func (a *app) buildStatusProjection(now time.Time, db *readindex.DB, includeQues
 		t.Governed = hooksInstalled(tool)
 		t.NeedsRegistration = t.Governed && registeredAgentID(tool) == ""
 		t.HooksState, t.hooksFile, t.HooksDetail = toolHookState(tool)
+		t.HooksOutdated = t.HooksState == hookStateManaged && managedHooksOutdated(tool)
 		t.Capture = projectStatusCapture(t)
 		v.Tools = append(v.Tools, t)
 	}
@@ -342,6 +346,11 @@ func (a *app) buildStatusProjection(now time.Time, db *readindex.DB, includeQues
 			addReason(statusHealthReason{Code: "provider." + t.Provider + ".hooks_needs_admin_install", Severity: "attention", Subject: t.Provider,
 				Summary: summary, Action: statusHealthAction{Type: "cli", Argv: initFixArgv(t.Provider)}})
 		}
+		if t.HooksOutdated {
+			addReason(statusHealthReason{Code: "provider." + t.Provider + ".hooks_needs_admin_install", Severity: "attention", Subject: t.Provider,
+				Summary: t.Provider + "'s OpenBox hooks let an action run if Catalyst is missing or killed; update them (one administrator prompt)",
+				Action:  statusHealthAction{Type: "cli", Argv: initFixArgv(t.Provider)}})
+		}
 	}
 	if unreachable, err := policyUnreachableTools(db, now); err == nil {
 		for _, tool := range unreachable {
@@ -360,7 +369,7 @@ func (a *app) buildStatusProjection(now time.Time, db *readindex.DB, includeQues
 	}
 	if v.Retention.SizePressure == "over_budget" {
 		addReason(statusHealthReason{Code: "store.over_soft_limit", Severity: "attention", Subject: "store",
-			Summary: storeSoftLimitWarning(v.Retention), Action: statusHealthAction{Type: "navigate", Destination: "settings"}})
+			Summary: storeSizeNotice(v.Retention), Action: statusHealthAction{Type: "navigate", Destination: "settings"}})
 	}
 	if probeProviders {
 		// The same degraded protections Health lists (model, scanner, package
@@ -429,8 +438,19 @@ func storeRetention(home string, now time.Time, retainDays int) trace.RetentionP
 	return trace.RetentionStatus(now, retainDays, size, devconfig.StoreSoftLimitBytes)
 }
 
-// storeSoftLimitWarning is what status and doctor say when the store is past
-// its soft limit. Nothing is deleted for size, so the only way to a smaller
+// storeSizeNotice is what the app says for storeSoftLimitWarning. It has a
+// setting for the window, so it names no command.
+func storeSizeNotice(r trace.RetentionProjection) string {
+	days := "days"
+	if r.RetainDays == 1 {
+		days = "day"
+	}
+	return fmt.Sprintf("Your local history uses %d MiB, more than the suggested %d MiB. Catalyst keeps it for %d %s and deletes nothing early. "+
+		"To use less space, keep history for fewer days in Settings.", r.StoreBytes>>20, r.SoftLimitBytes>>20, r.RetainDays, days)
+}
+
+// storeSoftLimitWarning is what doctor says when the store is past its
+// soft limit. Nothing is deleted for size, so the only way to a smaller
 // store is a shorter window.
 func storeSoftLimitWarning(r trace.RetentionProjection) string {
 	return fmt.Sprintf("the local store holds %d MiB, past its %d MiB soft limit; nothing is deleted early for size, "+

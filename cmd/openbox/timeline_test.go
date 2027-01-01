@@ -410,3 +410,47 @@ func TestTimelineTurnsLeaveNoPromptTextInFinops(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A reader may ask for long pages of the list alone. A page whose answer would
+// be too large is cut to fewer actions, never to less of what they say.
+func TestTimelinePageSize(t *testing.T) {
+	dir := seedTimelineCLI(t)
+	reply := strings.Repeat("A long reply about the export. ", 60)
+	for i := range 400 {
+		turn := fmt.Sprintf("turn-%d", i/2)
+		r := conversationRecord("tool", "PostToolUse", fmt.Sprintf("tool-%d", i), turn, time.Duration(i)*time.Second)
+		r.Correlation.ToolCallID, r.Activity.Tool, r.Activity.Execution = r.HookInvocationID, "Bash", "succeeded"
+		if i%2 == 1 {
+			r = withText(conversationRecord("model", "Stop", fmt.Sprintf("stop-%d", i), turn, time.Duration(i)*time.Second), "output", fmt.Sprint(i, reply))
+			r.EventType = "TurnCompleted"
+		}
+		writeTimelineCLI(t, dir, r, i > 0)
+	}
+	schema := timelineSchema(t)
+	size := func(args ...string) (int, map[string]any) {
+		t.Helper()
+		code, doc, output := timelineCLI(t, "", args...)
+		if code != exitOK {
+			t.Fatalf("%v: %v", args, doc)
+		}
+		if len(output) > timelineDocumentLimit+1 {
+			t.Fatalf("%v: %d bytes", args, len(output))
+		}
+		if err := schema.Validate(doc); err != nil {
+			t.Fatal(err)
+		}
+		return len(doc["items"].([]any)), doc
+	}
+	if n, _ := size("--from-end"); n != 25 {
+		t.Fatalf("an ordinary page holds %d", n)
+	}
+	n, doc := size("--from-end", "--page-size", "100")
+	if n != 100 || doc["page"].(map[string]any)["size"] != float64(100) {
+		t.Fatalf("a page of 100 holds %d: %v", n, doc["page"])
+	}
+	for _, args := range [][]string{{"--page-size", "24"}, {"--page-size", "501"}, {"--page-size", "x"}, {"--page-size", "100", "--turns-stdin"}} {
+		if code, _, _ := timelineCLI(t, "", args...); code == exitOK {
+			t.Errorf("%v was accepted", args)
+		}
+	}
+}

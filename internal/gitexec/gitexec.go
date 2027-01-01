@@ -11,6 +11,8 @@ package gitexec
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -125,7 +127,7 @@ func systemDirs() []string {
 // code: the loader's, Git's own program folder, and the one that points
 // macOS's /usr/bin/git at another developer folder.
 func Environ() []string {
-	env := os.Environ()
+	env := append(os.Environ(), emptySetting+"=")
 	if !Trusted() {
 		return env
 	}
@@ -151,3 +153,62 @@ func CommandContext(ctx context.Context, args ...string) *exec.Cmd {
 
 // Command is CommandContext without a context.
 func Command(args ...string) *exec.Cmd { return CommandContext(context.Background(), args...) }
+
+// FilterKeys is the pattern, for git config --get-regexp, of the settings that
+// name a content filter's program. Git starts such a program whenever it
+// compares or stores the content of a file the filter applies to.
+const FilterKeys = `^filter\..*\.(clean|smudge|process)$`
+
+// FilterDriver is the driver a key that FilterKeys matches belongs to. Its name
+// can be empty: [filter ""] is a driver "filter=" in .gitattributes selects.
+func FilterDriver(key string) (name string, ok bool) {
+	rest, ok := strings.CutPrefix(key, "filter.")
+	if !ok {
+		return "", false
+	}
+	i := strings.LastIndexByte(rest, '.')
+	if i < 0 {
+		return "", false
+	}
+	return rest[:i], true
+}
+
+// FilterDrivers is every content filter that the configuration git reads
+// names a program for. git runs one Git command in the repository.
+func FilterDrivers(git func(...string) (string, error)) (map[string]bool, error) {
+	out, err := git("config", "--includes", "--name-only", "-z", "--get-regexp", FilterKeys)
+	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return nil, nil // no key matches
+	} else if err != nil {
+		return nil, err
+	}
+	drivers := map[string]bool{}
+	for _, key := range strings.Split(out, "\x00") {
+		if name, ok := FilterDriver(key); ok {
+			drivers[name] = true
+		}
+	}
+	return drivers, nil
+}
+
+// emptySetting is the variable, empty in Environ, that FiltersOff reads.
+const emptySetting = "OPENBOX_EMPTY_GIT_SETTING"
+
+// FiltersOff is the git arguments that switch the filter drivers off, and
+// "required" with them (empty is false), so that a driver that is off is not
+// an error. Git needs Environ with them: git -c ends a key at the first "=",
+// so a driver with one in its name would stay on, while --config-env ends it
+// at the last. A Git too old to know that option fails and starts nothing.
+func FiltersOff(drivers map[string]bool) []string {
+	var cfg []string
+	for _, name := range slices.Sorted(maps.Keys(drivers)) {
+		for _, setting := range []string{"clean", "smudge", "process", "required"} {
+			if key := "filter." + name + "." + setting; strings.Contains(name, "=") {
+				cfg = append(cfg, "--config-env="+key+"="+emptySetting)
+			} else {
+				cfg = append(cfg, "-c", key+"=")
+			}
+		}
+	}
+	return cfg
+}

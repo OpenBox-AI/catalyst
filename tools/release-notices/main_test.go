@@ -65,35 +65,15 @@ func TestPartWithoutATextShowsWhatItDeclares(t *testing.T) {
 	}
 }
 
-func TestNpmPartsLeaveOutDevelopmentPackages(t *testing.T) {
-	dir := t.TempDir()
-	file(t, filepath.Join(dir, "package-lock.json"), `{"packages":{"":{},
-		"node_modules/@x/ui":{"version":"1.2.3","license":"MIT"},
-		"node_modules/a/node_modules/b":{"version":"2.0.0","license":"ISC"},
-		"node_modules/test-tool":{"version":"1.0.0","dev":true},
-		"node_modules/other-system":{"version":"1.0.0","optional":true}}}`)
-	file(t, filepath.Join(dir, "node_modules/@x/ui/LICENSE"), "ui")
-	if _, err := npmParts(dir); err == nil || !strings.Contains(err.Error(), "run npm ci") {
-		t.Fatalf("a package that is not installed: %v", err)
-	}
-	file(t, filepath.Join(dir, "node_modules/a/node_modules/b/LICENSE"), "b")
-	parts, err := npmParts(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(parts) != 2 || parts[0].name != "npm @x/ui 1.2.3" || parts[1].name != "npm b 2.0.0" {
-		t.Errorf("parts: %+v", parts)
-	}
-}
-
 func TestCratePartsFollowOnlyLinkedCrates(t *testing.T) {
 	parts, err := crateParts([]byte(`{"packages":[
 		{"id":"root","name":"app","version":"0.0.0","manifest_path":"/app/Cargo.toml"},
-		{"id":"a","name":"a","version":"1.0.0","license":"MIT","repository":"https://example.com/a","manifest_path":"/a/Cargo.toml"},
-		{"id":"b","name":"b","version":"1.0.0","manifest_path":"/b/Cargo.toml"},
-		{"id":"t","name":"t","version":"1.0.0","manifest_path":"/t/Cargo.toml"}],
+		{"id":"a","name":"a","version":"1.0.0","license":"MIT","repository":"https://example.com/a","source":"registry","manifest_path":"/a/Cargo.toml"},
+		{"id":"b","name":"b","version":"1.0.0","source":"registry","manifest_path":"/b/Cargo.toml"},
+		{"id":"o","name":"own","version":"0.0.0","source":null,"manifest_path":"/app/own/Cargo.toml"},
+		{"id":"t","name":"t","version":"1.0.0","source":"registry","manifest_path":"/t/Cargo.toml"}],
 		"resolve":{"root":"root","nodes":[
-		{"id":"root","deps":[{"pkg":"a","dep_kinds":[{"kind":null}]},{"pkg":"t","dep_kinds":[{"kind":"dev"},{"kind":"build"}]}]},
+		{"id":"root","deps":[{"pkg":"a","dep_kinds":[{"kind":null}]},{"pkg":"o","dep_kinds":[{"kind":null}]},{"pkg":"t","dep_kinds":[{"kind":"dev"},{"kind":"build"}]}]},
 		{"id":"a","deps":[{"pkg":"b","dep_kinds":[{"kind":"build"},{"kind":null}]}]},
 		{"id":"b","deps":[]},{"id":"t","deps":[]}]}}`))
 	if err != nil {

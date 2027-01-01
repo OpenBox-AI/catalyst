@@ -307,7 +307,7 @@ describe("General", () => {
     const confirm = screen.getByRole("alertdialog", { name: "Switch to the Personal plan?" });
     for (const heading of ["What stops", "What applies in Personal mode", "What your organization keeps"]) expect(within(confirm).getByText(heading)).toBeTruthy();
     expect(confirm.textContent).toContain("Claude Code and Codex are set up again in Personal mode.");
-    expect(confirm.textContent).toContain("Local safety checks, with Off and Warn only. A check set to Block warns instead.");
+    expect(confirm.textContent).toContain("Only clear harms, such as running a downloaded script unread, are blocked. Any other check set to Block warns instead.");
     expect(confirm.textContent).toContain("Project and personal rules, chat goals, history, usage and costs. Records stay on this Mac.");
     expect(confirm.textContent).toContain("The AI model you chose (for example Claude) still receives the parts of your requests Catalyst needs to check them.");
     expect(confirm.textContent).toContain("Events it already received and the decisions recorded there. Switching doesn’t delete them.");
@@ -723,7 +723,7 @@ describe("General", () => {
     renderWith(<Settings initialTab="general" />, settingsCli({ "config schema": { lines: [doc({ keys: [...KEYS, bool("multiplayer")] })] } }));
     const who = await screen.findByRole("region", { name: "Who decides" });
     await waitFor(() => expect(within(who).getByText("Built-in checks")).toBeTruthy());
-    expect(who.textContent).toContain("Catalyst warns about risky actions and about private data leaving your device.");
+    expect(who.textContent).toContain("Catalyst blocks clear harms, and warns about other risky actions and about private data leaving your device.");
     expect(within(who).getByRole("switch", { name: "Agent Sync" })).toBeTruthy();
     expect(who.textContent).toContain("Let chats in the same project see what each other is editing on this Mac.");
   });
@@ -1428,16 +1428,17 @@ describe("Safety checks", () => {
     ]);
   });
 
-  it("warns on every check of a fresh install and says Recommended blocks nothing", async () => {
+  it("warns on every check of a fresh install except clear harms, and says so", async () => {
     const shown = JSON.parse(safetyShow.lines[0]!) as { checks: Record<string, unknown>[] };
-    const freshDoc = { lines: [JSON.stringify({ ...shown, preset_source: "default", checks: shown.checks.map((c) => ({ ...c, mode: "monitor", source: "preset", locked: false })) })] };
-    const fresh = settingsCli({ "safety show": freshDoc, "config get --provider claude-code": config("claude-code", { values: [value("safety.checks.secret_in_tool_result", "monitor", "preset")] }) });
+    const freshDoc = { lines: [JSON.stringify({ ...shown, preset_source: "default", checks: shown.checks.map((c) => ({ ...c, mode: c.check === "clear_harm" ? "enforce" : "monitor", source: "preset", locked: false })) })] };
+    const fresh = settingsCli({ "safety show": freshDoc, "config get --provider claude-code": config("claude-code", { values: [value("safety.checks.secret_in_tool_result", "monitor", "preset"), value("safety.checks.clear_harm", "enforce", "preset")] }), "config schema": { lines: [doc({ keys: [...KEYS, check("clear_harm")] })] } });
     renderWith(<Settings initialTab="safety" />, fresh);
     await openEveryCheck();
     await waitFor(() => expect(shownIn("Threat in prompt")).toBe("Warn"));
-    for (const box of screen.getAllByRole("combobox")) expect(box.textContent).toBe("Warn");
+    for (const box of screen.getAllByRole("combobox")) expect(box.textContent).toBe(box.getAttribute("aria-label") === "Clear harm" ? "Block" : "Warn");
     expect(preset("Recommended").getAttribute("aria-checked")).toBe("true");
-    expect(presetText()).toContain("Catalyst warns about risky actions");
+    expect(presetText()).toContain("Catalyst blocks clear harms, and warns about other risky actions");
+    expect(itemsOf("Clear harm")).toEqual(["Off", "Warn", "Block"]);
   });
 
   it("shows a check the organization locked as set, disabled, with Block even in Personal mode", async () => {

@@ -1,18 +1,21 @@
 package sysinfo
 
 import (
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/resources/model"
 )
 
 // ProcInfo is what a process carries from where it was started.
 type ProcInfo struct {
 	Argv []string
-	// Env is the environment needed to start it again, without secrets and without the
-	// agent's own variables.
+	// Env holds the variables a restart may keep, by name (model.MayKeepEnv). Restart checks
+	// their values: this is read for every process, and that check is slow.
 	Env map[string]string
+	// Without names every other variable. Their values are never kept.
+	Without []string
 	// Who started it, from the variables an agent puts in the environment of every command it
 	// runs. A process inherits them even after it detaches and hangs off launchd, so they say
 	// who started it when the process tree no longer can.
@@ -37,7 +40,10 @@ const VaultVarsEnv = "OPENBOX_VAULT_VARS"
 // names, so this runs once the whole environment is read.
 func (p *ProcInfo) finish() {
 	for _, k := range p.vaultVars {
-		delete(p.Env, k)
+		if _, ok := p.Env[k]; ok {
+			delete(p.Env, k)
+			p.Without = append(p.Without, k)
+		}
 	}
 }
 
@@ -45,33 +51,25 @@ func (p *ProcInfo) finish() {
 // or at least with the agent's kind.
 func (p ProcInfo) Owned() bool { return p.AgentPID > 0 || p.Session != "" || p.Agent != "" }
 
-// EnvList is Env as KEY=VALUE pairs, sorted, for exec.
-func (p ProcInfo) EnvList() []string {
-	out := make([]string, 0, len(p.Env))
+// Restart is what is kept to start the process again: its command, or nil when that holds a
+// credential, its environment as KEY=VALUE pairs, sorted, and the names of what is left out.
+func (p ProcInfo) Restart() (argv, env, without []string) {
+	if argv = model.SplitArgv(p.Argv); argv == nil {
+		return nil, nil, nil
+	}
+	all := make([]string, 0, len(p.Env))
 	for k, v := range p.Env {
-		out = append(out, k+"="+v)
+		all = append(all, k+"="+v)
 	}
-	sort.Strings(out)
-	return out
-}
-
-var secretEnv = regexp.MustCompile(`(?i)(TOKEN|SECRET|PASSW|PASSPHRASE|CREDENTIAL|PRIVATE|API_?KEY|ACCESS_?KEY|AUTH|COOKIE|SESSION)`)
-
-// keepEnv says whether a variable is kept for a restart. Secrets are never stored: a process
-// that needs one gets it from wherever it got it the first time (a .env file, the keychain).
-func keepEnv(k string) bool {
-	switch {
-	case k == "" || secretEnv.MatchString(k):
-		return false
-	case strings.HasPrefix(k, "CLAUDE"), strings.HasPrefix(k, "CODEX"), strings.HasPrefix(k, "AI_AGENT"),
-		strings.HasPrefix(k, "OPENBOX_"), k == "_", k == "OLDPWD", k == "SHLVL", strings.HasPrefix(k, "TERM_SESSION"):
-		return false
-	}
-	return true
+	env, without = model.SplitEnv(all)
+	without = append(without, model.WorthNaming(p.Without)...)
+	sort.Strings(env)
+	model.SortWithout(without)
+	return argv, env, without
 }
 
 // addEnv files one environment variable: the agent markers that say who started the process,
-// and the rest (minus secrets) for restarting it.
+// and what a restart keeps of the rest.
 func (p *ProcInfo) addEnv(k, v string) {
 	switch k {
 	case "CLAUDE_CODE_SESSION_ID":
@@ -94,11 +92,13 @@ func (p *ProcInfo) addEnv(k, v string) {
 		}
 		return
 	}
-	if !keepEnv(k) {
+	// Cloned: a part of the environment would keep all of it in memory.
+	if !model.MayKeepEnv(k, v) {
+		p.Without = append(p.Without, strings.Clone(k))
 		return
 	}
 	if p.Env == nil {
 		p.Env = map[string]string{}
 	}
-	p.Env[k] = v
+	p.Env[strings.Clone(k)] = strings.Clone(v)
 }

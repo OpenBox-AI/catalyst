@@ -186,7 +186,17 @@ describe("session log", () => {
     expect(rowAt(1).textContent).not.toContain("Ran");
   });
 
+  it("names an allow that sent the agent no text", () => {
+    const item = action(1, t(1), "Bash", '{"cmd":"pwd"}', "not_checked", {
+      check_reason: "Security check could not decide", governance: [check("ALLOW", { applied: "allow", emitted: false, refused: false, write_state: "empty" })], execution: "unreported",
+    });
+    show(oneTurn([item]));
+    expect(rowAt(1).textContent).toContain("Allowed");
+  });
+
   it.each([
+    { applied: "deny", emitted: false, write_state: "empty" },
+    { applied: "", emitted: false, refused: true, write_state: "empty" },
     { applied: "", write_state: "partial", bytes_expected: 114, bytes_written: 80 },
     { applied: "deny", write_state: "complete", bytes_expected: 114, bytes_written: 114 },
     { applied: "", write_state: "complete", bytes_expected: 114, bytes_written: 80 },

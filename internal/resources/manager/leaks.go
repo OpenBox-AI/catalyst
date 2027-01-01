@@ -167,7 +167,7 @@ func (m *Manager) watchLeaks(procs map[int]*sysinfo.Proc, now time.Time) {
 			if mb < leakTrackMB {
 				continue
 			}
-			t = &leakTrack{pid: pid, start: p.Start, name: filepath.Base(p.Exe), cmd: trunc(p.Args, 120)}
+			t = &leakTrack{pid: pid, start: p.Start, name: filepath.Base(p.Exe), cmd: trunc(model.HideCredentials(p.Args), 120)}
 			m.leakTracks[key] = t
 		}
 		live[key] = true
@@ -270,7 +270,7 @@ func (m *Manager) askLeak(t *leakTrack, res *model.Resource, now time.Time) {
 	b, _ := json.Marshal(api.Req{ResourceID: l.ID, Approve: ptr(true), Via: "app"})
 	var req map[string]any
 	_ = json.Unmarshal(b, &req)
-	a := &model.Approval{ID: newID(), What: leakWhat(l), Created: now, Expires: now.Add(leakApprovalTTL),
+	a := &model.Approval{ID: newID(), What: leakWhat(l, res), Created: now, Expires: now.Add(leakApprovalTTL),
 		Request: req, Path: "/leak", From: "OpenBox", State: "pending"}
 	m.st.Approvals[a.ID] = a
 	l.Approval = a.ID
@@ -284,13 +284,17 @@ func leakWhy(l *model.Leak) string {
 		gb(l.StartMB), gb(l.NowMB), l.Since.Format("15:04"), l.RateMBh)
 }
 
-func leakWhat(l *model.Leak) string {
+func leakWhat(l *model.Leak, res *model.Resource) string {
 	what := l.Name
 	if l.Resource != "" {
 		what = l.Resource
 	}
-	return fmt.Sprintf("%s leaking %s (pid %d)? %s",
+	what = fmt.Sprintf("%s leaking %s (pid %d)? %s",
 		strings.ToUpper(l.Action[:1])+l.Action[1:], what, l.PID, strings.ToUpper(leakWhy(l)[:1])+leakWhy(l)[1:])
+	if l.Action == "restart" && res != nil && len(res.RestartWithout) > 0 {
+		what += ". " + model.WithoutNote(res.RestartWithout)
+	}
+	return what
 }
 
 // unflag clears a flagged leak; a question still waiting about it is withdrawn. Must hold mu.
@@ -336,7 +340,7 @@ func (m *Manager) leakExplained(pid int, procs map[int]*sysinfo.Proc) (*model.Re
 	}
 	if res == nil {
 		res = &model.Resource{ID: "proc:" + strconv.Itoa(pid), Kind: model.RKProcess, Source: "procs",
-			Name: filepath.Base(p.Exe), Detail: trunc(p.Args, 90), PID: pid, ProcStart: p.Start, MemMB: m.procMB(p),
+			Name: filepath.Base(p.Exe), Detail: trunc(model.HideCredentials(p.Args), 90), PID: pid, ProcStart: p.Start, MemMB: m.procMB(p),
 			Restart: "re-run the command that started it"}
 	}
 	switch {
@@ -511,10 +515,13 @@ func (m *Manager) leakAct(c api.Caller, r api.Req) (any, []Effect, error) {
 	t.leak = nil // asked again only if it climbs again (a failed stop, say)
 	t.samples = nil
 	note := "restarting it"
+	if op == "restart" && len(res.RestartWithout) > 0 {
+		note += ". " + model.WithoutNote(res.RestartWithout)
+	}
 	if op == "stop" {
 		note = "stopping it with SIGTERM"
 		if res.Kind != model.RKProcess {
-			note += "; bring it back with openbox resources restore " + res.ID
+			note += "; to bring it back: " + discover.HowToRestore(res)
 		}
 	}
 	return &api.CountResp{N: 1, Note: note}, []Effect{{Op: op, Res: *res, Why: why, By: c.Session}}, nil

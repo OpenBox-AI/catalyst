@@ -2,7 +2,40 @@ package constraints
 
 import (
 	"slices"
+	"strings"
 )
+
+// ChangedLines are the lines the change takes out and puts in. A whole-file
+// write lists the entire file on both sides, for the checks that read it
+// whole; here a line that stays in the file is in neither.
+func (fc FileChange) ChangedLines() (removed, added []string) {
+	if fc.Op != OpWrite || len(fc.Removed) == 0 || len(fc.Added) == 0 {
+		return fc.Removed, fc.Added
+	}
+	diff := ObservedChange(fc.Path, "", fc.Op, "", strings.Join(fc.Removed, "\n"), strings.Join(fc.Added, "\n"))
+	if diff.Reason != "diff_limit" {
+		return diff.Removed, diff.Added
+	}
+	// The files are too large to align. Lines both have, counted, stayed.
+	return without(fc.Removed, fc.Added), without(fc.Added, fc.Removed)
+}
+
+// without is ls less one line for each equal line of other.
+func without(ls, other []string) []string {
+	have := make(map[string]int, len(other))
+	for _, l := range other {
+		have[l]++
+	}
+	var out []string
+	for _, l := range ls {
+		if have[l] > 0 {
+			have[l]--
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
+}
 
 // ObservedChange converts a before and after measurement into the same
 // per-file evidence used by preflight checks. Text is supplied only when

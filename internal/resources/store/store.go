@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -127,21 +129,38 @@ func statePath(dir string) string { return filepath.Join(dir, "state.json") }
 // not parse is kept aside and a fresh state is used: the daemon rebuilds most of it from what
 // is running within one sweep.
 func LoadState(dir string, now time.Time) (model.State, []string) {
+	st, notes, loaded := readState(dir)
+	logs := st.UncleanedLogs
+	if slices.ContainsFunc(logs, func(p string) bool { return strings.HasPrefix(filepath.Base(p), "events.log") }) {
+		older, _ := filepath.Glob(filepath.Join(dir, "events.log.*")) // it may have been renamed since
+		logs = append(logs, older...)
+	}
+	if !loaded || st.Version < 4 {
+		logs = logsOf(dir)
+	}
+	if loaded {
+		notes = append(notes, Migrate(&st, now)...)
+	}
+	var failed []string
+	st.UncleanedLogs, failed = cleanLogs(logs)
+	return st, append(notes, failed...)
+}
+
+// readState reads state.json as it is, or gives a fresh state and says why.
+func readState(dir string) (st model.State, notes []string, loaded bool) {
 	b, err := os.ReadFile(statePath(dir))
 	if os.IsNotExist(err) {
-		return model.NewState(), nil
+		return model.NewState(), nil, false
 	}
 	if err != nil {
-		return model.NewState(), []string{"could not read state.json: " + err.Error()}
+		return model.NewState(), []string{"could not read state.json: " + err.Error()}, false
 	}
-	var st model.State
 	if err := json.Unmarshal(b, &st); err != nil {
 		bad := statePath(dir) + ".invalid-" + time.Now().Format("20060102-150405")
 		_ = os.Rename(statePath(dir), bad)
-		return model.NewState(), []string{fmt.Sprintf("state.json did not parse (%v); moved it to %s and started fresh", err, bad)}
+		return model.NewState(), []string{fmt.Sprintf("state.json did not parse (%v); moved it to %s and started fresh", err, bad)}, false
 	}
-	notes := Migrate(&st, now)
-	return st, notes
+	return st, nil, true
 }
 
 // Saver writes the state at most once per interval, and on Flush.

@@ -314,7 +314,7 @@ func TestProofAndSelfProtectionOwnership(t *testing.T) {
 
 func TestDisabledThreatCheckSkipsProof(t *testing.T) {
 	_, dir, repo := safetyHome(t, devconfig.ModeStandalone)
-	settingstest.Save(t, dir, settings.File{Preset: settings.DefaultPreset, Checks: map[string]string{builtin.CheckThreatInToolCall: settings.Off}})
+	settingstest.Save(t, dir, settings.File{Preset: settings.DefaultPreset, Checks: map[string]string{builtin.CheckThreatInToolCall: settings.Off, builtin.CheckClearHarm: settings.Off}})
 	in := toolCall(repo, "Bash", bashInput("cat ~/.ssh/id_rsa"))
 	in.DeferCatalystVerdict, in.offline = true, true
 	result, _ := runSafetyResult(t, in)

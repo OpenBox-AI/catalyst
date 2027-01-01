@@ -29,16 +29,16 @@ import (
 // securityWindowKey can be populated by the benchmark build only.
 type securityWindowKey struct{}
 
-// proofShell reports a native tool whose argument is a command line. The
-// general tool classifier does not list PowerShell because its other callers
-// parse only POSIX syntax. The Proof reader has a PowerShell dialect.
+// proofShell reports a native command tool in either of Proof's dialects.
 func proofShell(tool string) bool {
-	return check.KindOf(tool) == check.KindShell || strings.EqualFold(tool, "PowerShell") || strings.EqualFold(tool, "pwsh")
+	kind := check.KindOf(tool)
+	return kind == check.KindShell || kind == check.KindPowerShell
 }
 
-// packs are the optional packs whose own check is on. No preset turns one on.
+// packs are the packs whose own check is on: clear_harm, and the optional
+// ones, which no preset turns on.
 func (s *securityDecision) packs() []string {
-	return slices.DeleteFunc(slices.Clone(builtin.Optional), func(id string) bool {
+	return slices.DeleteFunc(slices.Clone(builtin.Packs), func(id string) bool {
 		mode := s.input.Modes[id].Mode
 		return mode == "" || mode == settings.Off
 	})
@@ -143,7 +143,7 @@ func proofCall(in RuntimeATRInput) (assemble.Call, string) {
 		return c, proofReadStructured
 	}
 	c.Tool = in.Tool
-	if check.KindOf(in.Tool) != check.KindShell && !mcp && proofShell(in.Tool) {
+	if check.KindOf(in.Tool) == check.KindPowerShell && !mcp {
 		// ATR scans the encoded arguments of a PowerShell call. Proof
 		// reads the decoded command only.
 		return c, proofReadShell
@@ -251,9 +251,14 @@ func appendProofs(ctx context.Context, in RuntimeATRInput, out *RuntimeATRDecisi
 	// With the threat check off, only the optional packs decide.
 	threatOff, failed := in.mode == settings.Off, builtin.CheckThreatInToolCall
 	if threatOff {
-		failed = c.Packs[0]
+		// A call that could not be read is not a clear harm, so that check never
+		// owns the failure.
+		failed = ""
 		for _, id := range c.Packs {
-			if in.pass.input.Modes[id].Mode == settings.Enforce {
+			if id == builtin.CheckClearHarm {
+				continue
+			}
+			if failed == "" || in.pass.input.Modes[id].Mode == settings.Enforce {
 				failed = id
 			}
 		}
@@ -277,6 +282,9 @@ func appendProofs(ctx context.Context, in RuntimeATRInput, out *RuntimeATRDecisi
 	}
 	out.proofModes = make(map[string]string)
 	if err != nil {
+		if failed == "" {
+			return
+		}
 		out.proofGap = true
 		out.proofModes[failed] = in.pass.input.Modes[failed].Mode
 		in.pass.add(decision.Finding{Source: "evaluation_failed", Check: failed, Class: "proof", Final: true})
@@ -385,7 +393,7 @@ func singleInspectionPath(in RuntimeATRInput) string {
 		if name, ok = strings.CutPrefix(name, "cat '"); !ok {
 			return ""
 		}
-		if name, ok = strings.CutSuffix(name, "'"); !ok || strings.ContainsAny(name, "'\\\r\n") {
+		if name, ok = strings.CutSuffix(name, "'"); !ok || strings.ContainsAny(filepath.ToSlash(name), "'\\\r\n") {
 			return ""
 		}
 	}

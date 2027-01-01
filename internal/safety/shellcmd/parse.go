@@ -127,6 +127,9 @@ type Call struct {
 	// a function body, or a nested script. A call that is not captured,
 	// with no redirect and no reader, writes to the terminal.
 	Captured bool
+	// Repeats reports a call in the body of a loop or a function, which can
+	// run more than once.
+	Repeats bool
 	// Vars are the variables this call is given on its own command line: a
 	// prefix assignment (NAME=v cmd), an env wrapper's NAME=v, and those of a
 	// wrapper that runs it (NAME=v sh -c 'cmd', NAME=v env -S 'cmd').
@@ -151,6 +154,7 @@ type Call struct {
 	opIdx        []int
 	flagArgIdx   map[string][]int
 	nonLit       map[int]bool
+	carried      map[int]bool // Argv indexes of words read through a carried local
 	// globs are the Argv indexes of the literal words that hold an unquoted
 	// *, ? or [...], each with the directory its matches lie in (globDir).
 	globs map[int]string
@@ -211,6 +215,10 @@ func (c Call) FlagArgGlob(flag string, i int) (string, bool) {
 // FlagArgIndexes are the Argv indexes of FlagArgs[flag], in order.
 func (c Call) FlagArgIndexes(flag string) []int { return slices.Clone(c.flagArgIdx[flag]) }
 
+// Carried reports whether Argv[k] was read through a variable whose value was
+// kept past a command that only might have changed it (state.carried).
+func (c Call) Carried(k int) bool { return c.carried[k] }
+
 // NameLiteral reports whether the command name itself is literal.
 func (c Call) NameLiteral() bool { return len(c.Argv) > 0 && !c.nonLit[0] }
 
@@ -251,6 +259,9 @@ type Parsed struct {
 	// do at run time is the reader's to judge. False when the parse is
 	// unavailable.
 	Flat bool
+	// Background reports a part that can keep running after the command: a
+	// background job or a coprocess, in nested scripts too.
+	Background bool
 }
 
 // HomeVars are the variables that say where a tool keeps its own files:
@@ -344,9 +355,17 @@ type state struct {
 	// A command with unknown shell-wide effects may change variable
 	// attributes or install hooks. Later assignments are then uncertain too.
 	localsOpaque bool
+	// carried are the locals whose value was kept past a command that only
+	// might have changed it; carryAll marks every later one too. They place
+	// files and directories, but never name the program a call runs: a
+	// program found that way is still treated as unread.
+	carried  map[string]bool
+	carryAll bool
 	// captured is set while the walk is inside a construct whose output
 	// goes somewhere its calls' own words do not say (Call.Captured).
 	captured bool
+	// repeats is set while the walk is inside a loop or a function (Call.Repeats).
+	repeats bool
 	// vars are the variables a wrapper that runs the script being walked
 	// gave it (NAME=v sh -c '...'): every call of the script has them.
 	vars []VarAssign
@@ -380,7 +399,8 @@ func (s *state) with(wrappers ...string) *state {
 }
 
 type walker struct {
-	home string
+	background bool
+	home       string
 	// tmp is the environment's TMPDIR ("" when unset): what $TMPDIR in a
 	// mktemp template, and a bare mktemp, resolve to while the script has
 	// not set it. inMktemp is set while a mktemp's words are read.
@@ -414,7 +434,7 @@ func (w *walker) fail(reason string) {
 }
 
 func (w *walker) result() Parsed {
-	out := Parsed{Unavailable: w.failed, Reason: w.reason, Assigned: w.assigned, Homes: w.homes, Vars: w.vars, HomeEdits: w.homeEdits, UnreadAssign: w.unreadAssign, Flat: !w.failed && !w.nested}
+	out := Parsed{Unavailable: w.failed, Reason: w.reason, Assigned: w.assigned, Homes: w.homes, Vars: w.vars, HomeEdits: w.homeEdits, UnreadAssign: w.unreadAssign, Flat: !w.failed && !w.nested, Background: w.background}
 	if len(w.calls) == 0 {
 		return out
 	}
@@ -495,7 +515,7 @@ func (w *walker) script(src string, st *state, depth int) (head, tail *Call) {
 		case *syntax.BinaryCmd:
 		case *syntax.Stmt:
 			if x.Background || x.Coprocess {
-				w.nested = true
+				w.nested, w.background = true, true
 			}
 		case *syntax.WordIter:
 			// for NAME in ...: the loop assigns NAME on every pass.
@@ -602,8 +622,12 @@ func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 				}
 			}
 			head, tail = first(hx, hy), first(ty, tx)
-			// Bash's lastpipe option can run the last component here.
-			st.locals = nil
+			// Bash's lastpipe option and zsh run the last component here.
+			if plainProgram(cmd.Y) {
+				st.carry()
+			} else {
+				st.locals = nil
+			}
 		} else {
 			hx, tx := w.stmt(cmd.X, st)
 			left := st.copy()
@@ -613,6 +637,11 @@ func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 			hy, ty := w.stmt(cmd.Y, st)
 			head, tail = first(hx, hy), first(ty, tx)
 			st.localsOpaque = st.localsOpaque || left.localsOpaque
+			if cmd.Op == syntax.OrStmt && endsInExit(cmd.Y) {
+				// What follows runs only when the left side succeeded.
+				st.locals = left.locals
+				st.carry()
+			}
 			for name, value := range st.locals {
 				if prior, ok := left.locals[name]; !ok || prior != value {
 					delete(st.locals, name)
@@ -635,8 +664,11 @@ func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 		opaque := st.localsOpaque
 		st.locals = nil
 		st.localsOpaque = true
+		repeats := st.repeats
+		st.repeats = true
 		h1, t1 := w.stmts(cmd.Cond, st)
 		h2, t2 := w.stmts(cmd.Do, st)
+		st.repeats = repeats
 		head, tail = first(h1, h2), first(t2, t1)
 		st.localsOpaque = opaque || mayMutateShell(cmd)
 	case *syntax.ForClause:
@@ -649,7 +681,10 @@ func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 			st.loop = withLoop(outer, name, words)
 		}
 		w.zshLoopValues(cmd, st)
+		repeats := st.repeats
+		st.repeats = true
 		head, tail = w.stmts(cmd.Do, st)
+		st.repeats = repeats
 		st.loop = outer
 		st.localsOpaque = opaque || mayMutateShell(cmd)
 	case *syntax.CaseClause:
@@ -668,6 +703,7 @@ func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 		sub.locals = nil
 		// Where a function's output goes is decided where it is called.
 		sub.captured = true
+		sub.repeats = true
 		head, tail = w.stmt(cmd.Body, sub)
 		// Calls can now execute a function in this shell.
 		st.forgetLocals()
@@ -737,6 +773,34 @@ func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 		tail = first(tail, c)
 	}
 	return head, tail
+}
+
+// plainProgram reports a statement that is one literal program and not a
+// shell builtin, so that it cannot change this shell's variables.
+func plainProgram(s *syntax.Stmt) bool {
+	c, ok := s.Cmd.(*syntax.CallExpr)
+	if !ok || len(c.Assigns) != 0 || len(c.Args) == 0 || mutatingExpansion(s) {
+		return false
+	}
+	// A backslash or a zsh precommand word (noglob read) hides a builtin.
+	name := c.Args[0].Lit()
+	return name != "" && name != "-" && name != "cd" && !strings.Contains(name, `\`) &&
+		!precommandWords[name] && !statefulBuiltin(name)
+}
+
+// endsInExit reports a statement that always leaves the shell: exit, or a
+// block whose last command is exit.
+func endsInExit(s *syntax.Stmt) bool {
+	if s.Background || s.Coprocess || s.Negated {
+		return false
+	}
+	switch cmd := s.Cmd.(type) {
+	case *syntax.CallExpr:
+		return len(cmd.Assigns) == 0 && len(cmd.Args) > 0 && cmd.Args[0].Lit() == "exit"
+	case *syntax.Block:
+		return len(cmd.Stmts) > 0 && endsInExit(cmd.Stmts[len(cmd.Stmts)-1])
+	}
+	return false
 }
 
 // assign records a variable name the command sets.

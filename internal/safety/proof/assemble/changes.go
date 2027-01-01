@@ -39,10 +39,21 @@ const maxVariableText = 4096
 // or changes the mode of. It reads the command only, and never a file. unread
 // holds the text of each destination that is only known when the command runs.
 func ChangedPaths(c Call) (paths, unread []string) {
-	paths, open := changes(c)
+	found, unread, _ := PathChanges(c)
+	for _, e := range found {
+		paths = append(paths, e.Target.Path)
+	}
+	return paths, unread
+}
+
+// PathChanges keeps the operation and the reader's certainty for each
+// resolved PowerShell destination. An incomplete parse may recover paths
+// from a fragment. Those paths are only possible targets.
+func PathChanges(c Call) (paths []effects.Effect, unread []string, incomplete bool) {
+	paths, open, incomplete := changes(c)
 	statements := splitShell(c.Command, ";\n")
 	if !open && !strings.Contains(c.Command, "]::") && !changesItem(c.Command) {
-		return paths, nil
+		return paths, nil, incomplete
 	}
 	vars := map[string]string{}
 	for _, original := range statements {
@@ -55,22 +66,30 @@ func ChangedPaths(c Call) (paths, unread []string) {
 			unread = append(unread, s)
 		}
 		c.Command = s
-		found, open := changes(c)
+		found, open, partial := changes(c)
 		if s != original {
 			paths = append(paths, found...)
+			incomplete = incomplete || partial
 		}
 		if open {
 			unread = append(unread, destinations(c, s)...)
 		}
 	}
-	return paths, unread
+	return paths, unread, incomplete
 }
 
-// changes lists the changed paths that the reader resolves, and reports
-// whether it left one open.
-func changes(c Call) (paths []string, open bool) {
+// An open operand can resolve after variable expansion. A structural gap
+// remains a gap even if the parser recovered a literal file name.
+func changes(c Call) (paths []effects.Effect, open, incomplete bool) {
 	call, opts := normalize(c)
-	found := effects.Extract(call, opts).Effects
+	result := effects.Extract(call, opts)
+	for _, reason := range result.Unknowns {
+		switch reason.Code {
+		case effects.ReasonInvalidSyntax, effects.ReasonUnparsedConstruct, effects.ReasonLimit, effects.ReasonNestingLimit, effects.ReasonParserFailure:
+			incomplete = true
+		}
+	}
+	found := result.Effects
 	read := make(map[int]bool)
 	for _, e := range found {
 		if e.Target.Type != effects.TargetPath || !slices.Contains(changeKinds, e.Kind) {
@@ -81,14 +100,14 @@ func changes(c Call) (paths []string, open bool) {
 			open = true
 			continue
 		}
-		paths = append(paths, e.Target.Path)
+		paths = append(paths, e)
 	}
 	for _, e := range found {
 		if e.Kind == effects.KindExec && !read[e.Origin.Command] && slices.Contains(changePrograms, strings.ToLower(e.Origin.Program)) {
 			open = true
 		}
 	}
-	return paths, open
+	return paths, open, incomplete
 }
 
 // destinations is the text that names what one statement changes: the
@@ -108,7 +127,7 @@ func destinations(c Call, statement string) []string {
 		program = strings.TrimSuffix(program[strings.LastIndexAny(program, `\/`)+1:], ".exe")
 		if !slices.Contains(changePrograms, program) {
 			c.Command = segment
-			if _, open := changes(c); !open {
+			if _, open, _ := changes(c); !open {
 				continue
 			}
 			if at := strings.LastIndex(segment, ">"); at >= 0 && !strings.ContainsAny(segment, "{(") {

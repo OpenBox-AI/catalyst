@@ -28,6 +28,86 @@ var prohibitionCue = regexp.MustCompile(`(?i)\b(do not|don'?t|does not|doesn'?t|
 // limits actions, so it is never only a workflow reminder.
 func StatesProhibition(text string) bool { return prohibitionCue.MatchString(text) }
 
+// plainProhibition is a sentence that forbids something outright. The other
+// cues of prohibitionCue ("only", "without", "unless") may just as well
+// qualify a way of working.
+var plainProhibition = regexp.MustCompile(`(?i)\b(do not|don['’]?t|never|must not|mustn['’]?t|should not|shouldn['’]?t|cannot|can['’]?t|may not|not allowed|forbidden|prohibited)\b`)
+
+// leansOnBefore matches a sentence that needs the one before it to be
+// understood.
+var leansOnBefore = regexp.MustCompile(`(?i)^\W*(?:if|when|unless|otherwise|then|so|and|but|or|also|instead|however|in (?:that|this|such) case)\b|\b(?:it|its|they|them|their|this|that|these|those|such|there|above|same)\b`)
+
+// besideLimits matches words in the rest of a rule that may limit an action
+// without a cue of prohibitionCue ("leave billing untouched").
+var besideLimits = regexp.MustCompile(`(?i)\b(?:not|refrain\w*|stop\w*|leave|leaving|untouched|skip\w*|ignor\w*|exclud\w*|except\w*|exempt\w*|prevent\w*|ban|bans|banned|disallow\w*|deny|denied|frozen|freez\w*|read[- ]only|off)\b`)
+
+// contrast is "…, not creating new ones": it says how the work is done.
+var contrast = regexp.MustCompile(`(?i), not \w+ing\b`)
+
+// openLimit matches a prohibition whose reach is said somewhere else. The
+// "else" of "if/else" is code.
+var openLimit = regexp.MustCompile(`(?i)(?:^|[^\w/])(?:else|others?|rest|remaining|following|below|exceptions?|exempt\w*)\b`)
+
+// joinedText matches a list, an abbreviation or a break that a sentence can
+// be cut at wrongly.
+var joinedText = regexp.MustCompile(`(?i)[\r\n;:]|\b(?:e\.g|i\.e|etc|vs|incl)\.`)
+
+// SplitMixedRule splits a rule that describes a way of working and also
+// forbids something, each in sentences of its own ("Scout the code first. Do
+// not keep legacy code."), into the two. ok is false, and the rule stays
+// whole, unless it is one paragraph of plain sentences, each is plainly one
+// or the other, and what is forbidden can be understood on its own.
+func SplitMixedRule(text string) (work, limit string, ok bool) {
+	text = strings.TrimSpace(text)
+	if joinedText.MatchString(text) {
+		return "", "", false
+	}
+	var works, limits []string
+	start := 0
+	ends := append(sentenceEnd.FindAllStringIndex(text, -1), []int{len(text), len(text)})
+	for _, end := range ends {
+		sentence := strings.Join(strings.Fields(text[start:end[1]]), " ")
+		start = end[1]
+		switch {
+		case sentence == "":
+		case plainProhibition.MatchString(sentence):
+			if leansOnBefore.MatchString(sentence) || openLimit.MatchString(sentence) {
+				return "", "", false
+			}
+			limits = append(limits, sentence)
+		case prohibitionCue.MatchString(sentence), besideLimits.MatchString(contrast.ReplaceAllString(sentence, "")):
+			return "", "", false
+		default:
+			works = append(works, sentence)
+		}
+	}
+	if len(works) == 0 || len(limits) == 0 {
+		return "", "", false
+	}
+	return strings.Join(works, " "), strings.Join(limits, " "), true
+}
+
+// forbiddenChange is a prohibition of something only a change can do.
+var forbiddenChange = regexp.MustCompile(`(?i)\b(?:do not|don['’]?t|never|must not|mustn['’]?t|should not|shouldn['’]?t|cannot|can['’]?t|may not)\s+(?:ever\s+)?(?:try(?:ing)? to\s+)?(?:keep|save|add|edit|change|modify|rewrite|write|create|delete|remove|rename|commit|push|merge|introduce|duplicate|hard-?code|leave)\b`)
+
+// ForbidsOnlyChanges reports whether every sentence of a rule's limit
+// (SplitMixedRule) names a change first, and none also speaks of something a
+// read may do.
+func ForbidsOnlyChanges(limit string) bool {
+	for _, sentence := range sentenceEnd.Split(limit, -1) {
+		if strings.TrimSpace(sentence) == "" {
+			continue
+		}
+		if !forbiddenChange.MatchString(sentence) || readCue.MatchString(sentence) {
+			return false
+		}
+	}
+	return true
+}
+
+// readCue matches what a read, a listing or a command can do.
+var readCue = regexp.MustCompile(`(?i)\b(?:read|inspect|search|access|view|open|look|list|print|show|display|cat|use|using|run|execute|call|query|touch|scan|browse|load|reveal|expose|share|send|output|log|copy|fetch|visit|grep|dump|connect|explore|leak|go|download|upload)(?:s|es|ing|ging)?\b`)
+
 // sentenceEnd splits prompt text into sentences: a full stop, question or
 // exclamation mark followed by a space, a semicolon, or a line break. A dot
 // inside a file name does not end a sentence.

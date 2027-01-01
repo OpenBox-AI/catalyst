@@ -83,7 +83,7 @@ func TestProbationRuleStopsNothingUntilArmed_Claude(t *testing.T) {
 	clean := write()
 	writeProbationRules(t, cwd, "probation", true)
 	held := write()
-	if held != clean || !strings.Contains(clean, "ALLOW") {
+	if held != clean || clean != "" {
 		t.Fatalf("a probation violation changed the hook output:\n got %q\nwant %q", held, clean)
 	}
 	data := readTrace(t, dir)

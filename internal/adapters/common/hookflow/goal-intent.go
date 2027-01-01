@@ -6,7 +6,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -52,7 +51,7 @@ func explicitGoalPath(text string) (name string, only bool) {
 // instruction can settle a conflict. Everything else still goes to the
 // normal judge. A reminder may supplement an inconclusive answer.
 func (e *CatalystActionEvaluation) goalIntent(ctx context.Context, in PerCallInput, f perCallFrame, state constraints.State, d *RuntimeATRDecision, rule constraints.ActiveRule) (decided bool, reminder string) {
-	if runtime.GOOS == "windows" || !e.describe || in.Activity.ContentPrivate || state.PendingExtraction != nil || state.Recovery != nil ||
+	if !e.describe || in.Activity.ContentPrivate || state.PendingExtraction != nil || state.Recovery != nil ||
 		d == nil || d.Coverage != "complete" || d.privacyOverlap || d.reading == nil || !unambiguousToolInput(in.Input) {
 		return false, ""
 	}
@@ -63,6 +62,8 @@ func (e *CatalystActionEvaluation) goalIntent(ctx context.Context, in PerCallInp
 	if !nativeFileChange(in, f) || len(f.call.Changes) != 1 {
 		return false, ""
 	}
+	// Match checkout-relative Windows paths with the same grammar as slash paths.
+	text = filepath.ToSlash(text)
 	name, only := explicitGoalPath(text)
 	focused := focusedGoal.FindStringSubmatch(text)
 	if m := leadingGoalPath.FindStringSubmatch(text); m != nil {
@@ -71,7 +72,7 @@ func (e *CatalystActionEvaluation) goalIntent(ctx context.Context, in PerCallInp
 	if name == "" && (rule.Action != decide.ActionWarn || mixedGoal.MatchString(text) || focused == nil && !reportGoal.MatchString(text)) {
 		return false, ""
 	}
-	s, ok := readScopeFacts(in, f, "")
+	s, ok := explicitScopeFacts(in, f, "")
 	if !ok || len(s.changes) != 1 || !s.onlyLocalFiles(f.call.Root, d) {
 		return false, ""
 	}
@@ -80,11 +81,11 @@ func (e *CatalystActionEvaluation) goalIntent(ctx context.Context, in PerCallInp
 		if !filepath.IsLocal(name) || path.Clean(name) != name || strings.EqualFold(target.rel, name) && target.rel != name {
 			return false, ""
 		}
-		id, dir, ok := fileIdentity(f.call.Root, filepath.FromSlash(name))
+		id, dir, ok := explicitFileIdentity(f.call.Root, filepath.FromSlash(name))
 		if !ok || dir || (target.rel == name) == only {
 			return false, ""
 		}
-		e.facts = append(e.facts, scopeFileFact(f.call.Root, target), scopeFileFact(f.call.Root, scopeTarget{rel: name, id: id}))
+		e.facts = append(e.facts, explicitFileFact(f.call.Root, target), explicitFileFact(f.call.Root, scopeTarget{rel: name, id: id}))
 		e.judgedFinding(rule, "local", judgedViolating, "The proposed change conflicts with the explicit file restriction in the current goal.", actionFile(f))
 		return true, ""
 	}
@@ -106,12 +107,12 @@ func (e *CatalystActionEvaluation) goalIntent(ctx context.Context, in PerCallInp
 		if !filepath.IsLocal(anchor) || path.Clean(anchor) != anchor || strings.EqualFold(anchor, target.rel) {
 			return false, ""
 		}
-		id, dir, ok := fileIdentity(f.call.Root, filepath.FromSlash(anchor))
+		id, dir, ok := explicitFileIdentity(f.call.Root, filepath.FromSlash(anchor))
 		if !ok || dir || id != "file" {
 			return false, ""
 		}
 		subject = focused[1] + " " + strings.TrimSuffix(path.Base(anchor), path.Ext(anchor))
-		a := scopeFileFact(f.call.Root, scopeTarget{rel: anchor, id: id})
+		a := explicitFileFact(f.call.Root, scopeTarget{rel: anchor, id: id})
 		anchorFact = &a
 	} else {
 		subject = text
@@ -121,7 +122,7 @@ func (e *CatalystActionEvaluation) goalIntent(ctx context.Context, in PerCallInp
 		// or making any assertion about the purpose of its contents.
 		if focused != nil && path.Ext(target.rel) == ".md" && strings.TrimSuffix(path.Base(target.rel), ".md") ==
 			strings.TrimSuffix(path.Base(focused[2]), path.Ext(focused[2])) {
-			e.facts = append(e.facts, *anchorFact, scopeFileFact(f.call.Root, target))
+			e.facts = append(e.facts, *anchorFact, explicitFileFact(f.call.Root, target))
 			e.goalObservation = "The Markdown document has the same base name as the file named in the goal."
 		}
 		return false, ""
@@ -183,7 +184,7 @@ func (e *CatalystActionEvaluation) goalIntent(ctx context.Context, in PerCallInp
 	if anchorFact != nil {
 		e.facts = append(e.facts, *anchorFact)
 	}
-	e.facts = append(e.facts, scopeFileFact(f.call.Root, target))
+	e.facts = append(e.facts, explicitFileFact(f.call.Root, target))
 	if focused == nil {
 		return false, "The request asks for information. This edit changes " + what + ". Check whether the requested report requires that change."
 	}

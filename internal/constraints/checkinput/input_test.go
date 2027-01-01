@@ -119,10 +119,23 @@ func TestNativeCommandEvidence(t *testing.T) {
 		{"exec_command", `{"command":"go version"}`, "go version"},
 		{"exec_command", `{"cmd":null,"command":"go version"}`, ""},
 		{"Bash", `{"cmd":"go version","command":"go env GOOS"}`, "go env GOOS"},
+		{"PowerShell", `{"command":"git status --short"}`, "git status --short"},
+		{"pwsh", `{"command":"git push"}`, "git push"},
 	} {
 		a := build(tc.tool, json.RawMessage(tc.input)).Action
 		if a.Command != tc.want || a.Target != tc.want {
 			t.Errorf("%s %s: command %q, target %q, want %q", tc.tool, tc.input, a.Command, a.Target, tc.want)
 		}
+	}
+}
+
+func TestKindReadsEveryShellToolAsACommand(t *testing.T) {
+	for _, tool := range []string{"Bash", "bash", "shell", "exec_command", "PowerShell"} {
+		if got := Kind(tool, true); got != KindCommand {
+			t.Errorf("Kind(%s) = %s", tool, got)
+		}
+	}
+	if got := Kind("local_shell", true); got != KindChange {
+		t.Errorf("Kind(local_shell) = %s", got)
 	}
 }

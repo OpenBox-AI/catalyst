@@ -547,13 +547,21 @@ type pendingView struct {
 }
 
 func viewOf(r sessionRef) sessionView {
+	v := recordedViewOf(r)
+	readiness := hookflow.CompletionReadiness(r.state)
+	v.RuleReviews, v.ReadinessComplete, v.ReadinessCheckedAt = readiness.Reviews, readiness.Complete, readiness.CheckedAt
+	return v
+}
+
+// recordedViewOf is viewOf without the chat's readiness, which reads its
+// project's rules now and asks Git where they are. Lists show no readiness.
+func recordedViewOf(r sessionRef) sessionView {
 	s := r.state
 	advisory := sessionAdvisoryOnly(r.tool)
 	goalViewOf := func(g constraints.Goal) goalView {
 		return goalView{Text: g.Text, Source: g.Source, Status: g.Status, Revision: g.Revision, UpdatedAt: g.UpdatedAt.UTC(),
 			NonGoals: g.NonGoals, Requirements: g.Requirements, AreaPaths: goalDisplayPaths(g, s.ProjectRoot)}
 	}
-	readiness := hookflow.CompletionReadiness(s)
 	var retired []retiredViolationView
 	for _, o := range constraints.RetiredViolations(s) {
 		retired = append(retired, retiredViolationView{Source: o.Source, Ref: o.Ref, CheckedAt: o.CheckedAt})
@@ -574,9 +582,6 @@ func viewOf(r sessionRef) sessionView {
 		Constraints:             []constraintView{},
 		Questions:               []attentionItem{},
 		ExtractionUncertainties: s.ExtractionUncertainties,
-		RuleReviews:             readiness.Reviews,
-		ReadinessComplete:       readiness.Complete,
-		ReadinessCheckedAt:      readiness.CheckedAt,
 		CarriedFrom:             s.CarriedFrom,
 		AlignmentPolicy:         s.AlignmentPolicy,
 	}
@@ -1135,6 +1140,17 @@ func (a *app) runSessionAnswer(args []string) int {
 	if err != nil {
 		return a.errorf("%v", err)
 	}
+	if r.state.CloudThread != nil {
+		if pos[1] == hookflow.AnswerKeepAsking {
+			return a.errorf("a cloud thread's question takes continue or stop")
+		}
+		if err := a.answerCloudQuestion(r, pos[0], pos[1] == hookflow.AnswerContinue); err != nil {
+			return a.errorf("%v", alreadyResolved(err))
+		}
+		a.setResult("id", pos[0])
+		a.setResult("answer", pos[1])
+		return exitOK
+	}
 	line, err := hookflow.AnswerQuestionVia(r.scope(), pos[0], pos[1], constraints.AnsweredInApp, time.Now(), rationale)
 	if err != nil {
 		return a.errorf("%v", alreadyResolved(declinedRecords(name, err)))
@@ -1228,6 +1244,7 @@ func (a *app) setSessionResult(sid string) int {
 type sessionListEntry struct {
 	agentID              string
 	workspaceInteraction string
+	cloudThread          bool
 	OriginReason         string    `json:"origin_reason,omitempty"`
 	Origin               string    `json:"origin,omitempty"`
 	ParentSessionRef     string    `json:"parent_session_ref,omitempty"`
@@ -1380,17 +1397,25 @@ func sessionsWithMatchingActivity(db *readindex.DB, query string) (map[string]bo
 // sessionListEntries is every visible session's list entry, newest first,
 // before state, search, and pagination.
 func (a *app) sessionListEntries(db *readindex.DB, now time.Time, view, agent string) ([]sessionListEntry, error) {
-	blocks, err := blocksBySession(now.Add(-sessionBlockWindow), now, db)
+	sessions := listBrowseSessions(db)
+	if view == "" {
+		// Recording exclusions already applied at capture. Historical suggestion
+		// suppression is display-only and would drop retained decisions in a view.
+		sessions = visibleSessions(db, sessions)
+	}
+	list, err := recordedEntries(db, now, sessions, agent)
 	if err != nil {
 		return nil, err
 	}
-	var sessions []sessionRef
-	if view == "" {
-		sessions = a.visibleSessions(db)
-	} else {
-		// Recording exclusions already applied at capture. Historical suggestion
-		// suppression is display-only and would drop retained decisions here.
-		sessions = listBrowseSessions(db)
+	return listedEntries(db, list, view, agent), nil
+}
+
+// recordedEntries is what the sessions' own records say, which is most of the
+// work of a list and the same for each view.
+func recordedEntries(db *readindex.DB, now time.Time, sessions []sessionRef, agent string) ([]sessionListEntry, error) {
+	blocks, err := blocksBySession(now.Add(-sessionBlockWindow), now, db)
+	if err != nil {
+		return nil, err
 	}
 	var list []sessionListEntry
 	for _, r := range sessions {
@@ -1399,7 +1424,7 @@ func (a *app) sessionListEntries(db *readindex.DB, now time.Time, view, agent st
 		if agent != "" && r.tool != agent {
 			continue
 		}
-		v := viewOf(r)
+		v := recordedViewOf(r)
 		// Waiting on the developer: any decision Decisions lists as waiting.
 		var waiting []attentionItem
 		if !v.Archived {
@@ -1408,10 +1433,9 @@ func (a *app) sessionListEntries(db *readindex.DB, now time.Time, view, agent st
 		e := sessionListEntry{Archived: v.Archived, BackupID: v.BackupID, SessionID: v.SessionID, SessionRef: r.token(), Tool: v.Tool, ProjectRoot: v.ProjectRoot,
 			UpdatedAt: r.mtime.UTC(), Goal: v.Goal, PendingExtraction: v.PendingExtraction != nil,
 			PendingQuestion: len(waiting) > 0}
-		if view != "" {
-			e.agentID = r.state.AgentID
-			e.workspaceInteraction = r.state.WorkspaceInteraction
-		}
+		e.agentID = r.state.AgentID
+		e.workspaceInteraction = r.state.WorkspaceInteraction
+		e.cloudThread = r.state.CloudThread != nil
 		e.RecentBlocks = blocks[v.SessionID]
 		for _, c := range r.state.Drift.Confirmations {
 			if c.Segment == r.state.Drift.Segment {
@@ -1425,14 +1449,19 @@ func (a *app) sessionListEntries(db *readindex.DB, now time.Time, view, agent st
 		}
 		list = append(list, e)
 	}
-	if view != "" {
-		annotateWorkspaceOrigins(db, list)
-		list = workspaceEntries(list, view, agent)
-	} else {
-		annotateSessionOrigins(db, list)
-	}
 	groupSessionProjects(list)
 	return list, nil
+}
+
+// listedEntries adds where each session came from, as the view tells it, and
+// leaves out what the view does not hold.
+func listedEntries(db *readindex.DB, list []sessionListEntry, view, agent string) []sessionListEntry {
+	if view == "" {
+		annotateSessionOrigins(db, list)
+		return list
+	}
+	annotateWorkspaceOrigins(db, list)
+	return workspaceEntries(list, view, agent)
 }
 
 // Grouping is display-only. Keep checkout identity and archived history intact.

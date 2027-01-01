@@ -1,8 +1,10 @@
 package shellcmd
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -14,6 +16,34 @@ import (
 func (s *state) forgetLocals() {
 	s.locals = nil
 	s.localsOpaque = true
+}
+
+// carry marks the current locals as carried.
+func (s *state) carry() {
+	carried := maps.Clone(s.carried)
+	if carried == nil {
+		carried = make(map[string]bool, len(s.locals))
+	}
+	for name := range s.locals {
+		carried[name] = true
+	}
+	s.carried = carried
+}
+
+// readsCarried reports a word that expands a carried local.
+func (s *state) readsCarried(word *syntax.Word) bool {
+	if !s.carryAll && len(s.carried) == 0 {
+		return false
+	}
+	found := false
+	syntax.Walk(word, func(n syntax.Node) bool {
+		if p, ok := n.(*syntax.ParamExp); ok && p.Param != nil {
+			_, local := s.locals[p.Param.Value]
+			found = found || local && (s.carryAll || s.carried[p.Param.Value])
+		}
+		return !found
+	})
+	return found
 }
 
 // A standalone assignment updates the current shell. A call's assignment
@@ -59,6 +89,10 @@ func (w *walker) localAssign(a *syntax.Assign, st *state) (string, bool) {
 		st.locals = make(map[string]string)
 	}
 	st.locals[name] = value
+	if st.carried[name] {
+		st.carried = maps.Clone(st.carried)
+		delete(st.carried, name)
+	}
 	return value, read
 }
 
@@ -79,10 +113,42 @@ func (s *state) afterCall(ws *words) {
 	if ws.val[0] == "printf" && (ws.len() == 1 || !printfAssigns(ws.val[1], ws.lit[1])) {
 		return
 	}
-	if statefulBuiltin(ws.val[0]) {
+	if !statefulBuiltin(ws.val[0]) {
+		return
+	}
+	if keepsLocals(ws) {
+		s.carryAll = true
+	} else {
 		s.forgetLocals()
 	}
 }
+
+// keepsLocals reports a builtin that cannot change a variable that later
+// commands read: exit, a set that only chooses how errors stop the script,
+// and a file or string test. A test with -v or -R may evaluate a subscript,
+// and zsh evaluates the operands of a numeric comparison.
+func keepsLocals(ws *words) bool {
+	args := ws.val[1:]
+	switch ws.val[0] {
+	case "exit":
+		return true
+	case "set":
+		return len(args) > 0 && !slices.Contains(ws.lit, false) &&
+			!slices.ContainsFunc(args, func(a string) bool { return !errorOption.MatchString(a) })
+	case "test", "[":
+		return !slices.ContainsFunc(args, func(a string) bool {
+			switch a {
+			case "-v", "-R", "-eq", "-ne", "-lt", "-le", "-gt", "-ge":
+				return true
+			}
+			return false
+		}) && !slices.ContainsFunc(ws.lit[1:], func(lit bool) bool { return !lit })
+	}
+	return false
+}
+
+// errorOption is a set word that only chooses how errors stop the script.
+var errorOption = regexp.MustCompile(`^(?:[-+][eu]+o?|pipefail|errexit|nounset|[-+]o)$`)
 
 func statefulBuiltin(name string) bool {
 	switch name {

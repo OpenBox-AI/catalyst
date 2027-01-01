@@ -14,7 +14,6 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
-	"github.com/openbox-ai/openbox-shift-left/internal/conformance"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/finops"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
@@ -453,7 +452,7 @@ rules:
 	for _, file := range []string{"first.txt", "second.txt"} {
 		patch := edits(file)
 		out, _ := runHook(t, "PreToolUse", codexPreTool(id, project, "apply_patch", "edit-"+file, patch))
-		if !conformance.ContextOnlyToolAllow(out) || out != clean ||
+		if clean != "" || out != clean ||
 			strings.Contains(out, content) || strings.Contains(out, file) || strings.Contains(out, "Explain user-facing changes") {
 			t.Fatalf("excluded unchecked edit %q differs from clean allow %q", out, clean)
 		}

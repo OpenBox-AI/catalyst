@@ -135,6 +135,8 @@ type Activity struct {
 	model         string
 	telemetryOnly bool
 	turnEvent     bool
+	// cloud: a cloud thread sent it, whose prompts are not recorded.
+	cloud bool
 	// bookkeepingOnly: every record is a hook's own bookkeeping (hook.in,
 	// hook.out, scope, observed, session), none its main activity record.
 	bookkeepingOnly bool

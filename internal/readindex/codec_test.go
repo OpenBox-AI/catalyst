@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -195,5 +196,26 @@ func TestCorruptStoredLineIsAnUnreadableRow(t *testing.T) {
 	findings, err := f.db.FindingsSince(time.Time{})
 	if err != nil || len(findings) != 2 || len(findings[0].Line) != 0 {
 		t.Fatalf("findings = %v err = %v", findings, err)
+	}
+}
+
+// A daemon keeps its encoders for life, so their memory must not grow with
+// the number of CPU cores.
+func TestEncoderKeepsOneSetOfBuffers(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(16))
+	enc, err := newEncoder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := bytes.Repeat([]byte("a stored body longer than one block. "), 8<<10)
+	out := make([]byte, 0, len(raw))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range 16 {
+		enc.EncodeAll(raw, out)
+	}
+	runtime.ReadMemStats(&after)
+	if n := after.TotalAlloc - before.TotalAlloc; n > 48<<20 {
+		t.Fatalf("16 encodes allocated %d MiB, more than one encoder's buffers", n>>20)
 	}
 }

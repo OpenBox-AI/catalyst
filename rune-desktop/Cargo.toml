@@ -1,0 +1,80 @@
+[package]
+name = "catalyst-rune"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+license = "Apache-2.0"
+
+[workspace]
+members = ["host", "host/command", "owner", "releases"]
+
+[features]
+fixture-preview = []
+# The app people install: Catalyst's own name, folders, updates and addresses.
+official = []
+
+[lib]
+name = "rune_argv"
+path = "src/runtime/argv.rs"
+test = false
+doctest = false
+
+[dependencies]
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
+serde = { version = "1", features = ["derive"] }
+chrono = "0.4"
+iana-time-zone = "0.1"
+libc = "0.2"
+same-file = "=1.0.6"
+zeroize = "=1.9.2"
+rune-workspace-host = { path = "host" }
+rune-owner = { path = "owner" }
+rune-releases = { path = "releases" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "b637dd27d3d7584cf34f209c2906f5fb421225f0" }
+# Without this feature every Open, Save and folder window fails at run time.
+rune = { git = "https://github.com/anomalyco/rune", rev = "b637dd27d3d7584cf34f209c2906f5fb421225f0", features = ["native-file-dialog"] }
+rune-media = { git = "https://github.com/anomalyco/rune", rev = "b637dd27d3d7584cf34f209c2906f5fb421225f0" }
+rune-core = { git = "https://github.com/anomalyco/rune", rev = "b637dd27d3d7584cf34f209c2906f5fb421225f0" }
+image = { version = "=0.25.10", default-features = false, features = ["png","jpeg","webp","gif"] }
+base64 = "0.22.1"
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "b637dd27d3d7584cf34f209c2906f5fb421225f0", default-features = false }
+png = "0.18"
+serde_json = "1"
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "b637dd27d3d7584cf34f209c2906f5fb421225f0" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "b637dd27d3d7584cf34f209c2906f5fb421225f0" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "b637dd27d3d7584cf34f209c2906f5fb421225f0" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "b637dd27d3d7584cf34f209c2906f5fb421225f0" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "b637dd27d3d7584cf34f209c2906f5fb421225f0" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "b637dd27d3d7584cf34f209c2906f5fb421225f0" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "b637dd27d3d7584cf34f209c2906f5fb421225f0" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "b637dd27d3d7584cf34f209c2906f5fb421225f0" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "b637dd27d3d7584cf34f209c2906f5fb421225f0" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+# The window toolkit hashes with this. Its vector code does not compile for
+# Windows on ARM64 with every compiler, and its portable code always does.
+[target.'cfg(all(windows, target_arch = "aarch64"))'.dependencies]
+blake3 = { version = "=1.8.9", default-features = false, features = ["no_neon"] }
+
+[build-dependencies]
+serde_json = "1"
+tauri-winres = "=0.3.7"
+
+[dev-dependencies]
+rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled", "hooks"] }
+tempfile = "=3.27.0"
+
+# The test app is a debug build. Drawing happens in these packages, and without
+# this a window with a few hundred chats takes several times as long per frame.
+[profile.dev.package."*"]
+opt-level = 2
+
+# The strip tool of macOS 27 leaves macro libraries that Rust cannot load. These
+# run only while the app is compiled, so their size does not matter.
+[profile.release.build-override]
+strip = false

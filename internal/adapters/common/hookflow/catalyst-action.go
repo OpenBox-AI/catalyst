@@ -28,6 +28,10 @@ const (
 	withheldCheckReason = "Jev skipped this check because the evidence was withheld."
 )
 
+// nothingToReport is the recorded reason of an allowed action that no check
+// has anything to say about. The agent does not get it.
+const nothingToReport = "No check denied the action."
+
 // CatalystActionCheck describes one pre-action finding or an empty group.
 type CatalystActionCheck struct {
 	Group    string `json:"group"`
@@ -55,6 +59,9 @@ type CatalystActionCheck struct {
 	securityGap bool
 	// unevaluated marks an exact check that could not evaluate the action.
 	unevaluated bool
+	// asks marks a match of an exact rule whose owner chose to be asked. It is
+	// also set for Block, which is decided before advice either way.
+	asks bool
 	// verifiedEffect marks an explicit restriction checked against a
 	// known operation. A model verdict or a failed check cannot set it.
 	verifiedEffect bool
@@ -64,6 +71,9 @@ type CatalystActionCheck struct {
 	// selfUnread marks a self-protection refusal of a program that could not
 	// be read (constraints.Violation.Unread).
 	selfUnread bool
+	// publishes marks a rule that could be checked after the command's edits,
+	// if the command did not also commit or push them.
+	publishes bool
 	// next is the correction that a security warning gives the agent. Empty
 	// keeps the notice as it is.
 	next string
@@ -290,7 +300,7 @@ func (e *CatalystActionEvaluation) finish(activity TraceActivity) {
 	}
 	e.Verdict, e.Reason = catalystAllow, "The action passed the applicable rule, goal, and security checks."
 	if len(fallbacks) > 0 || skipped || quiet {
-		e.Reason = "No check denied the action."
+		e.Reason = nothingToReport
 	}
 	if len(warnings) > 0 {
 		e.Reason = strings.Join(warnings, " ")
@@ -311,7 +321,7 @@ func (e *CatalystActionEvaluation) finish(activity TraceActivity) {
 	if personal && e.Verdict == catalystAllow {
 		e.Reason = strings.ReplaceAll(text, "\n\n", " ")
 		if e.Reason == "" {
-			e.Reason = "No check denied the action."
+			e.Reason = nothingToReport
 		}
 	}
 }
@@ -407,7 +417,7 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	} else if bad, v := constraints.ProtectedChange(effect.ProtectionChanges(), home); bad {
 		result.protect("security", selfProtectionText(in.Tool, v))
 	}
-	if findings := constraints.CheckProtection(state, effect.ProtectionChanges()); len(findings) > 0 {
+	if findings := effect.CheckProtection(state); len(findings) > 0 {
 		result.protect("security", constraints.ProtectionDenyText(findings))
 	}
 	attempt := constraints.NewAttempt(in.Tool, in.Input, in.Cwd, in.ToolUseID)
@@ -443,6 +453,8 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	var due []constraints.RuleReminder
 	var delivered []string
 	var observations []ruleOpportunity
+	late := &lateChecks{in: in, frame: frame}
+	result.checkOwed(ctx, late, state, rules)
 	fileChange := in.claimReminders && reminderFileChange(in, effect.Changes)
 	for _, rule := range rules {
 		group := rule.Source
@@ -530,13 +542,19 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 		if rule.Method == constraints.MethodExact {
 			checked := frame.evalExact(rule)
 			verdict, reason := catalystAllow, "The CEL rule did not match."
-			if checked.Err != nil {
+			if checked.Err != nil && late.deferRule(ctx, rule, checked.Err) {
+				checked.Err, reason = nil, lateCheckReason
+			} else if checked.Breaks && repairsOwed(state, frame, rule) {
+				checked.Breaks, reason = false, "The action changes only files that an earlier command left breaking this rule."
+			} else if checked.Err != nil {
 				verdict, reason = catalystDeny, "The CEL check could not evaluate the action."
 				if errors.Is(checked.Err, celcheck.ErrHistoryGap) || errors.Is(checked.Err, celcheck.ErrHistoryRunning) {
 					reason = "The CEL check could not evaluate the action: " + checked.Err.Error() + "."
+				} else if slices.Contains(late.publishOnly, rule.UID) {
+					reason += " It can check the changed files, but only before they are committed or pushed. Commit or push in a second command."
 				}
 			} else if checked.Breaks {
-				verdict, reason = catalystDeny, "The CEL rule matched the attempted action."
+				verdict, reason = catalystDeny, "This action breaks the rule."
 			}
 			// A warn rule's match never holds the action: it proceeds with a
 			// visible warning that names the rule, as a judged warn rule's
@@ -553,7 +571,9 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 			}
 			result.add(group, rule.UID, "cel", verdict, reason)
 			result.Checks[len(result.Checks)-1].unevaluated = checked.Err != nil
+			result.Checks[len(result.Checks)-1].publishes = checked.Err != nil && slices.Contains(late.publishOnly, rule.UID)
 			result.Checks[len(result.Checks)-1].Advisory = warned
+			result.Checks[len(result.Checks)-1].asks = verdict == catalystDeny && checked.Breaks && checked.Err == nil && !rule.Probation() && asksOnViolation(rule)
 			// An explicit block requires the protected release route. An
 			// advisory probation finding must not harden an unrelated Ask.
 			if verdict == catalystDeny && rule.Action == decide.ActionBlock && !rule.Probation() {
@@ -593,7 +613,7 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 			if runStateNote != "" {
 				evidence = strings.TrimSpace(runStateNote + "\n" + evidence)
 			}
-			item := catalystJudgeItem(rule, "contextual", evidence)
+			item := catalystJudgeItem(class.judged(rule), "contextual", evidence)
 			if rule.Probation() {
 				probationJudged = append(probationJudged, item)
 				continue
@@ -656,7 +676,6 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 			}
 			item := catalystJudgeItem(rule, "goal", evidence)
 			item.input.NativeShellTool = frame.goalShellTool()
-			item.input.AdditionalDuties = len(state.AllConstraints()) != 0
 			item.input.WholeFileReplacement = result.goalReplacement
 			judged = append(judged, item)
 		}
@@ -722,6 +741,7 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 	}
 	result.settleProbation()
 	result.settleChatRules(ctx, in, state, security, reading)
+	result.owe(ctx, late, rules)
 	result.finish(in.Activity)
 	if err == nil {
 		digests := constraints.SessionActionDigests(ctx, in.Scope, state, chatAction, cmp.Or(undescribedAction(in), chatAction))
@@ -1134,8 +1154,14 @@ func inspectionTargetEvidence(target string) string {
 }
 
 // proposedEffect describes each native edit by its destination and its before
-// and after text. Shell commands and external tools retain their native evidence.
+// and after text. An MCP call that changes no local file adds its input, without
+// credentials. Shell commands and other tools retain their native evidence.
 func proposedEffect(f perCallFrame) string {
+	if len(f.connector) != 0 && f.kind != constraints.CallCommand && len(f.call.Input.Action.Changes) == 0 {
+		if input := connectorInput(f.connector); input != "" {
+			return f.action() + "\nInput: " + input
+		}
+	}
 	if f.external != nil || f.kind != constraints.CallChange || len(f.call.Input.Action.Changes) == 0 {
 		return f.action()
 	}

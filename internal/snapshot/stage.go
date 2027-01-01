@@ -113,7 +113,9 @@ func (s *stager) workTreeEntries(force []string) (entries map[string]entry, same
 		args []string
 	}{
 		{&staged, []string{"ls-files", "-s", "-z"}},
-		{&changed, []string{"diff-files", "-z", "--name-only"}},
+		// Git looks inside a submodule with the submodule's own configuration, whose
+		// content filters nothing here has read, and a snapshot holds none of it.
+		{&changed, []string{"diff-files", "-z", "--name-only", "--ignore-submodules=dirty"}},
 		// A nested repository is listed as "dir/": it is not a file of this work
 		// tree, and a snapshot never held one.
 		{&untracked, []string{"ls-files", "-z", "--others", "--exclude-standard"}},

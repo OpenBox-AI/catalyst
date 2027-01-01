@@ -42,6 +42,7 @@ func (m *Manager) acquire(c api.Caller, r api.Req) (any, []Effect, error) {
 	if r.Kind == "" {
 		return nil, nil, fmt.Errorf("kind is required (%s)", strings.Join(model.AllKinds, ", "))
 	}
+	r.Cmd, r.Purpose = model.HideCredentials(r.Cmd), model.HideCredentials(r.Purpose) // both are kept and shown
 	now := m.now()
 	cwd := r.Cwd
 	if cwd == "" {
@@ -544,7 +545,7 @@ func cmdSuffix(c string) string {
 	if c == "" {
 		return ""
 	}
-	return " (last command: " + trunc(c, 80) + ")"
+	return " (last command: " + trunc(oneLine(c), 80) + ")"
 }
 
 func (m *Manager) findLease(session, kind string) *model.Lease {
@@ -556,9 +557,10 @@ func (m *Manager) findLease(session, kind string) *model.Lease {
 	return nil
 }
 
+// lastCmd is the session's last command, without secrets.
 func (m *Manager) lastCmd(session string) string {
 	if rec := m.recent[session]; len(rec) > 0 {
-		return rec[len(rec)-1].Cmd
+		return rec[len(rec)-1].Shown
 	}
 	return ""
 }

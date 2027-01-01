@@ -204,8 +204,7 @@ func localGate(ctx context.Context, stdout io.Writer, logger *log.Logger, c Outp
 	// Explicit session protection precedes alignment's off/notify branches and
 	// legacy waivers. Unknown state never authorizes a covered mutation.
 	effect := classifyCall(scope, cwd, toolName, input)
-	protectedChanges := effect.ProtectionChanges()
-	if len(protectedChanges) > 0 {
+	if effect.CanChangeFiles() {
 		protectedState, err := constraints.Load(scope)
 		if err != nil {
 			return LocalGateResult{Handled: localDeny(stdout, logger, c, sid, localGateFailedText, "session_protection_unavailable", nil, TraceActivityFrom(ctx).ForEvaluation(scope))}
@@ -213,7 +212,7 @@ func localGate(ctx context.Context, stdout io.Writer, logger *log.Logger, c Outp
 		if protectedState.Recovery != nil {
 			return LocalGateResult{Handled: localDeny(stdout, logger, c, sid, recoveryDenyText(protectedState.Recovery), "state_recovery", nil, TraceActivityFrom(ctx).ForEvaluation(scope))}
 		}
-		if findings := constraints.CheckProtection(protectedState, protectedChanges); len(findings) > 0 {
+		if findings := effect.CheckProtection(protectedState); len(findings) > 0 {
 			return LocalGateResult{Handled: localDeny(stdout, logger, c, sid, constraints.ProtectionDenyText(findings), "session_protection", nil, TraceActivityFrom(ctx).ForEvaluation(scope))}
 		}
 	}
@@ -255,7 +254,7 @@ func localGate(ctx context.Context, stdout io.Writer, logger *log.Logger, c Outp
 		Detail: map[string]any{"tool_use_id": toolUseID, "tool_name": toolName, "changes": len(changes),
 			"active_checks": checks, "drift_active": drift, "model_skipped": len(changes) == 0,
 			"classified_by": effect.ClassifiedBy, "possible_targets": len(effect.PossibleTargets)}})
-	if bad, v := constraints.ProtectedChange(protectedChanges, home); bad {
+	if bad, v := constraints.ProtectedChange(effect.ProtectionChanges(), home); bad {
 		return selfProtectionDeny(ctx, stdout, logger, c, scope, toolName, v)
 	}
 	if len(driftChanges) == 0 && (!checks || len(effect.PolicyChanges()) == 0) {
@@ -616,7 +615,7 @@ func (x *localDecision) driftForCall(state constraints.State, changes []constrai
 func (x *localDecision) decide(st *constraints.State) error {
 	effect := x.effect
 	effect.Changes = x.changes
-	if findings := constraints.CheckProtection(*st, effect.ProtectionChanges()); len(findings) > 0 {
+	if findings := effect.CheckProtection(*st); len(findings) > 0 {
 		x.d = constraints.Decision{Deny: true, Findings: findings, Reason: constraints.ProtectionDenyText(findings)}
 		x.deny, x.taken, x.approval = true, false, nil
 		return nil

@@ -9,7 +9,7 @@ import { Icon } from "../ui/icons";
 import { messageOf } from "../cli/bridge";
 import { isSessionList, pinnedRuntime } from "../cli/types";
 import { markBetaWelcomeSeen, showBetaWelcome } from "../beta";
-import { markOnboardingComplete, type OnboardingMode, type OnboardingStep } from "../onboarding-progress";
+import { forgetSetupFinished, markOnboardingComplete, setupFinishedAt, type OnboardingMode, type OnboardingStep } from "../onboarding-progress";
 import type { SetupRequest, SetupState } from "../platform/types";
 import { Button } from "../ui/controls";
 import { Note, SettingRow } from "../ui/layout";
@@ -148,7 +148,7 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
   }, [platform]);
 
   useEffect(() => {
-    if (state.phase === "running") setGate(null);
+    if (state.phase === "running") { setGate(null); forgetSetupFinished(); }
     if (cancelled.current && (state.phase === "idle" || state.phase === "rolled_back")) { cancelled.current = false; return; }
     if (state.phase !== "idle") setStep("done");
   }, [state.phase]);
@@ -218,6 +218,7 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
     if (!selection) return;
     submitting.current = true;
     cancelled.current = false;
+    forgetSetupFinished();
     setGate(null);
     setError(null);
     setErrorDetail(null);
@@ -387,7 +388,7 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
           // What still stands between the developer and Turn on Catalyst, said quietly beside it.
           secondary={hint && !busy ? <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
             {!checks.loading && <span aria-hidden="true" className={cn("size-1.5 flex-none rounded-full", invalid ? "bg-destructive" : "bg-badge-warning-fg")} />}
-            <span data-slot="turn-on-reason" role={invalid ? "alert" : undefined} className={cn(invalid && "text-destructive")}>{hint}</span>
+            <span data-slot="turn-on-reason" role={invalid ? "alert" : undefined} className={cn(invalid && "text-tint-error-foreground")}>{hint}</span>
             {readyChosen.length > 0 && pendingNames.length > 0 && <Button variant="link" size="sm" className="h-auto px-0 py-0" onClick={() => { setCheckingAgents(false); setPicked(readyChosen); }}>Continue with signed-in agents only</Button>}
           </span> : undefined}
           actions={turnOn}>
@@ -444,7 +445,7 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
     // Allow background checks: the last thing asked before setup changes anything. Continue starts
     // the install, whose administrator prompt the system shows; Decline changes nothing.
     case "approval": return (
-      <SetupPage title="Allow background checks?" lede={platform.strings.adminStep.asksOnce} stage={2}
+      <SetupPage title="Allow background checks?" lede={platform.strings.adminStep.asksOnce} stage={1}
         onBack={!busy ? () => { setGate("declined"); setError(null); } : undefined} backLabel="Decline"
         actions={install_("Continue")}>
         {checkError}
@@ -464,7 +465,7 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
       const realFailure = gate !== "declined" && state.phase === "rolled_back";
       const nothingEnabled = !realFailure || (!state.admin_failure?.may_have_applied && !state.admin_cleanup?.length);
       return (
-        <SetupPage stage={2}
+        <SetupPage stage={1}
           // Declined on Allow background checks: turning on needs the password. The prompt closed during setup: an administrator's approval.
           title={realFailure ? "Permission declined" : "Catalyst is still not activated"}
           lede={realFailure ? "Catalyst is still not activated. Ask an administrator to approve background checks when you’re ready." : `Turning it on needs your ${platform.strings.device} password.`}
@@ -680,10 +681,11 @@ export const FIRST_ACTION_WAIT_MS = 60_000;
 /** How often setup looks for that first action. */
 export const FIRST_ACTION_POLL_MS = 3_000;
 
-/** "We can see Claude Code" once a chosen agent's first session arrives; after a minute without one,
- *  what to do, with the Workspace a button away. Reads the session list every few seconds until then. */
+/** "We can see Claude Code" once a chosen agent acts after setup finished; history from before says
+ *  nothing about the checks just turned on. After a minute without an action, what to do, with the Workspace a button away. Reads the session list every few seconds until then. */
 function FirstAction({ agents, onWorkspace }: { agents: string[]; onWorkspace: () => void }) {
   const { documents } = useApp();
+  const [since] = useState(setupFinishedAt);
   const [seen, setSeen] = useState<string | null>(null);
   const [late, setLate] = useState(false);
   const key = agents.join(",");
@@ -692,7 +694,7 @@ function FirstAction({ agents, onWorkspace }: { agents: string[]; onWorkspace: (
     let stopped = false;
     const look = () => {
       documents.load(["session", "list", "--all"], isSessionList).then(
-        (list) => { const tool = list?.sessions.find((s) => agents.includes(s.tool))?.tool; if (tool && !stopped) setSeen(tool); },
+        (list) => { const tool = list?.sessions.find((s) => agents.includes(s.tool) && Date.parse(s.updated_at) > since)?.tool; if (tool && !stopped) setSeen(tool); },
         () => undefined, // A failed read is tried again on the next tick.
       );
     };
@@ -700,7 +702,7 @@ function FirstAction({ agents, onWorkspace }: { agents: string[]; onWorkspace: (
     const timer = window.setInterval(look, FIRST_ACTION_POLL_MS);
     return () => { stopped = true; window.clearInterval(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for the agents
-  }, [seen, key, documents]);
+  }, [seen, key, since, documents]);
   useEffect(() => {
     const timer = window.setTimeout(() => setLate(true), FIRST_ACTION_WAIT_MS);
     return () => window.clearTimeout(timer);

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
+	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints/celcheck"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore"
@@ -67,7 +69,7 @@ func (a *app) classifyFreshRule(ctx context.Context, root, home string, source c
 	}
 	scope := ruleFileScope(home, source.file)
 	if entry, ok := ruleclass.Lookup(home, ruleClassKey(source.file, scope, fr)); ok && entry.Model == lms.ResolveDefault(ctx).Identity() {
-		return false, nil
+		return a.classifyMixedRule(ctx, root, home, source, scope, fr, entry)
 	}
 	out, err := compileRuleContext(ctx, a, root, compileRequest{Text: fr.Instruction, Scope: &ruleScope{Paths: fr.Trigger.Paths}})
 	if err != nil {
@@ -80,6 +82,29 @@ func (a *app) classifyFreshRule(ctx context.Context, root, home string, source c
 		return false, err
 	}
 	return true, nil
+}
+
+// classifyMixedRule classifies, once, the part of a mixed rule that describes
+// a way of working. When that part is a workflow, Catalyst reminds the agent
+// of the rule and checks only what it forbids. The rule keeps its class and
+// the time it was classified, which starts its probation clock.
+func (a *app) classifyMixedRule(ctx context.Context, root, home string, source compileSource, scope string, fr rulefile.FileRule, entry ruleclass.Entry) (classified bool, err error) {
+	if entry.Work != "" || !hookflow.SplitsMixedRules(fr.OnViolation) {
+		return false, nil
+	}
+	work, _, ok := constraints.SplitMixedRule(fr.Instruction)
+	if !ok {
+		return false, nil
+	}
+	out, err := compileRuleContext(ctx, a, root, compileRequest{Text: work, Scope: &ruleScope{Paths: fr.Trigger.Paths}})
+	if err != nil {
+		return false, err
+	}
+	if out.Applicability == "" {
+		return false, errors.New("the compile returned no applicability class")
+	}
+	entry.Work = out.Applicability
+	return true, ruleclass.Put(ctx, home, ruleClassKey(source.file, scope, fr), entry)
 }
 
 // classifyCheckoutRules classifies, in the background of a session's

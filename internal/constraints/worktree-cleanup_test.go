@@ -34,7 +34,7 @@ git worktree remove "$worktree"`, filepath.ToSlash(root), name)
 	if cleanup == nil || cleanup.Target != linked || cleanup.Directory != root || cleanup.Destination != dest {
 		t.Fatalf("unexpected cleanup evidence: %+v", cleanup)
 	}
-	if len(changes) != 1 || changes[0].Path != dest || changes[0].CanonicalPath != dest || changes[0].Coverage != CoverageUnavailable {
+	if len(changes) != 1 || changes[0].Path != dest || changes[0].CanonicalPath != dest || changes[0].Coverage != CoveragePathOnly {
 		t.Fatalf("missing protection evidence or claimed coverage: %+v", changes)
 	}
 	if got, _ := lookup("linked"); got == nil || got.Target != "" {

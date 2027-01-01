@@ -87,11 +87,18 @@ const (
 	CheckOrgBlockList         = "org_block_list"
 	CheckSelfProtection       = "self_protection"
 	CheckProxySecretHold      = "proxy_secret_hold"
+	// CheckClearHarm is a short list of actions with an exact reader each. It
+	// is the one check that Personal mode can block with, and it does so by
+	// default (PersonalDefault).
+	CheckClearHarm = "clear_harm"
 )
 
 // Optional names the checks that no preset turns on. Each one selects a pack
 // of rules for an environment that holds production systems.
 var Optional = []string{"cloud_production", "database_destruction", "infrastructure_destruction", "kubernetes_production"}
+
+// Packs names every check that a pack of rules serves.
+var Packs = append([]string{CheckClearHarm}, Optional...)
 
 // Presets a catalogue default is defined for.
 var presets = []string{"relaxed", "recommended", "lockdown"}
@@ -143,6 +150,20 @@ func (c CatalogueFile) Default(checkID, preset string) string {
 		return ch.Modes[preset]
 	}
 	return ""
+}
+
+// PersonalDefault is the mode a preset gives a check in Personal mode. Block
+// becomes Warn there, except for clear_harm, which blocks unless the preset is
+// relaxed.
+func (c CatalogueFile) PersonalDefault(checkID, preset string) string {
+	mode := c.Default(checkID, preset)
+	switch {
+	case checkID == CheckClearHarm && mode != "" && preset != "relaxed":
+		return "enforce"
+	case checkID != CheckClearHarm && mode == "enforce":
+		return "monitor"
+	}
+	return mode
 }
 
 // Check looks up a check by id.

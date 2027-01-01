@@ -94,7 +94,7 @@ export type UpdatePhase =
   | { phase: "up_to_date"; current: string }
   | { phase: "available"; current: string; version: string }
   | { phase: "downloading"; version: string; downloaded: number; total: number | null }
-  | { phase: "ready"; version: string }
+  | { phase: "ready"; version: string; reason?: string | null }
   | { phase: "installing"; version: string }
   | { phase: "failed"; message: string };
 
@@ -347,11 +347,11 @@ export interface Platform {
   updatePhase(): Promise<UpdatePhase>;
   /** Calls back on every update state change; returns the unsubscribe. */
   onUpdatePhase(listener: (phase: UpdatePhase) => void): () => void;
-  /** The answer to an offered update. */
+  /** The answer to an offered update: update now, ask again in a day, or never offer this version again. */
   updateChoose(choice: "install" | "later" | "skip"): Promise<void>;
-  /** Stops a download, or closes a result. */
+  /** Stops a download, or closes a result. An update that was on offer is offered again after a day. */
   updateClose(): Promise<void>;
-  /** Installs the downloaded, verified update and relaunches the app. */
+  /** Installs a downloaded, verified update whose install could not start by itself, and relaunches the app. */
   updateInstall(): Promise<void>;
   /**
    * Reports a screen or setup step for usage analytics. Never fails: the app

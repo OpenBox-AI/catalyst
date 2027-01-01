@@ -105,5 +105,10 @@ func annotateWorkspaceOrigins(db *readindex.DB, list []sessionListEntry) {
 	}
 	for i, r := range providers.WorkspaceOrigins(entries, hooks) {
 		list[i].Origin, list[i].OriginReason, list[i].ParentSessionRef = r.Origin, r.Reason, r.ParentRef
+		if e := list[i]; e.cloudThread && r.Origin == "unknown" {
+			// Only a thread's own hook reports through the link; this computer
+			// has no transcript of it to read.
+			list[i].Origin, list[i].OriginReason = "user", "provider_user"
+		}
 	}
 }

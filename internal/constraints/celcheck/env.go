@@ -83,6 +83,10 @@ var ErrHistoryGap = errors.New("the check needs an earlier action of this sessio
 // ErrHistoryRunning is a check whose answer depends on a call with no result.
 var ErrHistoryRunning = errors.New("the check depends on an earlier action of this session that has not reported a result")
 
+// ErrUnreadChange is a check of a file change whose path or content cannot
+// be told before the action runs.
+var ErrUnreadChange = errors.New("the files or lines the action changes could not be read beforehand")
+
 // historyProvider makes a check an error where it reads a part of an earlier
 // call that was not kept, or counts a history that lost calls. CEL then
 // decides from the calls that are known where they are enough (exists with a

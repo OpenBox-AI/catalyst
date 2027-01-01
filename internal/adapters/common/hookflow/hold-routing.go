@@ -233,7 +233,9 @@ func heldProofs(ctx context.Context, in PerCallInput, security RuntimeATRDecisio
 			found = append(found, whole...)
 		}
 	}
-	if read != proofReadShell {
+	// PowerShell steps are already in the native reading. Splitting their
+	// text as POSIX can turn data into a second command.
+	if read != proofReadShell || check.KindOf(in.Tool) == check.KindPowerShell {
 		return found, reading, true
 	}
 	steps := shellSteps(call.Command, in.Cwd, call.Home)
@@ -316,6 +318,10 @@ func routeHold(ctx context.Context, in PerCallInput, ev CatalystActionEvaluation
 			return holdRoute{row: "correction", owner: settledByRevision}
 		}
 	}
+	// The owner of a clear rule chose to be asked, so advice does not come
+	// first: an agent that gives up after it would leave them unaware. When the
+	// agent decides instead, nobody is asked and the advice still comes first.
+	corrected = corrected || !agentDecides && slices.ContainsFunc(ev.Checks, func(c CatalystActionCheck) bool { return c.asks })
 	if devconfig.GuidedRouting() {
 		return holdFor(ctx, in, ev, security, agent, corrected).route(agentDecides)
 	}

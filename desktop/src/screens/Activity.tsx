@@ -1,26 +1,28 @@
-import { useState } from "react";
+import { type Dispatch, type SetStateAction, useState } from "react";
 import { useDocument, usePagedDocument } from "../app-context";
 import { isActivity, isSessionList, type ActivityCounts, type ActivityGroup, type ReviewRule, type TodayEntry } from "../cli/types";
 import { Pager } from "../ui/Pager";
-import type { SegmentOption } from "../ui/controls";
 import { Note, Page } from "../ui/layout";
 import { Badge, Loading, PanelError, ToolLogo, clock, toolName, type Tone } from "../ui/parts";
 import { firstLine } from "../ui/sections";
 import { Toolbar, Window, useShell } from "../ui/window";
 import ReviewToday from "./ReviewToday";
 import ReviewWeek from "./ReviewWeek";
-import { EmptyCard, EventRow, ListCard, RowButton, Segmented } from "./activity-row";
+import { EmptyCard, EventRow, type FilterOption, ListCard, RowButton, Segmented } from "./activity-row";
 
 type Since = "today" | "7d";
 type RuleWindow = "7d" | "30d";
 type ActivityTab = "checks" | "findings" | "rules";
+/** The view shown and each view's filters. */
+export interface ActivityViewState { tab: ActivityTab; since: Since; provider: string; ruleWindow: RuleWindow }
+export const DEFAULT_ACTIVITY_VIEW: ActivityViewState = { tab: "checks", since: "today", provider: "", ruleWindow: "7d" };
 
 /** Each view's periods, as far as its CLI read goes: goal checks cover today or seven days, findings
  *  are today's, and rule activity covers seven or thirty days. */
-const PERIODS: SegmentOption<Since>[] = [{ value: "today", label: "Today" }, { value: "7d", label: "Last 7 days" }];
-const TODAY_ONLY: SegmentOption<"today">[] = [{ value: "today", label: "Today" }];
-const RULE_PERIODS: SegmentOption<RuleWindow>[] = [{ value: "7d", label: "Last 7 days" }, { value: "30d", label: "Last 30 days" }];
-const AGENTS: SegmentOption<string>[] = [{ value: "", label: "All" }, ...["claude-code", "codex", "muse"].map((value) => ({ value, label: toolName(value) }))];
+const PERIODS: FilterOption<Since>[] = [{ value: "today", label: "Today" }, { value: "7d", label: "Last 7 days" }];
+const TODAY_ONLY: FilterOption<"today">[] = [{ value: "today", label: "Today" }];
+const RULE_PERIODS: FilterOption<RuleWindow>[] = [{ value: "7d", label: "Last 7 days" }, { value: "30d", label: "Last 30 days" }];
+const AGENTS: FilterOption<string>[] = [{ value: "", label: "All" }, ...["claude-code", "codex", "muse"].map((value) => ({ value, label: toolName(value) }))];
 
 function identityBase(group: ActivityGroup): string {
   const session = group.session_ref ?? `${group.provider}:${group.session_id}`;
@@ -143,16 +145,15 @@ function ChecksPanel({ since, provider }: { since: Since; provider: string }) {
  * views under the toolbar. Period and Agent are segmented switches beside the title. Each view keeps its own filters and page while another is shown; the toolbar shows only
  * the current view's filters.
  */
-export default function Activity({ onOpenFinding }: { onOpenFinding: (entry: TodayEntry) => void }) {
+export default function Activity({ view, onOpenFinding }: { /** The tab and filters, kept by the window while another page is shown; without it the page keeps its own. */ view?: [ActivityViewState, Dispatch<SetStateAction<ActivityViewState>>]; onOpenFinding: (entry: TodayEntry) => void }) {
   const shell = useShell();
-  const [since, setSince] = useState<Since>("today");
-  const [provider, setProvider] = useState("");
-  const [ruleWindow, setRuleWindow] = useState<RuleWindow>("7d");
-  const [tab, setTab] = useState<ActivityTab>("checks");
-  const [visited, setVisited] = useState<Set<ActivityTab>>(() => new Set(["checks"]));
+  const own = useState(DEFAULT_ACTIVITY_VIEW);
+  const [{ since, provider, ruleWindow, tab }, setView] = view ?? own;
+  const change = (next: Partial<ActivityViewState>) => setView((current) => ({ ...current, ...next }));
+  const [visited, setVisited] = useState<Set<ActivityTab>>(() => new Set([tab]));
 
   const chooseTab = (next: ActivityTab) => {
-    setTab(next);
+    change({ tab: next });
     setVisited((current) => current.has(next) ? current : new Set(current).add(next));
   };
   const openSafety = () => shell.openSettings("safety");
@@ -163,11 +164,11 @@ export default function Activity({ onOpenFinding }: { onOpenFinding: (entry: Tod
   return (
     <Window
       toolbar={
-        <Toolbar title="Activity" page="activity" views={{ label: "Activity view", tabs: [["checks", "Goal checks"], ["findings", "Findings"], ["rules", "Rule activity"]], current: tab, onChange: chooseTab, idPrefix: "activity", tour: "activity-tabs" }}>
-          {tab === "checks" && <Segmented label="Period" tour="activity-period" value={since} onChange={setSince} options={PERIODS} />}
+        <Toolbar title="Activity" page="activity" compactBelow={780} views={{ label: "Activity view", tabs: [["checks", "Goal checks"], ["findings", "Findings"], ["rules", "Rule activity"]], current: tab, onChange: chooseTab, idPrefix: "activity", tour: "activity-tabs" }}>
+          {tab === "checks" && <Segmented label="Period" tour="activity-period" value={since} onChange={(next) => change({ since: next })} options={PERIODS} />}
           {tab === "findings" && <Segmented label="Period" tour="activity-period" value="today" onChange={() => undefined} options={TODAY_ONLY} />}
-          {tab === "rules" && <Segmented label="Period" tour="activity-period" value={ruleWindow} onChange={setRuleWindow} options={RULE_PERIODS} />}
-          {tab === "checks" && <Segmented label="Agent" value={provider} onChange={setProvider} options={AGENTS} />}
+          {tab === "rules" && <Segmented label="Period" tour="activity-period" value={ruleWindow} onChange={(next) => change({ ruleWindow: next })} options={RULE_PERIODS} />}
+          {tab === "checks" && <Segmented label="Agent" value={provider} onChange={(next) => change({ provider: next })} options={AGENTS} />}
         </Toolbar>
       }
     >

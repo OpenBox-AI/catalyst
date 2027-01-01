@@ -32,6 +32,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/api"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/lane"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/runaway"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/check"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/shellcmd"
 )
 
@@ -42,6 +43,9 @@ const (
 	resourceGateBudget = 2 * time.Second
 	resourceNoteBudget = time.Second
 	resourceEndBudget  = time.Second
+	// The Vault's part of resourceEndBudget. It is asked first, so a slow sweep of what the
+	// session left cannot keep a grant alive.
+	vaultEndBudget = 400 * time.Millisecond
 )
 
 // resourceSocket is the lane's socket under the OpenBox home, or "" when none
@@ -71,6 +75,7 @@ type ResourceEvent struct {
 	Input      json.RawMessage
 	Background bool   // the shell command runs in the background
 	Reason     string // SessionEnd's reason
+	Subagent   bool   // the session is a subagent's, and its parent goes on
 	Output     string // what a failed call printed, to recognise the process limit
 }
 
@@ -78,13 +83,10 @@ func (e ResourceEvent) req() api.Req {
 	return api.Req{Session: e.Session, Agent: e.Agent, Cwd: e.Cwd, Via: "hook", Reason: e.Reason}
 }
 
-// resourceShellTools are the tools' names for running a shell command.
-var resourceShellTools = map[string]bool{"Bash": true, "bash": true, "shell": true, "Shell": true, "exec_command": true, "local_shell": true}
-
 // isResourceShell reports whether a tool runs a shell command that the lane is
 // told about. Claude Code's PowerShell tool is one on Windows only.
 func isResourceShell(goos, tool string) bool {
-	return resourceShellTools[tool] || goos == "windows" && tool == "PowerShell"
+	return tool == "Shell" || check.KindOf(tool) == check.KindShell || goos == "windows" && tool == "PowerShell"
 }
 
 // command is the shell command the call runs, or "".
@@ -170,7 +172,7 @@ func ResourceRenew(logger *log.Logger, ev ResourceEvent) (ok bool) {
 	}()
 	req := ev.req()
 	if cmd := ev.command(); cmd != "" {
-		req.Cmd, req.RunInBackground = cmd, ev.Background || inputInBackground(ev.Input)
+		req.Cmd, req.CmdShown, req.RunInBackground = cmd, redact(cmd), ev.Background || inputInBackground(ev.Input)
 		writeTrialLimit(logger, ev, cmd, 0) // it has read its limit by now
 	}
 	if err := resourceCall(resourceNoteBudget, "/renew", req, nil); err != nil {
@@ -260,14 +262,21 @@ func ResourceTurnEnd(logger *log.Logger, ev ResourceEvent) *CleanupAsk {
 
 // ResourceEnd tells the lane the session is over: its leases are released and
 // what it left is collected (paused, then stopped, restorably; in dry run only
-// reported).
+// reported). The Vault ends the access it was given, so the next chat of the
+// same agent process asks the developer again.
 func ResourceEnd(logger *log.Logger, ev ResourceEvent) {
 	defer func() {
 		if r := recover(); r != nil {
 			logger.Printf("resources: end: %v", r)
 		}
 	}()
-	if err := resourceCall(resourceEndBudget, "/end", ev.req(), nil); err != nil && !errors.Is(err, errNoResourceLane) {
+	deadline := time.Now().Add(resourceEndBudget)
+	if !ev.Subagent {
+		if err := resourceCall(vaultEndBudget, "/vault/session_end", ev.req(), nil); err != nil && !errors.Is(err, errNoResourceLane) {
+			logger.Printf("resources: vault end: %v", err)
+		}
+	}
+	if err := resourceCall(time.Until(deadline), "/end", ev.req(), nil); err != nil && !errors.Is(err, errNoResourceLane) {
 		logger.Printf("resources: end: %v", err)
 	}
 }

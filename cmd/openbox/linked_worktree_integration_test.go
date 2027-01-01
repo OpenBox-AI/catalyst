@@ -59,7 +59,7 @@ echo 'Worktree removal verified'`, filepath.ToSlash(root), filepath.ToSlash(main
 			t.Run("cleanup", func(t *testing.T) {
 				out := call(t, "cleanup", cleanup)
 				context := personalWarningContext(t, out)
-				if tool == "muse" && out != "" || tool != "muse" && !strings.Contains(context, "ALLOW") {
+				if tool == "muse" && out != "" || tool != "muse" && context != "" && !strings.Contains(context, "ALLOW") {
 					t.Fatalf("unexpected cleanup response %q", out)
 				}
 			})
@@ -68,7 +68,8 @@ echo 'Worktree removal verified'`, filepath.ToSlash(root), filepath.ToSlash(main
 			} {
 				t.Run(tc.rule, func(t *testing.T) {
 					script := strings.ReplaceAll(cleanup, `"$S/journal.txt"`, `"$S/linked/docs/`+tc.file+`"`)
-					requireSharedRuleDeny(t, call(t, tc.rule, script), tc.rule)
+					// What the script changes can't all be known before it runs.
+					requireSharedRuleDenial(t, call(t, tc.rule, script), tc.rule, "The CEL check could not evaluate the action")
 				})
 			}
 			for _, tc := range []struct{ id, script string }{

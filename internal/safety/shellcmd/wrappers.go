@@ -19,6 +19,9 @@ type words struct {
 	// glob is, per word, the directory a glob word's matches lie in; nil
 	// for a word that is not one.
 	glob []*string
+	// carried is, per word, its source when it expands a carried local
+	// (state.carried), empty otherwise.
+	carried []string
 }
 
 func (ws *words) len() int { return len(ws.val) }
@@ -74,6 +77,16 @@ func (w *walker) callExpr(ce *syntax.CallExpr, redirs []*syntax.Redirect, st *st
 	for n, arg := range ce.Args {
 		v, lit, subs, globs := w.argWords(arg, st)
 		ws.val, ws.lit, ws.subs, ws.glob = append(ws.val, v...), append(ws.lit, lit...), append(ws.subs, subs...), append(ws.glob, globs...)
+		source := ""
+		if st.readsCarried(arg) {
+			source = printWord(arg)
+		}
+		for range v {
+			ws.carried = append(ws.carried, source)
+			if at := len(ws.carried) - 1; at == 0 && source != "" {
+				ws.val[at], ws.lit[at], ws.glob[at] = source, false, nil
+			}
+		}
 		if n == 0 {
 			nameWords = len(v)
 		}
@@ -252,6 +265,7 @@ strip:
 	// A nested script's output is its shell's: where that goes, its own
 	// calls' words do not say.
 	c.Captured = st.captured || st.depth > 0
+	c.Repeats = st.repeats
 	if st.depth == 0 && i == 0 && nameWords == 1 && len(wrappers) == 0 && c.NameLiteral() {
 		c.DirectNameStart = int(ce.Args[0].Pos().Offset())
 		c.DirectNameEnd = int(ce.Args[0].End().Offset())
@@ -318,6 +332,14 @@ func (w *walker) newCall(ws *words, i int, wrappers []string, cwd string, cwdKno
 	argv := slices.Clone(ws.val[i:])
 	lit := slices.Clone(ws.lit[i:])
 	subs := slices.Clone(ws.subs[i:])
+	if i < len(ws.carried) && ws.carried[i] != "" {
+		// The program is unread, so its other carried words are too.
+		for k, source := range ws.carried[i:] {
+			if source != "" {
+				argv[k], lit[k] = source, false
+			}
+		}
+	}
 	if xargs {
 		// The arguments xargs reads from its input are unknown: one
 		// non-literal operand stands for them.
@@ -327,8 +349,16 @@ func (w *walker) newCall(ws *words, i int, wrappers []string, cwd string, cwdKno
 	if cwdKnown {
 		c.Cwd = cwd
 	}
+	for k := i; k < len(ws.carried); k++ {
+		if ws.carried[k] != "" && lit[k-i] {
+			if c.carried == nil {
+				c.carried = map[int]bool{}
+			}
+			c.carried[k-i] = true
+		}
+	}
 	for k := i; k < len(ws.glob); k++ {
-		if g := ws.glob[k]; g != nil {
+		if g := ws.glob[k]; g != nil && lit[k-i] {
 			if c.globs == nil {
 				c.globs = map[int]string{}
 			}
@@ -353,6 +383,12 @@ func (w *walker) newCall(ws *words, i int, wrappers []string, cwd string, cwdKno
 			c.Substitutions[k] = subs[k]
 		}
 	}
+	c.parseArguments(lit)
+	return c
+}
+
+func (c *Call) parseArguments(lit []bool) {
+	argv := c.Argv
 	if lit[0] {
 		c.Name = NormalName(argv[0])
 	}
@@ -370,6 +406,20 @@ func (w *walker) newCall(ws *words, i int, wrappers []string, cwd string, cwdKno
 		parseFlags(tableFor(c.Name), argv[1:], lit[1:], 1, &fr)
 	}
 	c.Flags, c.FlagArgs, c.Operands, c.opIdx, c.flagArgIdx = fr.flags, fr.flagArgs, fr.operands, fr.opIdx, fr.flagArgIdx
+}
+
+// LiteralCall applies the program's flag and operand rules to an argument
+// vector already decoded by another shell. No shell syntax is interpreted.
+func LiteralCall(argv []string, cwd, home string) Call {
+	if len(argv) == 0 {
+		return Call{}
+	}
+	c := Call{Argv: slices.Clone(argv), Literal: true, Cwd: cwd, home: home}
+	lit := make([]bool, len(argv))
+	for i := range lit {
+		lit[i] = true
+	}
+	c.parseArguments(lit)
 	return c
 }
 

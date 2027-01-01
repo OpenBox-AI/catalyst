@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 )
 
 // Action is what restoring does to one file.
@@ -498,7 +500,7 @@ func currentBlobs(ctx context.Context, top string, paths []string, drivers map[s
 	// whatever file it is attributed to (an ignored file is outside the check
 	// that refuses a work tree where a filter applies), and "required" with it,
 	// so that a driver that is off is not an error.
-	norm, err := hashObjects(ctx, top, nil, driversOff(drivers), nil, files)
+	norm, err := hashObjects(ctx, top, nil, gitexec.FiltersOff(drivers), nil, files)
 	if err != nil {
 		return nil, err
 	}
@@ -506,23 +508,6 @@ func currentBlobs(ctx context.Context, top string, paths []string, drivers map[s
 		out[p] = content{raw[i], norm[i]}
 	}
 	return out, nil
-}
-
-// driversOff is the git configuration that disables every filter driver.
-func driversOff(drivers map[string]bool) []string {
-	names := make([]string, 0, len(drivers))
-	for n := range drivers {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	var cfg []string
-	for _, n := range names {
-		for _, k := range []string{"clean", "smudge", "process"} {
-			cfg = append(cfg, "-c", "filter."+n+"."+k+"=")
-		}
-		cfg = append(cfg, "-c", "filter."+n+".required=false")
-	}
-	return cfg
 }
 
 // Result is what applying a plan did.

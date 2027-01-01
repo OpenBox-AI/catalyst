@@ -47,6 +47,10 @@ func heldCannotBeUndone(ctx context.Context, in PerCallInput) (reason string, ba
 	_, typed := safety.TypedShellText(in.Tool, in.Input)
 	shell := typed || check.KindOf(in.Tool) == check.KindShell
 	if !shell {
+		if check.KindOf(in.Tool) == check.KindPowerShell {
+			// A list of paths cannot establish that the script can be undone.
+			return "the effects of the PowerShell command are not fully known", true, false
+		}
 		effect := classifyCall(in.Scope, in.Cwd, in.Tool, in.Input)
 		if check.KindOf(in.Tool) == check.KindOther && len(effect.Changes) == 0 && !slices.Contains(readingTools, in.Tool) {
 			return "uses a tool whose effects are not known", true, false

@@ -44,7 +44,6 @@ func TestCorrectionReachesTheAgent_Muse(t *testing.T) {
 // so does the question for the developer.
 func TestCorrectionSurvivesMusesReasonLimit(t *testing.T) {
 	s := newMuseReviewSession(t, "guided-muse-limit")
-	autonomousOff(t)
 	if _, err := constraints.Update(museScope(t, s.sid, s.root), func(st *constraints.State) error {
 		st.Extracted.Goal = constraints.Goal{Text: strings.Repeat(`"\`, 2000), Status: constraints.GoalActive, Revision: st.Extracted.Goal.Revision + 1}
 		for i := range 40 {

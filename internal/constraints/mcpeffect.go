@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/check"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/shellcmd"
 )
 
 // An MCP call is classified by where its write lands, not by how its
@@ -145,6 +146,31 @@ type MCPEffect struct {
 	// UnknownDestination is a direct file operand without enough effect
 	// evidence. Drift can check its unavailable policy without counting it.
 	UnknownDestination bool
+	// discards are the Git calls whose files only the repository knows. Only
+	// CheckProtection asks it, and only when a file is protected.
+	discards *gitDiscards
+}
+
+// ReadPowerShellDiscards adds the Git calls of a PowerShell command that
+// discard files without naming them.
+func (e *MCPEffect) ReadPowerShellDiscards(command, cwd, home string) {
+	if calls := shellcmd.PowerShellGitDiscards(command, cwd, home); len(calls) > 0 {
+		e.discards = &gitDiscards{calls: calls, ignores: namesIgnoreRules(command)}
+	}
+}
+
+// CanChangeFiles reports a call that CheckProtection has something to read of.
+func (e MCPEffect) CanChangeFiles() bool {
+	return len(e.Changes) > 0 || len(e.PossibleTargets) > 0 || e.discards != nil
+}
+
+// CheckProtection is CheckProtection for the files the call names, and for the
+// files its Git commands discard without naming them.
+func (e MCPEffect) CheckProtection(s State) []Finding {
+	if findings := CheckProtection(s, e.ProtectionChanges()); len(findings) > 0 || e.discards == nil {
+		return findings
+	}
+	return e.discards.check(s)
 }
 
 // ProtectionChanges includes possible targets for the existing protected-path

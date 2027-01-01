@@ -17,7 +17,8 @@ type Prompt struct {
 	// State is captured; capture_disabled (capture was off for it); withheld (a
 	// prompt was recorded but its text is not shown: safety-private, not
 	// recorded, unreadable); injected (the turn's only prompts were the agent's
-	// own, or it had none); or none (the group has no turn id).
+	// own, or it had none); not_recorded (a cloud thread's turn: its prompts
+	// stay on the cloud machine); or none (the group has no turn id).
 	State string `json:"state"`
 	// ActivityID names the prompt's own activity, for the detail; absent when
 	// no prompt the developer typed is shown (injected, none).
@@ -85,6 +86,7 @@ type groupState struct {
 	summary            Summary
 	// Collected while activities are added, in time order.
 	prompts, expansions []*Activity
+	cloud               bool
 	pending             []pendingEntry
 	replyAt             map[string]time.Time
 }
@@ -211,12 +213,16 @@ func (g *groupState) add(a *Activity) {
 	if g.kind != "turn" || g.turn == "" {
 		return
 	}
+	g.cloud = g.cloud || a.cloud
 	if a.model != "" {
 		g.model = a.model
 	}
 	entry := pendingEntry{Entry: Entry{Kind: a.role, At: at, ActivityID: a.Item.ID}, sortAt: at, invocation: a.invocation}
 	switch a.role {
 	case rolePrompt:
+		if a.cloud && a.Item.ContentAvailability["prompt"].State == "" {
+			return // the developer's answer to a question, not a prompt
+		}
 		g.prompts = append(g.prompts, a)
 		return
 	case roleExpansion:
@@ -287,6 +293,9 @@ func (g *groupState) finish() {
 		return
 	}
 	g.prompt = typedPrompt(g.prompts, g.expansions)
+	if g.cloud && len(g.prompts) == 0 && g.prompt.Command == "" {
+		g.prompt.State = "not_recorded"
+	}
 	for i, e := range g.pending {
 		// A Stop's own review follows the reply that Stop wrote, whatever the clocks say.
 		if e.rank == 2 && e.invocation != "" {

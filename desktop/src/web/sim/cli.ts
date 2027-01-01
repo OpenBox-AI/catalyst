@@ -15,7 +15,7 @@ import { freshTransport } from "../fresh-history";
 import { sampleWorkspace } from "../sample-workspace";
 import { isTimeline } from "../../cli/timeline-types";
 import { evidenceArchive } from "../../testing/evidence-archive-fixtures";
-import { STORY_AS_OF, attentionGroups, blockedToday, findingsToday, needsYou, onTrack, sessionList, sessionRef, storyLines } from "./sample-story";
+import { STORY_AS_OF, attentionGroups, attentionRest, blockedToday, findingsToday, needsYou, onTrack, sessionList, sessionRef, storyLines } from "./sample-story";
 import finopsOutcome from "../../cli/testdata/finops-outcome.json";
 import finopsSettings from "../../cli/testdata/finops-settings.json";
 import { ruleRecoveryTransport } from "../../testing/rule-recovery-fixtures";
@@ -232,19 +232,25 @@ function scanOf(state: MockState): string {
   const report = JSON.parse(scanFindings) as { providers: { name: string }[]; findings: { rule_id: string; title: string }[] } & Record<string, unknown>;
   const providers = report.providers.map((provider) => ({ ...provider, installed: true, governed: state.governed.includes(provider.name as Provider) }));
   const findings = report.findings.map((finding) => ({ ...finding, title: FINDING_TITLES[finding.rule_id] ?? finding.title }));
-  return JSON.stringify({ ...report, scanned_at: asOf, providers, findings });
+  // What the CLI names as not covered for each installed agent on a Mac.
+  const notCovered = Object.entries({
+    "claude-code": ["claude_additional_instructions", "claude_managed_drop_ins", "claude_managed_mdm_registry", "claude_managed_server_policy"],
+    codex: ["codex_additional_hooks", "codex_additional_instructions", "codex_nested_project_settings"],
+    muse: ["muse_instructions", "muse_skills"],
+  }).flatMap(([provider, surfaces]) => surfaces.map((surface) => ({ provider, surface })));
+  return JSON.stringify({ ...report, scanned_at: asOf, providers, findings, not_covered: notCovered });
 }
 
 /** The sample decisions with this Mac's answers applied: answered ones leave the waiting list for Resolved. */
 function decisionsOf(answered: Mac["answered"]) {
-  // A group's count includes decisions it does not list; answering a listed one takes one off it.
-  const keep = (group: (typeof attentionGroups)[number]) => {
+  // A chat's full list, and the page's preview of it: answering a listed one brings the next into it.
+  const full = attentionGroups.map((group) => ({ ...group, items: [...group.items, ...attentionRest[group.session_ref]!] }));
+  const all = full.map((group) => {
     const items = group.items.filter((item) => !answered.has(item.question_id));
-    const itemCount = group.item_count - (group.items.length - items.length);
-    return { ...group, items, item_count: itemCount, remaining_items: Math.max(0, itemCount - items.length) };
-  };
-  const waiting = attentionGroups.map(keep).filter((group) => group.item_count > 0);
-  const resolved = attentionGroups.map((group) => ({ ...group, items: group.items.filter((item) => answered.has(item.question_id)).map((item) => {
+    return { ...group, items, item_count: items.length, remaining_items: 0 };
+  }).filter((group) => group.item_count > 0);
+  const waiting = all.map((group) => ({ ...group, items: group.items.slice(0, 1), remaining_items: group.item_count - 1 }));
+  const resolved = full.map((group) => ({ ...group, items: group.items.filter((item) => answered.has(item.question_id)).map((item) => {
     const answer = answered.get(item.question_id)!;
     // A resolved decision is only opened, so its action is the session, as the CLI reports it.
     return { ...item, outcome: answer.allow ? "once" : "decline", resolved_at: answer.at, actor: "human" as const,
@@ -252,7 +258,14 @@ function decisionsOf(answered: Mac["answered"]) {
   }) })).filter((group) => group.items.length).map((group) => ({ ...group, item_count: group.items.length, remaining_items: 0 }));
   const counts = (groups: { provider: string; item_count: number }[]) => groups.reduce<Record<string, number>>((n, g) => ({ ...n, [g.provider]: (n[g.provider] ?? 0) + g.item_count }), {});
   const total = (groups: { item_count: number }[]) => groups.reduce((n, g) => n + g.item_count, 0);
-  return { waiting, resolved, counts, total };
+  return { waiting, all, resolved, counts, total };
+}
+
+/** `attention --session-ref`: every decision waiting in one chat. */
+function chatDecisions(ref: string, answered: Mac["answered"]): string {
+  const { all, counts, total } = decisionsOf(answered);
+  const groups = all.filter((group) => group.session_ref === ref);
+  return line({ as_of: asOf, provider_counts: counts(groups), total_groups: groups.length, total_items: total(groups), groups, page: page(groups.length, 5) });
 }
 
 const routesFor = ({ state, reset, answered }: Mac): Record<string, () => string[]> => ({
@@ -335,7 +348,7 @@ function sessionShow(ref: string, answered: Mac["answered"]): string {
       { authority: "accepted", id: "C-2", uid: "u2", text: "Never use production credentials", source: "repo", revision: 1, released: false },
     ],
     // The decisions waiting in it, as Decisions lists them.
-    questions: (attentionGroups.find((group) => group.session_ref === entry.session_ref)?.items ?? []).filter((item) => !answered.has(item.question_id)),
+    questions: decisionsOf(answered).all.find((group) => group.session_ref === entry.session_ref)?.items ?? [],
     protection: sessionProtection,
   });
 }
@@ -535,6 +548,7 @@ const baseFor = (mac: Mac): CliTransport => ({
       // Activity's checks, today's findings and rule activity: the story's (bare reads take the CLI's defaults).
       ?? storyLines(args)
       ?? (args[0] === "attention" && args.includes("resolved") ? routes["attention --state resolved"]!() : undefined)
+      ?? (args[0] === "attention" && args.includes("--session-ref") ? [chatDecisions(args[args.indexOf("--session-ref") + 1]!, mac.answered)] : undefined)
       ?? (key.startsWith("attention ") && !key.startsWith("attention notifications") ? routes.attention!() : undefined)
       ?? (key.startsWith("attention notifications ") ? routes["attention notifications"]!() : undefined)
       ?? (key.startsWith("git-hooks status ") ? gitHooks(args) : undefined)

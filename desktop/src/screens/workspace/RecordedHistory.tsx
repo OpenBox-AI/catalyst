@@ -17,7 +17,7 @@ const TEXT = "text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere";
 function Prompt({ prompt }: { prompt: TimelinePrompt }) {
   if (prompt.state === "none") return null;
   if (prompt.state !== "captured") {
-    return <p className={NOTE}>{{ withheld: "Prompt withheld", injected: "Background task", capture_disabled: "Prompt capture was off" }[prompt.state]}</p>;
+    return <p className={NOTE}>{{ withheld: "Prompt withheld", injected: "Background task", capture_disabled: "Prompt capture was off", not_recorded: "Your prompt stays in the cloud chat" }[prompt.state]}</p>;
   }
   const value = prompt.command ? [`/${prompt.command}`, prompt.args].filter(Boolean).join(" ") : prompt.text;
   if (!value) return <p className={NOTE}>Prompt unavailable</p>;

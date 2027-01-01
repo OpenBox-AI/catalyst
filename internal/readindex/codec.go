@@ -39,10 +39,17 @@ const maxDecodedBytes = 64 << 20
 
 var errCorruptLine = errors.New("readindex: stored line is corrupt")
 
+// newEncoder is a store encoder. It keeps one set of buffers: by default the
+// library keeps a set for every CPU core and takes them in turn, so a daemon
+// that ingests one line at a time holds tens of megabytes per core.
+func newEncoder(opts ...zstd.EOption) (*zstd.Encoder, error) {
+	return zstd.NewWriter(nil, append([]zstd.EOption{zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1)}, opts...)...)
+}
+
 // The encoder and decoder are built on first use: hooks run this binary too,
 // and never store a line.
 var zstdCodec = sync.OnceValues(func() (*zstd.Encoder, *zstd.Decoder) {
-	enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
+	enc, err := newEncoder()
 	if err != nil {
 		panic(fmt.Sprintf("readindex: zstd encoder: %v", err)) // only on invalid options
 	}

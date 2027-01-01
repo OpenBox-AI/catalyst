@@ -263,6 +263,8 @@ func TestMeasuredHistoryNeverRaisesAWarnCheck(t *testing.T) {
 				want := Monitor
 				if slices.Contains(builtin.Optional, ch.ID) {
 					want = Off
+				} else if name == "personal" && ch.ID == builtin.CheckClearHarm {
+					want = Enforce
 				}
 				if s.Mode(ch.ID) != want || s.CheckSources[ch.ID] != SourcePreset || s.Measured[ch.ID].Kind != "" {
 					t.Errorf("%s is %s from %s (measured %+v)", ch.ID, s.Mode(ch.ID), s.CheckSources[ch.ID], s.Measured[ch.ID])

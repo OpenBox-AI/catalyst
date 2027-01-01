@@ -98,7 +98,7 @@ func testScanSharedArtifact(t *testing.T) {
 		t.Fatalf("scan failed: %d %q", code, stderr)
 	}
 	_, r := requireScanDocument(t, stdout)
-	if r.Scope.KnownRoots != 1 || r.Outcome != "partial" || r.Summary.Discovered != 1 || r.Summary.Scanned != 1 {
+	if r.Scope.KnownRoots != 1 || r.Outcome != "complete" || r.Summary.Discovered != 1 || r.Summary.Scanned != 1 {
 		t.Fatalf("expected one shared artifact, got %+v", r.Summary)
 	}
 	for _, name := range []provider.Name{provider.ClaudeCode, provider.Codex} {
@@ -107,10 +107,8 @@ func testScanSharedArtifact(t *testing.T) {
 		}
 	}
 	if r.Summary.Findings != 0 || r.Summary.SkillRiskScore == nil || *r.Summary.SkillRiskScore != 0 ||
-		r.Summary.SkillRiskLevel != "LOW" || !slices.ContainsFunc(r.Skips, func(s systemscan.Skip) bool {
-		return s.Reason == systemscan.SkillDeepScanUnavailable
-	}) {
-		t.Fatalf("shared skill must report clean manifest checks and incomplete deep coverage: %+v", r.Summary)
+		r.Summary.SkillRiskLevel != "LOW" || !slices.Contains(r.NotCovered, systemscan.Uncovered{Provider: provider.Codex, Surface: "skill_deep_scan"}) {
+		t.Fatalf("shared skill must report clean manifest checks and name the deep scan it did not run: %+v", r.Summary)
 	}
 	if strings.Contains(stdout, project) {
 		t.Fatal("absolute project path escaped")

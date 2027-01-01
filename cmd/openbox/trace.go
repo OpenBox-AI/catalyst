@@ -46,6 +46,13 @@ func readTrace(db *readindex.DB, since time.Time, id string, match func(trace.Re
 	if err != nil {
 		return nil, 0, err
 	}
+	recs, skipped := matchingRecords(lines, match)
+	return recs, skipped, nil
+}
+
+// matchingRecords decodes lines and keeps the records match does, and counts
+// those that are no record.
+func matchingRecords(lines [][]byte, match func(trace.Record) bool) ([]trace.Record, int) {
 	var recs []trace.Record
 	skipped := 0
 	for _, line := range lines {
@@ -58,7 +65,7 @@ func readTrace(db *readindex.DB, since time.Time, id string, match func(trace.Re
 			recs = append(recs, r)
 		}
 	}
-	return recs, skipped, nil
+	return recs, skipped
 }
 
 func (a *app) runTrace(args []string) int {

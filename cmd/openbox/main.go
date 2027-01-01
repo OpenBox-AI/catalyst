@@ -65,6 +65,8 @@ type app struct {
 	// Set only by the validated Windows scanner task dispatcher.
 	storageTaskHome string
 	managedRelay    bool
+	// cloudCheck is the connector's own check of a cloud thread's action.
+	cloudCheck bool
 	// relayCleanupErr is why the last deactivateSystemPAC left the Relay in
 	// place without an administrator step to finish it.
 	relayCleanupErr error
@@ -119,6 +121,8 @@ type app struct {
 
 	telemetryReady func(addr string)
 	telemetryCtx   context.Context
+	// telemetryDrained gets the queues once shutdown stopped waiting for them.
+	telemetryDrained func([]shutdownCloser)
 
 	transportReady func(addr string)
 	transportCA    func(string) (*transport.CA, error)
@@ -411,7 +415,10 @@ func (a *app) run(args []string) (code int) {
 		if len(args) == 1 || (len(args) == 2 && args[1] == "--json") {
 			return a.dispatch(args)
 		}
-	case "status", "scan", "timeline", "search", "finops", "desktop-export", "desktop-transfer":
+	case "status", "scan", "timeline", "search", "finops", "desktop-export", "desktop-transfer",
+		// The connector keeps its trace in its own home, and the server writes
+		// only what cloud machines send.
+		"cloud":
 		return a.dispatch(args)
 	}
 	// A rule replay is a pure read of recorded history: it records nothing,
@@ -473,6 +480,8 @@ func (a *app) dispatch(args []string) int {
 		return a.runGitHooks(args[1:])
 	case "status":
 		return a.runStatus(args[1:])
+	case "cloud":
+		return a.runCloud(args[1:])
 	case "attention":
 		return a.runAttention(args[1:])
 	case "activity":
@@ -613,7 +622,7 @@ func (a *app) runHook(args []string) (code int) {
 		logger.Printf("usage: openbox hook %s [--home <abs dir>] [%s] <event>", name, managedHookArg)
 		return exitOK
 	}
-	if !managed && managedStandDown(name) {
+	if !managed && !a.cloudCheck && managedStandDown(name) {
 		logger.Printf("%s: a user-level %s hook stands down; the administrator-owned one handles this event", rest[0], name)
 		return exitOK
 	}

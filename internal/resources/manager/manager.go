@@ -29,9 +29,10 @@ import (
 )
 
 type cmdRecord struct {
-	Time time.Time
-	Cmd  string
-	Cwd  string
+	Time  time.Time
+	Cmd   string // as typed, only in memory
+	Shown string // without secrets, for what is stored or shown
+	Cwd   string
 }
 
 // origin is who started a container, learned from the Docker event stream.
@@ -149,6 +150,7 @@ func New(o Options) *Manager {
 	cfg, notes := store.LoadConfig(o.Dir, m.mem.TotalMB)
 	st, snotes := store.LoadState(o.Dir, now())
 	m.cfg, m.st = cfg, st
+	m.dirty = true // a file from before SplitEnv holds more than st: write it again
 	// The queue as it was. A restore's place is not kept: only its own retry completes it.
 	for _, w := range st.Waiters {
 		if w != nil && !w.Retry {
@@ -439,9 +441,9 @@ func (m *Manager) status(c api.Caller, r api.Req) (any, []Effect, error) {
 	return &api.Status{
 		APIVersion: api.Version, DaemonVersion: m.version,
 		Mem: m.mem, HeadroomMB: m.headroomMB(), PendingMB: m.pendingMB(), SwapRate: m.swapRate, HotSince: m.heat.since,
-		Waiters: m.liveWaiters(m.now()), Config: m.cfg, Leases: m.st.Leases, Resources: m.st.Resources,
+		Waiters: m.liveWaiters(m.now()), Config: m.cfg, Leases: m.st.Leases, Resources: shownResources(m.st.Resources),
 		Sessions: m.st.Sessions, Questions: m.st.Questions, LastSweep: m.lastSweep, Events: m.events,
-		Learned: m.st.Learned, Stopped: m.st.Stopped, Approvals: m.st.Approvals, Sources: src,
+		Learned: m.st.Learned, Stopped: shownStopped(m.st.Stopped), Approvals: m.st.Approvals, Sources: src,
 		Self: m.self, StartedAt: m.started, Notes: m.notes, Prediction: m.predictionScore(),
 		TrustLevels: m.trustLevels(m.now()), Accuracy: m.st.Accuracy, FailOpen: m.failOpen(m.now()),
 		Leaks:        m.leakList(),
@@ -450,11 +452,36 @@ func (m *Manager) status(c api.Caller, r api.Req) (any, []Effect, error) {
 	}, nil, nil
 }
 
+// shownResources and shownStopped are what a status carries of each: any agent can ask for one,
+// so no command line or environment of another project's program is in it.
+func shownResources(in map[string]*model.Resource) map[string]*model.Resource {
+	out := make(map[string]*model.Resource, len(in))
+	for id, r := range in {
+		c := r.ForStatus()
+		if c.RestartBlocked == "" {
+			c.RestartBlocked = discover.NoRestore(r)
+		}
+		out[id] = &c
+	}
+	return out
+}
+
+func shownStopped(in []*model.Stopped) []*model.Stopped {
+	out := make([]*model.Stopped, 0, len(in))
+	for _, s := range in {
+		c := *s
+		c.Resource = s.Resource.ForStatus()
+		c.Resource.RestartBlocked = discover.NoRestore(&s.Resource)
+		out = append(out, &c)
+	}
+	return out
+}
+
 // holders describes who holds what, for refusal messages.
 func (m *Manager) holders() string {
 	var parts []string
 	for _, l := range m.st.Leases {
-		parts = append(parts, fmt.Sprintf("%s %s %.1f GB (%s: %s)", l.ID, l.Kind, l.MemGB, short(l.Session), trunc(l.Purpose, 50)))
+		parts = append(parts, fmt.Sprintf("%s %s %.1f GB (%s: %s)", l.ID, l.Kind, l.MemGB, short(l.Session), trunc(model.StatedPurpose(l.Purpose), 50)))
 	}
 	var orphans []string
 	for _, r := range m.st.Resources {

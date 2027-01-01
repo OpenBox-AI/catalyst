@@ -212,7 +212,7 @@ func (c Call) pathScope(chk constraints.Check) (bool, error) {
 		}
 	}
 	if unavailable {
-		return false, errors.New("a changed path could not be inspected")
+		return false, ErrUnreadChange
 	}
 	return false, nil
 }
@@ -244,7 +244,7 @@ func (c Call) linesMatch(glob, pattern string, added bool) (bool, error) {
 		}
 	}
 	if unavailable {
-		return false, errors.New("a change's content could not be inspected")
+		return false, ErrUnreadChange
 	}
 	return false, nil
 }
@@ -314,7 +314,7 @@ func (c Call) tokens(ref string, files, patterns, only []string) (int, error) {
 	case unsupported:
 		return 0, errors.New("a requested token pattern cannot be scanned for")
 	case notInspectable:
-		return 0, errors.New("a change's content could not be inspected")
+		return 0, ErrUnreadChange
 	}
 	return 0, nil
 }

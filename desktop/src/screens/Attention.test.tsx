@@ -126,13 +126,203 @@ describe("Attention", () => {
     expect(await screen.findAllByRole("region", { name: /project-/ })).toHaveLength(5);
     const first = screen.getByRole("region", { name: "project-1" });
     expect(within(first).getAllByText(/Review change 1-/)).toHaveLength(3);
-    expect(within(first).getByRole("button", { name: "Show 4 more in this session" })).toBeTruthy();
+    expect(within(first).getByRole("button", { name: "Show 4 more in this chat" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "1" }).getAttribute("aria-current")).toBe("page");
     expect(screen.queryByText(/Page 1 of 5/)).toBeNull();
 
-    fireEvent.click(within(first).getByRole("button", { name: "Show 4 more in this session" }));
-    expect(onOpen).toHaveBeenCalledWith(sessionRef(1), "session-1");
     expect(calls(cli)).toEqual(["attention"]);
+  });
+
+  describe("Show more", () => {
+    const FULL = `attention --session-ref ${sessionRef(1)}`;
+    /** One chat's waiting decisions: the page's preview of three, or its full list. */
+    const chat = (count: number, provider = "claude-code", from = 1) => {
+      const items = Array.from({ length: count }, (_, i) => ({ ...item(1, from + i), provider }));
+      const list = (shown: number) => {
+        const groups = count === 0 ? [] : [{ ...group(1, count), provider, items: items.slice(0, shown), remaining_items: count - Math.min(shown, count) }];
+        return { lines: [doc({ ...attention(groups), provider_counts: { [provider]: count }, total_groups: groups.length, total_items: count, page: pageInfo(groups.length, 1, 5) })] };
+      };
+      return { preview: list(3), full: list(count) };
+    };
+    const more = (n: number) => screen.findByRole("button", { name: `Show ${n} more in this chat` });
+    const rows = () => [...document.querySelectorAll<HTMLElement>("[data-decision-id]")].map((node) => node.dataset.decisionId!.split(":")[1]);
+
+    it.each(["claude-code", "codex", "muse"])("shows the rest of a %s chat in place, moves focus to the first new one and says so", async (provider) => {
+      const onOpen = vi.fn();
+      const { preview, full } = chat(5, provider);
+      const cli = fakeCli({ attention: preview, [FULL]: full });
+      renderWith(<Attention onOpen={onOpen} onReconcile={vi.fn()} />, cli);
+      fireEvent.click(await more(2));
+      await waitFor(() => expect(rows()).toEqual(["Q-1", "Q-2", "Q-3", "Q-4", "Q-5"]));
+      await waitFor(() => expect((document.activeElement as HTMLElement).dataset.decisionId).toBe(`${sessionRef(1)}:Q-4`));
+      await waitFor(() => expect(screen.getByRole("status", { name: "More decisions" }).textContent).toBe("2 more decisions shown."));
+      expect(screen.queryByRole("button", { name: /more in this chat/ })).toBeNull();
+      expect(screen.getByRole("button", { name: /project-1/ }).textContent).toContain("5 waiting");
+      expect(onOpen).not.toHaveBeenCalled();
+      expect(calls(cli)).toEqual(["attention", FULL]);
+    });
+
+    it("answers one past the preview, keeping the others open and the counts right", async () => {
+      const before = chat(5);
+      const after = chat(4);
+      const answerArgs = `session answer --session-ref ${sessionRef(1)} Q-5 stop`;
+      const cli = fakeCli({
+        attention: [before.preview, after.preview], [FULL]: [before.full, after.full],
+        [answerArgs]: { lines: [ev("result", { ok: true })] },
+        "status --summary": { lines: [doc(STATUS)] },
+        [`session show --session-ref ${sessionRef(1)}`]: { lines: [doc(sessionDetail(1, [1, 2, 3, 4].map((n) => item(1, n))))] },
+      });
+      renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+      fireEvent.click(await more(2));
+      await waitFor(() => expect(rows()).toHaveLength(5));
+      fireEvent.click(screen.getByRole("button", { name: /^Review change 1-5/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Keep blocked: Review change 1-5" }));
+      await waitFor(() => expect(rows()).toEqual(["Q-1", "Q-2", "Q-3", "Q-4"]));
+      expect(calls(cli)).toContain(answerArgs);
+      expect(screen.getByRole("button", { name: /project-1/ }).textContent).toContain("4 waiting");
+      expect(screen.getByRole("tab", { name: "Waiting · 4" })).toBeTruthy();
+      expect(screen.queryByRole("region", { name: /^Updating/ })).toBeNull();
+    });
+
+    it("says when the rest couldn’t be loaded, and loads it on Try again", async () => {
+      const { preview, full } = chat(4);
+      const cli = fakeCli({ attention: preview, [FULL]: [fail("failed", "index is busy"), full] });
+      renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+      fireEvent.click(await more(1));
+      expect(await screen.findByText("Couldn’t load the other decisions")).toBeTruthy();
+      expect(rows()).toEqual(["Q-1", "Q-2", "Q-3"]);
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(rows()).toEqual(["Q-1", "Q-2", "Q-3", "Q-4"]));
+      expect(screen.queryByText("Couldn’t load the other decisions")).toBeNull();
+      await waitFor(() => expect((document.activeElement as HTMLElement).dataset.decisionId).toBe(`${sessionRef(1)}:Q-4`));
+    });
+
+    it("clears an answered decision although the rest never loaded", async () => {
+      const cli = fakeCli({
+        attention: [chat(4).preview, chat(3, "claude-code", 2).preview], [FULL]: fail("bad_flag", "unknown flag: --session-ref"),
+        [`session answer --session-ref ${sessionRef(1)} Q-1 stop`]: { lines: [ev("result", { ok: true })] },
+        "status --summary": { lines: [doc(STATUS)] },
+        [`session show --session-ref ${sessionRef(1)}`]: { lines: [doc(sessionDetail(1, [2, 3, 4].map((n) => item(1, n))))] },
+      });
+      renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+      fireEvent.click(await more(1));
+      await screen.findByText("Couldn’t load the other decisions");
+      fireEvent.click(screen.getByRole("button", { name: "Keep blocked: Review change 1-1" }));
+      await waitFor(() => expect(rows()).toEqual(["Q-2", "Q-3", "Q-4"]));
+      await waitFor(() => expect(screen.queryByRole("region", { name: /^Updating/ })).toBeNull());
+    });
+
+    it("does not bring an answered decision back from a list it could not read again", async () => {
+      const cli = fakeCli({
+        attention: [chat(5).preview, chat(5).preview, chat(4, "claude-code", 2).preview], [FULL]: [chat(5).full, fail("failed", "index is busy")],
+        [`session answer --session-ref ${sessionRef(1)} Q-1 stop`]: { lines: [ev("result", { ok: true })] },
+        "status --summary": { lines: [doc(STATUS)] },
+        [`session show --session-ref ${sessionRef(1)}`]: { lines: [doc(sessionDetail(1, [2, 3, 4, 5].map((n) => item(1, n))))] },
+      });
+      renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+      fireEvent.click(await more(2));
+      await waitFor(() => expect(rows()).toHaveLength(5));
+      fireEvent.focus(window);
+      await screen.findByText("Couldn’t refresh this chat’s decisions");
+      fireEvent.click(screen.getByRole("button", { name: "Keep blocked: Review change 1-1" }));
+      await waitFor(() => expect(rows()).toEqual(["Q-2", "Q-3", "Q-4", "Q-5"]));
+      await waitFor(() => expect(screen.queryByRole("region", { name: /^Updating/ })).toBeNull());
+      expect(rows()).toEqual(["Q-2", "Q-3", "Q-4", "Q-5"]);
+    });
+
+    it("clears a saved drift answer although the rest never loaded", async () => {
+      const left = [item(1, 2), item(1, 3), item(1, 4)];
+      const drift = driftItem(1, REVIEW_ID);
+      const cli = fakeCli({
+        attention: [{ lines: [doc(driftDoc([{ ...driftGroup(1, [drift, item(1, 2), item(1, 3)]), item_count: 4, remaining_items: 1 }]))] }, { lines: [doc(driftDoc([driftGroup(1, left)]))] }],
+        [FULL]: fail("bad_flag", "unknown flag: --session-ref"),
+        [`session drift allow-once --session-ref ${sessionRef(1)} --goal-revision 3 ${REVIEW_ID}`]: ok,
+        "status --summary": { lines: [doc(STATUS)] },
+        [`session show --session-ref ${sessionRef(1)}`]: { lines: [doc(sessionDetail(1, left))] },
+      });
+      renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+      fireEvent.click(await more(1));
+      await screen.findByText("Couldn’t load the other decisions");
+      fireEvent.click(screen.getByRole("button", { name: /^Allow one retry/ }));
+      await waitFor(() => expect(rows()).toEqual(["Q-2", "Q-3", "Q-4"]));
+      await waitFor(() => expect(screen.queryByRole("region", { name: /^Updating/ })).toBeNull());
+    });
+
+    it("removes a decision answered elsewhere from a list it could not read again", async () => {
+      const cli = fakeCli({
+        attention: [chat(5).preview, chat(5).preview, chat(4, "claude-code", 2).preview], [FULL]: [chat(5).full, fail("failed", "index is busy")],
+        [`session answer --session-ref ${sessionRef(1)} Q-1 stop`]: fail("already_resolved", "already answered"),
+        [`session show --session-ref ${sessionRef(1)}`]: { lines: [doc(sessionDetail(1, [2, 3, 4, 5].map((n) => item(1, n))))] },
+        "attention --state resolved --history": { lines: [doc(attention([]))] },
+      });
+      renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+      fireEvent.click(await more(2));
+      await waitFor(() => expect(rows()).toHaveLength(5));
+      fireEvent.focus(window);
+      await screen.findByText("Couldn’t refresh this chat’s decisions");
+      fireEvent.click(screen.getByRole("button", { name: "Keep blocked: Review change 1-1" }));
+      await waitFor(() => expect(rows()).toEqual(["Q-2", "Q-3", "Q-4", "Q-5"]));
+    });
+
+    it("does not call a drift pause resolved when the chat’s full list can’t be read", async () => {
+      const groups = (items: Record<string, unknown>[]) => ({ lines: [doc(driftDoc([{ ...driftGroup(1, items), item_count: 4, remaining_items: 1 }]))] });
+      const drift = driftItem(1, REVIEW_ID);
+      const cli = fakeCli({
+        attention: [groups([drift, item(1, 2), item(1, 3)]), groups([item(1, 2), item(1, 3), item(1, 4)])],
+        [FULL]: fail("failed", "index is busy"),
+        [`session drift allow-once --session-ref ${sessionRef(1)} --goal-revision 3 ${REVIEW_ID}`]: fail("failed", "locked"),
+        [`session show --session-ref ${sessionRef(1)}`]: { lines: [doc(sessionDetail(1, [2, 3, 4].map((n) => item(1, n))))] },
+      });
+      renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+      fireEvent.click(await more(1));
+      await screen.findByText("Couldn’t load the other decisions");
+      fireEvent.click(screen.getByRole("button", { name: /^Allow one retry/ }));
+      await waitFor(() => expect(calls(cli).filter((args) => args.startsWith("session show"))).toHaveLength(1));
+      expect(await screen.findByText(/Couldn’t confirm/)).toBeTruthy();
+      expect(screen.queryByText(/Resolved elsewhere|No longer waiting/)).toBeNull();
+    });
+
+    it("keeps the rest and a typed note, but takes no answer, while they can’t be read again", async () => {
+      const { preview, full } = chat(5);
+      const cli = fakeCli({ attention: [preview, chat(4).preview], [FULL]: [full, fail("failed", "index is busy"), chat(4).full] });
+      renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+      fireEvent.click(await more(2));
+      await waitFor(() => expect(rows()).toHaveLength(5));
+      fireEvent.click(screen.getByRole("button", { name: /^Review change 1-4/ }));
+      const note = () => within(screen.getByRole("group", { name: "Review change 1-4" })).getByRole<HTMLInputElement>("textbox");
+      const keep = (n: number) => screen.getByRole<HTMLButtonElement>("button", { name: `Keep blocked: Review change 1-${n}` });
+      fireEvent.change(note(), { target: { value: "Out of scope" } });
+      fireEvent.focus(window);
+      expect(await screen.findByText("Couldn’t refresh this chat’s decisions")).toBeTruthy();
+      expect(note().value).toBe("Out of scope");
+      expect(keep(4).disabled).toBe(true);
+      expect(keep(1).disabled).toBe(false);
+      expect(screen.getByRole("button", { name: /project-1/ }).textContent).toContain("4 waiting");
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(rows()).toHaveLength(4));
+      expect(note().value).toBe("Out of scope");
+      expect(keep(4).disabled).toBe(false);
+      expect(screen.queryByText("Couldn’t refresh this chat’s decisions")).toBeNull();
+    });
+
+    it("keeps an unanswered one waiting when its answer is refused", async () => {
+      const { preview, full } = chat(4);
+      const answerArgs = `session answer --session-ref ${sessionRef(1)} Q-4 continue`;
+      const cli = fakeCli({
+        attention: preview, [FULL]: full, [answerArgs]: fail("failed", "locked"),
+        [`session show --session-ref ${sessionRef(1)}`]: { lines: [doc(sessionDetail(1, [1, 2, 3, 4].map((n) => item(1, n))))] },
+      });
+      renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+      fireEvent.click(await more(1));
+      await waitFor(() => expect(rows()).toHaveLength(4));
+      fireEvent.click(screen.getByRole("button", { name: /^Review change 1-4/ }));
+      const allow = screen.getByRole<HTMLButtonElement>("button", { name: /^Allow .*Review change 1-4/ });
+      fireEvent.click(allow);
+      await waitFor(() => expect(calls(cli).filter((args) => args === FULL)).toHaveLength(2));
+      await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Allow .*Review change 1-4/ }).disabled).toBe(false));
+      expect(rows()).toHaveLength(4);
+      expect(screen.queryByText(/Already resolved/)).toBeNull();
+    });
   });
 
   it("groups each decision under its project, names the agent and goal, opens its session, and keeps Keep blocked as the default answer", async () => {
@@ -289,6 +479,55 @@ describe("Attention", () => {
     // One reread of the waiting list (which the sidebar badge shares), and the answer is never replayed.
     expect(cli.argsOf().filter((args) => args === "attention").length).toBe(2);
     expect(cli.argsOf().filter((args) => args === answerArgs).length).toBe(1);
+  });
+
+  describe("focus after an answer", () => {
+    const key = (n: number) => `${sessionRef(n)}:Q-1`;
+    const focused = () => (document.activeElement as HTMLElement | null)?.dataset.decisionId;
+    const press = (button: HTMLElement) => { button.focus(); fireEvent.click(button); };
+    const lists = (...left: number[][]) => left.map((ns) => ({ lines: [doc({ ...attention(ns.map((n) => group(n))), total_groups: ns.length, total_items: ns.length, page: pageInfo(ns.length, 1, 5) })] }));
+    const show = (answers: string[], ...left: number[][]) => {
+      const cli = fakeCli({
+        "attention": lists(...left),
+        "status --summary": { lines: [doc(STATUS)] },
+        ...Object.fromEntries(left[0]!.map((n) => [`session show --session-ref ${sessionRef(n)}`, { lines: [doc(sessionDetail(n))] }])),
+        ...Object.fromEntries(answers.map((args) => [`session answer --session-ref ${args}`, { lines: [ev("result", { ok: true })] }])),
+      });
+      renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
+      return cli;
+    };
+
+    // Codex, then Claude Code.
+    it.each([[2, "Allow one retry", "continue"], [3, "Keep blocked", "stop"]] as const)("moves to the next request itself after %s: %s", async (n, answer, verdict) => {
+      show([`${sessionRef(n)} Q-1 ${verdict}`], [n, 4], [4]);
+      press(await screen.findByRole("button", { name: `${answer}: Review change ${n}-1` }));
+      await waitFor(() => expect(focused()).toBe(key(4)));
+      expect(document.activeElement?.getAttribute("aria-expanded")).not.toBeNull();
+      expect(await screen.findByText(verdict === "stop" ? /^Kept blocked\./ : /^Allowed once\./)).toBeTruthy();
+    });
+
+    it("moves to the result message after the last request", async () => {
+      show([`${sessionRef(2)} Q-1 stop`], [2], []);
+      press(await screen.findByRole("button", { name: "Keep blocked: Review change 2-1" }));
+      await waitFor(() => expect(document.activeElement?.textContent).toContain("Kept blocked. Codex was told not to do this."));
+      expect(document.activeElement?.getAttribute("role")).toBe("status");
+    });
+
+    it("stays where the person moved it meanwhile, and does not come to someone who was elsewhere", async () => {
+      const cli = show([`${sessionRef(2)} Q-1 stop`, `${sessionRef(4)} Q-1 stop`], [2, 4, 6], [4, 6], [6]);
+      const release = cli.hold(`session answer --session-ref ${sessionRef(2)} Q-1 stop`);
+      press(await screen.findByRole("button", { name: "Keep blocked: Review change 2-1" }));
+      const tab = screen.getByRole("tab", { name: /^Waiting/ });
+      tab.focus();
+      release();
+      await waitFor(() => expect(screen.queryByText("Review change 2-1")).toBeNull());
+      await screen.findByText(/^Kept blocked\./);
+      expect(document.activeElement).toBe(tab);
+      tab.blur();
+      fireEvent.click(await screen.findByRole("button", { name: "Keep blocked: Review change 4-1" }));
+      await waitFor(() => expect(screen.queryByText("Review change 4-1")).toBeNull());
+      expect(document.activeElement).toBe(document.body);
+    });
   });
 
   it("says where and when an answer was given from the CLI's already_resolved error, when the history has no actor", async () => {
@@ -719,8 +958,12 @@ describe("Attention: goal drift", () => {
     renderWith(<Attention onOpen={vi.fn()} onReconcile={vi.fn()} />, cli);
     const card = await screen.findByRole("region", { name: "project-1" });
     const before = cli.argsOf().length;
-    fireEvent.click(within(card).getByRole("button", { name: /^Keep blocked/ }));
+    const keep = within(card).getByRole("button", { name: /^Keep blocked/ });
+    keep.focus();
+    fireEvent.click(keep);
     expect(await screen.findByText(/^Kept blocked\. .+ can’t do this unless you allow it\.$/)).toBeTruthy();
+    // It is the only one, and still waiting: focus stays on it.
+    expect(within(card).getByRole("button", { expanded: false })).toBe(document.activeElement);
     expect(cli.argsOf().length).toBe(before);
     expect(within(card).queryByRole("button", { name: /Allow one retry/ })).toBeNull();
   });

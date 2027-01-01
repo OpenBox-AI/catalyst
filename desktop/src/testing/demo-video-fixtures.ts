@@ -471,6 +471,13 @@ function demoLines(args: string[], stdin: string | undefined): string | undefine
   if (key === "finops summary --query-stdin") return finopsSummaryDemo(stdin);
   if (args[0] === "git-hooks" && args[1] === "status" && args[2] === "--repo" && args[3]) return gitHooks(args[3], args[4] === "--provider" ? args[5] : undefined);
   if (key.startsWith("attention --provider ")) return attention;
+  if (key.startsWith("attention --session-ref ")) {
+    const groups = attentionGroups.filter((group) => key.endsWith(group.session_ref)).map((group) => ({
+      ...group, remaining_items: 0,
+      items: [...group.items, ...Array.from({ length: group.remaining_items }, (_, n) => ({ ...group.items[0]!, id: `${group.items[0]!.id}-more-${n}` }))],
+    }));
+    return line({ as_of: AS_OF, provider_counts: {}, total_groups: groups.length, total_items: groups[0]?.item_count ?? 0, groups, page: page(groups.length, 5) });
+  }
   if (key.startsWith("rules show --local --repo ") && args.length === 5) return rulesFor(args[4]!);
   if (args[0] === "activity" && !args.includes("--page")) return activity(args);
   if (args[0] === "today" && !args.includes("--page")) return today;

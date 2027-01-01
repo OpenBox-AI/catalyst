@@ -491,6 +491,21 @@ func TestTimelineEvidenceFreshRawSharesAttribution(t *testing.T) {
 	if _, err = f.db.ReadEvidence(ctx, f.src.TraceDir, timelineTestScope, s.Encoded, "../../outside"); TimelineErrorCode(err) != "evidence_not_found" {
 		t.Fatal(err)
 	}
+	// Together they are the same records, without the ones it does not hold.
+	names := []string{"../../outside"}
+	for _, row := range s.Rows {
+		names = append(names, row.EvidenceID)
+	}
+	together, err := f.db.ReadEvidenceRows(ctx, f.src.TraceDir, timelineTestScope, s.Encoded, names)
+	if err != nil || len(together) != len(s.Rows) {
+		t.Fatalf("read together: %d of %d records, %v", len(together), len(s.Rows), err)
+	}
+	for i, row := range together {
+		alone, err := f.db.ReadEvidence(ctx, f.src.TraceDir, timelineTestScope, s.Encoded, s.Rows[i].EvidenceID)
+		if err != nil || row.EvidenceID != alone.EvidenceID || !reflect.DeepEqual(row.Record, alone.Record) {
+			t.Fatalf("record %d differs when read together: %v", i, err)
+		}
+	}
 }
 
 func TestTimelineEvidenceWeakAliasesNeverEstablishScope(t *testing.T) {

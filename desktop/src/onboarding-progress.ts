@@ -39,8 +39,34 @@ export function markOnboardingComplete(mode: OnboardingMode) {
   window.localStorage.removeItem(LEGACY_KEY);
 }
 
+const FINISHED_KEY = "openbox.onboarding.finished-at";
+
+/** When this setup turned Catalyst on, in milliseconds: now, the first time it is asked. It is kept, so
+ *  the app reopened on setup's last screen still tells an action after setup from earlier history. */
+export function setupFinishedAt(): number {
+  const now = Date.now();
+  try {
+    const saved = Number(window.localStorage.getItem(FINISHED_KEY));
+    if (saved > 0 && saved <= now) return saved;
+    window.localStorage.setItem(FINISHED_KEY, String(now));
+  } catch {
+    // Storage that can't be used: the time holds while this screen is open.
+  }
+  return now;
+}
+
+/** A setup that starts has not finished. */
+export function forgetSetupFinished() {
+  try {
+    window.localStorage.removeItem(FINISHED_KEY);
+  } catch {
+    // Nothing was kept.
+  }
+}
+
 /** Forgets the finished setup, so setup runs again. */
 export function clearOnboardingProgress() {
+  forgetSetupFinished();
   window.localStorage.removeItem(STORAGE_KEY);
   window.localStorage.removeItem(LEGACY_KEY);
 }

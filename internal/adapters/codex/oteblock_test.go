@@ -3,6 +3,7 @@ package codex
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -319,5 +320,247 @@ func TestWriteOtelRerunIsByteIdempotentOnAHandFormattedFile(t *testing.T) {
 	}
 	if string(first) != string(second) {
 		t.Fatalf("re-running WriteOtel on a hand-formatted file changed it:\n--- first ---\n%s\n--- second ---\n%s", first, second)
+	}
+}
+
+// Codex and its app rewrite config.toml. The markers can be gone, or end up
+// around tables that are not OpenBox's. Neither may break the file or lose
+// anything in it, and a second write changes nothing.
+func TestOtelSurvivesAFileAnotherProgramRewrote(t *testing.T) {
+	const old = "[otel]\nenvironment = 'openbox-shift-left'\nlog_user_prompt = false\n\n[otel.exporter.otlp-http]\nendpoint = \"http://127.0.0.1:1/v1/logs\"\nprotocol = \"binary\"\n"
+	const project = "# trusted\n[projects.\"/home/dev/a\"]\ntrust_level = \"trusted\"\n"
+	for name, seed := range map[string]string{
+		"markers gone, at the end":    "model = \"o3\"\n\n" + old,
+		"markers gone, in the middle": "model = \"o3\"\n\n" + old + "\n" + project,
+		"no newline at the end":       "model = \"o3\"\n\n" + strings.TrimSuffix(old, "\n"),
+		"end marker after a project":  "model = \"o3\"\n\n" + otelBeginMarker + "\n" + old + "\n" + project + otelEndMarker + "\n",
+		"only the begin marker":       "model = \"o3\"\n\n" + otelBeginMarker + "\n" + old + "\n" + project,
+		"tables apart":                "[otel]\nenvironment = \"openbox-shift-left\"\n\n" + project + "\n[otel.exporter.otlp-http]\nendpoint = \"http://127.0.0.1:1/v1/logs\"\n",
+		"Windows line ends":           strings.ReplaceAll("model = \"o3\"\n\n"+old+"\n"+project, "\n", "\r\n"),
+		"an array that looks like us": "notes = \"\"\"\n[otel]\n\"\"\"\n\n" + old,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := WriteOtel(path, testEndpoint); err != nil {
+				t.Fatal(err)
+			}
+			first, _ := os.ReadFile(path)
+			if !onlyOwnOtelChanged([]byte(seed), first, true, nil) || strings.Contains(string(first), "127.0.0.1:1/") {
+				t.Fatalf("the settings were not replaced cleanly:\n%s", first)
+			}
+			if strings.Contains(seed, "# trusted") && !strings.Contains(string(first), "# trusted") {
+				t.Fatalf("a comment was lost:\n%s", first)
+			}
+			if err := WriteOtel(path, testEndpoint); err != nil {
+				t.Fatal(err)
+			}
+			if second, _ := os.ReadFile(path); string(second) != string(first) {
+				t.Fatalf("a second write changed the file:\n%s", second)
+			}
+			// Uninstall handles the rewritten file as well.
+			if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if removed, err := RemoveOtel(path); err != nil || !removed {
+				t.Fatalf("RemoveOtel = %v, %v", removed, err)
+			}
+			if out, _ := os.ReadFile(path); !onlyOwnOtelChanged([]byte(seed), out, false, nil) {
+				t.Fatalf("removal changed something else:\n%s", out)
+			}
+		})
+	}
+}
+
+// A form that cannot be cut out on its own is refused and left as it was.
+func TestOtelRefusesATableWithoutItsOwnHeader(t *testing.T) {
+	for _, seed := range []string{
+		"otel = { environment = \"openbox-shift-left\" }\nmodel = \"o3\"\n",
+		"otel.environment = \"openbox-shift-left\"\nmodel = \"o3\"\n",
+	} {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteOtel(path, testEndpoint); err == nil {
+			t.Errorf("WriteOtel accepted %q", seed)
+		}
+		if _, err := RemoveOtel(path); err == nil {
+			t.Errorf("RemoveOtel accepted %q", seed)
+		}
+		if raw, _ := os.ReadFile(path); string(raw) != seed {
+			t.Errorf("the refused file changed:\n%s", raw)
+		}
+	}
+}
+
+// The damage earlier versions left: our table twice, the first without its
+// markers. Setting up Codex again repairs it, and repairs nothing else.
+func TestWriteOtelRepairsItsOwnRepeatedTable(t *testing.T) {
+	const ours = "[otel]\nenvironment = \"openbox-shift-left\"\n\n[otel.exporter.otlp-http]\nendpoint = \"http://127.0.0.1:1/v1/logs\"\n"
+	const others = "model = \"o3\"\n\n[history]\npersistence = \"save-all\"\n"
+	write := func(seed string) (string, error) {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := WriteOtel(path, testEndpoint)
+		raw, _ := os.ReadFile(path)
+		return string(raw), err
+	}
+	got, err := write(others + "\n" + ours + "\n" + otelBeginMarker + "\n" + ours + otelEndMarker + "\n")
+	if err != nil || !onlyOwnOtelChanged([]byte(others), []byte(got), true, nil) || strings.Count(got, "[otel]\n") != 1 {
+		t.Fatalf("not repaired (%v):\n%s", err, got)
+	}
+	for name, seed := range map[string]string{
+		"a foreign table": others + "\n[otel]\nenvironment = \"mine\"\n\n" + ours,
+		"another error":   "model = \n\n" + ours + "\n" + ours,
+	} {
+		if got, err := write(seed); err == nil || got != seed {
+			t.Errorf("%s: changed or accepted (%v):\n%s", name, err, got)
+		}
+	}
+}
+
+// Settings somebody else put in the same table, such as an exporter for
+// traces, are kept by an install, a repair, a removal and a resume.
+func TestOtelKeepsWhatSomebodyElseSetInItsTable(t *testing.T) {
+	const ours = "[otel]\nenvironment = \"openbox-shift-left\"\nlog_user_prompt = false\n\n[otel.exporter.otlp-http]\nendpoint = \"http://127.0.0.1:1/v1/logs\"\nprotocol = \"binary\"\n"
+	const trace = "\n[otel.trace_exporter.otlp-http]\nendpoint = \"https://traces.example/v1\"\n"
+	extra := map[string]any{"trace_exporter": map[string]any{"otlp-http": map[string]any{"endpoint": "https://traces.example/v1"}}}
+	const others = "model = \"o3\"\n"
+	for name, seed := range map[string]string{
+		"marked":   others + "\n" + otelBeginMarker + "\n" + ours + trace + otelEndMarker + "\n",
+		"unmarked": others + "\n" + ours + trace,
+		"repeated": others + "\n" + ours + trace + "\n" + otelBeginMarker + "\n" + ours + otelEndMarker + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			put := func() {
+				if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			put()
+			if err := WriteOtel(path, testEndpoint); err != nil {
+				t.Fatal(err)
+			}
+			installed, _ := os.ReadFile(path)
+			if !onlyOwnOtelChanged([]byte(others), installed, true, extra) {
+				t.Fatalf("install lost something:\n%s", installed)
+			}
+			if removed, err := RemoveOtel(path); err != nil || !removed {
+				t.Fatalf("RemoveOtel = %v, %v", removed, err)
+			}
+			paused, _ := os.ReadFile(path)
+			if !onlyOwnOtelChanged([]byte(others), paused, false, extra) {
+				t.Fatalf("removal lost something:\n%s", paused)
+			}
+			resumed, conflict, ok := MergePausedOtel(installed, paused, paused)
+			if !ok || conflict || !onlyOwnOtelChanged([]byte(others), resumed, true, extra) {
+				t.Fatalf("resume: conflict=%v ok=%v\n%s", conflict, ok, resumed)
+			}
+			put()
+			if removed, err := RemoveOtel(path); err != nil || !removed {
+				t.Fatalf("RemoveOtel on the seed = %v, %v", removed, err)
+			}
+		})
+	}
+}
+
+// An app update repairs the damage without a step from the developer, keeps
+// the address, and touches no other file.
+func TestRepairOtelOnlyUndoesItsOwnDamage(t *testing.T) {
+	table := func(port string) string {
+		return "[otel]\nenvironment = \"openbox-shift-left\"\n\n[otel.exporter.otlp-http]\nendpoint = \"http://127.0.0.1:" + port + "/v1/logs\"\n"
+	}
+	const others = "model = \"o3\"\n\n"
+	for _, tc := range []struct {
+		name, seed string
+		repaired   bool
+	}{
+		{"repeated", others + table("1") + "\n" + otelBeginMarker + "\n" + table("2") + otelEndMarker + "\n", true},
+		{"healthy", others + table("1"), false},
+		{"another error", "model = \n" + table("1") + "\n" + table("2"), false},
+		{"absent", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if tc.seed != "" {
+				if err := os.WriteFile(path, []byte(tc.seed), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := NeedsOtelRepair(path); got != tc.repaired {
+				t.Fatalf("NeedsOtelRepair = %v", got)
+			}
+			if got, err := RepairOtel(path); err != nil || got != tc.repaired {
+				t.Fatalf("RepairOtel = %v, %v", got, err)
+			}
+			raw, _ := os.ReadFile(path)
+			if !tc.repaired && string(raw) != tc.seed {
+				t.Fatalf("changed:\n%s", raw)
+			}
+			if tc.repaired && (!strings.Contains(string(raw), "127.0.0.1:2/") || !onlyOwnOtelChanged([]byte(others), raw, true, nil) || !HasOwnedOtel(path)) {
+				t.Fatalf("not repaired:\n%s", raw)
+			}
+		})
+	}
+}
+
+// Uninstall sees and cleans a damaged file too.
+func TestRemoveOtelCleansItsOwnRepeatedTable(t *testing.T) {
+	const ours = "[otel]\nenvironment = \"openbox-shift-left\"\n"
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("model = \"o3\"\n\n"+ours+"\n"+ours), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !HasOwnedOtel(path) {
+		t.Fatal("the damaged file is not seen as ours")
+	}
+	if removed, err := RemoveOtel(path); err != nil || !removed {
+		t.Fatalf("RemoveOtel = %v, %v", removed, err)
+	}
+	if raw, _ := os.ReadFile(path); !onlyOwnOtelChanged([]byte("model = \"o3\"\n"), raw, false, nil) {
+		t.Fatalf("not clean:\n%s", raw)
+	}
+}
+
+// A pause that 0.3.4 or 0.4.0-rc.1 began took out the whole marked region.
+// It still resumes when config.toml changed meanwhile, and brings back what
+// others had put between the markers.
+func TestResumeOfAPauseAnEarlierVersionBegan(t *testing.T) {
+	const ours = "[otel]\nenvironment = \"openbox-shift-left\"\nlog_user_prompt = false\n\n[otel.exporter.otlp-http]\nendpoint = \"http://127.0.0.1:1/v1/logs\"\n"
+	const head = "model = \"o3\"\n"
+	const current = "model = \"o4\"\n"
+	for name, other := range map[string]string{
+		"a project":      "\n[projects.\"/home/dev/a\"]\ntrust_level = \"trusted\"\n",
+		"an own setting": "\n[otel.trace_exporter.otlp-http]\nendpoint = \"https://traces.example/v1\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := head + "\n" + otelBeginMarker + "\n" + ours + other + otelEndMarker + "\n"
+			got, conflict, ok := MergePausedOtel([]byte(before), []byte(head), []byte(current))
+			if !ok || conflict {
+				t.Fatalf("conflict=%v ok=%v", conflict, ok)
+			}
+			want, err := decodeTOMLDoc([]byte(current+"\n"+ours+other), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if doc, err := decodeTOMLDoc(got, ""); err != nil || !reflect.DeepEqual(doc, want) {
+				t.Fatalf("resume lost something (%v):\n%s", err, got)
+			}
+			if again, conflict, ok := MergePausedOtel([]byte(before), []byte(head), got); !ok || conflict || string(again) != string(got) {
+				t.Fatalf("a second resume: conflict=%v ok=%v\n%s", conflict, ok, again)
+			}
+		})
+	}
+	// The same project was trusted again during the pause: refused, not broken.
+	project := "\n[projects.\"/home/dev/a\"]\ntrust_level = \"trusted\"\n"
+	before := head + "\n" + otelBeginMarker + "\n" + ours + project + otelEndMarker + "\n"
+	if got, _, ok := MergePausedOtel([]byte(before), []byte(head), []byte(head+project)); ok {
+		t.Fatalf("wrote a table twice:\n%s", got)
 	}
 }

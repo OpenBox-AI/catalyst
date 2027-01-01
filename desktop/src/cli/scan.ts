@@ -96,6 +96,10 @@ export interface ScanDoc extends Versioned {
   };
   findings: ScanFinding[];
   skips: ScanSkip[];
+  /** What this check never reads, for each installed agent; it leaves the check complete. Absent from an older CLI, which counts these as skipped. */
+  not_covered?: { provider: ScanProviderName; surface: string }[];
+  /** The kinds of item something was missed for; absent from an older CLI. */
+  incomplete_kinds?: ArtifactKind[];
   checker_advice?: { provider: ScanProviderName; status: typeof CHECKER_ADVICE[number]; reviewed?: number }[];
 }
 
@@ -223,6 +227,11 @@ export function isScan(value: unknown): value is ScanDoc {
     !Array.isArray(skips) || skips.length > limits.skip_details ||
     !skips.every((row) => skip(row, roots)) || summary.skipped - summary.skips_omitted !== skips.length) return false;
 
+  const { not_covered: notCovered, incomplete_kinds: incompleteKinds } = value;
+  if (notCovered !== undefined && (!Array.isArray(notCovered) || notCovered.length > 64 ||
+    !notCovered.every((row) => object(row) && isScanProviderName(row.provider) && boundedText(row.surface, 128)))) return false;
+  if (incompleteKinds !== undefined && (!Array.isArray(incompleteKinds) || !incompleteKinds.every((kind) => oneOf(kind, ARTIFACT_KINDS)))) return false;
+
   const partial = summary.skipped > 0 || summary.truncated > 0 || summary.unavailable > 0 ||
     summary.findings_omitted > 0 || summary.skips_omitted > 0 || summary.strings_truncated > 0 ||
     (summary.unknown_severities ?? 0) > 0 ||
@@ -231,5 +240,5 @@ export function isScan(value: unknown): value is ScanDoc {
   return outcome === "complete" && scope.coverage === (summary.scanned > 0 ? "complete" : "none") &&
     summary.discovered === summary.scanned &&
     providers.every((p) => !p.evidence_unknown && p.discovered === p.scanned) &&
-    findings.every((row) => !row.truncated && !row.unavailable);
+    findings.every((row) => !row.truncated && !row.unavailable) && !incompleteKinds?.length;
 }

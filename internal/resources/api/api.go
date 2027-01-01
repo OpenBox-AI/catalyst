@@ -152,6 +152,7 @@ type AcquireResp struct {
 	Lease   *model.Lease `json:"lease,omitempty"`
 	Reused  bool         `json:"reused,omitempty"`
 	Queue   int          `json:"queue,omitempty"` // position when refused and queued; 0 when not queued
+	Note    string       `json:"note,omitempty"`  // what a restored program was started without
 }
 
 type ClaimResp struct {

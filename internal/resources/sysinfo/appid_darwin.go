@@ -17,9 +17,13 @@ import (
 
 // The OpenBox app talks to the daemon through the openbox CLI bundled in it
 // (Contents/MacOS/openbox), which it runs as a child process.
-const (
-	appMain   = "/Contents/MacOS/openbox-desktop"
-	appHelper = "/Contents/MacOS/openbox"
+const appHelper = "/Contents/MacOS/openbox"
+
+// The app's main executable and the installed bundles that hold it. The Rune
+// package names its own (runeapp_darwin.go).
+var (
+	appMain       = "/Contents/MacOS/openbox-desktop"
+	installedApps = []string{"/Applications/Catalyst.app", "/Applications/OpenBox.app"}
 )
 
 // AppCaller reports whether pid is the OpenBox app: the openbox CLI of a trusted OpenBox.app,
@@ -74,7 +78,7 @@ var liveExe = func(pid int) (path string, ppid int, ok bool) {
 // OpenBox.app (the same app under its former name, which an in-place update keeps), and the one
 // this daemon runs from, if it runs from one. Each must still be signed by this daemon's team.
 var appBundles = sync.OnceValue(func() []string {
-	out := []string{"/Applications/Catalyst.app", "/Applications/OpenBox.app"}
+	out := slices.Clone(installedApps)
 	if exe, err := os.Executable(); err == nil {
 		if real, err := filepath.EvalSymlinks(exe); err == nil {
 			exe = real

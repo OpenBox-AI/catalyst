@@ -16,7 +16,7 @@ export function versionLine(version: string | null): string {
 /** Catalyst → About Catalyst: the app icon, its name and version. The version lives here, not in Settings. */
 export default function AboutWindow({ version, onClose }: { version: string | null; onClose: () => void }) {
   return (
-    <Modal label="About Catalyst" actions={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+    <Modal label="About Catalyst" onClose={onClose} actions={<Button variant="secondary" onClick={onClose}>Close</Button>}>
       <div className="flex flex-col items-center gap-2 text-center">
         <AppIcon size={64} />
         <h2 className="font-heading text-lg font-semibold text-foreground">Catalyst</h2>

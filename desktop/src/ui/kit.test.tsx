@@ -339,6 +339,28 @@ describe("Modal", () => {
     expect(document.querySelector('[data-slot="dialog-footer"]')).toBeNull();
   });
 
+  it("gives focus back when it closes: to what opened it, or to the page's title when that is gone", async () => {
+    function Page({ menu }: { menu?: boolean }) {
+      const [open, setOpen] = useState(false);
+      return <>
+        <h1 tabIndex={-1}>Rules</h1>
+        {!(menu && open) && <button onClick={() => setOpen(true)}>Open</button>}
+        {open && <Modal label="About" onClose={() => setOpen(false)}><button>Close</button></Modal>}
+      </>;
+    }
+    // A dialog gives focus back a task after it goes: let the last test's do so first.
+    await new Promise((done) => setTimeout(done));
+    for (const menu of [false, true]) {
+      const { unmount } = render(<Page menu={menu} />);
+      const opener = screen.getByRole("button", { name: "Open" });
+      opener.focus();
+      fireEvent.click(opener);
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      await waitFor(() => expect(document.activeElement).toBe(menu ? screen.getByRole("heading", { name: "Rules" }) : opener));
+      unmount();
+    }
+  });
+
   it("is not dismissed by Escape: the screen owns closing it", () => {
     render(<Modal label="Review the change" wide><button>Keep</button></Modal>);
     fireEvent.keyDown(screen.getByRole("button", { name: "Keep" }), { key: "Escape" });

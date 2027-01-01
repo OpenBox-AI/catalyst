@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"strings"
@@ -65,20 +66,31 @@ func (r *jobInput) Read(p []byte) (int, error) {
 
 func (c *hookChildren) join(pid uint32) error {
 	process, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		// No process has this ID any more: the command ended before its input
+		// was read, and exec.Cmd has let go of it. See below.
+		return nil
+	}
 	if err != nil {
-		return err
+		return fmt.Errorf("open: %w", err)
 	}
 	defer windows.CloseHandle(process)
 	if err = windows.AssignProcessToJobObject(c.job, process); err == nil {
 		return nil
 	}
 	// A command that never reads its input, such as a listing, can be done
-	// already. It starts no worker.
-	if state, waitErr := windows.WaitForSingleObject(process, 0); waitErr == nil && state == windows.WAIT_OBJECT_0 {
+	// already. It starts no worker. Windows refuses the job from the moment
+	// such a command begins to exit, a little before its handle is signaled.
+	// A command still waiting for its input does not exit here, because its
+	// input is held back until join returns, so it is reported.
+	if state, waitErr := windows.WaitForSingleObject(process, uint32(exitingWait/time.Millisecond)); waitErr == nil && state == windows.WAIT_OBJECT_0 {
 		return nil
 	}
-	return err
+	return fmt.Errorf("assign to job: %w", err)
 }
+
+// exitingWait is how long join lets a command that has begun to exit finish.
+const exitingWait = 10 * time.Second
 
 // JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
 type jobAccounting struct {

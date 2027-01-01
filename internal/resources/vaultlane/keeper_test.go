@@ -388,6 +388,45 @@ func TestEndsWithSessionAndRevoke(t *testing.T) {
 	}
 }
 
+// A chat's end ends what its process was given and what it still waits for, under any name the
+// requests used, and nothing of another process.
+func TestSessionEndCoversTheProcess(t *testing.T) {
+	second := loginAcct
+	second.Name = "second"
+	h := newHarness(t, loginAcct, second)
+	for _, name := range []string{"claude", "codex", "muse"} {
+		first := agent(name)
+		first.Agent, first.Session = name, name+":77"
+		hook := first
+		hook.Session += ":chat"
+		other := agent("o" + name)
+		g := h.grantFor(first, api.Req{Account: loginAcct.Name}, map[string]string{"password": "p"})
+		kept := h.grantFor(other, api.Req{Account: loginAcct.Name}, map[string]string{"password": "p"})
+		waiting, _ := h.ask(first, api.Req{Account: second.Name})
+		if want := model.AgentName(name) + " session " + name + ":77 wants "; !strings.HasPrefix(waiting.What, want) {
+			t.Errorf("the request is %q, want %q", waiting.What, want)
+		}
+		if out, err := h.do(hook, "/vault/session_end", api.Req{}); err != nil || out.(*api.CountResp).N != 1 {
+			t.Fatalf("%s: session end: %v %+v", name, err, out)
+		}
+		if h.grant(g.Grant.ID).Ended == nil || h.grant(kept.Grant.ID).Ended != nil {
+			t.Errorf("%s: ended the wrong grants", name)
+		}
+		if n := h.liveCount(); n != 1 {
+			t.Errorf("%s: %d credentials in memory, want the other process's", name, n)
+		}
+		if err := h.answer(waiting, true, map[string]string{"password": "p"}); err != nil || h.approval(waiting.ID).State != "failed" {
+			t.Errorf("%s: a request of the ended chat was answered: %v %s", name, err, h.approval(waiting.ID).State)
+		}
+		if again, _ := h.ask(first, api.Req{Account: second.Name}); again == nil || again.ID == waiting.ID {
+			t.Errorf("%s: the next chat got no request of its own", name)
+		}
+		if _, err := h.do(other, "/vault/session_end", api.Req{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestHistoryLimitKeepsActiveGrantsRevocable(t *testing.T) {
 	h := newHarness(t, loginAcct)
 	for i := 0; i <= keepGrants; i++ {

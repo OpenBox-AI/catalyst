@@ -346,6 +346,13 @@ func WriteCodexOtel(path, endpoint string) error { return codex.WriteOtel(path, 
 // block (or none at all) is left untouched.
 func RemoveCodexOtel(path string) (bool, error) { return codex.RemoveOtel(path) }
 
+// NeedsCodexOtelRepair reports a config.toml Codex cannot read because an
+// earlier OpenBox version left its own [otel] block in it twice.
+func NeedsCodexOtelRepair(path string) bool { return codex.NeedsOtelRepair(path) }
+
+// RepairCodexOtel undoes exactly that and nothing else.
+func RepairCodexOtel(path string) (bool, error) { return codex.RepairOtel(path) }
+
 // MergePausedCodexOtel restores Codex's owned block while preserving foreign bytes.
 func MergePausedCodexOtel(before, after, current []byte) ([]byte, bool, bool) {
 	return codex.MergePausedOtel(before, after, current)

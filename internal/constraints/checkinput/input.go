@@ -1,8 +1,7 @@
 // Package checkinput builds the one documented input every exact check (a
 // CEL expression) is evaluated over: the action a tool call takes, the
 // session it belongs to and the repository. See README.md for every field.
-// The input is built and evaluated on the Mac only; nothing in it leaves the
-// machine.
+// The input is built and evaluated locally.
 package checkinput
 
 import (
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/check"
 )
 
 // Version is the input's version; a lock entry records the version its
@@ -129,9 +129,10 @@ func Build(p Params) Input {
 	in.Action.Tool = p.Tool
 	in.Action.Changes = make([]Change, 0, len(p.Changes))
 	for _, fc := range p.Changes {
+		removed, added := fc.ChangedLines()
 		in.Action.Changes = append(in.Action.Changes, Change{
 			Path: rel(p.RepoRoot, fc.CanonicalPath, fc.Path), OldPath: rel(p.RepoRoot, fc.OldCanonicalPath, fc.OldPath),
-			Op: fc.Op, Added: lines(fc.Added), Removed: lines(fc.Removed), Coverage: fc.Coverage,
+			Op: fc.Op, Added: lines(added), Removed: lines(removed), Coverage: fc.Coverage,
 		})
 	}
 	in.Action.Kind = Kind(p.Tool, len(p.Changes) > 0)
@@ -157,9 +158,15 @@ func Build(p Params) Input {
 // Kind classifies a tool: a call that changes files is a change, a shell
 // command is a command, and the rest are reads, searches or fetches.
 func Kind(tool string, hasChanges bool) string {
+	switch check.KindOf(tool) {
+	case check.KindShell, check.KindPowerShell:
+		// Codex's local_shell sends an argument list. Build reads no command from
+		// one, so its changes, not the command, are what a rule can see.
+		if tool != "local_shell" {
+			return KindCommand
+		}
+	}
 	switch tool {
-	case "Bash", "bash", "shell", "exec_command":
-		return KindCommand
 	case "Grep", "Glob", "LS":
 		return KindSearch
 	case "WebFetch", "WebSearch":

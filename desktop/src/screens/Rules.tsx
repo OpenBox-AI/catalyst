@@ -387,7 +387,7 @@ export default function Rules() {
               </Button>
             )}
             <Button size="sm" variant="link" disabled={compilation.running} onClick={() => edit(r, true)}>Recheck</Button>
-            <Button size="sm" variant="link" className="text-destructive" onClick={() => askDelete(r)}>Delete</Button>
+            <Button size="sm" variant="link" className="text-tint-error-foreground" onClick={() => askDelete(r)}>Delete</Button>
             <Switch aria-label="On" checked={r.status !== "disabled"} disabled={change.busy} onCheckedChange={(on) => void setOn(r, on)} />
           </>
         )}

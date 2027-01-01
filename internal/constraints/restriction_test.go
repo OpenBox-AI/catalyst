@@ -94,3 +94,66 @@ func TestExtractionSplitsAFoldedRestriction(t *testing.T) {
 		t.Fatalf("constraints = %q, want %q", got, want)
 	}
 }
+
+const (
+	scoutWork  = "Any work for new features or bug fixes must scout to understand the current architecture and codebase before implementing so that the work will be built on top and extending from the current code, not creating new implementations."
+	scoutLimit = "DO NOT try to save any legacy code and logic by adding if/else."
+)
+
+func TestSplitMixedRule(t *testing.T) {
+	for _, tc := range []struct{ text, work, limit string }{
+		{scoutWork + " " + scoutLimit, scoutWork, scoutLimit},
+		{"Never commit secrets. Plan each change first.", "Plan each change first.", "Never commit secrets."},
+		{"Plan first. Don’t keep dead code. Don't add flags", "Plan first.", "Don’t keep dead code. Don't add flags"},
+	} {
+		if work, limit, ok := SplitMixedRule(tc.text); !ok || work != tc.work || limit != tc.limit {
+			t.Errorf("%q split into %q and %q (%t)", tc.text, work, limit, ok)
+		}
+	}
+	for name, text := range map[string]string{
+		"only forbids":             "Never push to main. Do not force-push.",
+		"only a way of working":    "Scout the code first. Plan each change.",
+		"one sentence":             "Scout the code and never push to main",
+		"leans on the one before":  "Write a plan first. Do not skip it.",
+		"starts with a condition":  "Run the tests first. If they fail, do not merge.",
+		"another limit in the way": "Only edit files in web. Do not touch the API.",
+		"unless":                   "Ask first unless the change is small. Never push to main.",
+		"empty":                    "",
+		"a list":                   "Plan first. Never do the following:\n- push to main\n- delete migrations",
+		"a list in one line":       "Plan first. Do not touch billing; auth; payments.",
+		"a wrapped line":           "Plan first. Do not keep legacy\ncode or old flags",
+		"an abbreviation":          "Plan first. Do not edit generated files, e.g. migrations.",
+		"leave untouched":          "Plan first. Leave the billing folder untouched. Do not add flags.",
+		"refrain":                  "Refrain from editing migrations. Do not add flags.",
+		"stop using":               "Stop using lodash. Do not add flags.",
+		"a bare not":               "Plan first, and be sure not to edit migrations. Do not add flags.",
+		"anything else":            "Edit the parser. Do not add anything else.",
+		"other colors":             "Follow the palette. Do not use other colors.",
+		"an exception after":       "Plan first. Do not commit secrets. Exceptions are test fixtures.",
+	} {
+		if work, limit, ok := SplitMixedRule(text); ok {
+			t.Errorf("%s: %q split into %q and %q", name, text, work, limit)
+		}
+	}
+}
+
+func TestForbidsOnlyChanges(t *testing.T) {
+	for limit, want := range map[string]bool{
+		scoutLimit:               true,
+		"Do not keep dead code.": true,
+		"Never commit secrets. Don't push to main.":   true,
+		"Never commit secrets. Do not print secrets.": false,
+		"Never read the customer exports.":            false,
+		"Do not use grep on generated files.":         false,
+		"Do not go into the secrets folder.":          false,
+		"Do not leak customer data.":                  false,
+		"Never copy customer data.":                   false,
+		"Do not explore outside the repository.":      false,
+		"Never edit or open the vault.":               false,
+		"Secrets are never allowed to be added.":      false,
+	} {
+		if got := ForbidsOnlyChanges(limit); got != want {
+			t.Errorf("%q: %t", limit, got)
+		}
+	}
+}

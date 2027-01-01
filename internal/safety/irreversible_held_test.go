@@ -109,6 +109,20 @@ func TestHeldLocalEffects(t *testing.T) {
 	}
 }
 
+func TestPowerShellDiscardsWork(t *testing.T) {
+	for command, want := range map[string]bool{
+		"& 'git.exe' reset --hard":        true,
+		"git status; git clean -fd":       true,
+		"Write-Output 'git reset --hard'": false,
+		"git clean -n":                    false,
+		"git reset $mode":                 false,
+	} {
+		if got := DiscardsWork("PowerShell", bash(command), t.TempDir(), ""); got != want {
+			t.Errorf("%q: discards work %v, want %v", command, got, want)
+		}
+	}
+}
+
 // A hard reset and a forced clean are read from the parsed command, in every
 // spelling. The same words as text, and the forms that lose nothing, are not
 // one of them, and neither is another Git command.

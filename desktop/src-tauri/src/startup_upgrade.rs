@@ -194,20 +194,21 @@ pub async fn reconcile_managed_engine(
     update: bool,
     recover: Option<bool>,
 ) -> Result<ManagedEngineStatus, String> {
-    setup::ensure_transfer_ready(&app)?;
+    let recover = recover.unwrap_or(false);
     let state = app.state::<StartupUpgrade>();
     let _serial = state
         .serial
         .try_lock()
         .map_err(|_| "Another Catalyst operation is in progress")?;
-    let _operation = setup::wait_interactive_exclusive_operation(&app).await?;
+    // Recovery replaces the approval key, and a Windows update replaces the
+    // approval service. Both need the setup gate alone.
+    let _operation = setup::wait_engine_operation(&app, recover || cfg!(windows)).await?;
     if state.closing.load(Ordering::SeqCst) || setup::recovery_pending(&app) {
         return Err("Finish the current Catalyst operation before updating protection.".into());
     }
     let mut status = inspect_managed_engine(&app)
         .await
         .unwrap_or_else(ManagedEngineStatus::blocked);
-    let recover = recover.unwrap_or(false);
     let needs_recovery = status.state == "recovery" && status.recovery_impact.is_some();
     let needs_update = matches!(status.state.as_str(), "available" | "recovery")
         && status.recovery_impact.is_none();

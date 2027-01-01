@@ -211,6 +211,13 @@ func (a *app) detachProtectionFiles(userHome, openboxHome string, s *protectionR
 	if hadPrevious {
 		return errors.New("OpenBox setup already owns this process")
 	}
+	if s.Surfaces == nil {
+		// Before the pause records the file: a resume can only merge into one
+		// that parses.
+		if _, err := providers.RepairCodexOtel(providers.CodexConfigTOMLPath()); err != nil {
+			return fmt.Errorf("repair Codex settings: %w", err)
+		}
+	}
 	if err := os.Setenv(setuptransaction.Env, dir); err != nil {
 		return err
 	}

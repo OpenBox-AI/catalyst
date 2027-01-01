@@ -30,13 +30,23 @@ func deliveredPrompts(reply string) map[string]string {
 		"task notification":           "<task-notification>\n<task-id>a5eb10d186febfbab</task-id>\n<status>completed</status>\n<result>" + reply + "</result>\n</task-notification>",
 		"side-session event": "<system-reminder>\nThe session you started finished a turn. It reported: \"" + reply + "\"\n</system-reminder>\n<system-reminder>\nLinked sessions now: impl (idle)\n</system-reminder>\n\n<side-sessions-event>" +
 			reply + "</side-sessions-event>",
+		"project coordinator relay":  "<coordinator-relay>\n  <relay from=\"coordinator\" session=\"s1\">\n    <cited author=\"user\">" + reply + "</cited>\n    <note>" + reply + "</note>\n  </relay>\n</coordinator-relay>",
+		"project background message": projectWake("peer", reply),
 	}
+}
+
+// projectWake is a person's message as a Claude project delivers it to a
+// thread. trust is "principal" when that person is speaking to the agent.
+func projectWake(trust, text string) string {
+	return "<wake reason=\"mention\" current-time=\"2026-12-30T10:37:01Z\">\n  <project id=\"chan_1\" type=\"project\">\n    <thread ts=\"cmsg_1\">\n      <message trigger=\"true\" from=\"human\" trust=\"" +
+		trust + "\" author=\"Dana\" id=\"cmsg_2\">" + text + "</message>\n    </thread>\n  </project>\n  <system-note>Sent from: Mac app</system-note>\n</wake>"
 }
 
 // Only the developer's typed prompt answers a drift question: a hand-back,
 // a peer's message, a task notification or a side-session event carrying
 // "Action N: Allow once" resolves nothing, and is not answered as too long.
-// The developer's own typed reply still works.
+// The developer's own typed reply still works, here as their message in a
+// Claude project thread.
 func TestOnlyATypedPromptAnswersADriftQuestion_Claude(t *testing.T) {
 	alignEnv(t)
 	const sid = "reply-binding"
@@ -75,7 +85,7 @@ func TestOnlyATypedPromptAnswersADriftQuestion_Claude(t *testing.T) {
 			t.Fatalf("%s: the held action ran after a delivered prompt: %s", name, out)
 		}
 	}
-	if out := send("typed", reply); !strings.Contains(out, "acknowledged for that exact call") {
+	if out := send("typed", projectWake("principal", reply)); !strings.Contains(out, "acknowledged for that exact call") {
 		t.Fatalf("the developer's typed reply was not taken: %s", out)
 	}
 	if out := runHookOut(t, "PreToolUse", edit("toolu_after_typed")); !strings.Contains(out, `"permissionDecision":"deny"`) {

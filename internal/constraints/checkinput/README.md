@@ -2,7 +2,7 @@
 
 Every exact check is one CEL expression evaluated over this input, built once per tool call by
 `checkinput.Build`. The expression is true when the call **breaks** the rule. The input is built and
-evaluated on the developer's Mac; nothing in it is sent anywhere.
+evaluated locally on the developer's computer.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -13,9 +13,9 @@ evaluated on the developer's Mac; nothing in it is sent anywhere.
 | `action.changes[].path` | string | repo-relative with `/` inside the repository; absolute outside it; `""` when unknown |
 | `action.changes[].old_path` | string | the previous path of a rename, same form; `""` otherwise |
 | `action.changes[].op` | string | `edit`, `write`, `delete` or `rename` |
-| `action.changes[].added` / `removed` | list of string | lines added and removed (at most 2000 lines of 4 KiB each) |
+| `action.changes[].added` / `removed` | list of string | lines added and removed (at most 2000 lines of 4 KiB each); a whole-file write lists only the lines that differ from the file on disk |
 | `action.changes[].coverage` | string | `full` (path and body known), `path_only`, `unavailable` (not even the path) |
-| `action.command` | string | the shell command of a `Bash` call (at most 8 KiB) |
+| `action.command` | string | the command of a shell call, including native `PowerShell` and `pwsh` (at most 8 KiB) |
 | `action.target` | string | the first changed path, the command, the URL or query, the search pattern, or the file read |
 | `session.history[]` | list | the session's earlier calls that ran, newest last, at most 200: `{tool, kind, target}`. A change has one entry per file. See [Earlier calls](#earlier-calls) |
 | `session.ticket_key` | string | the ticket the branch or prompts reference (`ABC-123`), or `""` |
@@ -32,10 +32,10 @@ evaluated on the developer's Mac; nothing in it is sent anywhere.
 - **From when.** The session keeps its calls from the first allowed call that a rule reading the history was
   active for. A call before that is not in the list.
 - **Gaps.** A check that needs a missing call is an error, never an answer. `exists` with a match in the
-  calls that are left is still true. A gap is a call that left at a limit (200 calls, 128 KiB of text, 24
+  calls that are left is still true. A gap is a call that left at a limit (200 calls, 256 KiB of text, 24
   hours), one that could not be recorded, or one from before the session ended and was resumed.
 - **Withheld targets.** `tool` and `kind` are known and reading `target` is an error for a private call, a
-  text with a secret, a target over 4 KiB, or a call made with content capture off.
+  text with a secret, a target over 8 KiB, or a call made with content capture off.
 - **No result yet.** A call that was allowed and has not reported a result is not in the list. If it would
   change the answer, the check is an error.
 - `history_has(kind, glob)` matches the target as a path: `*` stops at `/`. Match a command with

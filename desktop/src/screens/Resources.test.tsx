@@ -244,6 +244,33 @@ describe("Resources", () => {
     });
   });
 
+  it("says which variables a stopped program is restored without", async () => {
+    const resource = { id: "srv:7", kind: "server", name: "node :3000", detail: "node server.js", mem_mb: 200, restart_without: ["DB_PASS", "STRIPE_KEY"] };
+    const st = JSON.parse(fixture("status")) as Record<string, unknown>;
+    setup({}, { lines: [JSON.stringify({ ...st, stopped: [resource, { ...resource, id: "srv:8", restart_blocked: "no command" }].map((r) => ({ resource: r, stopped_at: "2026-12-07T09:00:00Z", freed_mb: 200, why: "unused", by: "openbox" })) })] });
+    const section = await screen.findByRole("region", { name: "Recently stopped" });
+    expect(section.textContent).toContain("Restore starts it without DB_PASS, STRIPE_KEY. If it needs those, start it yourself.");
+    expect(within(section).getAllByRole("button", { name: "Restore" })).toHaveLength(1);
+    expect(section.textContent).toContain("Catalyst has no command to start it with, so start it yourself.");
+  });
+
+  it("says before a stop or a restart what won’t come back", async () => {
+    const server = { id: "srv:7", kind: "server", name: "node :3000", detail: "node server.js", mem_mb: 200, restart_without: ["DB_PASS"] };
+    const leak = { id: "leak-1", pid: 7, name: "node", since: "2026-12-07T09:00:00Z", start_mb: 100, now_mb: 900, rate_mb_per_hour: 800, action: "restart", resource: "srv:7" };
+    const st = JSON.parse(fixture("status")) as Record<string, unknown>;
+    setup({}, { lines: [JSON.stringify({ ...st, sessions: {}, leases: {}, leaks: [leak], resources: { "srv:7": server, "srv:8": { ...server, id: "srv:8", name: "node :4000", restart_blocked: "no command" } } })] });
+    expect((await screen.findByRole("region", { name: "Needs you" })).textContent).toContain("Restart starts it without DB_PASS. If it needs that, start it yourself.");
+    const dialogFor = (name: string) => {
+      const row = screen.getByText(name).closest('[data-slot="settings-item"]') as HTMLElement;
+      fireEvent.click(within(row).getByRole("button", { name: "Stop" }));
+      return screen.getByRole("alertdialog");
+    };
+    const first = dialogFor("node :3000");
+    expect(first.textContent).toContain("Restore starts it without DB_PASS.");
+    fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+    expect(dialogFor("node :4000").textContent).toContain("Catalyst has no command to start it with");
+  });
+
   it("says so when the resource lane isn't running", async () => {
     setup({}, { lines: [], code: 1, stderr: "openbox resources: the resource lane is not running" });
     expect(await screen.findByText("Resource management isn’t running")).toBeTruthy();

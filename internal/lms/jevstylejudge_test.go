@@ -294,18 +294,3 @@ func TestProofQuestionNeedsCompleteIsolatedFindings(t *testing.T) {
 		}
 	}
 }
-
-func TestGoalWithSeparateDuties(t *testing.T) {
-	item := AdjudicationItem{Kind: "goal", Criterion: "Improve the query."}
-	for _, extra := range []bool{false, true} {
-		item.AdditionalDuties = extra
-		wire, err := jevScorePayload("shell go test ./...", item)
-		var payload struct{ State, Question string }
-		if err != nil || json.Unmarshal(wire, &payload) != nil ||
-			!strings.Contains(payload.Question, "Developer goal: "+item.Criterion) ||
-			!strings.Contains(payload.Question, jevDataBoundary) ||
-			strings.Contains(payload.Question, sharedGoalGuidance) != extra {
-			t.Fatalf("unexpected goal question: %s", wire)
-		}
-	}
-}

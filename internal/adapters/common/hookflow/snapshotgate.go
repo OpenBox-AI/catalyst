@@ -36,10 +36,12 @@ func (r *safetyRun) snapshotLocalDiscard(ctx context.Context) {
 	}
 	targets, ok := snapshot.DiscardTargets(r.checkInput())
 	if !ok || len(targets) == 0 {
+		r.snapshotRemovals(ctx)
 		return
 	}
 	if reason, bad := safety.Irreversibility(r.in.Tool, r.in.Input, r.in.Cwd, r.userHome); bad {
 		r.snapshotTrace("skipped", map[string]any{"reason": "irreversible", "why": reason})
+		r.snapshotRemovals(ctx)
 		return
 	}
 	rules := make([]string, 0, len(targets))
@@ -81,6 +83,38 @@ func (r *safetyRun) snapshotLocalDiscard(ctx context.Context) {
 		slow := s.Millis > snapshot.SoftTime.Milliseconds()
 		r.snapshotTrace("ok", map[string]any{"id": s.ID, "files": s.Files, "new_bytes": s.NewBytes, "millis": s.Millis,
 			"over_time_cap": slow, "rules": rules, "tool_use_id": r.in.ToolUseID})
+	}
+}
+
+// snapshotRemovals saves a backup before an allowed command deletes files in a
+// Git work tree. A deletion that a backup does not cover runs all the same.
+func (r *safetyRun) snapshotRemovals(ctx context.Context) {
+	removals := snapshot.Removals(r.checkInput())
+	if len(removals) == 0 {
+		return
+	}
+	if name, bad := snapshot.EnvRedirectsGit(); bad {
+		r.snapshotTrace("skipped", map[string]any{"reason": "env_redirects_git", "var": name})
+		return
+	}
+	// A command that also discards work leaves more than the deletion shows.
+	var discards [][]string
+	for _, d := range r.discardCommands() {
+		discards = append(discards, d...)
+	}
+	for _, rm := range removals {
+		s, err := snapshot.TakeRemoval(ctx, snapshot.Options{Home: r.home, Session: r.in.SessionRef, ToolUseID: r.in.ToolUseID, Discards: discards}, rm)
+		if errors.Is(err, snapshot.ErrNothingToSave) || errors.Is(err, snapshot.ErrNotGit) {
+			continue
+		}
+		if err != nil {
+			r.logger.Printf("safety: snapshot unavailable: %v", err)
+			r.snapshotTrace("failed", map[string]any{"reason": snapshotFailure(err)})
+			return
+		}
+		SpawnDetached(r.logger, "snapshot prune", snapshot.PruneLockPath(r.home), time.Hour, "safety", "snapshots-prune")
+		r.snapshotTrace("ok", map[string]any{"id": s.ID, "files": s.Files, "new_bytes": s.NewBytes, "millis": s.Millis,
+			"over_time_cap": s.Millis > snapshot.SoftTime.Milliseconds(), "rules": s.Trigger, "tool_use_id": r.in.ToolUseID})
 	}
 }
 

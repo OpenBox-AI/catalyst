@@ -49,6 +49,37 @@ func IrreversibilityHeld(tool string, input json.RawMessage, cwd, home string) (
 	return "", false, held
 }
 
+// powerShellCalls reads only complete argument vectors. Quoted data stays
+// data, and unread arguments cannot prove a publication or loss.
+func powerShellCalls(tool string, input json.RawMessage, cwd, home string) []shellcmd.Call {
+	command, ok := shellcmd.FromToolInput(input)
+	if !ok || command == "" {
+		return nil
+	}
+	parsed := facts.Analyze(facts.Input{Tool: tool, Command: command, Args: input, CWD: cwd, ActiveHome: home, DialectHint: facts.DialectPowerShell})
+	var calls []shellcmd.Call
+	for _, step := range parsed.Commands {
+		if step.Kind == facts.CommandKindProcess && step.ArgvComplete && len(step.Argv) > 0 {
+			calls = append(calls, shellcmd.LiteralCall(step.Argv, cwd, home))
+		}
+	}
+	return calls
+}
+
+// PowerShellLosses lists the calls that publish and reports any known loss
+// of work or records. Other effects remain unknown to this check.
+func PowerShellLosses(tool string, input json.RawMessage, cwd, home string) (publications []shellcmd.Call, loss bool) {
+	j := judge{home: home, tree: cwd, strict: true, held: &LocalEffects{}}
+	for _, call := range powerShellCalls(tool, input, cwd, home) {
+		reason := j.call(call)
+		if Publishes(reason) {
+			publications = append(publications, call)
+		}
+		loss = loss || LosesRecords(reason) || gitDiscards(call)
+	}
+	return publications, loss
+}
+
 // LosesRecords reports that the reason of IrreversibilityHeld is a known loss
 // of database records. Every other reason is something that can happen.
 func LosesRecords(reason string) bool { return reason == destroyedRecords }
@@ -63,6 +94,9 @@ const destroyedRecords = "deletes or overwrites database records"
 // another command, and reads only what the text shows: a command that cannot
 // be read is not one of them.
 func DiscardsWork(tool string, input json.RawMessage, cwd, home string) bool {
+	if check.KindOf(tool) == check.KindPowerShell {
+		return slices.ContainsFunc(powerShellCalls(tool, input, cwd, home), gitDiscards)
+	}
 	text, shell := goalShellText(tool, input)
 	return shell && text != nil && scriptDiscards(backslashReadings(*text), cwd, home, 0)
 }

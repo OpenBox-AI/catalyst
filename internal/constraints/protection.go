@@ -10,15 +10,19 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/shellcmd"
 	"github.com/openbox-ai/openbox-shift-left/internal/sessionstate"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
@@ -318,9 +322,7 @@ func CheckProtection(s State, changes []FileChange) []Finding {
 	if ActiveProtectionCount(s) == 0 || len(changes) == 0 {
 		return nil
 	}
-	unavailable := func(reason string) []Finding {
-		return []Finding{{Kind: KindPathScope, Result: ResultUnavailable, Reason: reason, Fingerprint: Fingerprint("session_protection", reason)}}
-	}
+	unavailable := protectionUnavailable
 	root, err := filepath.EvalSymlinks(s.ProjectRoot)
 	if err != nil || root != s.ProjectRoot {
 		return unavailable("protected checkout identity cannot be resolved")
@@ -342,11 +344,10 @@ func CheckProtection(s State, changes []FileChange) []Finding {
 					continue
 				}
 				for i, g := range p.Paths {
-					current, err := canonicalProtectionPattern(root, g)
+					patterns, err := p.patterns(root, i)
 					if err != nil {
 						return unavailable("protected pattern cannot be resolved")
 					}
-					patterns := []string{filepath.ToSlash(filepath.Join(root, g)), p.CanonicalPaths[i], current}
 					for _, pattern := range patterns {
 						for _, candidate := range []string{pair[0], canon, pair[1]} {
 							if candidate != "" && (protectionPatternMatches(pattern, candidate, false) || (fc.Op == OpRename || fc.Op == OpDelete) && protectionPatternMatches(pattern, candidate, true)) {
@@ -359,6 +360,229 @@ func CheckProtection(s State, changes []FileChange) []Finding {
 		}
 	}
 	return nil
+}
+
+func protectionUnavailable(reason string) []Finding {
+	return []Finding{{Kind: KindPathScope, Result: ResultUnavailable, Reason: reason, Fingerprint: Fingerprint("session_protection", reason)}}
+}
+
+// patterns are the absolute spellings of the preset's path i: as written, as
+// it resolved when it was set, and as it resolves now.
+func (p ProtectionPreset) patterns(root string, i int) ([]string, error) {
+	current, err := canonicalProtectionPattern(root, p.Paths[i])
+	if err != nil {
+		return nil, err
+	}
+	return []string{filepath.ToSlash(filepath.Join(root, p.Paths[i])), p.CanonicalPaths[i], current}, nil
+}
+
+// gitDiscards are the Git calls of one command that discard files without
+// naming them. It asks each repository once, however often the call is checked.
+type gitDiscards struct {
+	calls []shellcmd.GitDiscard
+	// ignores reports that the command also changes a .gitignore.
+	ignores bool
+	once    sync.Once
+	files   []discardedFile
+	err     error
+}
+
+type discardedFile struct {
+	path   string
+	folder bool // everything in it goes
+}
+
+// gitDiscardTimeout bounds the reads of a hook that waits.
+const gitDiscardTimeout = 4 * time.Second
+
+func (d *gitDiscards) check(s State) []Finding {
+	if ActiveProtectionCount(s) == 0 {
+		return nil
+	}
+	root, err := filepath.EvalSymlinks(s.ProjectRoot)
+	if err != nil || root != s.ProjectRoot {
+		return protectionUnavailable("protected checkout identity cannot be resolved")
+	}
+	d.once.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), gitDiscardTimeout)
+		defer cancel()
+		for _, call := range d.calls {
+			files, err := discardedFiles(ctx, root, call, d.ignores || slices.ContainsFunc(d.files, func(f discardedFile) bool { return filepath.Base(f.path) == ".gitignore" }))
+			if err != nil {
+				d.err = err
+				return
+			}
+			d.files = append(d.files, files...)
+		}
+	})
+	if errors.Is(d.err, errEarlierCall) {
+		return protectionUnavailable("another Git command in this line changes the repository before this one discards files, so a session protected path can be one of them; run the Git commands one at a time")
+	}
+	if d.err != nil {
+		return protectionUnavailable("the files this Git command would discard cannot be read, so a session protected path can be one of them")
+	}
+	if len(d.files) == 0 {
+		return nil
+	}
+	for _, p := range s.Protection.Presets {
+		if p.Status != "active" {
+			continue
+		}
+		for i, g := range p.Paths {
+			patterns, err := p.patterns(root, i)
+			if err != nil {
+				return protectionUnavailable("protected pattern cannot be resolved")
+			}
+			for _, f := range d.files {
+				if !slices.ContainsFunc(patterns, func(pattern string) bool { return protectionPatternMatches(pattern, f.path, f.folder) }) {
+					continue
+				}
+				name := f.path
+				if rel, err := filepath.Rel(root, f.path); err == nil && filepath.IsLocal(rel) {
+					name = rel
+				}
+				return []Finding{{Kind: KindPathScope, Result: ResultViolation, ConstraintUID: p.ID, DisplayID: p.ID, Path: f.path, Match: g, Fingerprint: Fingerprint("session_protection", f.path),
+					Reason: "this Git command would discard " + strconv.Quote(filepath.ToSlash(name)) + ", and session protected path matches " + g}}
+			}
+		}
+	}
+	return nil
+}
+
+var errEarlierCall = errors.New("another Git call in the command changes the repository first")
+
+// discardedFiles asks Git which files one call would replace or remove. It
+// starts no program that the repository names, takes no lock and fetches
+// nothing. ignores reports that the same command changes the ignore rules. An error means that the answer is not known.
+func discardedFiles(ctx context.Context, root string, d shellcmd.GitDiscard, ignores bool) ([]discardedFile, error) {
+	if d.Unread || d.Dir == "" {
+		return nil, errors.New("only the shell knows what the command discards")
+	}
+	var filters []string
+	git := func(args ...string) (string, error) {
+		args = slices.Concat([]string{"--no-optional-locks", "-c", "diff.relative=false"}, filters, d.Globals, args)
+		cmd := gitexec.CommandContext(ctx, args...)
+		cmd.Dir = d.Dir
+		cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0")
+		cmd.WaitDelay = 100 * time.Millisecond
+		out, err := cmd.Output()
+		return string(out), err
+	}
+	tracked := func(dir string, words ...string) bool {
+		_, err := git(append([]string{"-C", dir, "ls-files", "--error-unmatch", "-z", "--"}, words...)...)
+		return err == nil
+	}
+	repository, at, exists := repositoryOf(d.Dir)
+	// A protected file is in this checkout, so what happens before a call in an
+	// unrelated repository does not matter.
+	elsewhere := len(d.Globals) == 0 && unrelated(root, repository, at, exists)
+	if !exists && elsewhere && slices.ContainsFunc(d.Earlier, func(e shellcmd.GitEarlier) bool { return e.Makes }) {
+		return nil, nil // a clone, say, makes it there
+	} else if !exists {
+		return nil, errors.New("the command makes the folder first")
+	}
+	if !elsewhere {
+		for _, e := range d.Earlier {
+			if e.Path == "" || !tracked(e.Dir, e.Path) {
+				return nil, errEarlierCall
+			}
+			if _, err := git("-C", e.Dir, "rev-parse", "--quiet", "--verify", e.Path+"^{commit}"); err == nil || ctx.Err() != nil {
+				return nil, errEarlierCall
+			}
+		}
+	}
+	if len(d.Globals) == 0 && repository == "" {
+		return nil, nil // Git refuses to run there
+	}
+	if len(d.Paths) > 0 && !tracked(d.Dir, d.Paths...) {
+		return nil, errors.New("the command can name a range of commits")
+	}
+	// Without the ignore rules it had, Git no longer spares the same files.
+	if ignores && slices.ContainsFunc(d.Reads, func(l shellcmd.GitFileList) bool { return l.Args[0] == "ls-files" }) {
+		return nil, errors.New("the ignore rules change first")
+	}
+	top, err := git("rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, err
+	}
+	if top, err = filepath.EvalSymlinks(filepath.FromSlash(strings.TrimRight(top, "\r\n"))); err != nil {
+		return nil, err
+	}
+	drivers, err := gitexec.FilterDrivers(git)
+	if err != nil {
+		return nil, err
+	}
+	filters = gitexec.FiltersOff(drivers)
+	var files []discardedFile
+	for _, list := range d.Reads {
+		if len(list.If) > 0 {
+			out, err := git(list.If...)
+			if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && ctx.Err() == nil {
+				continue
+			} else if err != nil {
+				return nil, err
+			}
+			if list.Is != "" && strings.TrimSpace(out) != list.Is {
+				continue
+			}
+		}
+		out, err := git(list.Args...)
+		if err != nil {
+			return nil, err
+		}
+		for name := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
+			f := discardedFile{path: filepath.Join(top, filepath.FromSlash(name)), folder: strings.HasSuffix(name, "/")}
+			if name == "" || f.folder && list.SkipFolders {
+				continue
+			}
+			if list.OnDisk {
+				if _, err := os.Lstat(f.path); errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
+			}
+			files = append(files, f)
+		}
+	}
+	return files, nil
+}
+
+// repositoryOf is the .git in dir or in the closest folder above it, "" when
+// there is none. at is dir, or when it is missing the closest folder above it
+// that exists. What cannot be read counts as a repository.
+func repositoryOf(dir string) (git, at string, exists bool) {
+	exists = true
+	at, err := filepath.EvalSymlinks(dir)
+	for errors.Is(err, fs.ErrNotExist) && filepath.Dir(dir) != dir {
+		dir, exists = filepath.Dir(dir), false
+		at, err = filepath.EvalSymlinks(dir)
+	}
+	if err != nil {
+		return dir, dir, exists
+	}
+	for folder := at; ; folder = filepath.Dir(folder) {
+		git := filepath.Join(folder, ".git")
+		if _, err := os.Lstat(git); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			return git, at, exists
+		}
+		if filepath.Dir(folder) == folder {
+			return "", at, exists
+		}
+	}
+}
+
+// unrelated reports a repository whose folder neither holds root nor is in it.
+// With no repository yet, the command can make one in at, or in a new folder
+// there when exists is false. Names that differ only in case count as one.
+func unrelated(root, git, at string, exists bool) bool {
+	within := func(a, b string) bool {
+		rel, err := filepath.Rel(strings.ToLower(a), strings.ToLower(b))
+		return err != nil || filepath.IsLocal(rel)
+	}
+	if git == "" {
+		return !within(root, at) && (!exists || !within(at, root))
+	}
+	top := filepath.Dir(git)
+	return !within(root, top) && !within(top, root)
 }
 
 // Reserve room for lifecycle mutations and the envelope.

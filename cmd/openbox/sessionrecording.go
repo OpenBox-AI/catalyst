@@ -1,9 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"slices"
-	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/providers"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/sessionkey"
@@ -15,8 +15,7 @@ import (
 
 // The underlying states stay available for explicit inspection. Only the
 // Sessions listing drops an entry whose own historical hooks prove its origin.
-func (a *app) visibleSessions(db *readindex.DB) []sessionRef {
-	sessions := listBrowseSessions(db)
+func visibleSessions(db *readindex.DB, sessions []sessionRef) []sessionRef {
 	candidates := make(map[string][]trace.Record)
 	for _, r := range sessions {
 		if providers.PossibleCodexSuggestion(r.state) {
@@ -27,7 +26,11 @@ func (a *app) visibleSessions(db *readindex.DB) []sessionRef {
 		return sessions
 	}
 	for id := range candidates {
-		rows, skipped, err := readTrace(db, time.Time{}, id, func(r trace.Record) bool {
+		// A long chat has far more other steps than hook inputs.
+		lines, err := db.TraceLinesWhere(id, func(header []byte) bool {
+			return bytes.Contains(header, []byte(`"`+trace.StageHookIn+`"`))
+		})
+		rows, skipped := matchingRecords(lines, func(r trace.Record) bool {
 			return r.SessionID == id && r.Provider == "codex" && r.Stage == trace.StageHookIn
 		})
 		if err == nil && skipped == 0 {

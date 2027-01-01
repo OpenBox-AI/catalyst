@@ -13,6 +13,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/intervention"
 	"github.com/openbox-ai/openbox-shift-left/internal/readindex"
+	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
 
 type alignmentView struct {
@@ -126,12 +127,21 @@ func projectAlignment(home string, now time.Time, db *readindex.DB, persist bool
 }
 
 func alignmentSummary(home string, since, now, asOf time.Time, db *readindex.DB, persist bool) *alignmentView {
+	return alignmentFrom(home, since, now, asOf, db, persist, func(since time.Time) ([]trace.Record, error) {
+		recs, _, err := traceRecords(db, readindex.TraceScan{Since: since, Until: asOf, Headers: true}, goalCoveragePrefilter, nil)
+		return recs, err
+	})
+}
+
+// alignmentFrom is alignmentSummary on the goal records read returns, those at
+// or after the time it is given.
+func alignmentFrom(home string, since, now, asOf time.Time, db *readindex.DB, persist bool, read func(since time.Time) ([]trace.Record, error)) *alignmentView {
 	floor := intervention.WindowStart(now, devconfig.RetentionWindow())
 	if since.Before(floor) {
 		since = floor
 	}
 	history, gap := projectAlignment(home, now, db, persist)
-	recs, _, err := traceRecords(db, readindex.TraceScan{Since: since, Until: asOf, Headers: true}, goalCoveragePrefilter, nil)
+	recs, err := read(since)
 	v := &alignmentView{Since: since.UTC(), HistoryGap: gap || err != nil, GoalCoverage: summarizeGoalCoverage(recs)}
 	if len(history) == 0 && !v.HistoryGap && v.GoalCoverage == nil {
 		return nil

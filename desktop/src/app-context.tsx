@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { messageOf, type CliOutcome, type CliRun } from "./cli/bridge";
 import { createIndexRefresher, readsIndex } from "./cli/index-freshness";
 import { isScan, type ScanDoc } from "./cli/scan";
-import { isAttention, isSession, isStatus, type AttentionGroup, type AttentionItem, type EventLine, type PageInfo, type Versioned } from "./cli/types";
+import { isAttention, isSession, isStatus, type AttentionDoc, type AttentionGroup, type AttentionItem, type EventLine, type PageInfo, type Versioned } from "./cli/types";
 import type { Platform } from "./platform/types";
 import { WorkspaceStore } from "./screens/workspace/store";
 import { disabledWorkspace } from "./platform/workspace";
@@ -290,16 +290,21 @@ export function useScanController(): ScanController {
   return useApp().scan;
 }
 
+/** Every waiting decision of one chat, where `attention` alone previews the first few. */
+export const chatDecisionsArgs = (sessionRef: string) => ["attention", "--session-ref", sessionRef];
+
 export interface PendingAttentionReconciliation {
   group: AttentionGroup;
   item: AttentionItem;
   provider: string;
+  /** Answered from the chat's full list, which holds decisions the page's preview leaves out. */
+  fullList: boolean;
   status: "reconciling" | "stale";
 }
 
 export interface AttentionReconciliationController {
   pending: ReadonlyMap<string, PendingAttentionReconciliation>;
-  track: (group: AttentionGroup, item: AttentionItem, provider: string) => Promise<void>;
+  track: (group: AttentionGroup, item: AttentionItem, provider: string, fullList: boolean) => Promise<void>;
   retry: (itemId: string) => Promise<void>;
 }
 
@@ -310,12 +315,15 @@ function useCreateAttentionReconciliationController(documents: ReturnType<typeof
 
   const reconcile = useCallback(async (record: PendingAttentionReconciliation) => {
     const base = ["attention", ...(record.provider ? ["--provider", record.provider] : [])];
-    const [attentionDoc, statusDoc, sessionDoc] = await Promise.all([
+    const [attentionDoc, fullDoc, statusDoc, sessionDoc] = await Promise.all([
       documents.load(base, isAttention),
+      record.fullList ? documents.load(chatDecisionsArgs(record.item.session_ref), isAttention) : undefined,
       documents.load(["status", "--summary"], isStatus),
       documents.load(["session", "show", "--session-ref", record.item.session_ref], isSession),
     ]);
-    const stillOpenInAttention = attentionDoc?.groups.some((group) => group.items.some((item) => item.id === record.item.id)) ?? true;
+    const lists = (doc: AttentionDoc | null) => doc?.groups.some((group) => group.items.some((item) => item.id === record.item.id)) ?? true;
+    // The answer was saved, so a full list that can’t be read says nothing against it.
+    const stillOpenInAttention = lists(attentionDoc) || (!!fullDoc && lists(fullDoc));
     const stillOpenInSession = sessionDoc?.questions === undefined || sessionDoc.questions.some((item) => item.id === record.item.id);
     setPending((current) => {
       if (!current.has(record.item.id)) return current;
@@ -326,8 +334,8 @@ function useCreateAttentionReconciliationController(documents: ReturnType<typeof
     });
   }, [documents]);
 
-  const track = useCallback(async (group: AttentionGroup, item: AttentionItem, provider: string) => {
-    const record: PendingAttentionReconciliation = { group, item, provider, status: "reconciling" };
+  const track = useCallback(async (group: AttentionGroup, item: AttentionItem, provider: string, fullList: boolean) => {
+    const record: PendingAttentionReconciliation = { group, item, provider, fullList, status: "reconciling" };
     setPending((current) => new Map(current).set(item.id, record));
     await reconcile(record);
   }, [reconcile]);

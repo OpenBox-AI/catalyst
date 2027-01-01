@@ -45,6 +45,17 @@ describe("isScan", () => {
     }
   });
 
+  it("reads what a check never covers, with or without it", () => {
+    const { not_covered: _, incomplete_kinds: __, ...older } = load("partial");
+    expect(isScan(older)).toBe(true);
+    const clean = load("clean");
+    expect(isScan({ ...clean, not_covered: [{ provider: "muse", surface: "muse_skills" }] })).toBe(true);
+    for (const extra of [
+      { not_covered: null }, { not_covered: [{ provider: "other", surface: "x" }] }, { not_covered: [{ provider: "muse", surface: "" }] },
+      { incomplete_kinds: ["file"] }, { incomplete_kinds: ["skill"] },
+    ]) expect(isScan({ ...clean, ...extra }), JSON.stringify(extra)).toBe(false);
+  });
+
   it("rejects malformed document shapes and inconsistent totals", () => {
     const scan = load("findings");
     const bad = [

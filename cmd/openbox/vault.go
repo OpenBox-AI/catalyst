@@ -685,16 +685,7 @@ func vaultAnswer(stderr io.Writer, id string, approve bool, minutes int) (*api.A
 
 // vaultReason is the Touch ID prompt's line: "openbox-vault is trying to <reason>".
 func vaultReason(ask *model.VaultAsk) string {
-	who := ask.Agent
-	switch who {
-	case "claude":
-		who = "Claude Code"
-	case "codex":
-		who = "Codex"
-	case "you":
-		who = "you"
-	}
-	r := fmt.Sprintf("give %s %s. Why: %s", who, vault.Describe(ask), strings.Join(strings.Fields(ask.Purpose), " "))
+	r := fmt.Sprintf("give %s %s. Why: %s", model.AgentName(ask.Agent), vault.Describe(ask), strings.Join(strings.Fields(ask.Purpose), " "))
 	if rs := []rune(r); len(rs) > 280 {
 		r = string(rs[:279]) + "…"
 	}

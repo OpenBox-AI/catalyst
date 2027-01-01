@@ -288,3 +288,37 @@ func TestNewestEnforcementLinesIsTheSinkTail(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// One session's selected lines are those a read of all its lines keeps, whole
+// and in the same order, and a row that cannot be read is not hidden.
+func TestTraceLinesWhereMatchesTheWholeRead(t *testing.T) {
+	f := newFixture(t)
+	var lines strings.Builder
+	for i := range 60 {
+		stage := []string{"hook.in", "tool"}[i%2]
+		fmt.Fprintf(&lines, `{"ts":%q,"pid":1,"proc":"openbox","provider":"codex","session_id":"s%d","stage":%q,"outcome":"ok","detail":{"stdin":%s}}`+"\n",
+			testNow.Add(-time.Duration(i/3)*time.Second).Format(time.RFC3339Nano), i%2+i%3, stage, bigString(fmt.Sprint("body ", i)))
+	}
+	appendFile(t, filepath.Join(f.src.TraceDir, "trace-2026-11-11.jsonl"), lines.String())
+	f.ingest(t)
+	keep := func(line []byte) bool { return strings.Contains(string(line), `"hook.in"`) }
+	all, err := f.db.TraceLines("", time.Time{}, "s2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := slices.DeleteFunc(slices.Clone(all), func(line []byte) bool { return !keep(line) })
+	got, err := f.db.TraceLinesWhere("s2", keep)
+	if err != nil || len(want) == 0 || len(want) == len(all) {
+		t.Fatalf("%d of %d lines, %v", len(want), len(all), err)
+	}
+	if !slices.EqualFunc(got, want, slices.Equal[[]byte]) {
+		t.Fatalf("selected %d lines, want %d", len(got), len(want))
+	}
+	if _, err := f.db.sql.Exec(`UPDATE trace SET line = x'00' WHERE rowid = (SELECT MIN(rowid) FROM trace WHERE session_id = 's2')`); err != nil {
+		t.Fatal(err)
+	}
+	broken, err := f.db.TraceLinesWhere("s2", keep)
+	if err != nil || !slices.ContainsFunc(broken, func(line []byte) bool { return len(line) == 0 }) {
+		t.Fatalf("an unreadable row was hidden: %v", err)
+	}
+}

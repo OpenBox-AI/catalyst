@@ -16,7 +16,7 @@ The [path resolver](../../internal/adapters/common/devconfig/managedpaths.go) ow
 
 1. Back up existing managed files. Merge other owners' entries and retain stricter settings. A commented example does not set policy.
 2. Choose the provider template. Replace the engine placeholder in every handler. Keep the engine and its parent directory writable only by administrators. Preserve the `--managed` marker.
-3. For Codex, keep the managed block markers, enable hooks, and allow the gated hook at least 30 seconds to respond. For Claude Code, deploy version 2.1.295 or later. Setup does not check the version, and an older one can let an action through when a hook times out or cannot start. For Muse, follow the [platform-specific checks](muse/README-mdm.md).
+3. For Codex, keep the managed block markers, enable hooks, and allow the gated hook at least 30 seconds to respond. On macOS and Linux, keep the `|| /bin/sh -c` part of the gated commands. It stops the action when the engine is missing or killed. A timeout still lets the action run. For Claude Code, deploy version 2.1.295 or later. Setup does not check the version, and an older one can let an action through when a hook times out or cannot start. For Muse, follow the [platform-specific checks](muse/README-mdm.md).
 4. Deploy to a test machine first. Use the normal device-management channel to distribute the validated configuration.
 
 ## Organization destinations

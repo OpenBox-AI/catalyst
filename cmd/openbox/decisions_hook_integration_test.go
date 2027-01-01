@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
 
@@ -231,10 +230,6 @@ rules:
 			"tool_name": "apply_patch", "tool_use_id": id,
 			"tool_input": map[string]string{"command": "*** Begin Patch\n*** Add File: src/owner.txt\n+unexpected owner\n*** End Patch"},
 		})
-	}
-	// The first hold only gives a correction. The next one needs a decision.
-	if out := propose("corrected-source-edit"); !strings.Contains(out, hookflowtest.OnlyCorrected) {
-		t.Fatalf("the first hold is not a correction: %s", out)
 	}
 	out := propose("proposed-source-edit")
 	var denied struct {

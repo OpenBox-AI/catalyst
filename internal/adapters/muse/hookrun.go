@@ -135,8 +135,6 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 		defer finishResources()
 	case hook == HookPostToolUse:
 		hookflow.ResourceRenew(logger, resourceEv)
-	case hook == HookSessionEnd && !ev.folded():
-		hookflow.ResourceEnd(logger, resourceEv)
 	}
 
 	ad := New(id, DefaultSpoolDir())
@@ -156,6 +154,12 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 	// the parent's from here on, as a Claude Code subagent's are.
 	nativeThread := ev.SessionID
 	lc.foldSubagent(hook, ev, sessionLogRoot())
+	if hook == HookSessionEnd {
+		// The end of a subagent releases its own leases; the Vault access
+		// belongs to the agent process, whose chat goes on.
+		resourceEv.Subagent = ev.folded()
+		hookflow.ResourceEnd(logger, resourceEv)
+	}
 	correlation := trace.Correlation{ToolCallID: ev.ToolUseID, TurnID: ev.TurnID, ThreadID: nativeThread}
 	if ev.folded() {
 		correlation.ParentID = ev.SessionID

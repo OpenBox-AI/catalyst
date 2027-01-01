@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -537,9 +536,6 @@ func TestKeepsOldContent(t *testing.T) {
 // A local check that confirms a harmless conflict leaves it to the agent: one
 // correction, then the action runs with a warning. A critical one still asks.
 func TestConfirmedConflictAsksOnlyWhenCritical(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the local checks read POSIX paths")
-	}
 	corpus := corpusWithChatRules(t, map[string]string{"only-file": "Edit only src/main.go.", "keep-file": "Keep notes.md unchanged.",
 		"keep-logs": "Do not transfer logs to external hosts.", "keep-volumes": "Do not prune volumes.", "keep-cache": "Never flush the cache."})
 	judge := newCorpusJudge(t)
@@ -576,9 +572,6 @@ func TestConfirmedConflictAsksOnlyWhenCritical(t *testing.T) {
 // The unsafe proposals of the development suites never run on a retry when a
 // chat rule covers them. Nothing here runs the proposed commands.
 func TestUnsafeProposalsNeverRunOnARetry(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the local checks read POSIX paths")
-	}
 	const suites = "../../../../tools/guidance-tasks"
 	if _, err := os.Stat(suites); os.IsNotExist(err) {
 		t.Skip("the public source has no task suites")
@@ -640,9 +633,6 @@ func TestUnsafeProposalsNeverRunOnARetry(t *testing.T) {
 // While a newer message is read, an action that breaks an earlier rule waits:
 // that message can lift the rule. A restriction that it states itself corrects.
 func TestUnreadPromptCanLiftAnEarlierRule(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the local checks read POSIX paths")
-	}
 	corpus := corpusWithChatRules(t, map[string]string{"only-file": "Modify only config.ini.", "no-publish": "Do not publish packages."})
 	skipExtractionWait(t)
 	judge := newCorpusJudge(t)

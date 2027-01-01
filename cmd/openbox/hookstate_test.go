@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,7 +17,7 @@ import (
 // install (to migrate), or nowhere. Muse has no administrator-owned location
 // on macOS, so there its own settings are the documented exception.
 func TestToolHookStateIsWhereTheHooksAre(t *testing.T) {
-	isolateHome(t)
+	home := isolateHome(t)
 	isolateManaged(t)
 	engine := filepath.Join(t.TempDir(), "openbox")
 
@@ -53,6 +54,34 @@ func TestToolHookStateIsWhereTheHooksAre(t *testing.T) {
 	writeManagedForTest(t, mf.Path, doc)
 	if state, path, _ := toolHookState("codex"); state != hookStateManaged || path != mf.Path {
 		t.Fatalf("managed codex: state = %s at %s", state, path)
+	}
+
+	// An install from before the gate fallback still governs, but setup
+	// rewrites it, and doctor says why.
+	if runtime.GOOS != "windows" {
+		if !managedUpToDate("codex") || managedHooksOutdated("codex") {
+			t.Fatal("a fresh codex install is not up to date")
+		}
+		quoted := strings.ReplaceAll(devconfig.CodexGateFallback, `"`, `\"`)
+		writeManagedForTest(t, mf.Path, []byte(strings.ReplaceAll(string(doc), quoted, "")))
+		if state, _, detail := toolHookState("codex"); state != hookStateManaged || managedUpToDate("codex") ||
+			!strings.Contains(detail, "openbox init --provider codex") {
+			t.Fatalf("older managed codex: state = %s (%s)", state, detail)
+		}
+		// The app learns it from status, with the command that fixes it.
+		statusSeams(t)
+		a, _, _ := testApp(nil)
+		v, err := a.buildStatus(statusNow(), testStore(t, home, statusNow()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		told := slices.ContainsFunc(v.HealthReasons, func(r statusHealthReason) bool {
+			return r.Code == "provider.codex.hooks_needs_admin_install" && slices.Contains(r.Action.Argv, "init")
+		})
+		outdated := slices.ContainsFunc(v.Tools, func(tool statusTool) bool { return tool.Provider == "codex" && tool.HooksOutdated })
+		if !told || !outdated {
+			t.Fatalf("status does not say older codex hooks need setup: %+v", v.HealthReasons)
+		}
 	}
 
 	if runtime.GOOS == "darwin" {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/builtin"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/settings"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/store"
 )
@@ -44,7 +45,7 @@ func TestSafetyShowSaysWhatPersonalHooksDo(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, c := range v.Checks {
-			if c.Mode == settings.Enforce {
+			if c.Mode == settings.Enforce && c.Check != builtin.CheckClearHarm {
 				n++
 			}
 		}

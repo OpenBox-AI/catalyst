@@ -149,11 +149,12 @@ func (a *app) reportBackupExclusion() {
 }
 
 // desktopIdentifier is the OpenBox app's bundle identifier (its Tauri
-// configuration's identifier), the name of every folder it owns.
-const desktopIdentifier = "ai.openbox.desktop"
+// configuration's identifier), the name of every folder it owns. The CLI in
+// the Rune package names that app instead (rune-identity.go).
+var desktopIdentifier = "ai.openbox.desktop"
 
 // desktopProcess is the OpenBox app's executable name (mainBinaryName).
-const desktopProcess = "openbox-desktop"
+var desktopProcess = "openbox-desktop"
 
 // desktopDataDirs are the folders the OpenBox app and its web view write,
 // each named by the app's identifier: Tauri's app data folder, and the cache
@@ -202,7 +203,7 @@ func desktopAppRunning(ctx context.Context) (running, known bool) {
 		if err != nil {
 			return false, false
 		}
-		return strings.Contains(strings.ToLower(string(out)), desktopProcess+".exe"), true
+		return strings.Contains(strings.ToLower(string(out)), strings.ToLower(desktopProcess)+".exe"), true
 	}
 	args := []string{"-x", desktopProcess}
 	if runtime.GOOS == "darwin" {

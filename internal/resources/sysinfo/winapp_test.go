@@ -28,16 +28,16 @@ func TestInstalledWindowsApps(t *testing.T) {
 }
 
 func TestOnlyTheInstalledAppSpeaksForTheDeveloper(t *testing.T) {
-	const app, cli = `C:\Program Files\OpenBox\openbox-desktop.exe`, `C:\Program Files\OpenBox\openbox.exe`
+	app, cli := `C:\Program Files\OpenBox\`+winDesktop, `C:\Program Files\OpenBox\openbox.exe`
 	for name, c := range map[string]struct {
 		app, cli string
 		above    *Proc
 		want     bool
 	}{
 		"the app":                      {app, cli, nil, true},
-		"a copy of the app elsewhere":  {`C:\Users\v\openbox-desktop.exe`, cli, nil, false},
+		"a copy of the app elsewhere":  {`C:\Users\v\` + winDesktop, cli, nil, false},
 		"a CLI the user can replace":   {app, `C:\Users\v\.local\bin\openbox.exe`, nil, false},
-		"copies in a Windows folder":   {`C:\Windows\Temp\openbox-desktop.exe`, `C:\Windows\Temp\openbox.exe`, nil, false},
+		"copies in a Windows folder":   {`C:\Windows\Temp\` + winDesktop, `C:\Windows\Temp\openbox.exe`, nil, false},
 		"a CLI from another folder":    {app, `C:\Program Files\Other\openbox.exe`, nil, false},
 		"a terminal":                   {`C:\Windows\System32\cmd.exe`, cli, nil, false},
 		"an app that an agent started": {app, cli, &Proc{PID: 8, Exe: "claude", Args: "claude"}, false},

@@ -1,7 +1,7 @@
 //! Keeps the OpenBox app up to date the way most Mac apps do: a check at
-//! launch and then daily, a macOS notification, and an update window in the
-//! app that offers Install Update, Remind Me Later and Skip This Version,
-//! downloads with a progress bar, then installs and relaunches. "Check for
+//! launch and then hourly, a macOS notification, and an update window in the
+//! app that offers Cancel (quiet for a day), Skip This Version and Update Now,
+//! which downloads with a progress bar, installs and relaunches. "Check for
 //! Updates…" in the menu-bar menu checks on demand.
 //!
 //! Tauri's updater plugin downloads the release and checks its signature
@@ -37,10 +37,12 @@ pub const UPDATE_EVENT: &str = "openbox://update";
 pub const MENU_ID: &str = "updates";
 pub const MENU_LABEL: &str = "Check for Updates…";
 
-/// Wall-clock gap between checks and the "Remind Me Later" delay; a sleeping
-/// Mac does not advance timers, so the loop compares wall-clock time.
+/// How long "Cancel" keeps the window away.
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-const TICK: Duration = Duration::from_secs(60 * 60);
+/// Wall-clock gap between checks. A sleeping Mac does not advance timers, so
+/// the loop wakes every `TICK` and compares wall-clock time.
+const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+const TICK: Duration = Duration::from_secs(5 * 60);
 const STATE_FILE: &str = "update-state.json";
 
 /// What the update window shows; sent to it on every change.
@@ -61,8 +63,10 @@ pub enum Phase {
         downloaded: u64,
         total: Option<u64>,
     },
+    /// Downloaded, but the install could not start yet; `reason` says why.
     Ready {
         version: String,
+        reason: Option<String>,
     },
     Installing {
         version: String,
@@ -77,7 +81,7 @@ pub enum Phase {
 pub struct UpdateState {
     /// "Skip This Version": never offered again on its own; a later release is.
     skipped: Option<String>,
-    /// "Remind Me Later": no automatic offer before this time (Unix seconds).
+    /// "Cancel": no automatic offer before this time (Unix seconds).
     remind_after: Option<u64>,
     /// The version last announced with a macOS notification.
     notified: Option<String>,
@@ -99,7 +103,7 @@ pub fn parse_choice(s: &str) -> Option<Choice> {
     }
 }
 
-/// Whether a daily check may offer `version` now. "Check for Updates…"
+/// Whether an automatic check may offer `version` now. "Check for Updates…"
 /// ignores both: the developer asked.
 pub fn should_prompt(state: &UpdateState, version: &str, now: u64) -> bool {
     state.skipped.as_deref() != Some(version) && state.remind_after.is_none_or(|t| now >= t)
@@ -114,6 +118,12 @@ pub fn apply(state: &mut UpdateState, choice: Choice, version: &str, now: u64) {
             state.remind_after = None;
         }
     }
+}
+
+/// Whether an automatic check is due, by wall-clock time. A clock set back
+/// since the last check counts as due.
+pub fn check_due(last: Option<SystemTime>, now: SystemTime) -> bool {
+    last.is_none_or(|t| now.duration_since(t).map_or(true, |e| e >= CHECK_EVERY))
 }
 
 /// True the first time a version is announced; the notification is shown once per version.
@@ -285,7 +295,7 @@ fn check_failed_message(e: &tauri_plugin_updater::Error) -> &'static str {
     }
 }
 
-/// Checks right away and then daily when updates are on (see [`enabled`]); returns
+/// Checks right away and then hourly when updates are on (see [`enabled`]); returns
 /// whether it did, so the menu shows "Check for Updates…" only then.
 pub fn start(app: &AppHandle, data_dir: PathBuf) -> bool {
     let feed = feed_override();
@@ -335,7 +345,7 @@ where
 /// One tick: checks for an update when one is due and nothing else is on
 /// screen or holding the setup gate. Returns when it last checked.
 async fn check_when_due(app: AppHandle, last: Option<SystemTime>) -> Option<SystemTime> {
-    let due = last.is_none_or(|t| t.elapsed().map_or(true, |e| e >= DAY));
+    let due = check_due(last, SystemTime::now());
     let updater = app.state::<Updater>();
     // Never interrupt an offer, a download or a result on screen.
     if !(crate::setup::ready(&app)
@@ -497,24 +507,48 @@ fn start_download(app: &AppHandle, generation: u64) -> Result<(), String> {
                 || {},
             )
             .await;
-        let updater = handle.state::<Updater>();
-        let current = lock(&updater.generation);
-        if generation != *current {
-            return;
-        }
-        match result {
-            Ok(bytes) => {
-                *lock(&updater.bytes) = Some(bytes);
-                set_phase(&handle, Phase::Ready { version });
+        {
+            let updater = handle.state::<Updater>();
+            let current = lock(&updater.generation);
+            if generation != *current {
+                return;
             }
-            Err(e) => {
-                eprintln!("openbox-desktop: update download failed: {e}");
+            match result {
+                Ok(bytes) => {
+                    *lock(&updater.bytes) = Some(bytes);
+                    // Not sent to the window: the install starts right away.
+                    *lock(&updater.phase) = Phase::Ready {
+                        version: version.clone(),
+                        reason: None,
+                    };
+                }
+                Err(e) => {
+                    eprintln!("openbox-desktop: update download failed: {e}");
+                    set_phase(
+                        &handle,
+                        Phase::Failed {
+                            message: "Couldn’t download the update. Try again later.".into(),
+                        },
+                    );
+                    return;
+                }
+            }
+        }
+        // "Update Now" asked for the whole update. When something holds the
+        // install back, such as an open Workspace session, the window says so
+        // and offers "Install and relaunch".
+        if let Err(reason) = install_downloaded(&handle).await {
+            let updater = handle.state::<Updater>();
+            let current = lock(&updater.generation);
+            let waiting = matches!(*lock(&updater.phase), Phase::Ready { .. });
+            if generation == *current && waiting {
                 set_phase(
                     &handle,
-                    Phase::Failed {
-                        message: "Couldn’t download the update. Try again later.".into(),
+                    Phase::Ready {
+                        version,
+                        reason: Some(reason),
                     },
-                )
+                );
             }
         }
     });
@@ -551,6 +585,8 @@ pub fn update_choose(app: AppHandle, choice: String) -> Result<(), String> {
 }
 
 /// Stops a download, or closes a result ("You're up to date!", an error).
+/// Closing an update that was on offer counts as "Cancel": without that, the
+/// next hourly check would offer it again.
 #[tauri::command]
 pub fn update_close(app: AppHandle) {
     let Some(updater) = app.try_state::<Updater>() else {
@@ -564,7 +600,9 @@ pub fn update_close(app: AppHandle) {
         task.abort();
     }
     *lock(&updater.bytes) = None;
-    *lock(&updater.update) = None;
+    if let Some(update) = lock(&updater.update).take() {
+        updater.remember(|s| apply(s, Choice::Later, &update.version, now()));
+    }
     set_phase(&app, Phase::Idle);
 }
 
@@ -580,11 +618,16 @@ fn install(update: &Update, bytes: &[u8]) -> Result<(), String> {
     update.install(bytes).map_err(|e| e.to_string())
 }
 
-/// "Install and Relaunch": replaces the app with the verified download and restarts it.
+/// "Install and relaunch", for a download whose install could not start by itself.
 #[tauri::command]
 pub async fn update_install(app: AppHandle) -> Result<(), String> {
-    let _workflow = crate::setup::ordinary_operation(&app)?;
-    if !crate::setup::ready(&app) || crate::setup::active(&app) {
+    install_downloaded(&app).await
+}
+
+/// Replaces the app with the verified download and restarts it.
+async fn install_downloaded(app: &AppHandle) -> Result<(), String> {
+    let _workflow = crate::setup::ordinary_operation(app)?;
+    if !crate::setup::ready(app) || crate::setup::active(app) {
         return Err("Finish setup before installing updates".into());
     }
     let updater = app.try_state::<Updater>().ok_or("updates are off")?;
@@ -592,12 +635,12 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
     let admission = workspace.before_install()?;
     let (update, bytes) = {
         let _generation = lock(&updater.generation);
-        let Phase::Ready { version } = lock(&updater.phase).clone() else {
+        let Phase::Ready { version, .. } = lock(&updater.phase).clone() else {
             return Err("the update is not downloaded yet".into());
         };
         let update = lock(&updater.update).clone().ok_or("the update is gone")?;
         let bytes = lock(&updater.bytes).take().ok_or("the download is gone")?;
-        set_phase(&app, Phase::Installing { version });
+        set_phase(app, Phase::Installing { version });
         (update, bytes)
     };
     let installed = tauri::async_runtime::spawn_blocking(move || install(&update, &bytes))
@@ -623,7 +666,7 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
             eprintln!("openbox-desktop: update install failed: {e}");
             let message = "Couldn’t install the update. Try again later.".to_string();
             set_phase(
-                &app,
+                app,
                 Phase::Failed {
                     message: message.clone(),
                 },
@@ -647,6 +690,7 @@ mod tests {
             state: Mutex::new(UpdateState::default()),
             phase: Mutex::new(Phase::Ready {
                 version: "2.0.0".into(),
+                reason: None,
             }),
             update: Mutex::new(None),
             bytes: Mutex::new(Some(vec![1, 2, 3])),
@@ -715,6 +759,7 @@ mod tests {
             state: Mutex::new(UpdateState::default()),
             phase: Mutex::new(Phase::Ready {
                 version: "2.0.0".into(),
+                reason: None,
             }),
             update: Mutex::new(None),
             bytes: Mutex::new(Some(vec![1])),
@@ -766,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn remind_me_later_waits_a_day() {
+    fn cancel_waits_a_day() {
         let mut s = UpdateState::default();
         let t = 1_000_000;
         assert!(should_prompt(&s, "1.1.0", t));
@@ -777,6 +822,15 @@ mod tests {
             "a snooze covers any release"
         );
         assert!(should_prompt(&s, "1.1.0", t + DAY.as_secs()));
+    }
+
+    #[test]
+    fn checks_are_hourly_by_the_wall_clock() {
+        let t = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        assert!(check_due(None, t), "at launch");
+        assert!(!check_due(Some(t), t + CHECK_EVERY - TICK));
+        assert!(check_due(Some(t), t + CHECK_EVERY));
+        assert!(check_due(Some(t), t - TICK), "a clock set back");
     }
 
     #[test]

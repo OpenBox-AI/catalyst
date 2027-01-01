@@ -14,11 +14,12 @@ threat_in_prompt            monitor  preset
 threat_in_tool_result       monitor  preset
 self_protection             monitor  preset
 proxy_secret_hold           monitor  preset
+clear_harm                  enforce  preset
 cloud_production            off      preset
 database_destruction        off      preset
 infrastructure_destruction  off      preset
 kubernetes_production       off      preset
-note: Personal mode warns and does not block: only a check your administrator locks to enforce blocks here.
+note: Personal mode warns and does not block, except for clear_harm and any check your administrator locks to enforce.
 
 Change with: openbox safety preset relaxed|recommended|lockdown, openbox safety set <check> off|monitor|enforce,
 openbox safety set enabled|earned on|off. A value that lowers protection counts only when set this way,

@@ -31,21 +31,23 @@ type discovery struct {
 	index     map[artifactKey]int
 	result    Result
 	roots     []string
+	deep      bool // the structural rules were asked for
 }
 
 func discover(reader *SafeReader, src Sources) (discovery, error) {
-	d := discovery{index: make(map[artifactKey]int), result: Result{
+	d := discovery{index: make(map[artifactKey]int), deep: src.StructuralScanRequested, result: Result{
 		Scope: Scope{Limits: reader.limits}, Providers: []ProviderState{}, Findings: []Finding{}, Skips: []Skip{},
+		NotCovered: []Uncovered{}, IncompleteKinds: []ArtifactKind{},
 	}}
 	inv, reason := reader.loadInventory(src.InventoryDir)
 	if reason != "" && reason != Absent {
-		d.skip(nil, Location{Scope: "system", Label: "OpenBox inventory"}, reason, "")
+		d.skip(nil, "", Location{Scope: "system", Label: "OpenBox inventory"}, reason, "")
 	}
 	var issues []SkipReason
 	d.roots, d.result.Scope.RootsOmitted, issues = reader.knownRoots(inv)
 	d.result.Scope.KnownRoots = len(d.roots)
 	for _, issue := range issues {
-		d.skip(nil, Location{Scope: "project", Label: "Known project roots"}, issue, "")
+		d.skip(nil, "", Location{Scope: "project", Label: "Known project roots"}, issue, "")
 	}
 	for _, name := range provider.Supported() {
 		p := ProviderState{Name: provider.Name(name)}
@@ -57,20 +59,22 @@ func discover(reader *SafeReader, src Sources) (discovery, error) {
 			return discovery{}, err
 		}
 		for _, item := range descriptors {
-			if item.Scope != "project" {
+			if item.Scope != "project" && !item.Shared {
 				d.inspect(reader, &p, item)
 			}
 		}
 		if p.Installed || p.Governed {
 			for _, item := range descriptors {
-				if item.Scope == "project" {
+				if item.Scope == "project" || item.Shared {
 					d.inspect(reader, &p, item)
 				}
 			}
 			for _, gap := range gaps {
-				d.skip(&p, Location{Provider: p.Name, Scope: "provider", Label: "Provider coverage"}, UnsupportedSurface, gap)
+				d.notCovered(p.Name, gap)
 			}
 			d.storedDefinitions(reader, &p, inv)
+		} else if p.EvidenceUnknown {
+			d.result.incomplete("") // the agent may be here, and its other files were not read
 		}
 		d.result.Providers = append(d.result.Providers, p)
 	}
@@ -97,7 +101,7 @@ func (d *discovery) inspect(r *SafeReader, p *ProviderState, descriptor Artifact
 	if descriptor.SkillRoot {
 		names, reason := r.children(descriptor.Path)
 		if reason != "" {
-			d.readIssue(p, loc, reason, descriptor.Scope != "project")
+			d.readIssue(p, descriptor.Kind, loc, reason, descriptor.Scope != "project" && !descriptor.Shared)
 			return
 		}
 		for i, name := range names {
@@ -113,12 +117,12 @@ func (d *discovery) inspect(r *SafeReader, p *ProviderState, descriptor Artifact
 		return
 	}
 	raw := r.read(descriptor.Path, descriptor.Parse != nil)
-	if raw.present && (descriptor.Evidence || (descriptor.Parse == nil && descriptor.Scope == "user")) &&
+	if raw.present && (descriptor.Evidence || (descriptor.Parse == nil && descriptor.Scope == "user" && !descriptor.Shared)) &&
 		(descriptor.Scope != "managed" || raw.reason != "") {
 		p.Installed = true
 	}
 	if raw.reason != "" {
-		d.readIssue(p, loc, raw.reason, descriptor.Evidence || descriptor.Scope == "user")
+		d.readIssue(p, descriptor.Kind, loc, raw.reason, descriptor.Evidence || (descriptor.Scope == "user" && !descriptor.Shared))
 		return
 	}
 	if descriptor.Parse == nil {
@@ -130,7 +134,7 @@ func (d *discovery) inspect(r *SafeReader, p *ProviderState, descriptor Artifact
 		if descriptor.Evidence {
 			p.Installed = true
 		}
-		d.readIssue(p, loc, Malformed, descriptor.Evidence)
+		d.readIssue(p, descriptor.Kind, loc, Malformed, descriptor.Evidence)
 		return
 	}
 	managedMarker := false
@@ -142,11 +146,11 @@ func (d *discovery) inspect(r *SafeReader, p *ProviderState, descriptor Artifact
 		entry.Label = fmt.Sprintf("%s (entry %d)", loc.Label, i+1)
 		entry.Selector = localText(item.Selector, maxLabelBytes)
 		if r.ctx.Err() != nil {
-			d.readIssue(p, entry, TimeBudget, descriptor.Evidence)
+			d.readIssue(p, descriptor.Kind, entry, TimeBudget, descriptor.Evidence)
 			break
 		}
 		if item.Gap != "" {
-			d.skip(p, entry, UnsupportedSurface, item.Gap)
+			d.skip(p, item.Kind, entry, UnsupportedSurface, item.Gap)
 			continue
 		}
 		if item.Kind == HookCommand && descriptor.OwnsHook != nil && descriptor.OwnsHook(item.Text) {
@@ -162,19 +166,19 @@ func (d *discovery) inspect(r *SafeReader, p *ProviderState, descriptor Artifact
 	}
 }
 
-func (d *discovery) readIssue(p *ProviderState, loc Location, reason SkipReason, evidence bool) {
+func (d *discovery) readIssue(p *ProviderState, kind ArtifactKind, loc Location, reason SkipReason, evidence bool) {
 	if reason == Absent {
 		return
 	}
 	if evidence {
 		p.EvidenceUnknown = true
 	}
-	d.skip(p, loc, reason, "")
+	d.skip(p, kind, loc, reason, "")
 }
 
 func (d *discovery) add(p *ProviderState, id fileIdentity, loc Location, kind ArtifactKind, content string, truncated bool) {
 	if kind.evaluator() == "" {
-		d.skip(p, loc, UnsupportedSurface, "")
+		d.skip(p, kind, loc, UnsupportedSurface, "")
 		return
 	}
 	if content == "" && !truncated {
@@ -195,7 +199,7 @@ func (d *discovery) add(p *ProviderState, id fileIdentity, loc Location, kind Ar
 	d.result.Summary.Discovered++
 	p.Discovered++
 	if len(d.artifacts) == d.result.Scope.Limits.Artifacts {
-		d.skip(p, loc, ArtifactBudget, "")
+		d.skip(p, kind, loc, ArtifactBudget, "")
 		return
 	}
 	d.index[key] = len(d.artifacts)
@@ -225,14 +229,14 @@ func (d *discovery) storedDefinitions(r *SafeReader, p *ProviderState, inv *inve
 			loc := Location{Provider: p.Name, Scope: "inventory", Label: fmt.Sprintf("Stored MCP tool %d", number), RootOrdinal: ordinal}
 			loc.Selector = localText(fmt.Sprintf("Server %q · tool %q · project %q", s.Name, key, s.ProjectRoot), maxLabelBytes)
 			if r.ctx.Err() != nil {
-				d.skip(p, loc, TimeBudget, "")
+				d.skip(p, MCPToolDefinition, loc, TimeBudget, "")
 				return
 			}
 			if int64(len(tool.Def)) > r.limits.ToolDefinitionBytes ||
 				(len(tool.Def) == 0 && (tool.Fields["description"] != "" || tool.Fields["input_schema"] != "")) {
 				d.result.Summary.Unavailable++
 				p.Unavailable++
-				d.skip(p, loc, DefinitionUnavailable, "")
+				d.skip(p, MCPToolDefinition, loc, DefinitionUnavailable, "")
 				continue
 			}
 			if len(tool.Def) > 0 {
@@ -244,7 +248,17 @@ func (d *discovery) storedDefinitions(r *SafeReader, p *ProviderState, inv *inve
 	}
 }
 
-func (d *discovery) skip(p *ProviderState, loc Location, reason SkipReason, detail string) {
+// notCovered records a surface this scan does not read, once for each agent.
+func (d *discovery) notCovered(name provider.Name, surface string) {
+	gap := Uncovered{Provider: name, Surface: surface}
+	if !slices.Contains(d.result.NotCovered, gap) {
+		d.result.NotCovered = append(d.result.NotCovered, gap)
+	}
+}
+
+// skip records something left out of a kind of artifact, or, for "", of any.
+func (d *discovery) skip(p *ProviderState, kind ArtifactKind, loc Location, reason SkipReason, detail string) {
+	d.result.incomplete(kind)
 	d.result.Summary.Skipped++
 	if p != nil {
 		p.Skipped++

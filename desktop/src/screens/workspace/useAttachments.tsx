@@ -107,7 +107,7 @@ export function useAttachments(draft: Draft, change: (next: Draft) => void, reci
         <Button type="button" size="sm" variant="outline" onClick={() => finish([])}>Cancel selection</Button>
         {choices.map(file => <Button key={file.webkitRelativePath} type="button" className="block" size="sm" variant="ghost" onClick={() => add([file])}>{file.webkitRelativePath}</Button>)}
       </div>}
-      {error && <p role="alert" className="text-destructive">{error}</p>}
+      {error && <p role="alert" className="text-tint-error-foreground">{error}</p>}
     </div>,
   };
 }

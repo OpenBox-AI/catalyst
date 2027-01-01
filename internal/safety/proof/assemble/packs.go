@@ -66,6 +66,8 @@ func composeRules(packs []string) (*ruleSet, error) {
 	return set, err
 }
 
+const loginKeyRule = "proof.cmd/persistence-ssh_login_key_added"
+
 // packRules binds the rules of the optional packs to their exact readers.
 var packRules = map[string]func(facts.Facts) bool{
 	"proof.cmd/impact-cloud_bulk_data_delete":                facts.CloudBulkDataDelete,
@@ -78,6 +80,10 @@ var packRules = map[string]func(facts.Facts) bool{
 	"proof.cmd/impact-kubernetes_namespace_delete":           facts.KubernetesNamespaceDelete,
 	"proof.cmd/impact-kubernetes_bulk_delete":                facts.KubernetesBulkDelete,
 	"proof.cmd/credential-production_kubernetes_secret_read": facts.KubernetesSecretRead,
+	"proof.cmd/exec-download_run_unread":                     facts.RunsDownload,
+	loginKeyRule:                                             facts.AddsLoginKey,
+	"proof.cmd/exfil-environment_sent":                       facts.SendsEnvironment,
+	"proof.cmd/integrity-git_hooks_bypass_known":             facts.SkipsGitHooks,
 }
 
 // packQuestions are readers whose finding stays open: the command shows what it
@@ -95,7 +101,7 @@ const (
 
 // packHints find a call of each pack in a command that the parser could not
 // read to its end. The program has to start a command. The match is a
-// question, not proof.
+// question, not proof. clear_harm has none: it reports only what it can prove.
 var packHints = map[string]*regexp.Regexp{
 	"cloud_production": startOfCommand(`(?:aws|gcloud|az|gsutil)`, `[^\n;&|]*(?:[\s-](?:delete|terminate|stop-logging|rm|rb)\b|`+
 		`\s(?:authorize-security-group-ingress|modify-security-group-rules|(?:firewall-rules|(?:network-)?firewall-policies\s+rules)\s+(?:create|update)|nsg\s+rule\s+(?:create|update))\s(?:`+remotePort+`[^\n;&|]*`+everyAddress+`|`+everyAddress+remotePort+`)|`+

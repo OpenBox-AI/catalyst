@@ -61,7 +61,7 @@ export function MarkWrongDialog({ occurrence, onClose, onMarked, labelOnly }: { 
   if (answer) {
     const { first, more } = answerOf(answer.text);
     return (
-      <Modal label="Marked wrong" title="Marked wrong" icon="check" actions={<Button variant="primary" autoFocus onClick={onClose}>Done</Button>}>
+      <Modal label="Marked wrong" title="Marked wrong" icon="check" onClose={onClose} actions={<Button variant="primary" autoFocus onClick={onClose}>Done</Button>}>
         <div className="flex flex-col gap-3 text-sm text-secondary-foreground">
           <p data-slot="wrong-answer">{first}</p>
           {more && <Callout tone={answer.held ? "warn" : "brand"} icon="shield" title={noteHeading(answer)}><span data-slot="wrong-change" className="whitespace-pre-line">{more}</span></Callout>}

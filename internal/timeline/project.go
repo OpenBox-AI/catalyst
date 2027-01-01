@@ -739,6 +739,7 @@ func projectActivity(identity string, rows []*compactEvidence, listOnly bool) Ac
 		if a.invocation == "" {
 			a.invocation = r.HookInvocationID
 		}
+		a.cloud = a.cloud || r.Proc == trace.ProcCloud
 		a.telemetryOnly = a.telemetryOnly && r.Lane == "otel" && facts.Source == "model"
 		a.bookkeepingOnly = a.bookkeepingOnly && slices.Contains(bookkeepingStages, r.Stage)
 		a.turnEvent = a.turnEvent || r.EventType == "TurnStarted" || r.EventType == "TurnCompleted"

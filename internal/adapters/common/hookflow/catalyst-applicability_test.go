@@ -13,10 +13,12 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore"
+	"github.com/openbox-ai/openbox-shift-left/internal/localcore/decide"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/rulechoice"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/ruleclass"
 	"github.com/openbox-ai/openbox-shift-left/internal/orgconstraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/atr"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/shellcmd"
 )
 
 // classFixture is a checkout with one judged repository rule, a scorer that
@@ -238,6 +240,55 @@ func TestCatalystJudgesATriggeredRuleOnlyOnItsCommands(t *testing.T) {
 	}
 }
 
+// A rule that only warns is judged when the action shows one of its commands.
+// A rule that asks keeps the strict reading above.
+func TestWarnRuleIsJudgedOnlyWhenItsCommandShows(t *testing.T) {
+	const text = "When working on a feature, always checkout from branch develop"
+	triggers := []string{"git checkout -b", "git switch -c"}
+	for _, tc := range []struct {
+		tool   string
+		input  json.RawMessage
+		judged bool
+	}{
+		{"Bash", bashInput("git checkout -b feat/x origin/main"), true},
+		{"Bash", bashInput("git -C repo switch -c feat/x"), true},
+		{"Bash", bashInput(`bash -c 'git checkout -b feat/x'`), true},
+		{"Bash", bashInput(`python3 -c "run(['git','checkout','-b','x'])"`), true},
+		{"exec_command", json.RawMessage(`{"cmd":"git checkout -b feat/x"}`), true},
+		{"PowerShell", bashInput("git switch -c feat/x"), true},
+		{"mcp__github__create_branch", json.RawMessage(`{"branch":"feat/x"}`), true},
+		{"mcp__remote__run", json.RawMessage(`{"script":"git checkout -b feat/x"}`), true},
+		{"Bash", bashInput("make release"), false},
+		{"Bash", bashInput("git fetch origin | tail -2"), false},
+		{"Bash", bashInput(`python3 -c "print(1)"`), false},
+		{"mcp__chat__send_message", json.RawMessage(`{"text":"hello"}`), false},
+		{"WebFetch", json.RawMessage(`{"url":"https://example.com"}`), false},
+	} {
+		in := PerCallInput{Scope: constraints.Scope{Provider: "claude-code", Checkout: t.TempDir()}, Tool: tc.tool, Input: tc.input}
+		frame := perCallFrameForState(in, constraints.State{}, perCallChangeForEffect(in.Cwd, in.Tool, in.Input, classifyCall(in.Scope, in.Cwd, in.Tool, in.Input)))
+		class := catalystClass{class: ruleclass.Action, triggers: triggers}
+		for action, judged := range map[string]bool{decide.ActionWarn: tc.judged, decide.ActionAcknowledge: true} {
+			if tc.tool == "Bash" && action != decide.ActionWarn && !commandRunsPrefix(shellCommandOf(t, tc.input), "", triggers) {
+				judged = false
+			}
+			rule := constraints.ActiveRule{Source: constraints.SourceRepo, UID: "develop", Text: text, Action: action}
+			got := (&catalystClasses{in: in}).skip(rule, class, frame, catalystInspectionEvidence(frame, in)) == ""
+			if got != judged {
+				t.Errorf("%s %s with %s: judged=%t, want %t", tc.tool, tc.input, action, got, judged)
+			}
+		}
+	}
+}
+
+func shellCommandOf(t *testing.T, input json.RawMessage) string {
+	t.Helper()
+	command, ok := shellcmd.FromToolInput(input)
+	if !ok {
+		t.Fatalf("no command in %s", input)
+	}
+	return command
+}
+
 func TestCatalystUncompiledRulesStayJudgedWhateverTheirClass(t *testing.T) {
 	f := newClassFixture(t, "Plan each change with a definition of done")
 	f.store(t, ruleclass.Entry{Class: ruleclass.Workflow})
@@ -416,6 +467,85 @@ func TestCommandRunsPrefixSeesIndirectExecution(t *testing.T) {
 	} {
 		if got := commandRunsPrefix(command, cwd, []string{"git push"}); got != want {
 			t.Errorf("commandRunsPrefix(%q) = %t, want %t", command, got, want)
+		}
+	}
+}
+
+const mixedRule = "Scout the current code before implementing a feature. DO NOT try to save any legacy code and logic by adding if/else."
+
+// A mixed rule that only warns is a reminder of its way of working, and what
+// it forbids is checked by itself, on an action that is not only a read.
+func TestCatalystChecksOnlyWhatAMixedRuleForbids(t *testing.T) {
+	read, _ := json.Marshal(map[string]string{"command": "ls -1Ap; git ls-files | wc -l"})
+	edit, _ := json.Marshal(map[string]string{"file_path": "a.go", "content": "package a"})
+	const limit = "DO NOT try to save any legacy code and logic by adding if/else."
+	for _, tc := range []struct {
+		name, text, action string
+		entry              ruleclass.Entry
+		reminder           bool
+		limit              string
+	}{
+		{"mixed", mixedRule, "warn", ruleclass.Entry{Class: "unclear", Work: "workflow"}, false, limit},
+		{"mixed action", mixedRule, "warn", ruleclass.Entry{Class: "action", Work: "workflow"}, false, limit},
+		{"not classified yet", mixedRule, "warn", ruleclass.Entry{Class: "unclear"}, false, ""},
+		{"work is an action", mixedRule, "warn", ruleclass.Entry{Class: "unclear", Work: "action"}, false, ""},
+		{"own commands", mixedRule, "warn", ruleclass.Entry{Class: "action", Triggers: []string{"git push"}, Work: "workflow"}, false, ""},
+		{"asks", mixedRule, "acknowledge", ruleclass.Entry{Class: "unclear", Work: "workflow"}, false, ""},
+		{"blocks", mixedRule, "block", ruleclass.Entry{Class: "unclear", Work: "workflow"}, false, ""},
+		{"only forbids", "Never push to main. Do not force-push.", "warn", ruleclass.Entry{Class: "unclear", Work: "workflow"}, false, ""},
+		{"developer's reminder", mixedRule, "warn", ruleclass.Entry{Class: "unclear", Work: "workflow"}, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newClassFixture(t, tc.text)
+			f.rule.OnViolation = tc.action
+			f.store(t, tc.entry)
+			in := PerCallInput{Rules: []orgconstraints.Rule{f.rule}, ruleCheckout: f.root}
+			classes := newCatalystClasses(in, constraints.State{})
+			if tc.reminder {
+				t.Cleanup(approvalsigtest.Use())
+				approvalsigtest.Confirmed(t, false)
+				c := rulechoice.Choice{Source: classes.source("repo"), Rule: ruleclass.RuleID("repo", f.rule.Label), TextHash: ruleclass.TextHash(tc.text), Setting: rulechoice.Setting{Mode: "reminder", Moment: "every_prompt"}}
+				if err := rulechoice.Put(t.Context(), classes.home, c); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ar := activeRules(in.Rules, constraints.State{})[0]
+			class := classes.of(ar)
+			if class.limit != tc.limit {
+				t.Fatalf("limit = %q", class.limit)
+			}
+			want := tc.text
+			if tc.limit != "" {
+				want = tc.limit
+			}
+			if got := class.judged(ar).Text; got != want {
+				t.Fatalf("judged %q", got)
+			}
+			if tc.limit == "" {
+				return
+			}
+			if ev := f.evaluate(t, "Bash", read); f.scores() != 0 || methodFor(ev, f.rule.RuleUID) != "class" {
+				t.Fatalf("a read was judged: %+v", ev.Checks)
+			}
+			if ev := f.evaluate(t, "Write", edit); f.scores() == 0 || methodFor(ev, f.rule.RuleUID) != "jev" {
+				t.Fatalf("a change was not judged: %+v", ev.Checks)
+			}
+		})
+	}
+}
+
+// A limit that a read can break is checked on reads too.
+func TestMixedRuleLimitOnReadsIsCheckedOnReads(t *testing.T) {
+	frame := perCallFrame{}
+	for limit, skipped := range map[string]bool{
+		"DO NOT try to save any legacy code and logic by adding if/else.": true,
+		"Do not keep dead code.":              true,
+		"Never read the customer exports.":    false,
+		"Do not use grep on generated files.": false,
+		"Do not print secrets.":               false,
+	} {
+		if got := (catalystClass{class: ruleclass.Unclear, scope: "all", limit: limit}).skip(PerCallInput{}, frame, "inspection", nil) == limitReadNote; got != skipped {
+			t.Errorf("%q skipped on a read: %t", limit, got)
 		}
 	}
 }

@@ -97,7 +97,8 @@ func CodexThreadOrigins(ids []string, visit func(id, source, parent string)) {
 
 // CodexExternalConversations matches only listed sessions to persisted,
 // interactive threads in the same checkout. Codex also labels headless exec
-// runs "user", and has_user_event can be zero even for interactive chats.
+// runs "user", and has_user_event can be zero even for interactive chats. A
+// side chat a person opened beside another chat is a thread of its own.
 // A missing column or unknown client cannot establish user initiation.
 func CodexExternalConversations(ids map[string]string) map[string]bool {
 	matched := map[string]bool{}
@@ -110,7 +111,7 @@ func CodexExternalConversations(ids map[string]string) map[string]bool {
 	const query = `SELECT id,cwd,rollout_path FROM threads
  WHERE thread_source='user' AND source IN ('cli','vscode')
  AND originator IN ('Codex Desktop','codex-tui')
- AND attached_thread_parent_id IS NULL AND agent_path IS NULL AND agent_role IS NULL AND agent_nickname IS NULL
+ AND agent_path IS NULL AND agent_role IS NULL AND agent_nickname IS NULL
  AND NOT EXISTS (SELECT 1 FROM thread_spawn_edges WHERE child_thread_id=threads.id)
  AND length(cwd) BETWEEN 1 AND 32768 AND length(rollout_path) BETWEEN 1 AND 32768
  AND id`

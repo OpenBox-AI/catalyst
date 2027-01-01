@@ -85,7 +85,7 @@ func Run(ctx context.Context, src Sources, limits Limits, progress func(string))
 	d.result.Scope.BytesRead = reader.bytes
 	if ctx.Err() != nil && !slices.ContainsFunc(d.result.Skips, func(s Skip) bool { return s.Reason == TimeBudget }) {
 		loc := Location{Scope: "system", Label: "System scan"}
-		d.skip(nil, loc, TimeBudget, "")
+		d.skip(nil, "", loc, TimeBudget, "")
 		if len(d.result.Skips) == limits.SkipDetails && d.result.Skips[len(d.result.Skips)-1].Reason != TimeBudget {
 			// Preserve the deadline reason even when earlier omissions have
 			// used the detail allowance. The displaced detail is now omitted.
@@ -110,20 +110,21 @@ func effectiveRuleCount(corpus *atr.Corpus) int {
 
 func (d *discovery) evaluate(ctx context.Context, engine scanEngine, budget *atr.Budget, reader *SafeReader, structural StructuralScanner, a artifact) {
 	if ctx.Err() != nil {
-		d.unavailable(a.locations, TimeBudget)
+		d.unavailable(a.kind, a.locations, TimeBudget)
 		return
 	}
 	if budget.Exceeded() {
-		d.unavailable(a.locations, EvaluatorUnavailable)
+		d.unavailable(a.kind, a.locations, EvaluatorUnavailable)
 		return
 	}
 	matches, truncated, reason := evaluateSystemArtifact(ctx, engine, a, d.result.Scope.Limits)
 	if truncated {
 		d.result.Summary.Truncated++
+		d.result.incomplete(a.kind)
 		d.eachProvider(a.locations, func(p *ProviderState) { p.Truncated++ })
 	}
 	if reason != "" {
-		d.unavailable(a.locations, reason)
+		d.unavailable(a.kind, a.locations, reason)
 		return
 	}
 	d.result.Summary.Scanned++
@@ -175,14 +176,14 @@ func (d *discovery) evaluate(ctx context.Context, engine scanEngine, budget *atr
 		for i := firstFinding; i < len(d.result.Findings); i++ {
 			d.result.Findings[i].Unavailable = true
 		}
-		d.unavailable(a.locations, EvaluatorUnavailable)
+		d.unavailable(a.kind, a.locations, EvaluatorUnavailable)
 	}
 }
 
 func (d *discovery) recordSkillAudit(ctx context.Context, engine scanEngine, reader *SafeReader, structural StructuralScanner, a artifact, matched map[string]Severity, truncated bool) {
 	if len(a.content) > panguardMaxSkillBytes {
 		d.eachProvider(a.locations, func(p *ProviderState) { p.Skipped++ })
-		d.skip(nil, a.locations[0], Oversize, "Skill manifest exceeds the PanGuard heuristic scan limit.")
+		d.skip(nil, Skill, a.locations[0], Oversize, "Skill manifest exceeds the PanGuard heuristic scan limit.")
 		return
 	}
 	findings, multiplier := auditSkill(a)
@@ -232,11 +233,11 @@ func (d *discovery) eachProvider(locations []Location, fn func(*ProviderState)) 
 	}
 }
 
-func (d *discovery) unavailable(locations []Location, reason SkipReason) {
+func (d *discovery) unavailable(kind ArtifactKind, locations []Location, reason SkipReason) {
 	d.result.Summary.Unavailable++
 	d.eachProvider(locations, func(p *ProviderState) {
 		p.Unavailable++
 		p.Skipped++
 	})
-	d.skip(nil, locations[0], reason, "")
+	d.skip(nil, kind, locations[0], reason, "")
 }

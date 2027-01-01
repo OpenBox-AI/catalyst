@@ -141,6 +141,8 @@ describe("RestoreDialog", () => {
     fireEvent.click(within(dialog()).getByRole("button", { name: "Restore 1 file" }));
     await within(dialog()).findByText("No files were changed.");
     expect(within(dialog()).queryByRole("button", { name: /^Restore/ })).toBeNull();
+    fireEvent.keyDown(dialog(), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
     fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
     expect(onClose).toHaveBeenCalled();
   });
@@ -229,8 +231,10 @@ describe("RestoreDialog", () => {
   });
 
   it("says so when every file already matches, with nothing to confirm", async () => {
-    open({ [`restore ${ID} --dry-run`]: planned([]) });
+    const { onClose } = open({ [`restore ${ID} --dry-run`]: planned([]) });
     await within(dialog()).findByText(/Nothing to restore/);
+    fireEvent.keyDown(dialog(), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
     expect(within(dialog()).queryByRole("button", { name: /^Restore/ })).toBeNull();
   });
 

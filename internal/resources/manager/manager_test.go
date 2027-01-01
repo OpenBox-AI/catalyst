@@ -456,7 +456,7 @@ func TestHeavyWorkIsInferredFromTheProcessTree(t *testing.T) {
 		}
 	}
 	m.updateFootprints(tree(50), c.Now()) // baseline
-	m.recent["s"] = []cmdRecord{{Time: c.Now(), Cmd: "make all"}}
+	m.recent["s"] = []cmdRecord{{Time: c.Now(), Cmd: "X=SYNTH make all", Shown: "make all"}}
 	c.Add(3 * time.Second)
 	m.updateFootprints(tree(2500), c.Now())
 	l := m.findLease("s", model.KHeavy)
@@ -953,7 +953,7 @@ func TestPauseAndStopARealProcess(t *testing.T) {
 func TestFailedRestoreKeepsItsRecord(t *testing.T) {
 	m, c := newTest(t, 8)
 	fakeEffects(t, map[string]bool{"restore": true})
-	st := &model.Stopped{Resource: model.Resource{ID: "left:9-1", Kind: model.RKLeftover, MemMB: 200}, StoppedAt: c.Now()}
+	st := &model.Stopped{Resource: model.Resource{ID: "left:9-1", Kind: model.RKLeftover, MemMB: 200, RestartArgv: []string{"x"}}, StoppedAt: c.Now()}
 	m.st.Stopped = []*model.Stopped{st}
 	out, effs, err := m.restore(agent("s"), api.Req{ResourceID: "left:9-1"})
 	if err != nil || !out.(*api.AcquireResp).Granted || len(m.st.Stopped) != 0 {
@@ -1008,6 +1008,43 @@ func TestStopKeepsHowItWasStartedOnlyForRestartable(t *testing.T) {
 	m.recordStopped(bare, "test", "", c.Now())
 	if got := m.st.Stopped[1].Resource; len(got.RestartArgv) != 0 {
 		t.Fatalf("took the command of whatever has the PID now: %+v", got.RestartArgv)
+	}
+}
+
+// A status goes to any agent, so it carries no command line or environment of a program, running
+// or stopped. A restore says what the program starts without.
+func TestStatusCarriesNoEnvironment(t *testing.T) {
+	m, c := newTest(t, 8)
+	got := fakeEffects(t, nil)
+	r := model.Resource{ID: "srv:700", Kind: model.RKServer, RestartArgv: []string{"node", "s.js"}, RestartEnv: []string{"PORT=SYNTH"}, RestartWithout: []string{"DB_PASS"}}
+	m.st.Resources["srv:700"] = &r
+	gone := r
+	gone.ID = "srv:701"
+	m.st.Stopped = []*model.Stopped{{Resource: gone, StoppedAt: c.Now()}}
+	out, _, err := m.status(api.Caller{Session: "s", Agent: "claude"}, api.Req{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(out)
+	for _, no := range []string{"SYNTH", "restart_env", "restart_argv"} {
+		if strings.Contains(string(b), no) {
+			t.Errorf("the status carries %s", no)
+		}
+	}
+	if !strings.Contains(string(b), `"restart_without":["DB_PASS"]`) || len(m.st.Resources["srv:700"].RestartEnv) != 1 {
+		t.Fatalf("the status hides the names, or changed the state: %s", b)
+	}
+	ans, effects, err := m.restore(api.Caller{Session: "s", Agent: "claude"}, api.Req{ResourceID: "srv:701"})
+	if err != nil || len(effects) != 1 || len(effects[0].Res.RestartEnv) != 1 {
+		t.Fatalf("%+v %v %v", effects, err, got)
+	}
+	bare := &model.Stopped{Resource: model.Resource{ID: "srv:702", Kind: model.RKServer}, StoppedAt: c.Now()}
+	m.st.Stopped = []*model.Stopped{bare}
+	if _, _, err := m.restore(api.Caller{Session: "s"}, api.Req{ResourceID: "srv:702"}); err == nil || shownStopped(m.st.Stopped)[0].Resource.RestartBlocked == "" {
+		t.Fatalf("a program with no command to start it with is offered for a restore: %v", err)
+	}
+	if note := ans.(*api.AcquireResp).Note; !strings.Contains(note, "DB_PASS") {
+		t.Fatalf("the restore does not say what is missing: %q", note)
 	}
 }
 
@@ -1222,5 +1259,41 @@ func TestWaitTimesOutWithTheCurrentAnswer(t *testing.T) {
 	out, err := m.awaitGrant(context.Background(), ch, c, req)
 	if r, _ := out.(*api.AcquireResp); err != nil || r == nil || r.Granted || r.Queue != 1 {
 		t.Fatalf("want the refusal as of now, still queued: %+v %v", out, err)
+	}
+}
+
+// A command that ran away is logged with the credentials hidden that the hook missed.
+func TestRunawayTextHidesCredentials(t *testing.T) {
+	if got := shownCmd(api.Req{Cmd: "./load.sh --password SYNTH", CmdShown: "./load.sh --password SYNTH"}); strings.Contains(got, "SYNTH") {
+		t.Errorf("shown as %q", got)
+	}
+}
+
+// What an agent runs is stored without its secrets, and another session is told nothing of it.
+func TestCommandsAreStoredWithoutSecrets(t *testing.T) {
+	long := "docker compose -f " + strings.Repeat("x", 58) + " up -d "
+	for _, tc := range []struct{ name, cmd, shown string }{
+		{"redacted by the hook", "docker compose up -d --label SYNTH", "docker compose up -d --label ${REMOVED}"},
+		{"missed by the hook", "DB_PASSWORD=SYNTH docker compose up -d", "DB_PASSWORD=SYNTH docker compose up -d"},
+		{"at the cut", long + "--password SYNTHSYNTHSYNTH", long + "--password SYNTHSYNTHSYNTH"},
+		{"from an older hook", "docker compose up -d --label SYNTH", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := newTest(t, 8)
+			out, _, err := m.touchCmd(agent("first"), api.Req{Cmd: tc.cmd, CmdShown: tc.shown, Gate: true})
+			if err != nil || !out.(*api.TouchResp).Acquire.Granted {
+				t.Fatalf("no lease: %+v %v", out, err)
+			}
+			st, _, _ := m.status(agent("first"), api.Req{})
+			b, _ := json.Marshal(st)
+			if strings.Contains(string(b), "SYNTH") {
+				t.Errorf("a status holds the secret: %s", b)
+			}
+			out, _, _ = m.acquire(agent("second"), api.Req{Kind: model.KHeavy, MemGB: 60, Purpose: "tests"})
+			r := out.(*api.AcquireResp)
+			if r.Granted || !strings.Contains(r.Reason, "compose") || strings.Contains(r.Reason, "docker") || strings.Contains(r.Reason, "SYNTH") {
+				t.Errorf("another session was told: %s", r.Reason)
+			}
+		})
 	}
 }

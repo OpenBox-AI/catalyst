@@ -48,18 +48,23 @@ func docKindVersion(kind string) int {
 func docKey(args ...string) string { return strings.Join(args, "\x00") }
 
 // sessionListDocs are the session lists the desktop's screens open with:
-// page 1 of every state filter, and the unpaged list.
+// page 1 of every state filter, and the unpaged list. The Rune desktop cuts
+// its lists from every activity in one.
 var sessionListDocs = []struct {
+	view  string
 	state string
 	all   bool
 	args  []string
 }{
-	{"all", false, []string{"session", "list"}},
-	{"all", true, []string{"session", "list", "--all"}},
-	{"needs-you", false, []string{"session", "list", "--state", "needs-you"}},
-	{"on-track", false, []string{"session", "list", "--state", "on-track"}},
-	{"released", false, []string{"session", "list", "--state", "released"}},
+	{"", "all", false, []string{"session", "list"}},
+	{"", "all", true, []string{"session", "list", "--all"}},
+	{"", "needs-you", false, []string{"session", "list", "--state", "needs-you"}},
+	{"", "on-track", false, []string{"session", "list", "--state", "on-track"}},
+	{"", "released", false, []string{"session", "list", "--state", "released"}},
+	{"all", "all", true, allActivityArgs},
 }
+
+var allActivityArgs = []string{"session", "list", "--workspace-view", "all", "--all"}
 
 // sessionListRefresh is how often the session lists are rebuilt when nothing
 // they read changed: each counts the last 24 hours' blocks back from now.
@@ -94,8 +99,9 @@ type docCacheRun struct {
 	db       *readindex.DB
 	home     string
 	now      time.Time
-	entries  []sessionListEntry
-	read     bool
+	recorded []sessionListEntry            // of every session
+	entries  map[string][]sessionListEntry // by Workspace view
+	visible  map[string]bool               // the sessions a list without a view shows
 	readErr  error
 	pageRefs []string
 	refsSet  bool
@@ -116,12 +122,28 @@ func docInputs(v any) string {
 	return string(b)
 }
 
-func (r *docCacheRun) sessionEntries() ([]sessionListEntry, error) {
-	if !r.read {
-		r.read = true
-		r.entries, r.readErr = r.a.sessionListEntries(r.db, r.now, "", "")
+func (r *docCacheRun) sessionEntries(view string) ([]sessionListEntry, error) {
+	if entries, read := r.entries[view]; read || r.readErr != nil {
+		return entries, r.readErr
 	}
-	return r.entries, r.readErr
+	if r.entries == nil {
+		sessions := listBrowseSessions(r.db)
+		if r.recorded, r.readErr = recordedEntries(r.db, r.now, sessions, ""); r.readErr != nil {
+			return nil, r.readErr
+		}
+		r.visible = make(map[string]bool, len(sessions))
+		for _, s := range visibleSessions(r.db, sessions) {
+			r.visible[s.token()] = true
+		}
+		r.entries = make(map[string][]sessionListEntry)
+	}
+	entries := slices.Clone(r.recorded)
+	if view == "" {
+		entries = slices.DeleteFunc(entries, func(e sessionListEntry) bool { return !r.visible[e.SessionRef] })
+	}
+	entries = listedEntries(r.db, entries, view, "")
+	r.entries[view] = entries
+	return entries, nil
 }
 
 func (r *docCacheRun) planSessionLists(map[string]readindex.StoredDoc) ([]readindex.DocPlan, error) {
@@ -138,16 +160,14 @@ func (r *docCacheRun) planSessionLists(map[string]readindex.StoredDoc) ([]readin
 	var plans []readindex.DocPlan
 	for _, d := range sessionListDocs {
 		plans = append(plans, readindex.DocPlan{Key: docKey(d.args...), Version: machine.SchemaVersion, Inputs: inputs, Build: func() ([]byte, error) {
-			entries, err := r.sessionEntries()
+			entries, err := r.sessionEntries(d.view)
 			if err != nil {
 				return nil, err
 			}
 			doc := sessionListDocument(entries, d.state, "", nil, d.all, req)
-			if d.state == "all" && !d.all {
-				r.pageRefs, r.refsSet = nil, true
-				for _, e := range doc["sessions"].([]sessionListEntry) {
-					r.pageRefs = append(r.pageRefs, e.SessionRef)
-				}
+			if d.view != "" {
+				doc["workspace_view"], doc["origin_version"] = d.view, 1
+				r.pageRefs, r.refsSet = firstChats(entries), true
 			}
 			return machine.DocumentLine(doc)
 		}})
@@ -155,30 +175,37 @@ func (r *docCacheRun) planSessionLists(map[string]readindex.StoredDoc) ([]readin
 	return plans, nil
 }
 
-// timelineRefs are the sessions on the session list's first page, the ones
-// the desktop opens a timeline from: as this pass built the list, else as the
+// firstChats are the sessions the desktop opens a timeline from: the first page
+// of confirmed chats, filled up with the newest other activity.
+func firstChats(entries []sessionListEntry) []string {
+	var refs []string
+	for _, list := range [][]sessionListEntry{workspaceEntries(entries, "chats", ""), entries} {
+		for _, e := range list {
+			if len(refs) < pageSize && !slices.Contains(refs, e.SessionRef) {
+				refs = append(refs, e.SessionRef)
+			}
+		}
+	}
+	return refs
+}
+
+// timelineRefs are the first chats as this pass built the list, else as the
 // stored list names them.
 func (r *docCacheRun) timelineRefs() ([]string, error) {
 	if r.refsSet {
 		return r.pageRefs, nil
 	}
-	raw, _, ok, err := r.db.Doc(docKindSessionList, docKey(sessionListDocs[0].args...))
+	raw, _, ok, err := r.db.Doc(docKindSessionList, docKey(allActivityArgs...))
 	if err != nil || !ok {
 		return nil, err
 	}
 	var list struct {
-		Sessions []struct {
-			SessionRef string `json:"session_ref"`
-		} `json:"sessions"`
+		Sessions []sessionListEntry `json:"sessions"`
 	}
 	if err := json.Unmarshal(raw, &list); err != nil {
 		return nil, err
 	}
-	refs := make([]string, 0, len(list.Sessions))
-	for _, s := range list.Sessions {
-		refs = append(refs, s.SessionRef)
-	}
-	return refs, nil
+	return firstChats(list.Sessions), nil
 }
 
 // timelineInputs are a timeline document's inputs: the CLI that built it and
@@ -193,7 +220,7 @@ type timelineInputs struct {
 // nothing its list could show (the check the desktop's snapshot poll makes);
 // its snapshot stays valid for the reads that page on from it.
 func (r *docCacheRun) planTimelines(stored map[string]readindex.StoredDoc) ([]readindex.DocPlan, error) {
-	if r.read && r.readErr != nil {
+	if r.readErr != nil {
 		return nil, r.readErr
 	}
 	refs, err := r.timelineRefs()

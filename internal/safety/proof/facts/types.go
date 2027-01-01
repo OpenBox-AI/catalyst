@@ -1043,6 +1043,9 @@ type CommandFact struct {
 	LiteralStdin          string
 	LiteralStdinComplete  bool
 	LiteralStdinAmbiguous bool
+	// ownStdin reports an input redirect, a here-document or a here-string:
+	// the command does not read the pipe before it.
+	ownStdin bool
 	// LiteralStdinView is, for an apply_patch fed by a here-document the
 	// shell expands, the text the document shows with one "$" for each
 	// expansion. It is not the stdin; only applyPatchStdinText reads it.

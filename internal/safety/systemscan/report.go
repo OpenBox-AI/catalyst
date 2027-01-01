@@ -26,6 +26,12 @@ func Finalize(r *Result) ([]byte, error) {
 	if r.Skips == nil {
 		r.Skips = []Skip{}
 	}
+	if r.NotCovered == nil {
+		r.NotCovered = []Uncovered{}
+	}
+	if r.IncompleteKinds == nil {
+		r.IncompleteKinds = []ArtifactKind{}
+	}
 	if r.Providers == nil {
 		r.Providers = []ProviderState{}
 	}
@@ -189,6 +195,9 @@ func (r *Result) prepareDetails() error {
 	slices.SortStableFunc(r.Skips, func(a, b Skip) int {
 		return cmp.Or(compareLocation(a.Location, b.Location), cmp.Compare(a.Reason, b.Reason), cmp.Compare(a.Detail, b.Detail))
 	})
+	slices.SortFunc(r.NotCovered, func(a, b Uncovered) int {
+		return cmp.Or(cmp.Compare(a.Provider, b.Provider), cmp.Compare(a.Surface, b.Surface))
+	})
 	r.dropFindings(min(len(r.Findings), r.Scope.Limits.FindingDetails))
 	r.dropSkips(min(len(r.Skips), r.Scope.Limits.SkipDetails))
 	return nil
@@ -219,6 +228,12 @@ func validateResult(r *Result) error {
 			return errors.New("invalid scan provider summary")
 		}
 		previous = p.Name
+	}
+	for _, gap := range r.NotCovered {
+		if !slices.ContainsFunc(r.Providers, func(p ProviderState) bool { return p.Name == gap.Provider }) ||
+			gap.Surface == "" || len(gap.Surface) > maxCodeBytes {
+			return errors.New("invalid scan coverage limit")
+		}
 	}
 	previous = ""
 	for _, advice := range r.CheckerAdvice {

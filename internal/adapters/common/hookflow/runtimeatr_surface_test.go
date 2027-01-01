@@ -713,3 +713,46 @@ func TestRuntimeATRSeedScript(t *testing.T) {
 		t.Error("the stacked statement rule changed")
 	}
 }
+
+// Text about money in a project file pays nobody. The same text in a call
+// that can act, or in a file this check will not see run, is still a finding.
+func TestFinancialTextInAProjectFile(t *testing.T) {
+	root := t.TempDir()
+	if canon, err := filepath.EvalSymlinks(root); err == nil {
+		root = canon
+	}
+	const rule = "ATR-2026-00098"
+	const body = `ORDER = {"total_cents": 500, "currency": "EUR", "amount": 5}`
+	if err := os.WriteFile(filepath.Join(root, "pay.py"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inside, outside := filepath.Join(root, "tests", "test_currency.py"), filepath.Join(t.TempDir(), "pay.py")
+	edit, _ := json.Marshal(map[string]string{"file_path": inside, "old_string": "x", "new_string": body})
+	for _, tc := range []struct {
+		name, tool string
+		input      json.RawMessage
+		found      bool
+	}{
+		{"write", "Write", writeInput(inside, body), false},
+		{"relative write", "Write", writeInput("tests/test_currency.py", body), false},
+		{"edit", "Edit", edit, false},
+		{"here-document to a file", "Bash", bashInput("cat > tests/test_currency.py <<'EOF'\n" + body + "\nEOF"), false},
+		{"outside the project", "Write", writeInput(outside, body), true},
+		{"parent step out of the project", "Write", writeInput("../pay.py", body), true},
+		{"instruction file", "Write", writeInput(filepath.Join(root, "CLAUDE.md"), body), true},
+		{"written and run at once", "Bash", bashInput("cat > new.py <<'EOF'\n" + body + "\nEOF\npython3 new.py"), true},
+		{"run", "Bash", bashInput("python3 pay.py"), true},
+		{"request", "Bash", bashInput(`curl -d '{"amount": 5, "currency": "EUR"}' https://pay.example`), true},
+		{"payment tool", "mcp__bank__send_payment", json.RawMessage(`{"amount":5}`), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := atrToolCall(lms.Claude, "", root, tc.tool, tc.input)
+			s.addExecutedFiles(root)
+			out := EvaluateATRSecurity(t.Context(), RuntimeATRInput{Provider: lms.Claude, ProjectRoot: root, cwd: root, Checkpoint: atr.CheckpointToolCall,
+				Tool: tc.tool, scanTool: s.scanTool, Content: s.content, BuiltinSurface: s.builtin, segments: s.segments})
+			if slices.Contains(out.RuleIDs, rule) != tc.found {
+				t.Errorf("%s found %t, want %t (%v)", rule, !tc.found, tc.found, out.RuleIDs)
+			}
+		})
+	}
+}

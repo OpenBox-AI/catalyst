@@ -75,7 +75,7 @@ func TestDriftGradeConformance(t *testing.T) {
 	}
 	for _, id := range []string{"toolu_i1", "toolu_i2"} {
 		out := runHookOut(t, "PreToolUse", preToolPayload(sid, fe, "mcp__docs__update_page", id, map[string]string{"title": "x"}))
-		if !conformance.ContextOnlyToolAllow(out) || strings.Contains(out, "withheld") || !reachedCore(id) {
+		if !conformance.ToolAllow(out) || strings.Contains(out, "withheld") || !reachedCore(id) {
 			t.Fatalf("inferred %s: %q", id, out)
 		}
 	}

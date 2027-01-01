@@ -3,6 +3,7 @@
 package manager
 
 import (
+	"cmp"
 	"fmt"
 	"sort"
 	"time"
@@ -25,7 +26,7 @@ func (m *Manager) claim(c api.Caller, r api.Req) (any, []Effect, error) {
 		return nil, nil, fmt.Errorf("%s is not held itself; it is never restarted while anything uses it. Hold what you run in it instead", res.ID)
 	}
 	if op := m.pending[res.ID]; op == "stop" {
-		return nil, nil, fmt.Errorf("%s is being stopped right now; it can be restored with openbox resources restore %s", res.ID, res.ID)
+		return nil, nil, fmt.Errorf("%s is being stopped right now; to bring it back: %s", res.ID, discover.HowToRestore(res))
 	}
 	now := m.now()
 	var effects []Effect
@@ -35,7 +36,7 @@ func (m *Manager) claim(c api.Caller, r api.Req) (any, []Effect, error) {
 	if res.LeaseID != "" {
 		if l := m.st.Leases[res.LeaseID]; l != nil {
 			if l.Session != c.Session {
-				return nil, nil, fmt.Errorf("%s is already held by lease %s (%s: %s)", res.ID, l.ID, l.Session, l.Purpose)
+				return nil, nil, fmt.Errorf("%s is already held by lease %s (%s: %s)", res.ID, l.ID, l.Session, model.StatedPurpose(l.Purpose))
 			}
 			// The holder confirming it still needs it, perhaps with evidence it lacked before.
 			if !l.Verified {
@@ -57,6 +58,7 @@ func (m *Manager) claim(c api.Caller, r api.Req) (any, []Effect, error) {
 			return &api.ClaimResp{Lease: l, Verified: l.Verified, Evidence: l.Evidence}, effects, nil
 		}
 	}
+	r.Purpose = model.HideCredentials(r.Purpose)
 	if r.Purpose == "" {
 		return nil, nil, fmt.Errorf("say why you need it: --purpose")
 	}
@@ -135,6 +137,7 @@ func (m *Manager) touchCmd(c api.Caller, r api.Req) (any, []Effect, error) {
 	if c.Session == "detached" || r.Cmd == "" {
 		return &api.TouchResp{}, nil, nil
 	}
+	shown := shownCmd(r)
 	limit := 0
 	if r.Gate {
 		var refuse string
@@ -142,7 +145,7 @@ func (m *Manager) touchCmd(c api.Caller, r api.Req) (any, []Effect, error) {
 			return &api.TouchResp{Refuse: refuse}, nil, nil
 		}
 	}
-	rec := append(m.recent[c.Session], cmdRecord{Time: now, Cmd: trunc(r.Cmd, 500), Cwd: r.Cwd})
+	rec := append(m.recent[c.Session], cmdRecord{Time: now, Cmd: trunc(r.Cmd, 500), Shown: shown, Cwd: r.Cwd})
 	if len(rec) > 50 {
 		rec = rec[len(rec)-50:]
 	}
@@ -168,8 +171,8 @@ func (m *Manager) touchCmd(c api.Caller, r api.Req) (any, []Effect, error) {
 	if r.Gate {
 		if kind := m.classifier.Classify(r.Cmd); kind != "" {
 			resp.Kind = kind
-			out, _, err := m.acquire(c, api.Req{Kind: kind, Cmd: r.Cmd, Cwd: r.Cwd, Via: r.Via,
-				Purpose: "auto: " + trunc(oneLine(r.Cmd), 80)})
+			out, _, err := m.acquire(c, api.Req{Kind: kind, Cmd: shown, Cwd: r.Cwd, Via: r.Via,
+				Purpose: model.AutoPurpose + trunc(oneLine(cmp.Or(shown, kind)), 80)})
 			if err != nil {
 				return nil, effects, err
 			}

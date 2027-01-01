@@ -11,7 +11,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/laneservice"
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/providers"
 )
 
 func TestDesktopRestartLanesPreservesUnitAndNoopsAfterVerification(t *testing.T) {
@@ -468,5 +470,42 @@ func TestDesktopRestartLanesRetriesInterruptedActiveJobAndRespectsDisable(t *tes
 				t.Fatalf("final check = %t %v", needed, err)
 			}
 		})
+	}
+}
+
+// The app checks its services on every start. That also repairs a config.toml
+// an earlier version damaged, unless something else holds the setup.
+func TestCheckLanesRepairsDamagedCodexConfig(t *testing.T) {
+	home := isolateHome(t)
+	codexHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	t.Setenv("OPENBOX_HOME", home)
+	const ours = "[otel]\nenvironment = \"openbox-shift-left\"\n\n[otel.exporter.otlp-http]\nendpoint = \"http://127.0.0.1:1/v1/logs\"\n"
+	path := filepath.Join(codexHome, "config.toml")
+	seed := "model = \"o3\"\n\n" + ours + "\n" + ours
+	if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storeHome, err := devconfig.Home()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(storeHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a, _, _ := testApp(nil)
+	unlock, err := lockProtection(storeHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.repairCodexConfig()
+	if raw, _ := os.ReadFile(path); string(raw) != seed {
+		t.Fatalf("changed while the setup was locked:\n%s", raw)
+	}
+	unlock()
+	a.repairCodexConfig()
+	raw, _ := os.ReadFile(path)
+	if providers.NeedsCodexOtelRepair(path) || !providers.HasOwnedCodexOtel(path) || strings.Count(string(raw), "[otel]\n") != 1 || !strings.Contains(string(raw), "model = \"o3\"") {
+		t.Fatalf("not repaired:\n%s", raw)
 	}
 }

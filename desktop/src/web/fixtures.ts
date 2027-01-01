@@ -193,6 +193,19 @@ function gitHooksRoutes(repo: string): Record<string, string[]> {
   };
 }
 
+/** `attention --session-ref`: one chat's group with nothing left out. */
+function chatDecisions(ref: string): string {
+  const groups = attentionGroups.filter((group) => group.session_ref === ref).map((group) => ({
+    ...group, remaining_items: 0,
+    items: [...group.items, ...Array.from({ length: group.remaining_items }, (_, n) => {
+      const last = group.items.at(-1)!;
+      const id = `${last.question_id}-more-${n + 1}`;
+      return { ...last, id: `attention-${id}`, question_id: id, summary: `${last.summary} (again)`, action: { ...last.action, question_id: id } };
+    })],
+  }));
+  return documentLine({ as_of: asOf, provider_counts: {}, total_groups: groups.length, total_items: groups[0]?.item_count ?? 0, groups, page: page(groups.length, 5) });
+}
+
 const routes: Record<string, string[]> = {
   "status --summary": [documentLine(status)],
   "attention": [documentLine({ as_of: asOf, provider_counts: { "claude-code": 12, codex: 14, muse: 8 }, total_groups: 24, total_items: 34, groups: attentionGroups, page: page(24, 5) })],
@@ -325,6 +338,7 @@ const fallbackTransport: CliTransport = {
     const lines = finopsTaskRoute(key, stdin)
       ?? routes[key]
       ?? (args[0] === "attention" && args.includes("resolved") ? routes["attention --state resolved"] : undefined)
+      ?? (key.startsWith("attention --session-ref ") ? [chatDecisions(args[2]!)] : undefined)
       ?? (key.startsWith("attention --provider ") ? routes["attention"] : undefined)
       ?? (key.startsWith("timeline --session-ref ") ? timelineLines(args, stdin) : undefined);
     if (!lines) return { code: 1, stderr: `visual fixture has no route for ${key}` };

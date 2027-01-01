@@ -194,6 +194,29 @@ func (d *DB) TraceLines(traceDir string, since time.Time, id string) ([][]byte, 
 	return d.decodeTraceBlobs(blobs), nil
 }
 
+// TraceLinesWhere is TraceLines of one id for the rows prefilter keeps, which
+// is tested as TraceScan.Prefilter is. No other row's bodies are read. A row
+// that cannot be decoded is returned as an empty line.
+func (d *DB) TraceLinesWhere(id string, prefilter func(header []byte) bool) ([][]byte, error) {
+	blobs, err := d.blobs(`SELECT line FROM trace`+traceIDWhere+` ORDER BY ts_ns, file_key, offset`, id, id)
+	if err != nil {
+		return nil, err
+	}
+	var out [][]byte
+	for i, line := range d.traceHeaders(blobs, TraceScan{Prefilter: func(header []byte) bool {
+		return len(header) == 0 || prefilter(header)
+	}}) {
+		if line == nil {
+			continue
+		}
+		if hasBodies(blobs[i]) {
+			line = d.traceLine(blobs[i], false)
+		}
+		out = append(out, line)
+	}
+	return out, nil
+}
+
 // traceIDWhere selects the rows of one non-empty session or run id (bound
 // twice) through the id indexes, which hold only rows with an id.
 const traceIDWhere = ` WHERE ((session_id = ? AND session_id <> '') OR (run_id = ? AND run_id <> ''))`

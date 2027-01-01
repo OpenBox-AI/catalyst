@@ -35,7 +35,7 @@ func localAdvisory(ctx context.Context, logger *log.Logger, scope constraints.Sc
 	// legacy waivers. Unknown state never authorizes a covered mutation.
 	effect := classifyCall(scope, cwd, toolName, input)
 	protectedChanges := effect.ProtectionChanges()
-	if len(protectedChanges) > 0 {
+	if effect.CanChangeFiles() {
 		protectedState, err := constraints.Load(scope)
 		if err != nil {
 			return localWarning(TraceActivityFrom(ctx), gapNotice("rule", "rules_not_checked", "session-protection-unavailable", toolName, localGateFailedText, checkUnavailableNext))
@@ -43,7 +43,7 @@ func localAdvisory(ctx context.Context, logger *log.Logger, scope constraints.Sc
 		if protectedState.Recovery != nil {
 			return localWarning(TraceActivityFrom(ctx), gapNotice("rule", "rules_not_checked", "session-state-unavailable", toolName, "The session state needs recovery before the local check can read it.", checkUnavailableNext))
 		}
-		if findings := constraints.CheckProtection(protectedState, protectedChanges); len(findings) > 0 {
+		if findings := effect.CheckProtection(protectedState); len(findings) > 0 {
 			r := localWarning(TraceActivityFrom(ctx), findingNotice("rule", "session-protection", toolName, protectionWarningReason(findings), protectionWarningNext))
 			a := TraceActivityFrom(ctx).ForEvaluation(scope)
 			for _, finding := range findings {
@@ -176,7 +176,7 @@ func localAdvisory(ctx context.Context, logger *log.Logger, scope constraints.Sc
 // decideAdvisory checks the locked state without creating or consuming
 // an approval, question or retry grant.
 func (x *localDecision) decideAdvisory(st *constraints.State, a TraceActivity) error {
-	if findings := constraints.CheckProtection(*st, x.effect.ProtectionChanges()); len(findings) > 0 {
+	if findings := x.effect.CheckProtection(*st); len(findings) > 0 {
 		x.notification = a.DeliverAgentNotices(findingNotice("rule", "session-protection", x.tool, protectionWarningReason(findings), protectionWarningNext))
 		return nil
 	}

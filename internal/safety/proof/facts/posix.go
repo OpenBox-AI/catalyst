@@ -1011,6 +1011,9 @@ func projectPOSIXRedirects(redirections []*syntax.Redirect, command *CommandFact
 			out.markPartial(IssueUnsupportedConstruct)
 			continue
 		}
+		if command != nil && replacesStdin(redirection) {
+			command.ownStdin = true
+		}
 		if redirection.Op == syntax.Hdoc || redirection.Op == syntax.DashHdoc {
 			projectPOSIXLiteralHeredoc(redirection, command, out)
 			continue
@@ -1143,6 +1146,21 @@ func posixLiteralStdinReplaced(command *CommandFact, out *parseOutput) {
 		// still be its stdin, so the call is not marked partial here.
 		out.markPartial(IssueUnsupportedConstruct)
 	}
+}
+
+// replacesStdin reports a redirect that gives a command another input than the
+// pipe before it.
+func replacesStdin(r *syntax.Redirect) bool {
+	if r.N != nil && r.N.Value != "0" {
+		return false
+	}
+	switch r.Op {
+	case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+		return true
+	case syntax.RdrIn:
+		return !slices.Contains([]string{"/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}, projectPOSIXWord(r.Word).Value)
+	}
+	return false
 }
 
 func projectPOSIXLiteralHeredoc(

@@ -149,7 +149,7 @@ func registerDict(data []byte) (*codecDict, error) {
 		id:   want,
 		data: data,
 		enc: sync.OnceValues(func() (*zstd.Encoder, error) {
-			return zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderDict(data))
+			return newEncoder(zstd.WithEncoderDict(data))
 		}),
 		dec: sync.OnceValues(func() (*zstd.Decoder, error) {
 			return zstd.NewReader(nil, zstd.WithDecoderDicts(data), zstd.WithDecoderMaxMemory(maxDecodedBytes))

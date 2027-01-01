@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,10 +86,10 @@ func TestDiscoverEvidenceAndBudgets(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := d.result.Providers[0]
-	if p.Installed || !p.Governed || p.EvidenceUnknown || p.Discovered != 2 || p.Skipped != 3 {
+	if p.Installed || !p.Governed || p.EvidenceUnknown || p.Discovered != 2 || p.Skipped != 2 {
 		t.Fatalf("provider: %+v", p)
 	}
-	if len(d.artifacts) != 1 || d.result.Summary.SkipsOmitted != 2 || d.result.Skips[0].Reason != ArtifactBudget {
+	if len(d.artifacts) != 1 || d.result.Summary.SkipsOmitted != 1 || len(d.result.NotCovered) != 1 || d.result.Skips[0].Reason != ArtifactBudget {
 		t.Fatalf("discovery limits: %+v", d.result)
 	}
 	d.result.setOutcome()
@@ -123,7 +124,8 @@ func TestDiscoverManagedConfigurationWithoutOpenBoxMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := d.result.Providers[0]
-	if !p.Installed || p.Governed || len(d.artifacts) != 2 || d.result.Summary.Skipped != 1 {
+	if !p.Installed || p.Governed || len(d.artifacts) != 2 || d.result.Summary.Skipped != 0 ||
+		!slices.Equal(d.result.NotCovered, []Uncovered{{provider.ClaudeCode, "managed_remote_policy"}}) {
 		t.Fatalf("provider %+v with %d artifacts", p, len(d.artifacts))
 	}
 }

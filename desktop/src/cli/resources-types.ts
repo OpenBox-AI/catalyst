@@ -44,6 +44,10 @@ export interface ResourcesResource {
   /** Never paused or stopped by OpenBox, only asked about. */
   ask_only?: boolean;
   started_by?: string;
+  /** Names of the variables a restored program starts without, because Catalyst does not keep them. */
+  restart_without?: string[];
+  /** Why this program can’t be restored after a stop. */
+  restart_blocked?: string;
 }
 
 export interface ResourcesSession {
@@ -101,6 +105,8 @@ export interface ResourcesLeak {
   now_mb: number;
   rate_mb_per_hour: number;
   action: string;
+  /** The resource it is, when it is one. */
+  resource?: string;
   approval?: string;
   dismissed?: boolean;
 }

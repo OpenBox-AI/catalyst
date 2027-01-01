@@ -110,6 +110,7 @@ func (a *app) runSetup(args []string) int {
 		if *id != "" {
 			return exitUsage
 		}
+		a.repairCodexConfig()
 		needed, err := a.desktopLanesNeedReconcile()
 		if err != nil {
 			return a.errorf("%v", err)

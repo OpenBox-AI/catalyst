@@ -250,7 +250,7 @@ function NoteLine({ at, icon, title, detail, badge, tone, selection, selected, o
 }
 
 const UNSHOWN: Partial<Record<TimelineTurnGroup["prompt"]["state"], string>> = {
-  withheld: "Prompt not shown", capture_disabled: "Prompt capture is off", injected: "A background task continued the chat", none: "Activity without a prompt",
+  withheld: "Prompt not shown", capture_disabled: "Prompt capture is off", injected: "A background task continued the chat", not_recorded: "Your prompt stays in the cloud chat", none: "Activity without a prompt",
 };
 /** What the developer typed, on one line: a slash command with its arguments, the prompt, or why it isn't shown. */
 function promptText(group: TimelineTurnGroup): { text: string; typed: boolean } {

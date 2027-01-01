@@ -136,6 +136,7 @@ func (e *WorktreeEffect) record(logger *log.Logger, scope constraints.Scope, act
 	area := "unavailable"
 	group := e.Window != nil && !e.Window.Single
 	if e.attributableWindow() || group && e.Outcome != "unavailable" {
+		repaired := e.keptSince(scope, rules)
 		_, err := constraints.Update(scope, func(s *constraints.State) error {
 			if s.EffectiveGoal().Revision != e.goalRevision {
 				stateGap = true
@@ -152,7 +153,9 @@ func (e *WorktreeEffect) record(logger *log.Logger, scope constraints.Scope, act
 					return (f.ToolUseID == t.ID || group && slices.Contains(e.Window.Members, f.ToolUseID)) && f.Kind == constraints.SignalUnavailable && f.Path == ""
 				})
 			}
+			constraints.SettleRuleChecks(s, repaired)
 			if len(e.Changes) == 0 {
+				e.settleLate(s, t, nil)
 				if e.Outcome == "no_change" {
 					area = "no_visible_changes"
 				}
@@ -216,8 +219,10 @@ func (e *WorktreeEffect) record(logger *log.Logger, scope constraints.Scope, act
 				considered = append(considered, Considered{RuleSet: "session", RuleUID: c.UID, Label: c.ID, Method: c.Check.Kind, Result: result})
 				messages = append(messages, fmt.Sprintf("Constraint %s (%s): %s", c.ID, c.Check.Kind, result))
 			}
+			late := map[string]lateOutcome{}
 			for _, item := range e.windowChecks(scope, *s, t, rules) {
 				r := item.rule
+				late[r.UID] = lateOutcome{outcome: "not_checked"}
 				if item.operationGap {
 					e.Gaps = append(e.Gaps, AgentNotice{Kind: NoticeGap, Source: "rule", Ref: structuralLabel(r.Label), ReasonCode: "operation_unverified"})
 					considered = append(considered, Considered{RuleSet: item.set, RuleUID: r.UID, Label: r.Label, Method: r.Method, Result: "not_checked", Reason: "operation_unverified"})
@@ -245,6 +250,10 @@ func (e *WorktreeEffect) record(logger *log.Logger, scope constraints.Scope, act
 					continue
 				}
 				outcome, violations, uncertain := item.evaluate(*e)
+				late[r.UID] = lateOutcome{outcome, violations}
+				if outcome == outcomeBreaks && onlyBrokenPaths(repaired, e.evidenceRoot(scope.Checkout), r, violations) {
+					outcome, violations = celcheck.OutcomeOK, nil // The change put the file back.
+				}
 				// A refused attempt is not a violation in the checkout. Record
 				// contradictory evidence only after the receiver sees the change.
 				if outcome == outcomeBreaks && !uncertain && !e.pathGap && e.attributableWindow() && !r.Probation() && r.Action != "allow" {
@@ -275,6 +284,8 @@ func (e *WorktreeEffect) record(logger *log.Logger, scope constraints.Scope, act
 					findings = append(findings, line)
 				}
 			}
+			owed := e.settleLate(s, t, late)
+			findings, messages = append(findings, owed...), append(messages, owed...)
 			return nil
 		})
 		if err != nil {

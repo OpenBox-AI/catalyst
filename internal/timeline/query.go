@@ -204,7 +204,23 @@ func sortKey(a Activity) string {
 // cursor, fromEnd reads the newest page instead of the oldest; any page's
 // previous cursor then walks back toward the session's start.
 func Query(ctx context.Context, scope, encoded string, activities []Activity, filters Filters, cursor string, fromEnd bool) (Result, error) {
-	out := Result{Session: Session{InstructionFiles: []InstructionFile{}}, Items: []Item{}, Groups: []Group{}, Page: Page{Size: 25}}
+	return QuerySized(ctx, scope, encoded, activities, filters, cursor, fromEnd, PageSize)
+}
+
+// PageSize is how many actions a page holds unless a reader asks for more, up
+// to MaxPageSize.
+const (
+	PageSize    = 25
+	MaxPageSize = 500
+)
+
+// QuerySized is Query with pages of size actions. A cursor names a position,
+// not a page, so one size can go on where another stopped.
+func QuerySized(ctx context.Context, scope, encoded string, activities []Activity, filters Filters, cursor string, fromEnd bool, size int) (Result, error) {
+	out := Result{Session: Session{InstructionFiles: []InstructionFile{}}, Items: []Item{}, Groups: []Group{}, Page: Page{Size: size}}
+	if size < PageSize || size > MaxPageSize {
+		return out, &Error{Code: "invalid_query"}
+	}
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
@@ -283,9 +299,9 @@ func Query(ctx context.Context, scope, encoded string, activities []Activity, fi
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
-	start, end := 0, min(25, len(selected))
+	start, end := 0, min(size, len(selected))
 	if fromEnd {
-		start, end = max(0, len(selected)-25), len(selected)
+		start, end = max(0, len(selected)-size), len(selected)
 	}
 	if cursor != "" {
 		key := previous.Last
@@ -306,9 +322,9 @@ func Query(ctx context.Context, scope, encoded string, activities []Activity, fi
 			return out, &Error{Code: "invalid_query"}
 		}
 		if previous.Last != "" {
-			start, end = at+1, min(at+26, len(selected))
+			start, end = at+1, min(at+1+size, len(selected))
 		} else {
-			start, end = max(0, at-25), at
+			start, end = max(0, at-size), at
 		}
 	}
 	out.Page.Total = total

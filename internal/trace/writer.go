@@ -2,6 +2,7 @@ package trace
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -115,6 +116,15 @@ func (w *Writer) Emit(r Record) {
 	if w.write(r) != nil {
 		atomic.AddUint64(&w.dropped, 1)
 	}
+}
+
+// Append is Emit for a caller that must know the line was written, such as one
+// that acknowledges a record to another machine.
+func (w *Writer) Append(r Record) error {
+	if w == nil || w.Dir == "" {
+		return errors.New("trace: no directory")
+	}
+	return w.write(r)
 }
 
 // write stamps r and appends it as one line; a panic comes back as an error

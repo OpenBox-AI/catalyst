@@ -37,6 +37,17 @@ const TestsBeforeCommit = `command_matches("^git commit") && !session.history.ex
 // WriteExactRule makes expr the check of the only rule of the repository.
 func WriteExactRule(t *testing.T, root, expr string) {
 	t.Helper()
+	writeExactRule(t, root, expr, "command")
+}
+
+// WriteExactRule gives the project one exact rule.
+func (h SessionHistory) WriteExactRule(t *testing.T, expr, kind string) {
+	t.Helper()
+	writeExactRule(t, h.Root, expr, kind)
+}
+
+func writeExactRule(t *testing.T, root, expr, kind string) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir()) // The lock of the check file is in the user cache folder.
 	text := "version: 2\nrules:\n  - id: tests-before-commit\n    text: Run the tests before committing\n    on_violation: block\n"
 	file := filepath.Join(root, ".openbox", "constraints.yaml")
@@ -52,7 +63,7 @@ func WriteExactRule(t *testing.T, root, expr string) {
 	}
 	var lock rulelock.File
 	if err := lock.Put(rules[0], rulelock.Entry{Method: rulelock.MethodExact, Check: map[string]any{
-		"engine": "cel", "input_version": 1, "expr": expr, "applies_to": map[string]any{"kinds": []any{"command"}},
+		"engine": "cel", "input_version": 1, "expr": expr, "applies_to": map[string]any{"kinds": []any{kind}},
 	}}, "m", "p"); err != nil {
 		t.Fatal(err)
 	}

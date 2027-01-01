@@ -396,6 +396,7 @@ func privateShellPayload(raw []byte) bool {
 	if json.Unmarshal(raw, &event) != nil {
 		return bytes.Contains(raw, []byte("warn-decision"))
 	}
+	event.Tool, event.ToolInput = MonitorAsBash(event.Tool, event.ToolInput)
 	command, ok := shellcmd.FromToolInput(event.ToolInput)
 	return ok && (privateResponse(command) ||
 		observedShell(event.Tool) && (len(command) > MaxRedactBody || subjectRedact(command) != command))

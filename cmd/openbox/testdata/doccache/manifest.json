@@ -4,7 +4,7 @@
   "documents": [
     {
       "kind": "finops_summary",
-      "key": "finops\u0000summary\u0000--query-stdin\u0000{\"end\":\"2026-12-16T00:00:00.000Z\",\"group_by\":\"work_type\",\"model\":\"\",\"project\":\"\",\"provider\":\"\",\"sort\":\"cost\",\"start\":\"2026-12-15T00:00:00.000Z\",\"timezone\":\"UTC\",\"work_type\":\"\"}",
+      "key": "finops\u0000summary\u0000--query-stdin\u0000{\"end\":\"2027-01-01T00:00:00.000Z\",\"group_by\":\"work_type\",\"model\":\"\",\"project\":\"\",\"provider\":\"\",\"sort\":\"cost\",\"start\":\"2026-12-31T00:00:00.000Z\",\"timezone\":\"UTC\",\"work_type\":\"\"}",
       "version": 1,
       "file": "finops_summary-1.json",
       "args": [
@@ -13,7 +13,7 @@
         "--json",
         "--query-stdin"
       ],
-      "stdin": "{\"end\":\"2026-12-16T00:00:00.000Z\",\"group_by\":\"work_type\",\"model\":\"\",\"project\":\"\",\"provider\":\"\",\"sort\":\"cost\",\"start\":\"2026-12-15T00:00:00.000Z\",\"timezone\":\"UTC\",\"work_type\":\"\"}"
+      "stdin": "{\"end\":\"2027-01-01T00:00:00.000Z\",\"group_by\":\"work_type\",\"model\":\"\",\"project\":\"\",\"provider\":\"\",\"sort\":\"cost\",\"start\":\"2026-12-31T00:00:00.000Z\",\"timezone\":\"UTC\",\"work_type\":\"\"}"
     },
     {
       "kind": "session_list",
@@ -80,6 +80,21 @@
         "--no-ingest",
         "--state",
         "released"
+      ]
+    },
+    {
+      "kind": "session_list",
+      "key": "session\u0000list\u0000--workspace-view\u0000all\u0000--all",
+      "version": 1,
+      "file": "session_list-6.json",
+      "args": [
+        "session",
+        "list",
+        "--json",
+        "--no-ingest",
+        "--workspace-view",
+        "all",
+        "--all"
       ]
     },
     {

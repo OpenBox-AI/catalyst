@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -11,10 +12,12 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore"
+	"github.com/openbox-ai/openbox-shift-left/internal/localcore/decide"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/rulechoice"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/ruleclass"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/rulefile"
 	"github.com/openbox-ai/openbox-shift-left/internal/orgconstraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/check"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/shellcmd"
 )
 
@@ -23,6 +26,7 @@ const (
 	workflowRuleReason  = "This workflow rule is a reminder for the task, not a check of each action."
 	untriggeredRuleNote = "The action is not one of the commands this rule applies to."
 	outOfScopeReadNote  = "This rule applies to file changes; the action only reads."
+	limitReadNote       = "What this rule forbids is a change; the action only reads."
 )
 
 // catalystClass is what compilation said of one judged rule: its class
@@ -36,6 +40,22 @@ type catalystClass struct {
 	reconfirm           bool
 	// about is the subject the developer confirmed, if any.
 	about *rulechoice.Subject
+	// limit is what a mixed rule forbids, when the rest of it is a reminder:
+	// only that is judged. Empty when the rule is judged whole.
+	limit string
+}
+
+// SplitsMixedRules reports whether a rule with this action is split into a
+// reminder and what it forbids. A rule that asks or blocks is always checked
+// whole.
+func SplitsMixedRules(action string) bool { return action == decide.ActionWarn }
+
+// judged is the rule as the judge is asked about it.
+func (c catalystClass) judged(rule constraints.ActiveRule) constraints.ActiveRule {
+	if c.limit != "" {
+		rule.Text = c.limit
+	}
+	return rule
 }
 
 // catalystClasses reads, for the Catalyst pass only, the class of each
@@ -170,6 +190,12 @@ func (c *catalystClasses) file(rule constraints.ActiveRule) catalystClass {
 			out.class = ruleclass.Action
 		}
 	}
+	// A developer's own choice of mode covers the whole rule.
+	if effective.From == "proposal" && entry.Work == ruleclass.Workflow && len(out.triggers) == 0 && SplitsMixedRules(rule.Action) {
+		if _, limit, ok := constraints.SplitMixedRule(r.Instruction); ok {
+			out.limit = limit
+		}
+	}
 	return out
 }
 
@@ -241,6 +267,8 @@ func (c catalystClass) skip(in PerCallInput, f perCallFrame, inspection string, 
 		return workflowRuleReason
 	case c.scope == "changes" && provablyReads(f, inspection):
 		return outOfScopeReadNote
+	case c.limit != "" && provablyReads(f, inspection) && constraints.ForbidsOnlyChanges(c.limit):
+		return limitReadNote
 	case !c.commandTriggered():
 		return ""
 	case f.kind != constraints.CallCommand:
@@ -254,6 +282,39 @@ func (c catalystClass) skip(in PerCallInput, f perCallFrame, inspection string, 
 		return ""
 	}
 	return untriggeredRuleNote
+}
+
+var triggerWord = regexp.MustCompile(`[A-Za-z0-9_-]+`)
+
+// mentionsTrigger reports whether an action shows any sign of a rule's command
+// prefixes: its input holds the words of one in order, whatever launches it,
+// or the tool, which is not a shell, is named after what the rule is about
+// (create_branch). It is no proof of absence: a script file can run a prefix
+// without naming it. Only a rule that never holds an action may rely on it.
+func mentionsTrigger(in PerCallInput, triggers []string, text string) bool {
+	words := triggerWord.FindAllString(string(in.Input), -1)
+	if command, ok := shellcmd.FromToolInput(in.Input); ok {
+		words = triggerWord.FindAllString(command, -1)
+	}
+	for _, trigger := range triggers {
+		want := triggerWord.FindAllString(trigger, -1)
+		for _, word := range words {
+			if len(want) > 0 && strings.EqualFold(word, want[0]) {
+				want = want[1:]
+			}
+		}
+		if len(want) == 0 {
+			return true
+		}
+	}
+	_, name, ok := check.SplitMCP(in.Tool)
+	if !ok {
+		return false
+	}
+	about := strings.ToLower(text + " " + strings.Join(triggers, " "))
+	return slices.ContainsFunc(triggerWord.FindAllString(strings.ReplaceAll(name, "_", " "), -1), func(word string) bool {
+		return len(word) > 3 && strings.Contains(about, strings.ToLower(word))
+	})
 }
 
 // nativeFileTool reports a coding tool's own file read, write, edit or

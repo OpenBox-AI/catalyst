@@ -679,6 +679,10 @@
           "name": "--history-snapshot"
         },
         {
+          "kind": "session_ref",
+          "name": "--session-ref"
+        },
+        {
           "choices": [
             "claude-code",
             "codex",

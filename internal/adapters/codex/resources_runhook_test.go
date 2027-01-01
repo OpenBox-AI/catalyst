@@ -61,9 +61,9 @@ func TestRunHookResourceLaneCodex(t *testing.T) {
 	cwdJSON, _ := json.Marshal(cwd)
 	const sid = "codex-resource-lane"
 	pre := `{"hook_event_name":"PreToolUse","session_id":"` + sid + `","cwd":` + string(cwdJSON) +
-		`,"tool_name":"Bash","tool_use_id":"tu-1","tool_input":{"command":"docker compose up -d"}}`
+		`,"tool_name":"Bash","tool_use_id":"tu-1","tool_input":{"command":"DB_PASSWORD=SYNTHpw9x docker compose up -d"}}`
 	post := `{"hook_event_name":"PostToolUse","session_id":"` + sid + `","cwd":` + string(cwdJSON) +
-		`,"tool_name":"Bash","tool_use_id":"tu-1","tool_input":{"command":"npm run dev"},"tool_response":{"stdout":""}}`
+		`,"tool_name":"Bash","tool_use_id":"tu-1","tool_input":{"command":"DB_PASSWORD=SYNTHpw9x npm run dev"},"tool_response":{"stdout":""}}`
 	end := `{"hook_event_name":"SessionEnd","session_id":"` + sid + `","cwd":` + string(cwdJSON) + `,"reason":"logout"}`
 
 	var (
@@ -73,6 +73,9 @@ func TestRunHookResourceLaneCodex(t *testing.T) {
 	serveTestLane(t, laneFunc(func(path string, req api.Req) (any, error) {
 		mu.Lock()
 		asked = append(asked, path+" "+req.Session)
+		if req.Cmd != "" && (req.CmdShown == "" || strings.Contains(req.CmdShown, "SYNTH")) {
+			t.Errorf("%s: the command to store is %q", path, req.CmdShown)
+		}
 		mu.Unlock()
 		switch path {
 		case "/touch":
@@ -94,7 +97,7 @@ func TestRunHookResourceLaneCodex(t *testing.T) {
 		t.Fatalf("PostToolUse = %q", out.String())
 	}
 	RunHook("SessionEnd", strings.NewReader(end), &bytes.Buffer{}, log.New(io.Discard, "", 0))
-	want := "/touch " + sid + "|/renew " + sid + "|/inbox " + sid + "|/end " + sid
+	want := "/touch " + sid + "|/renew " + sid + "|/inbox " + sid + "|/vault/session_end " + sid + "|/end " + sid
 	mu.Lock()
 	got := strings.Join(asked, "|")
 	mu.Unlock()

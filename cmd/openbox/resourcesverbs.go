@@ -255,7 +255,12 @@ func (c resourcesClient) run(verb string) int {
 				c.out(r, func() { fmt.Fprintln(c.stderr, "refused:", r.Reason) })
 				return exitUsage
 			}
-			c.out(r, func() { fmt.Fprintf(c.stdout, "restoring; it is held by lease %s\n", r.Lease.ID) })
+			c.out(r, func() {
+				fmt.Fprintf(c.stdout, "restoring; it is held by lease %s\n", r.Lease.ID)
+				if r.Note != "" {
+					fmt.Fprintln(c.stdout, r.Note)
+				}
+			})
 		}
 	case "collect":
 		var r api.CountResp
@@ -587,7 +592,11 @@ func printResourcesDetail(w io.Writer, st api.Status, showStopped bool) {
 	if showStopped {
 		fmt.Fprintln(w, "stopped (newest last; bring one back with openbox resources restore ID):")
 		for _, s := range st.Stopped {
-			fmt.Fprintf(w, "  %-26s %s  %s\n", resourcesTrunc(s.Resource.ID, 26), s.StoppedAt.Format("Jan 2 15:04"), resourcesTrunc(s.Why, 70))
+			why := resourcesTrunc(s.Why, 70)
+			if s.Resource.RestartBlocked != "" {
+				why += " (cannot be restored: start it yourself)"
+			}
+			fmt.Fprintf(w, "  %-26s %s  %s\n", resourcesTrunc(s.Resource.ID, 26), s.StoppedAt.Format("Jan 2 15:04"), why)
 		}
 	}
 }

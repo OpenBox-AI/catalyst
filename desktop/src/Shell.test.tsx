@@ -710,6 +710,102 @@ describe("Shell", () => {
     }
   });
 
+  describe("Back from a chat", () => {
+    const check = (goal: string, provider: string) => ({
+      session_ref: SESSION_REF, session_id: "s1", provider, project: "api", project_root: "/r/api", cause: "drift", goal_revision: 1,
+      goal_context: "Goal revision 1", goal_text: goal, count: 1, outcome_counts: { blocked: 1, warned: 0, resolved: 0, retried: 0 },
+      last_at: "2026-11-13T05:00:00Z", samples: [], route: { type: "open_session", session_ref: SESSION_REF },
+    });
+    const checks = (...goals: string[]) => ({ lines: [doc({ ...activity, groups: goals.map((goal) => check(goal, "codex")), page: { ...activity.page, total: goals.length } })] });
+    const decision = (n: number) => ({
+      id: `${SESSION_REF}:Q-${n}`, question_id: `Q-${n}`, session_ref: SESSION_REF, provider: "codex", kind: "judged", target: `src/${n}.ts`, summary: `Review change ${n}`,
+      reason: "This action needs your decision.", asked_at: `2026-11-13T05:0${n}:00Z`, activity_id: `act-${n}`, action: { type: "answer", session_ref: SESSION_REF, question_id: `Q-${n}` },
+    });
+    const waiting = {
+      ...attention, provider_counts: { codex: 2 }, total_groups: 1, total_items: 2, page: { ...attention.page, total: 1 },
+      groups: [{
+        session_ref: SESSION_REF, session_id: "s1", provider: "codex", project: "api", project_root: "/r/api", goal: "Fix login", kind: "judged", last_activity: "2026-11-13T05:00:00Z",
+        item_count: 2, remaining_items: 0, items: [decision(1), decision(2)], route: { type: "open_session", session_ref: SESSION_REF },
+      }],
+    };
+    const routes = () => ({
+      status: { lines: [doc(STATUS)] },
+      "status --summary": { lines: [doc(STATUS)] },
+      ...overviewRoutes,
+      "session list --all": sessionList([entry]),
+      [`session show --session-ref ${SESSION_REF}`]: { lines: [doc({ ...entry, prompt_revision: 1, constraints: [] })] },
+      [`timeline --session-ref ${SESSION_REF} --from-end`]: { lines: [JSON.stringify({ schema_version: 1, mode: "list", session_ref: SESSION_REF, snapshot: "snap", groups: [], page: { previous_cursor: "" } })] },
+      "activity --since 7d": checks("Fix login"),
+      "activity --since 7d --provider codex": checks("Fix login", "Fix logout"),
+    });
+    const goTo = async (section: string) => fireEvent.click(within(await screen.findByRole("navigation", { name: "Sections" })).getByRole("button", { name: new RegExp(`^${section}`) }));
+    const back = async () => fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    const chosen = (name: string) => screen.getByRole("radio", { name }).getAttribute("aria-checked");
+    async function openFilteredActivity(cli: FakeCli) {
+      renderWith(<Shell />, cli);
+      await goTo("Activity");
+      fireEvent.click(await screen.findByRole("radio", { name: "Last 7 days" }));
+      fireEvent.click(screen.getByRole("radio", { name: "Codex" }));
+      return screen.findByRole("button", { name: "View Fix logout" });
+    }
+
+    it("returns to Activity with its period and agent, on the row that opened the chat", async () => {
+      fireEvent.click(await openFilteredActivity(fakeCli(routes())));
+      expect((await screen.findByRole("tab", { name: "Timeline" })).getAttribute("aria-selected")).toBe("true");
+      await back();
+      expect(await screen.findByRole("heading", { name: "Activity" })).toBeTruthy();
+      expect([chosen("Last 7 days"), chosen("Codex")]).toEqual(["true", "true"]);
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "View Fix logout" })));
+
+      // The sidebar keeps them too.
+      await goTo("Overview");
+      await goTo("Activity");
+      expect([chosen("Last 7 days"), chosen("Codex")]).toEqual(["true", "true"]);
+    });
+
+    it("puts focus on the page's title when the row that opened the chat is gone", async () => {
+      const cli = fakeCli(routes());
+      const row = await openFilteredActivity(cli);
+      fireEvent.click(row);
+      await screen.findByRole("tab", { name: "Timeline" });
+      cli.routes["activity --since 7d --provider codex"] = checks("Fix login");
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      await back();
+      const title = await screen.findByRole("heading", { name: "Activity" });
+      await waitFor(() => expect(screen.queryByRole("button", { name: "View Fix logout" })).toBeNull());
+      expect(screen.getByRole("button", { name: "View Fix login" })).toBeTruthy();
+      await waitFor(() => expect(document.activeElement).toBe(title));
+    });
+
+    it.each([
+      ["Open chat", "Goal & rules"],
+      ["See what led to this", "Timeline"],
+    ])("returns to Decisions, with the same decision open, from %s", async (opener, tab) => {
+      renderWith(<Shell />, fakeCli({ ...routes(), attention: { lines: [doc(waiting)] } }));
+      await goTo("Decisions");
+      fireEvent.click(await screen.findByRole("button", { name: /Review change 2/ }));
+      const openers = () => screen.getAllByRole("button", { name: opener });
+      fireEvent.click(openers().at(-1)!);
+      expect((await screen.findByRole("tab", { name: tab })).getAttribute("aria-selected")).toBe("true");
+      await back();
+      expect(await screen.findByRole("heading", { name: "Decisions" })).toBeTruthy();
+      await waitFor(() => expect(document.activeElement).toBe(openers().at(-1)));
+      expect(openers()).toHaveLength(2);
+    });
+
+    it("returns to the same chat in Workspace from its full goal page", async () => {
+      renderWith(<Shell />, fakeCli({ ...routes(), "session list": sessionList([entry]) }));
+      await goTo("Workspace");
+      fireEvent.click(await within(await screen.findByRole("navigation", { name: "Projects" })).findByText("Fix login"));
+      fireEvent.click(await screen.findByRole("button", { name: "What Catalyst checked" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Open the full goal and rules" }));
+      await screen.findByRole("tab", { name: "Goal & rules" });
+      await back();
+      expect(await screen.findByRole("button", { name: "Open the full goal and rules" })).toBeTruthy();
+      expect(screen.queryByRole("tab", { name: "Goal & rules" })).toBeNull();
+    });
+  });
+
   it("keeps an in-flight scan after leaving Protection and refuses a duplicate run", async () => {
     const cli = fakeCli({
       status: { lines: [doc(STATUS)] },
@@ -1344,7 +1440,7 @@ describe("Shell menu", () => {
     send("about");
     const about = await screen.findByRole("dialog", { name: "About Catalyst" });
     expect(within(about).getByText("Version 1.0.0")).toBeTruthy();
-    fireEvent.click(within(about).getByRole("button", { name: "Close" }));
+    fireEvent.keyDown(about, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "About Catalyst" })).toBeNull());
 
     send("updates");

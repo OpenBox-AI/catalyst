@@ -4,14 +4,14 @@ import { Input } from '@/components/ui/input';
 import { useApp } from '../app-context';
 import { finopsRange, finopsRequest } from '../cli/finops-client';
 import { WORK_TYPES, type FinopsSummary, type ItemSummary } from '../cli/finops-types';
-import { Button, Field, PopUp, SearchField, type SegmentOption } from '../ui/controls';
+import { Button, Field, PopUp, SearchField } from '../ui/controls';
 import { Icon } from '../ui/icons';
 import { Note, Page } from '../ui/layout';
 import { useMenuCommand } from '../ui/menu';
 import { PAGE_SIZES } from '../ui/Pager';
 import { Badge, Drawer, ErrorNote, Loading, Modal, PanelError, Spinner, toolName } from '../ui/parts';
 import { Toolbar, Window } from '../ui/window';
-import { EmptyCard, ListCard, Segmented } from './activity-row';
+import { EmptyCard, type FilterOption, ListCard, Segmented } from './activity-row';
 import { CostBreakdown, GROUP_BY, costGroups, type GroupBy } from './FinopsCharts';
 import FinopsReceipt from './FinopsReceipt';
 import { RenameTask, TaskList, useOutcomes } from './FinopsTaskRow';
@@ -20,7 +20,7 @@ import { renameTask, setTaskStatus, type TaskStatus } from './finops-status';
 
 const PERIODS = [{ value: 'today', label: 'Today' }, { value: 'week', label: 'This week' }, { value: 'month', label: 'This month' }];
 /** Group by's four groupings, in the order the switch shows them. */
-const GROUPINGS: SegmentOption<GroupBy>[] = GROUP_BY.filter(g => g.value !== 'activity').map(g => ({ value: g.value, label: g.label }));
+const GROUPINGS: FilterOption<GroupBy>[] = GROUP_BY.filter(g => g.value !== 'activity').map(g => ({ value: g.value, label: g.label }));
 /** The footnote under every Costs figure. */
 export const ESTIMATE_NOTE = 'Estimates use recorded usage and available model rates. Your provider’s bill may differ.';
 /** "All" in a filter pop-up; the CLI reads an empty value as no filter. */
@@ -103,6 +103,8 @@ export default function Finops() {
  const [receiptId, setReceiptId] = useState<string | null>(null);
  const [renaming, setRenaming] = useState<ItemSummary | null>(null);
  const changedInReceipt = useRef(false);
+ // Where focus goes when Clear filters takes its own button away.
+ const filtersButton = useRef<HTMLButtonElement>(null);
  const latest = useRef(0);
  // The load on screen, which a new page or search builds on, and whether the next page read must
  // move past its snapshot because a task changed.
@@ -190,6 +192,9 @@ export default function Finops() {
  const summary = loaded?.summary;
  const periodName = period === 'custom' ? `${shortDay(range.from)} – ${shortDay(range.to)}` : PERIODS.find(p => p.value === period)?.label ?? '';
  const items = loaded?.items ?? [];
+ // Usage counts before it is linked to a task, so the tasks can't say whether there is any.
+ const used = !!summary && summary.coding.units > 0;
+ const priced = !!summary && summary.coding.priced_units > 0;
  const cost = summary ? workCost(summary.coding) : '';
  // No read totals a period's commits; the sum is the period's only while all of its tasks are on screen.
  const wholePeriod = loaded !== null && !q && items.length >= loaded.tasks;
@@ -210,14 +215,14 @@ export default function Finops() {
   return undefined;
  };
 
- const periodItems: SegmentOption<string>[] = [...PERIODS, { value: 'custom', label: period === 'custom' ? periodName : 'Custom…' }];
+ const periodItems: FilterOption<string>[] = [...PERIODS, { value: 'custom', label: period === 'custom' ? periodName : 'Custom…' }];
  const choosePeriod = (next: string) => { if (next === 'custom') setPicking(range); else setPeriod(next); };
  const costLabel = cost.includes('priced so far') ? 'Estimated cost · priced so far' : 'Estimated cost';
 
  return <Window toolbar={
-  <Toolbar title="Costs" page="finops">
-   <Segmented label="Period" value={period} onChange={choosePeriod} options={periodItems}/>
-   <ShadButton variant="outline" size="sm" onClick={() => setFiltering(true)}><Icon name="sliders" size={16}/>Filters{activeFilters > 0 && <Badge tone="brand">{activeFilters}</Badge>}</ShadButton>
+  <Toolbar title="Costs" page="finops" compactBelow={980}>
+   <Segmented label="Period" value={period} onChange={choosePeriod} options={periodItems} again={period === 'custom' ? 'Change dates…' : undefined}/>
+   <ShadButton ref={filtersButton} variant="outline" size="sm" onClick={() => setFiltering(true)}><Icon name="sliders" size={16}/>Filters{activeFilters > 0 && <Badge tone="brand">{activeFilters}</Badge>}</ShadButton>
    <SearchField fold value={query} onChange={setQuery}/>
   </Toolbar>
  }>
@@ -240,9 +245,11 @@ export default function Finops() {
     </div>
     <ListCard label={`Cost by ${groupLabel.toLowerCase()}`} title={`Cost by ${groupLabel.toLowerCase()}`} tour="finops-cost-by"
      summary={<Segmented label="Group by" value={groupBy} onChange={setGroupBy} options={GROUPINGS}/>}>
-     <CostBreakdown rows={loaded.tasks > 0 && Array.isArray(grouped) ? costGroups({ groups: grouped, projects: summary.projects }, groupBy) : []} count={tasksIn}
-      empty="No usage recorded yet."
-      status={loaded.tasks === 0 ? undefined : grouped === undefined ? <Loading label="Loading…" lines={3}/> : grouped === 'failed' ? <ErrorNote message={`Cost by ${groupLabel.toLowerCase()} is unavailable.`}/> : undefined}/>
+     <CostBreakdown rows={priced && Array.isArray(grouped) ? costGroups({ groups: grouped, projects: summary.projects }, groupBy) : []} count={tasksIn}
+      empty={used ? 'This usage isn’t priced yet.' : activeFilters > 0
+       ? <span className="flex flex-wrap items-center gap-x-2">No usage matches these filters.<Button variant="link" size="sm" className="px-0" onClick={() => { setFilters(NO_FILTERS); filtersButton.current?.focus(); }}>Clear filters</Button></span>
+       : 'No usage recorded yet.'}
+      status={!priced ? undefined : grouped === undefined ? <Loading label="Loading…" lines={3}/> : grouped === 'failed' ? <ErrorNote message={`Cost by ${groupLabel.toLowerCase()} is unavailable.`}/> : undefined}/>
     </ListCard>
     {receiptId && <FinopsReceipt key={receiptId} panel workItemId={receiptId} query={{ ...loaded.query, snapshot_sequence: loaded.sequence }}
      onChanged={() => { changedInReceipt.current = true; }}

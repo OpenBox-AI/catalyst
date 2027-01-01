@@ -351,6 +351,9 @@ func (a *app) runTelemetry(args []string) int {
 		logger.Printf("openbox telemetry: %d delivery(ies) still in flight at shutdown; abandoned", abandoned)
 	}
 	drainCancel()
+	if a.telemetryDrained != nil {
+		a.telemetryDrained(closers)
+	}
 	// Flush, not Report: the final count matters most and must not be the one
 	// a rate limit ate.
 	statusPersister.Flush(dropped.Dropped())

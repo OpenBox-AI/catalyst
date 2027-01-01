@@ -268,7 +268,7 @@ func Processes(cfg model.Config, procs map[int]*sysinfo.Proc) []*model.Resource 
 			// qemu itself holds the guest's memory: it and what it started.
 			res = append(res, procRes(p, "emu", model.RKEmulator, "Android emulator "+name, "AVD "+name, p.RSSMB+sub[p.PID]))
 		case strings.HasPrefix(base, "qemu-system") && !underApp(procs, p, "Docker.app") && !underLima(procs, p):
-			res = append(res, procRes(p, "vm", model.RKVM, "QEMU VM", trunc(a, 90), p.RSSMB+sub[p.PID]))
+			res = append(res, procRes(p, "vm", model.RKVM, "QEMU VM", trunc(model.HideCredentials(a), 90), p.RSSMB+sub[p.PID]))
 		case strings.HasPrefix(base, "limactl") && limaRe.MatchString(a):
 			name := limaRe.FindStringSubmatch(a)[1]
 			r := procRes(p, "vm", model.RKVM, "Lima VM "+name, "limactl", p.RSSMB+sub[p.PID]+guestMB(guests[p.PID]))
@@ -286,7 +286,7 @@ func Processes(cfg model.Config, procs map[int]*sysinfo.Proc) []*model.Resource 
 				res = append(res, r)
 			}
 		case base == "llama-server" || strings.Contains(a, "mlx_lm.server") || strings.Contains(a, "vllm serve"):
-			res = append(res, procRes(p, "model", model.RKModel, base, trunc(a, 90), p.RSSMB+sub[p.PID]))
+			res = append(res, procRes(p, "model", model.RKModel, base, trunc(model.HideCredentials(a), 90), p.RSSMB+sub[p.PID]))
 		case databases[base] != "" && isRoot(procs, p, base) &&
 			(strings.Contains(p.Exe, "/homebrew/") || strings.Contains(p.Exe, "/usr/local/")):
 			r := procRes(p, "db", model.RKDatabase, base, "Homebrew service", p.RSSMB+sub[p.PID])
@@ -310,7 +310,7 @@ func Processes(cfg model.Config, procs map[int]*sysinfo.Proc) []*model.Resource 
 		if p == nil || !IsDevServer(p, cfg) {
 			continue
 		}
-		r := procRes(p, "srv", model.RKServer, filepath.Base(p.Exe)+" :"+strings.Join(ps, ","), trunc(p.Args, 90), p.RSSMB)
+		r := procRes(p, "srv", model.RKServer, filepath.Base(p.Exe)+" :"+strings.Join(ps, ","), trunc(model.HideCredentials(p.Args), 90), p.RSSMB)
 		r.Ports = ps
 		res = append(res, r)
 	}

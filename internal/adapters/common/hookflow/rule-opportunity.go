@@ -84,8 +84,8 @@ var (
 	// A request to explain implementation is different from a request to
 	// implement. Treat unfamiliar requests conservatively, including when
 	// the developer uses another language.
-	explanationGoal    = regexp.MustCompile(`(?i)^\s*(?:(?:can|could|would) you )?(?:please )?(?:explain|describe|summarize|what|why|how (?:do|does|is|can)|tell me about|read[- ]only)\b`)
-	alsoChange         = regexp.MustCompile(`(?i)\b(?:and|then|also) (?:please )?(?:implement|fix|edit|add|update|change|plan|build)\b`)
+	explanationGoal    = regexp.MustCompile(`(?i)^\s*(?:(?:can|could|would) you )?(?:please )?(?:explain|describe|summarize|what|why|how (?:do|does|is|can)|tell me about|read[- ]only|(?:list|count) (?:(?:all|out|the|of|every) )*(?:files?|folders?|director(?:y|ies)|branches|commits|dependencies|tests))\b`)
+	alsoChange         = regexp.MustCompile(`(?i)\b(?:and|then|also) (?:please )?(?:implement|fix|edit|add|update|change|plan|build|delete|remove|create|write|move|rename|merge|refactor)\b`)
 	planGoal           = regexp.MustCompile(`(?i)^\s*(?:please )?(?:plan|design|(?:write|prepare|create|draft|propose) (?:an? |the )?(?:implementation )?plan)\b`)
 	docsGoal           = regexp.MustCompile(`(?i)^\s*(?:please )?(?:write|update|edit|revise) (?:the )?(?:docs|documentation|readme|guide)\b`)
 	diagnosisGoal      = regexp.MustCompile(`(?i)^\s*(?:please )?(?:investigate|debug|diagnose|troubleshoot)\b`)

@@ -3,7 +3,10 @@ package store
 import (
 	"io"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -71,4 +74,57 @@ func (r *RotatingFile) Close() error {
 		return nil
 	}
 	return r.f.Close()
+}
+
+// typedCommand is where versions before state 4 wrote a command as it was typed: after "auto: " or
+// "(last command: " in the events log, in what is said of one that ran away, and at the end of a line of a receipt.
+var typedCommand = regexp.MustCompile(`( auto: |RUNAWAY (?:stopped|refused|trial for|resolved:|some processes of) |allow one run of |keep blocking |\(last command: |next time ask [\d.]+ GB  )\S.*$`)
+
+// eventLine is how each line of the events log starts. A line there that starts otherwise goes on
+// with a command of several lines.
+var eventLine = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [A-Z]`)
+
+func withoutCommands(log string, events bool) string {
+	var out strings.Builder
+	inCommand := false
+	for line := range strings.Lines(log) {
+		if events && inCommand && !eventLine.MatchString(line) {
+			continue
+		}
+		body := strings.TrimSuffix(line, "\n")
+		clean := typedCommand.ReplaceAllString(body, "${1}[command removed]")
+		inCommand = clean != body
+		out.WriteString(clean + line[len(body):])
+	}
+	return out.String()
+}
+
+// logsOf are the files that commands were written to: the events log, its older copies, the
+// receipts and the service's own log beside dir.
+func logsOf(dir string) []string {
+	events, _ := filepath.Glob(filepath.Join(dir, "events.log*"))
+	receipts, _ := filepath.Glob(filepath.Join(dir, "receipts", "*.txt"))
+	return append(append(events, receipts...), filepath.Join(filepath.Dir(dir), "resources.log"))
+}
+
+// cleanLogs takes the commands out of files. It returns those it could not clean, with a note
+// for each.
+func cleanLogs(files []string) (left, notes []string) {
+	for _, p := range files {
+		b, err := os.ReadFile(p)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err == nil {
+			clean := withoutCommands(string(b), strings.HasPrefix(filepath.Base(p), "events.log"))
+			if clean == string(b) {
+				continue
+			}
+			err = os.WriteFile(p, []byte(clean), 0o600) // in place: the service writes its log through an open file
+		}
+		if err != nil {
+			left, notes = append(left, p), append(notes, "could not remove commands from "+p+": "+err.Error())
+		}
+	}
+	return left, notes
 }

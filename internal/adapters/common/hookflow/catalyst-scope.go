@@ -13,6 +13,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/localcore/decide"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/rulechoice"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/proof/assemble"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/shellcmd"
@@ -703,6 +704,12 @@ func (c *catalystClasses) skip(rule constraints.ActiveRule, class catalystClass,
 func (c *catalystClasses) skipReason(rule constraints.ActiveRule, class catalystClass, f perCallFrame, inspection string) string {
 	if reason := class.skip(c.in, f, inspection, c.runStateWrite); reason != "" {
 		return reason
+	}
+	// A warning never holds an action, so a rule that only warns needs a sign of
+	// its commands before the judge is asked. Without one the judge can only
+	// answer that it has too little evidence.
+	if rule.Action == decide.ActionWarn && class.commandTriggered() && c.runStateWrite(f) == "" && !mentionsTrigger(c.in, class.triggers, rule.Text) {
+		return untriggeredRuleNote
 	}
 	// Only a repository or personal rule has a scope the developer owns, and
 	// a rule tied to an operation's identity has its own scope.

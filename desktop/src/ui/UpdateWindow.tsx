@@ -22,11 +22,12 @@ function Bar({ value, total }: { value?: number; total?: number | null }) {
 
 /**
  * The Software Update window, laid out like other Mac apps': the offer, then a download progress
- * bar, then "Install and relaunch". The Rust side drives it (`update.rs`); idle shows nothing.
+ * bar, then the install and a relaunch. "Install and relaunch" shows only when the install could not
+ * start by itself. The Rust side drives it (`update.rs`); idle shows nothing.
  * OpenBox → Check for Updates… opens it with `requested`: native starts the check itself, so until
  * its first phase arrives this shows "Checking for updates…", and `onDone` reports the request
  * answered (by that phase, or by Cancel). `held`: a tour is up,
- * so an offer that arrives on its own (the launch or daily check) waits; native keeps its phase, and the
+ * so an offer that arrives on its own (the launch or hourly check) waits; native keeps its phase, and the
  * window shows it once the tour ends, never over the tour, where Enter would answer it instead of moving
  * the tour on.
  */
@@ -62,6 +63,7 @@ export default function UpdateWindow({ requested = false, held = false, onDone }
   let title: string;
   let body: ReactNode = null;
   let actions: ReactNode;
+  let onEscape: (() => void) | undefined;
   switch (phase.phase) {
     case "idle":
       if (!requested) return null;
@@ -83,9 +85,10 @@ export default function UpdateWindow({ requested = false, held = false, onDone }
       break;
     case "available":
       title = "A new version of Catalyst is available";
+      onEscape = act(() => platform.updateChoose("later"));
       body = (
         <p>
-          Catalyst {phase.version} is available. You have version {phase.current}. Would you like to install it now?
+          Catalyst {phase.version} is available. You have version {phase.current}. Do you want to install the new update?
         </p>
       );
       actions = (
@@ -93,11 +96,11 @@ export default function UpdateWindow({ requested = false, held = false, onDone }
           <Button variant="secondary" className="mr-auto" onClick={act(() => platform.updateChoose("skip"))}>
             Skip this version
           </Button>
-          <Button variant="secondary" onClick={act(() => platform.updateChoose("later"))}>
-            Remind me later
+          <Button variant="secondary" onClick={onEscape}>
+            Cancel
           </Button>
           <Button variant="primary" onClick={act(() => platform.updateChoose("install"))} autoFocus>
-            Install update
+            Update now
           </Button>
         </>
       );
@@ -122,6 +125,7 @@ export default function UpdateWindow({ requested = false, held = false, onDone }
         <>
           <Bar value={1} total={1} />
           <p>Catalyst {phase.version} has downloaded. Install it now and Catalyst will restart.</p>
+          {phase.reason && <p>{phase.reason}</p>}
         </>
       );
       actions = (
@@ -157,7 +161,7 @@ export default function UpdateWindow({ requested = false, held = false, onDone }
   }
 
   return (
-    <Modal label="Software update" actions={actions}>
+    <Modal label="Software update" actions={actions} onClose={onEscape}>
       <div className="flex items-center gap-4">
         <AppIcon size={48} />
         <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm text-secondary-foreground">

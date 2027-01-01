@@ -45,9 +45,9 @@ Use **Personal** and **Organization** for modes, **Protected** for an active age
 
 Use `useDevice()` for “this Mac” or “this PC” and [platform strings](src/platform/strings.ts) for system prompts and keyboard shortcuts. The browser preview follows the browser’s operating system. To check both sets of wording on one computer, open [the Windows simulation](http://127.0.0.1:1430/?data=sim&os=windows) or [the macOS simulation](http://127.0.0.1:1430/?data=sim&os=macos). The same `os` option works with fixtures. It changes the wording only.
 
-In the Windows desktop app, Resources, Vault and Settings → Browser Chats are disabled. Hover or focus a disabled entry to see **Upcoming**. Windows setup skips Vault and goes directly from **First scan** to **Agent Sync**. The [Tauri platform](src/platform/tauri.ts) controls availability separately from preview wording.
+In the Windows desktop app, **Settings → Vault** is disabled. Hover or focus it to see **Upcoming**. The [Tauri platform](src/platform/tauri.ts) controls availability separately from preview wording.
 
-The Agent Sync switch in setup saves the choice for each selected agent, including when only Codex is selected. If a save fails, setup names the affected agents. Toggling again retries those agents.
+**Agent Sync** in **Settings → General** saves one choice for every connected agent.
 
 ## Appearance
 
@@ -156,7 +156,7 @@ to narrow a view before pagination. The existing `--all` flag disables paginatio
 View responses include `workspace_view`, `origin_version` (1) and an `origin_reason`
 on each record. Omitting the view preserves the existing list contract.
 
-In the offline build or simulation, open **Workspace → New Session**, choose
+In the offline build or simulation, open **Workspace → New chat**, choose
 Codex and send “Update README”. Allow the simulated request to see the diff.
 Type `$` for Codex skills or `/` for commands. Claude Code uses `/`.
 These examples use in-memory scenarios. Browser live mode and nested practice
@@ -168,9 +168,8 @@ a verified Meta subscription with Keychain sign-in and no API key override. Chec
 starting. The first message is optional. After starting, select a command with
 the arrow keys and Enter or Tab, then press Enter to send. Shift+Enter adds a
 line. Escape dismisses the list. Stop requests cancellation. An agent permission
-applies only to that request. Selecting a session under **Projects** or
-**Project activity** returns you to its open conversation when Workspace
-can identify a single connected match. Otherwise, you see read-only history.
+applies only to that request. Selecting a chat under **Projects** returns you
+to its open conversation when Workspace can identify a single connected match. Otherwise, you see read-only history.
 Drafts and open conversations are held in memory for the app session.
 
 In a qualified native session you can also do the following.
@@ -189,7 +188,8 @@ In a qualified native session you can also do the following.
   shares the file path, side, line number, review version and comment.
   Refresh and reselect the line if the comparison changed. Command exit
   codes alone cannot establish which tests passed.
-- Use **Manual recovery preview** to compare earlier text before closing.
+- In **Review changes**, open **Earlier version** to compare earlier text
+  before closing.
   The comparison can include edits by other people or tools. Coverage is
   bounded and automatic undo is unavailable. Quitting discards checkpoints,
   queued work and live approvals. Recorded history remains read-only.
@@ -198,14 +198,14 @@ See [Workspace privacy](../docs/data-and-privacy.md#workspace-desktop-trial)
 for what stays in memory and what reaches the agent.
 
 To test Catalyst decisions in simulation, start Claude Code or Codex and send
-“Review protected README”. Choose **Review in Governance** or open **Decisions**
-to answer the same request. **Allow Once** records a decision. Verify execution
+“Review protected README”. Answer in the chat or open **Decisions**
+to answer the same request. **Allow one retry** records a decision. Verify execution
 separately in Timeline. The simulation does not modify files.
 
 Live Governance requires the provider-confirmed session ID, agent, project and
 matching Catalyst reference. Missing evidence leaves the conversation unlinked.
-**Check Connection** reads the original run again without submitting the draft.
+**Check connection** reads the original run again without submitting the draft.
 A disconnected process may require a new session. A confirmed account change
 clears in-memory conversations. Catalyst and the agent may retain their own
 records. A managed engine that cannot be verified as current prevents a live
-start. Check Protection before retrying.
+start. Check **Agents** before retrying.

@@ -648,11 +648,18 @@ func (f observedWorktreeFixture) assertRawTimelineDiff(t *testing.T, ref, before
 	t.Fatal("raw timeline omitted the worktree observation")
 }
 
-// A current preflight cannot authorize the unresolved destination: the
-// checkout's source rule cannot rule it out, so the action is held. A tool
-// authorized by the previous engine may still finish after an upgrade.
+// The checkout's source rule cannot rule out the unresolved destination. With
+// content capture the action runs and its files are checked afterwards. Without
+// it a current preflight holds the action, but a tool authorized by the
+// previous engine may still finish after an upgrade.
 func (f observedWorktreeFixture) beginPriorObservation(t *testing.T, id, command string) {
 	t.Helper()
+	if f.capture {
+		if out := f.hookAs(t, "PreToolUse", id, command); strings.Contains(out, `"permissionDecision":"deny"`) {
+			t.Fatalf("expected the unresolved destination to be checked afterwards: %s", out)
+		}
+		return
+	}
 	out := f.hookAs(t, "PreToolUse", "unresolved-"+id, command)
 	var response struct {
 		Hook struct {

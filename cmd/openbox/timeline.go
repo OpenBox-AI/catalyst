@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -31,14 +33,14 @@ type timelineRequest struct {
 	filters                                           timeline.Filters
 	bodies, queryStdin, fromEnd, noIngest             bool
 	turns                                             []string
-	page                                              int
+	page, size                                        int
 }
 
 func parseTimelineArgs(args []string) (timelineRequest, error) {
-	r := timelineRequest{mode: "list", page: 1}
+	r := timelineRequest{mode: "list", page: 1, size: timeline.PageSize}
 	values := map[string]string{}
 	switches := map[string]bool{"json": true, "bodies": true, "query-stdin": true, "raw": true, "raw-fresh": true, "turns-stdin": true, "attention": true, "from-end": true, "no-ingest": true}
-	stringsAllowed := map[string]bool{"session-ref": true, "snapshot": true, "cursor": true, "activity-id": true, "evidence-id": true, "check-snapshot": true, "kind": true, "verdict": true, "result": true, "evidence-state": true, "source": true, "outcome": true, "page": true}
+	stringsAllowed := map[string]bool{"session-ref": true, "snapshot": true, "cursor": true, "activity-id": true, "evidence-id": true, "check-snapshot": true, "kind": true, "verdict": true, "result": true, "evidence-state": true, "source": true, "outcome": true, "page": true, "page-size": true}
 	bad := func() (timelineRequest, error) { return r, &timeline.Error{Code: "invalid_query"} }
 	for i := 0; i < len(args); i++ {
 		if !strings.HasPrefix(args[i], "--") {
@@ -120,6 +122,13 @@ func parseTimelineArgs(args []string) (timelineRequest, error) {
 	// The newest page starts a list read; a cursor already names its position.
 	if r.fromEnd && (r.mode != "list" || r.cursor != "") {
 		return bad()
+	}
+	if values["page-size"] != "" {
+		n, err := strconv.Atoi(values["page-size"])
+		if err != nil || r.mode != "list" || n < timeline.PageSize || n > timeline.MaxPageSize {
+			return bad()
+		}
+		r.size = n
 	}
 	if r.bodies && r.mode != "activity" && r.mode != "evidence" && r.mode != "raw_fresh" {
 		return bad()
@@ -301,7 +310,7 @@ func (a *app) runTimeline(args []string) int {
 		}
 		var ready bool
 		var st readindex.ReadState
-		db, ready, st, err = readindex.OpenForRead(home, indexSources(home), timelineNow(), mode)
+		db, ready, st, err = readindex.OpenForWholeRead(home, indexSources(home), timelineNow(), mode)
 		if err != nil || !ready {
 			db.Close()
 			return a.timelineFailure(&timeline.Error{Code: "index_unavailable"})
@@ -326,7 +335,15 @@ func (a *app) runTimeline(args []string) int {
 	doc["snapshot"] = r.snapshot
 	switch r.mode {
 	case "list":
-		snapshot, result, e := db.ReadTimeline(ctx, dir, r.scope, r.snapshot, r.filters, r.cursor, r.fromEnd)
+		// A long page is cut before its text is, which an ordinary page's
+		// would be to stay within the document limit.
+		fits := func(snapshot *readindex.Snapshot, result timeline.Result) bool {
+			whole := maps.Clone(doc)
+			setTimelineList(whole, snapshot, result)
+			line, err := machine.DocumentLine(whole)
+			return err == nil && len(line)-1 <= timelineDocumentLimit
+		}
+		snapshot, result, e := db.ReadTimelineSized(ctx, dir, r.scope, r.snapshot, r.filters, r.cursor, r.fromEnd, r.size, fits)
 		if e != nil {
 			return a.timelineFailure(e)
 		}

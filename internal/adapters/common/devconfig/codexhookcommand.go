@@ -9,6 +9,13 @@ import (
 	"unicode/utf16"
 )
 
+// CodexGateFallback follows a gated hook's command on macOS and Linux. Codex
+// runs the action when a hook fails for any reason other than exit 2 with a
+// message on stderr, so a missing or killed engine would let it through. The
+// fallback runs in /bin/sh because Codex starts hooks in the user's own shell.
+// It cannot cover a timeout: Codex kills the whole hook, fallback included.
+const CodexGateFallback = ` || /bin/sh -c 'echo "OpenBox Catalyst could not check this, so it was stopped. Run openbox doctor in your own terminal." >&2; exit 2'`
+
 var windowsCodexEngine = regexp.MustCompile(`^(?:[A-Za-z]:[\\/]|\\\\)`)
 
 // Escape interpolation and PowerShell's alternative double-quote delimiters.

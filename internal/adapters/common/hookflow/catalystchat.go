@@ -226,6 +226,9 @@ func catalystChatTitle(q constraints.CatalystQuestion) string {
 // sub-agent is told to report to the main agent instead: only the main
 // agent's retry can use the developer's answer.
 func catalystChatDenyText(q constraints.CatalystQuestion, reason string, subagent bool, g guidance) string {
+	if answeredInApp() && q.Bypass == "" && !subagent {
+		return cloudHeldText(q, reason, g)
+	}
 	label := q.Label()
 	var b strings.Builder
 	otherwise := ""
@@ -291,6 +294,9 @@ const catalystListAtStop = " OpenBox gives you the list when you stop."
 // before the longer details, because a provider shortens a refusal from its
 // end.
 func catalystWaitingText(q constraints.CatalystQuestion, reason string, g guidance) string {
+	if answeredInApp() && q.Bypass == "" {
+		return cloudHeldText(q, reason, g)
+	}
 	label := q.Label()
 	var b strings.Builder
 	b.WriteString("DENY — Catalyst held this action until the developer answers in chat. ")

@@ -28,13 +28,15 @@ working directory and confirmed native session ID. This display hint stores
 no new message content and grants no permissions. Opening history alone
 does not set it.
 
-The optional Workspace views also check for external conversations in local
+To tell your chats from agent activity, lists of chats check local
 provider history. They match unresolved live sessions by provider, current
-profile, session ID and checkout. Archived copies do not query live history.
+profile and session ID. Codex and Muse Code must match the checkout too.
+Archived copies do not query live history.
 These checks can read local history bytes even with content capture off.
 
-- Claude Code checks human-origin fields in the first and last 64 KiB of the
-  matching project transcript. Message fields are skipped.
+- Claude Code checks human-origin fields in the session’s own transcript, up to
+  the first message a person wrote. Message fields are skipped. A running service
+  remembers how far it read, in memory only.
 - Codex queries thread metadata and the presence of a user item in its local
   thread history database. Neither query requests the text of a message.
 - Muse Code checks paired input and session records in the last 8 MiB of
@@ -42,8 +44,8 @@ These checks can read local history bytes even with content capture off.
   the input string.
 
 The checks compare no prompt wording, store no new history content and send
-nothing to a model. Missing or rotated evidence can leave a real chat under
-Unconfirmed. All activity may include previously filtered retained suggestions.
+nothing to a model. Missing or rotated evidence can leave a real chat out of
+**Chats**. It stays in **All activity**, marked **Unconfirmed**. All activity may include previously filtered retained suggestions.
 Sessions excluded from recording stay private.
 
 The local store upgrade to schema 20 makes a backup before indexing subagent
@@ -126,12 +128,18 @@ before committing". Only a session with such an active rule keeps them, from
 the first action that is allowed while the rule is active until the session ends.
 An entry has the tool, the kind of action and its target: the command, file
 path, URL or search pattern. The text is kept only when no secret is found in it
-and it is at most 4 KiB. A private action, an action with content capture off and
+and it is at most 8 KiB. A private action, an action with content capture off and
 one in a session excluded from recording keep the tool and kind without the text.
 Secret detection can miss a value. The entries stay on this machine in the
 plaintext session state and are not sent to your organization or a model. The state holds at
-most 200 of them and 128 KiB of text. Entries expire after 24 hours or when the
+most 200 of them and 256 KiB of text. Entries expire after 24 hours or when the
 session ends. To stop keeping them, remove the rule and start a new session.
+Design record
+
+When a file rule is checked after a command runs, the session state also keeps the
+rule, the project folder, the commit it started from and, for a broken rule, the
+paths of up to 32 files with a digest of their earlier content. The entry goes when
+the files follow the rule or the session state is removed. It holds no file content and stays on this machine.
 Design record
 
 ## Rule follow-through records
@@ -143,7 +151,7 @@ include raw file contents, terminal output or a copy of the rule text.
 Up to 128 earlier violations retain their original references and binding
 metadata when rules are replaced or removed. Sessions excluded from
 recording omit this history.
-Completion Readiness and Decisions resolve instructions locally for matching
+**Ready to hand over?** and Decisions resolve instructions locally for matching
 rule definitions. With content capture off or when a title fails the safety
 check, review rows use a label or generic description. This does not remove
 the original instruction from the rule editor or session memory.
@@ -188,8 +196,13 @@ of a change outside a named file or during a request for information.
 The description adds no file contents. For a complete replacement, the
 goal checker can use the same operation label for a native write and a
 verified patch. It can also receive a statement that a Markdown document
-and the named source file share a base name. Separate session duties
-can affect the goal question without adding their text to that question.
+and the named source file share a base name.
+
+For an MCP connector call that changes no local file, Jev also reads the
+call's input, such as the text of a message, so that it can judge what the
+call does. Catalyst first removes the values of credential fields and the
+secrets it recognizes. The input stays on the device, and the stored action
+keeps only the server and the tool. A private action stays withheld.
 
 For a whole-workspace teardown under a data retention rule, Catalyst can
 check a local Terraform or OpenTofu declaration. It considers directories
@@ -309,6 +322,10 @@ platform. It does not delete the events the platform already received or the
 decisions recorded there. The tool's agent registration stays on the device,
 so signing in again later reuses it. An organization lock on `mode` keeps the
 device in Organization mode.
+
+### Claude cloud threads
+
+Nothing is linked until you run `openbox cloud connect` and `openbox cloud serve`. Then your computer sends a cloud thread your personal rules, and the rules of the connected repositories it works in. It sends the names of your other connected repositories only as salted hashes, which can confirm a name that someone already guessed. The thread sends back its questions and history: the commands, file paths, command output and file content that Catalyst records for a local session, with the same redaction and size limits. A record over 1 MB arrives without its text. Prompts and replies are not sent. While content capture is off on your computer, commands, output and file content are not sent either, apart from questions. Your computer keeps the history with its other history, under your retention settings. A question holds the command or the values it asks about, and keeps them for 30 days either way, because you answer it by reading it. All of it passes through the tunnel you choose. The machine in the cloud keeps its own copy until it is deleted. [Set it up](operations.md#claude-cloud-threads)
 
 ## How this is checked
 

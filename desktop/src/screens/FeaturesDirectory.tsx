@@ -28,7 +28,7 @@ export default function FeaturesDirectory({ onOpen, onClose }: { onOpen: (sectio
   const reachable = (f: Feature) => f.open !== undefined && !f.kind && !platform.upcoming?.has(f.open);
 
   return (
-    <Modal label="Explore features" title="Explore features" wide scrollBody actions={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+    <Modal label="Explore features" title="Explore features" wide scrollBody onClose={onClose} actions={<Button variant="secondary" onClick={onClose}>Close</Button>}>
       <div className="flex flex-wrap items-center gap-2">
         <SearchField label="Search features" value={query} onChange={setQuery} className="min-w-48 flex-1" />
         <PopUp label="Area" value={area} onChange={setArea} items={[{ value: ALL, label: "All areas" }, ...FEATURE_AREAS.map((a) => ({ value: a, label: a }))]} />

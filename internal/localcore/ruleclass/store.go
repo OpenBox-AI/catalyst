@@ -82,11 +82,15 @@ func TextHash(text string) string {
 // Entry is one rule's stored class, with the command prefixes an action
 // rule applies to ("gh pr create"); none means every action.
 type Entry struct {
-	Model    string    `json:"model,omitempty"`
-	Class    string    `json:"class"`
-	Subject  string    `json:"subject,omitempty"`
-	Triggers []string  `json:"triggers,omitempty"`
-	Updated  time.Time `json:"updated"`
+	Model    string   `json:"model,omitempty"`
+	Class    string   `json:"class"`
+	Subject  string   `json:"subject,omitempty"`
+	Triggers []string `json:"triggers,omitempty"`
+	// Work is the class of the part of a mixed rule that describes a way of
+	// working (constraints.SplitMixedRule), read by itself. Empty when the
+	// rule is not mixed or that part is not classified yet.
+	Work    string    `json:"work,omitempty"`
+	Updated time.Time `json:"updated"`
 }
 
 type file struct {
@@ -154,6 +158,9 @@ func (s Snapshot) Lookup(k Key) (Entry, bool) {
 	}
 	if e.Class != Workflow || e.Subject != "ui" {
 		e.Subject = ""
+	}
+	if !Valid(e.Work) {
+		e.Work = ""
 	}
 	e.Triggers = triggers
 	return e, true

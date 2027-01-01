@@ -76,6 +76,15 @@ export function resourceState(r: ResourcesResource, now: number): { tone: Tone; 
 /** A project's folder name, from a path. */
 const folder = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
 
+const NO_COMMAND = "Catalyst has no command to start it with, so start it yourself.";
+
+/** What a restored program starts without. Names only: Catalyst does not keep the values. */
+function withoutNote(names: string[] = [], action = "Restore"): string {
+  if (names.length === 0) return "";
+  const more = names.length > 5 ? ` and ${names.length - 5} more` : "";
+  return ` ${action} starts it without ${names.slice(0, 5).join(", ")}${more}. If it needs ${names.length === 1 ? "that" : "those"}, start it yourself.`;
+}
+
 interface Holding { session: ResourcesSession; leases: ResourcesLease[]; resources: ResourcesResource[] }
 
 /** Each live session with the leases it holds and what those leases or the session started; the
@@ -176,7 +185,7 @@ function Body({ st, now, review, reviewError, busy, act, confirmThen }: {
 
   const stop = (r: ResourcesResource) => confirmThen({
     title: `Stop ${r.name}?`, confirm: "Stop", destructive: true, args: ["resources", "stop", r.id],
-    body: <p>It frees about {gb(r.mem_mb)}. You can restore it from Recently stopped on this page.</p>,
+    body: <p>It frees about {gb(r.mem_mb)}. {r.restart_blocked && (r.kind === "server" || r.kind === "leftover-process") ? NO_COMMAND : `You can restore it from Recently stopped on this page.${withoutNote(r.restart_without)}`}</p>,
   });
   const resourceActions = (r: ResourcesResource): RowAction[] => [
     ...(r.paused_at ? [{ label: "Resume", onSelect: () => void act(["resources", "resume", r.id]) }] : []),
@@ -228,7 +237,7 @@ function Body({ st, now, review, reviewError, busy, act, confirmThen }: {
               </>} />
           ))}
           {leaks.map((l) => (
-            <SettingsItem key={l.id} title={`${l.name} keeps growing`} description={`${gb(l.start_mb)} → ${gb(l.now_mb)} since ${relative(l.since, now)}, about ${gb(l.rate_mb_per_hour)} an hour.`}
+            <SettingsItem key={l.id} title={`${l.name} keeps growing`} description={`${gb(l.start_mb)} → ${gb(l.now_mb)} since ${relative(l.since, now)}, about ${gb(l.rate_mb_per_hour)} an hour.${l.action === "restart" ? withoutNote(entries(st.resources).find((r) => r.id === l.resource)?.restart_without, "Restart") : ""}`}
               control={<>
                 <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(["resources", "leak", "dismiss", l.id])}>Leave it</Button>
                 <Button size="sm" variant="primary" disabled={busy} onClick={() => void act(["resources", "leak", "accept", l.id])}>{l.action === "restart" ? "Restart" : "Stop"}</Button>
@@ -255,10 +264,10 @@ function Body({ st, now, review, reviewError, busy, act, confirmThen }: {
         <SettingsSection title="Recently stopped" right={`${gb(st.freed_today_mb)} freed today`}>
           {stopped.map((s) => (
             <SettingsItem key={`${s.resource.id}-${s.stopped_at}`} title={s.resource.name}
-              description={`Stopped ${relative(s.stopped_at, now)}${s.by === "openbox" ? " by Catalyst" : ""}: ${s.why}. Freed ${gb(s.freed_mb)}.`}
+              description={`Stopped ${relative(s.stopped_at, now)}${s.by === "openbox" ? " by Catalyst" : ""}: ${s.why}. Freed ${gb(s.freed_mb)}.${s.resource.restart_blocked ? ` ${NO_COMMAND}` : withoutNote(s.resource.restart_without)}`}
               control={<>
                 <Badge>Stopped</Badge>
-                <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(["resources", "restore", s.resource.id])}>Restore</Button>
+                {!s.resource.restart_blocked && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(["resources", "restore", s.resource.id])}>Restore</Button>}
               </>} />
           ))}
         </SettingsSection>

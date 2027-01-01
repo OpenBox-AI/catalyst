@@ -55,9 +55,12 @@ const PRESET_TEXT: Record<string, string> = {
 };
 /** General's Built-in checks line while the preset is not known yet. */
 const BUILT_IN_CHECKS = "Catalyst warns about risky actions and about private data leaving your device. Agents can’t change protected files.";
-/** A preset's sentence; Personal mode offers Off and Warn only, so Lockdown warns there. */
+/** The one check Personal mode can block with: the four clear harms. */
+const CLEAR_HARM = "safety.checks.clear_harm";
+/** A preset's sentence; Personal mode blocks clear harms only, so Lockdown warns on the rest there. */
 function presetSentence(preset: string, personalOnly: boolean): string | null {
-  if (preset === "lockdown" && personalOnly) return "Every check warns. Blocking needs an organization.";
+  if (preset === "lockdown" && personalOnly) return "Catalyst blocks clear harms. Every other check warns, because blocking needs an organization.";
+  if (preset === "recommended" && personalOnly) return "Catalyst blocks clear harms, and warns about other risky actions and about private data leaving your device.";
   return PRESET_TEXT[preset] ?? null;
 }
 /** The company behind an agent's model, for Privacy's What is sent. */
@@ -147,7 +150,7 @@ const CHECK_TITLES: Readonly<Record<string, string>> = {
 // Safety Checks groups every check the engine reports, in this order; one the app does not know yet goes last.
 const CHECK_GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ["Secrets and data", ["secret_in_prompt", "secret_in_tool_call", "secret_in_tool_result", "proxy_secret_hold", "personal_data", "personal_data_transfer"]],
-  ["Threats", ["threat_in_prompt", "threat_in_tool_call", "threat_in_tool_result"]],
+  ["Threats", ["clear_harm", "threat_in_prompt", "threat_in_tool_call", "threat_in_tool_result"]],
   ["Organization", ["org_block_list"]],
   ["Catalyst checks", ["self_protection"]],
   ["Production systems", ["cloud_production", "database_destruction", "infrastructure_destruction", "kubernetes_production"]],
@@ -432,16 +435,16 @@ export default function Settings(props: { /** Show only this pane, inside anothe
   const checkLocked = (key: string) => byKey.get(key)?.read_only === true || checkOf(key)?.locked === true;
   const picked = "safety.preset" in draft ? String(draft["safety.preset"]) : null;
   const fromPreset = (key: string) => (picked && !(key in draft) ? checkOf(key)?.presets?.[picked] : undefined);
-  // Personal mode offers Off and Warn only: a saved Block warns there. A lock is the administrator's and shows as set.
-  const effectiveCheckMode = (value: string) => personalOnly && value === "enforce" ? "monitor" : value;
+  // Personal mode offers Off and Warn only, except for clear harms: a saved Block warns there. A lock is the administrator's and shows as set.
+  const effectiveCheckMode = (key: string, value: string) => personalOnly && key !== CLEAR_HARM && value === "enforce" ? "monitor" : value;
   const checkMode = (key: string) => {
     const lockedMode = checkLocked(key) ? checkOf(key)?.mode : undefined;
-    return lockedMode ?? effectiveCheckMode(key in draft ? String(draft[key]) : fromPreset(key)?.mode ?? String(byKey.get(key)?.value ?? ""));
+    return lockedMode ?? effectiveCheckMode(key, key in draft ? String(draft[key]) : fromPreset(key)?.mode ?? String(byKey.get(key)?.value ?? ""));
   };
   /** True while a check differs from what `level` gives it, read with `modeOf`. */
   const differs = (level: string, modeOf: (key: string) => string) => checks.some(([key]) => {
     const want = checkOf(key)?.presets?.[level]?.mode;
-    return want !== undefined && effectiveCheckMode(modeOf(key)) !== effectiveCheckMode(want);
+    return want !== undefined && effectiveCheckMode(key, modeOf(key)) !== effectiveCheckMode(key, want);
   });
   const savedPreset = String(byKey.get("safety.preset")?.value ?? "");
   // Saving the level the checks already differ from clears their overrides, so picking it is a change.
@@ -1061,7 +1064,7 @@ export default function Settings(props: { /** Show only this pane, inside anothe
                         key={key}
                         title={name}
                         description={checkOf(key)?.description}
-                        control={<PopUp label={name} value={checkMode(key) || NONE} items={(specOf(key)?.values ?? []).filter((v) => !(personalOnly && v === "enforce" && !locked && checkMode(key) !== "enforce")).map((v) => ({ value: v, label: MODE_LABEL[v] ?? humanize(v) }))} disabled={save.busy || locked} onChange={(v) => change(key, v)} />}
+                        control={<PopUp label={name} value={checkMode(key) || NONE} items={(specOf(key)?.values ?? []).filter((v) => !(personalOnly && key !== CLEAR_HARM && v === "enforce" && !locked && checkMode(key) !== "enforce")).map((v) => ({ value: v, label: MODE_LABEL[v] ?? humanize(v) }))} disabled={save.busy || locked} onChange={(v) => change(key, v)} />}
                       >
                         <Locked value={byKey.get(key)} />
                         {/* A server lock reaches the engine, not the config: say who set it. */}

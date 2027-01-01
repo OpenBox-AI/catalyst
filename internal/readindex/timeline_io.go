@@ -10,9 +10,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
 
 const maxTimelineLineBytes = 8 << 20
@@ -142,7 +147,13 @@ func (d *DB) visitEvidence(ctx context.Context, dir string, snapshot *Snapshot, 
 	if release {
 		defer func() { snapshot.Rows = nil }()
 	}
-	for i, row := range snapshot.Rows {
+	var ahead []decodedEvidence
+	for i := range snapshot.Rows {
+		if i%evidenceBatch == 0 {
+			ahead = d.decodeEvidence(ctx, snapshot, snapshot.Rows[i:min(i+evidenceBatch, len(snapshot.Rows))])
+		}
+		decoded := ahead[i%evidenceBatch]
+		row := snapshot.Rows[i]
 		if release {
 			snapshot.Rows[i] = EvidenceRow{}
 			row.routing = timelineRouting{}
@@ -154,7 +165,10 @@ func (d *DB) visitEvidence(ctx context.Context, dir string, snapshot *Snapshot, 
 			return timelineError("evidence_not_found", nil)
 		}
 		line := row.line
-		if row.stored != nil {
+		if decoded.whole {
+			row.Record = decoded.record
+			countTimelineBytes(ctx, decoded.bytes)
+		} else if row.stored != nil {
 			// Decoded now, one row at a time; long bodies are read from the
 			// store. A row whose bodies left the store since the snapshot
 			// (retention) is unreadable.
@@ -171,7 +185,7 @@ func (d *DB) visitEvidence(ctx context.Context, dir string, snapshot *Snapshot, 
 			}
 			countTimelineBytes(ctx, len(line))
 		}
-		if !matchesTraceDigest(line, row.Digest) || json.Unmarshal(line, &row.Record) != nil {
+		if !decoded.whole && (!matchesTraceDigest(line, row.Digest) || json.Unmarshal(line, &row.Record) != nil) {
 			return timelineError("evidence_unreadable", nil)
 		}
 		row.line, row.stored = nil, nil
@@ -182,6 +196,51 @@ func (d *DB) visitEvidence(ctx context.Context, dir string, snapshot *Snapshot, 
 	return nil
 }
 
+// evidenceBatch is how many rows are decoded ahead of the visit.
+const evidenceBatch = 64
+
+// decodedEvidence is one row decoded ahead. whole says that its line was read
+// in full, matched the row's digest and decoded.
+type decodedEvidence struct {
+	record trace.Record
+	bytes  int
+	whole  bool
+}
+
+// decodeEvidence decodes and checks rows on all processors: a long session is
+// thousands of them, and no row depends on another. It leaves the rows as they
+// are, so a later visit checks them again. The visit reads a row that is not
+// whole itself and reports what is wrong with it, in its order.
+func (d *DB) decodeEvidence(ctx context.Context, snapshot *Snapshot, rows []EvidenceRow) []decodedEvidence {
+	out := make([]decodedEvidence, len(rows))
+	if d == nil || d.sql == nil {
+		return out
+	}
+	var next atomic.Int64
+	var group sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), 8, len(rows)/16+1) {
+		group.Go(func() {
+			for ctx.Err() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= len(rows) {
+					return
+				}
+				row := &rows[i]
+				if row.stored == nil || row.SessionRef != snapshot.Boundary.SessionRef && !snapshot.scopes[row.SessionRef] {
+					continue
+				}
+				line, err := decodeStored(ctx, d.sql, row.stored)
+				var record trace.Record
+				if err == nil && matchesTraceDigest(line, row.Digest) && json.Unmarshal(line, &record) == nil {
+					out[i] = decodedEvidence{record, len(line), true}
+				}
+			}
+		})
+	}
+	group.Wait()
+	return out
+}
+
 func matchesTraceDigest(line []byte, digest string) bool {
 	return fmt.Sprintf("%x", sha256.Sum256(line)) == digest
 }
@@ -189,20 +248,30 @@ func matchesTraceDigest(line []byte, digest string) bool {
 // ReadEvidence accepts identities only; paths always come from the validated
 // scoped snapshot. Callers cannot substitute a current row for an expired one.
 func (d *DB) ReadEvidence(ctx context.Context, dir, scope, token, id string) (EvidenceRow, error) {
-	s, err := d.ReadSnapshot(ctx, scope, token)
+	rows, err := d.ReadEvidenceRows(ctx, dir, scope, token, []string{id})
 	if err != nil {
 		return EvidenceRow{}, err
 	}
-	for _, row := range s.Rows {
-		if row.EvidenceID != id {
-			continue
-		}
-		s.Rows = []EvidenceRow{row}
-		var result EvidenceRow
-		err = d.VisitEvidence(ctx, dir, s, func(r EvidenceRow) error { result = r; return nil })
-		return result, err
+	if len(rows) == 0 {
+		return EvidenceRow{}, timelineError("evidence_not_found", nil)
 	}
-	return EvidenceRow{}, timelineError("evidence_not_found", nil)
+	return rows[0], nil
+}
+
+// ReadEvidenceRows reads the named records of one session, in the session's
+// order, from a single snapshot: building the snapshot reads the whole
+// session, so a caller with several records must not ask for them one by one.
+// Records the snapshot does not hold are left out. On an error it returns the
+// rows read before it.
+func (d *DB) ReadEvidenceRows(ctx context.Context, dir, scope, token string, ids []string) ([]EvidenceRow, error) {
+	s, err := d.ReadSnapshot(ctx, scope, token)
+	if err != nil {
+		return nil, err
+	}
+	s.Rows = slices.DeleteFunc(s.Rows, func(row EvidenceRow) bool { return !slices.Contains(ids, row.EvidenceID) })
+	rows := make([]EvidenceRow, 0, len(s.Rows))
+	err = d.VisitEvidence(ctx, dir, s, func(row EvidenceRow) error { rows = append(rows, row); return nil })
+	return rows, err
 }
 
 type timelineReader struct {

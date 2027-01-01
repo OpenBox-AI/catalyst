@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/conformance"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms/lmstest"
@@ -122,7 +123,7 @@ func TestGoalIntentEntryPoints(t *testing.T) {
 		}
 		out, _ = runHook(t, "PreToolUse", codexPreTool(sid, root, "apply_patch", "retry", map[string]string{"command": edit}))
 		decision, _, _ := parsePreToolUse(t, []byte(out))
-		if decision != "" || !strings.Contains(out, "ALLOW") || scores.Load() != 2 {
+		if decision != "" || !conformance.ToolAllow(out) || scores.Load() != 2 {
 			t.Fatalf("corrected goal did not permit the edit: %q (goal scores %d)", out, scores.Load())
 		}
 	})

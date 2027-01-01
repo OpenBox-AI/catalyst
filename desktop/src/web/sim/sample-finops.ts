@@ -209,7 +209,8 @@ function answer(statuses: Statuses, args: string[], stdin: string | undefined, h
     return doc("status", header(statuses, { bytes: history ? 3_145_728 : 0, capacity_warning: false, maintenance_due: false, partial: false, health: "ok", observations: history ? 489 : 0, pending_jobs: 0, pending_collections: 0,
       settings: { enabled: true, suggestions: true, retention_days: 7, budget_bytes: 536_870_912, timezone: "Local" } }));
   }
-  if (verb === "summary") return doc("summary", summary(statuses, found(query), query.group_by ?? "work_type", history));
+  const filtered = [query.provider, query.work_type, query.project, query.model].some(Boolean);
+  if (verb === "summary") return doc("summary", summary(statuses, found(query), query.group_by ?? "work_type", history && !filtered));
   // Asked for one session's work, a task counts that session's share of it.
   const scope = (tasks: Task[]) => (query.session_ref ? tasks.map(inSession) : tasks);
   if (verb === "items") {

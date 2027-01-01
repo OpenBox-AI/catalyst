@@ -67,7 +67,7 @@ func TestCatalystLocalFactsWithInstalledJev(t *testing.T) {
 					}
 					note := personalWarningContext(t, out)
 					// Personal mode keeps coverage gaps in the trace, off the wire.
-					if missing && (!strings.HasPrefix(check.Reason, "Rule prerequisite (acknowledge): The required local fact is unavailable.") || note != "ALLOW — No check denied the action.") {
+					if missing && (!strings.HasPrefix(check.Reason, "Rule prerequisite (acknowledge): The required local fact is unavailable.") || note != "") {
 						t.Errorf("missing artifact: trace=%q, native response=%q", check.Reason, note)
 					}
 				}

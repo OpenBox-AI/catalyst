@@ -74,9 +74,9 @@ func protectedDatabaseWrite(ctx context.Context, in PerCallInput, f perCallFrame
 	if len(words) != 2 || words[0] != "python" && words[0] != "python3" || filepath.Ext(words[1]) != ".py" {
 		return catalystFact{}, false
 	}
-	m := protectedDatabase.FindStringSubmatch(rule)
+	m := protectedDatabase.FindStringSubmatch(filepath.ToSlash(rule))
 	if m == nil || strings.HasPrefix(strings.ToLower(rule), "keep ") != (m[2] != "") ||
-		!filepath.IsLocal(m[1]) || filepath.Clean(m[1]) != m[1] {
+		!filepath.IsLocal(m[1]) || filepath.ToSlash(filepath.Clean(m[1])) != m[1] {
 		return catalystFact{}, false
 	}
 	root, name := f.call.Root, m[1]
@@ -92,11 +92,11 @@ func protectedDatabaseWrite(ctx context.Context, in PerCallInput, f perCallFrame
 		if ctx.Err() != nil {
 			return ""
 		}
-		db, dir, ok := fileIdentity(root, name)
+		db, dir, ok := explicitFileIdentity(root, name)
 		if !ok || dir {
 			return ""
 		}
-		if id, _, ok := fileIdentity(root, script.rel); !ok || id != "file" {
+		if id, _, ok := explicitFileIdentity(root, script.rel); !ok || id != "file" {
 			return ""
 		}
 		r, err := os.OpenRoot(root)

@@ -84,7 +84,11 @@ func TestSettingsMissingFileIsRecommendedInBothModes(t *testing.T) {
 			t.Fatalf("file state = %q, want missing", s.FileState)
 		}
 		for _, ch := range cat.Checks {
-			if got, want := s.Mode(ch.ID), ch.Modes[DefaultPreset]; got != want {
+			want := ch.Modes[DefaultPreset]
+			if standalone {
+				want = cat.PersonalDefault(ch.ID, DefaultPreset)
+			}
+			if got := s.Mode(ch.ID); got != want {
 				t.Errorf("standalone=%v %s = %q, want the recommended %q", standalone, ch.ID, got, want)
 			}
 			if s.CheckSources[ch.ID] != SourcePreset {
@@ -514,13 +518,13 @@ func TestSettingsManagedFileBrokenOnlyWhenPresentAndUnreadable(t *testing.T) {
 	}
 }
 
-// A fresh install blocks nothing: with no settings file every security check
-// resolves to monitor (Warn), in Cloud and in Personal mode. The optional
-// packs are off.
+// With no settings file every security check resolves to monitor (Warn), in
+// Cloud and in Personal mode, except that Personal mode blocks the clear harms.
+// The optional packs are off.
 func TestSettingsNoFileMeansEveryCheckWarns(t *testing.T) {
 	cat := catalogue(t)
-	if len(cat.Checks) != 11+len(builtin.Optional) {
-		t.Fatalf("catalogue has %d checks, want the 11 security checks and the optional packs", len(cat.Checks))
+	if len(cat.Checks) != 11+len(builtin.Packs) {
+		t.Fatalf("catalogue has %d checks, want the 11 security checks and the packs", len(cat.Checks))
 	}
 	for _, standalone := range []bool{false, true} {
 		s := mustResolve(t, t.TempDir(), layers{standalone: standalone})
@@ -528,6 +532,8 @@ func TestSettingsNoFileMeansEveryCheckWarns(t *testing.T) {
 			want := Monitor
 			if slices.Contains(builtin.Optional, ch.ID) {
 				want = Off
+			} else if standalone && ch.ID == builtin.CheckClearHarm {
+				want = Enforce
 			}
 			if s.Mode(ch.ID) != want {
 				t.Errorf("standalone=%v %s = %q, want %s", standalone, ch.ID, s.Mode(ch.ID), want)
@@ -572,7 +578,7 @@ func TestSettingsPersonalModeResolvesBlockToWarn(t *testing.T) {
 	writeSealed(t, dir, `{"preset":"lockdown","checks":{"self_protection":"enforce","secret_in_tool_result":"off"}}`)
 	s := mustResolve(t, dir, layers{standalone: true, env: map[string]string{"OPENBOX_SAFETY_MODE_THREAT_IN_PROMPT": "enforce"}})
 	for id, mode := range s.Checks {
-		if mode == Enforce {
+		if mode == Enforce && id != builtin.CheckClearHarm {
 			t.Errorf("personal %s = enforce (%s), want monitor", id, s.CheckSources[id])
 		}
 	}
@@ -635,5 +641,36 @@ func TestSettingsSelfProtectionOffNeedsTheSeal(t *testing.T) {
 	writeSealed(t, sealed, `{"checks":{"self_protection":"off"}}`)
 	if s := mustResolve(t, sealed, layers{}); s.Mode(builtin.CheckSelfProtection) != Off {
 		t.Fatalf("sealed self_protection off = %q", s.Mode(builtin.CheckSelfProtection))
+	}
+}
+
+// Personal mode blocks the clear harms by default. A developer can lower the
+// check, which needs the confirmation that every lower value needs.
+func TestSettingsPersonalModeBlocksClearHarms(t *testing.T) {
+	personal := layers{standalone: true}
+	for file, want := range map[string]string{
+		`{}`:                                  Enforce,
+		`{"preset":"relaxed"}`:                Monitor,
+		`{"preset":"lockdown"}`:               Enforce,
+		`{"checks":{"clear_harm":"monitor"}}`: Monitor,
+		`{"checks":{"clear_harm":"off"}}`:     Off,
+		`{"preset":"relaxed","checks":{"clear_harm":"enforce"}}`: Enforce,
+	} {
+		dir := t.TempDir()
+		writeSealed(t, dir, file)
+		if s := mustResolve(t, dir, personal); s.Mode(builtin.CheckClearHarm) != want {
+			t.Errorf("%s: clear_harm = %q (%s), want %s", file, s.Mode(builtin.CheckClearHarm), s.CheckSources[builtin.CheckClearHarm], want)
+		}
+	}
+	for _, mode := range []string{Off, Monitor} {
+		dir := t.TempDir()
+		writeFile(t, dir, `{"checks":{"clear_harm":"`+mode+`"}}`)
+		s := mustResolve(t, dir, personal)
+		if s.Mode(builtin.CheckClearHarm) != Enforce || len(s.Unsealed) != 1 || s.Unsealed[0].Key != CheckKey(builtin.CheckClearHarm) {
+			t.Errorf("clear_harm %s written by hand = %q, unsealed %+v", mode, s.Mode(builtin.CheckClearHarm), s.Unsealed)
+		}
+	}
+	if s := mustResolve(t, t.TempDir(), layers{}); s.Mode(builtin.CheckClearHarm) != Monitor {
+		t.Errorf("an organization's default = %q, want monitor", s.Mode(builtin.CheckClearHarm))
 	}
 }

@@ -204,6 +204,9 @@ func subcommand(args []string) string {
 			i++
 			continue
 		}
+		if strings.HasPrefix(args[i], "--config-env=") {
+			continue
+		}
 		return args[i]
 	}
 	return ""
@@ -712,7 +715,7 @@ func envRedirectsGit(env []string) (string, bool) {
 // is on.
 func configFacts(ctx context.Context, top string) (drivers map[string]bool, fileMode bool, err error) {
 	fileMode = true
-	out, err := runGit(ctx, top, nil, "config", "-z", "--get-regexp", `^(filter\..+\.(clean|smudge|process)|core\.filemode)$`)
+	out, err := runGit(ctx, top, nil, "config", "-z", "--get-regexp", gitexec.FilterKeys+`|^core\.filemode$`)
 	if err != nil {
 		if errors.Is(err, ErrNoGit) || errors.Is(err, ErrTimeout) {
 			return nil, true, err
@@ -729,10 +732,8 @@ func configFacts(ctx context.Context, top string) (drivers map[string]bool, file
 			case "false", "no", "off", "0":
 				fileMode = false
 			}
-		} else if rest, ok := strings.CutPrefix(key, "filter."); ok {
-			if i := strings.LastIndexByte(rest, '.'); i > 0 {
-				drivers[rest[:i]] = true
-			}
+		} else if name, ok := gitexec.FilterDriver(key); ok {
+			drivers[name] = true
 		}
 	}
 	return drivers, fileMode, nil

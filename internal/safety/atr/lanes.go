@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"sort"
 	"strings"
 	"sync"
@@ -301,8 +302,8 @@ func runesByteLen(rs []rune) int {
 }
 
 // regexp returns the RE2 program, compiling a lazy pattern on first use. A
-// lazy pattern's lane was measured when the lane table was written, so the
-// compile cannot fail; if it ever did, the pattern matches nothing.
+// lazy pattern was parsed when its lane was chosen, so the compile cannot
+// fail; if it ever did, the pattern matches nothing.
 func (c *Compiled) regexp() *regexp.Regexp {
 	c.reOnce.Do(func() {
 		if c.re == nil && c.reSrc != "" {
@@ -334,8 +335,8 @@ type compileOptions struct {
 	caseSensitive bool // opt-in case sensitivity
 	regexp2Opts   regexp2.RegexOptions
 	redosGate     bool // apply isReDoSSafe (safeCompile does; the sequence fallback does not)
-	// lazyRE2 defers the RE2 compile to first use: the lane table already
-	// says the pattern is RE2 (the block-list engine only).
+	// lazyRE2 defers the RE2 compile to first use. The pattern is still
+	// parsed at once, so one RE2 refuses takes the other lane as usual.
 	lazyRE2 bool
 	// noTimeout compiles regexp2 patterns without MatchTimeout: the oracle
 	// replay scores pattern semantics, and the TypeScript engine has no
@@ -363,12 +364,15 @@ func compilePattern(source string, o compileOptions) *Compiled {
 			prefix = ""
 		}
 		if o.lazyRE2 {
-			c.Lane, c.reSrc = LaneRE2, prefix+out
-			c.literals = requiredLiterals(out)
-			c.alsoNeeds = extraLiteralSets(out, c.literals, false)
-			return c
-		}
-		if re, cerr := regexp.Compile(prefix + out); cerr == nil {
+			// Parsing is the only step of a compile that can fail, so it
+			// picks the lane here; the costly rest waits for first use.
+			if _, perr := syntax.Parse(prefix+out, syntax.Perl); perr == nil {
+				c.Lane, c.reSrc = LaneRE2, prefix+out
+				c.literals = requiredLiterals(out)
+				c.alsoNeeds = extraLiteralSets(out, c.literals, false)
+				return c
+			}
+		} else if re, cerr := regexp.Compile(prefix + out); cerr == nil {
 			c.Lane, c.re = LaneRE2, re
 			c.literals = requiredLiterals(out)
 			c.alsoNeeds = extraLiteralSets(out, c.literals, false)

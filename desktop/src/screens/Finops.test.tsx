@@ -152,11 +152,53 @@ describe('Costs', () => {
   expect(summaries(calls).some(s => s.group_by === 'provider' && s.snapshot_sequence === 4)).toBe(true);
  });
 
- it('says no usage is recorded yet when the period has no tasks, and shows no Tasks list', async () => {
-  setup((kind, doc) => { if (kind === 'items') { doc.data.items = []; doc.data.total = 0; } });
-  expect(await screen.findByText('No usage recorded yet.')).toBeTruthy();
-  expect(screen.queryByRole('region', { name: 'Tasks' })).toBeNull();
-  expect(screen.queryByRole('list', { name: 'Cost breakdown' })).toBeNull();
+ describe('cost breakdown without tasks', () => {
+  /** A period with no tasks: `units` calls, of which `price` have a price. */
+  const noTasks = (units: number, price: number) => setup((kind, doc) => {
+   if (kind === 'items') { doc.data.items = []; doc.data.total = 0; }
+   if (kind === 'summary') {
+    Object.assign(doc.data.coding, { units, priced_units: price, unpriced_units: units - price, estimated_usd_nanos: price * B });
+    doc.data.groups = units ? [{ key: '', totals: { ...doc.data.coding } }] : [];
+   }
+  });
+
+  it('says no usage is recorded yet when there is none, and shows no Tasks list', async () => {
+   noTasks(0, 0);
+   expect(await screen.findByText('No usage recorded yet.')).toBeTruthy();
+   expect(screen.queryByRole('region', { name: 'Tasks' })).toBeNull();
+   expect(screen.queryByRole('list', { name: 'Cost breakdown' })).toBeNull();
+  });
+
+  it('lists the cost of usage that no task has, whatever the grouping', async () => {
+   noTasks(3, 3);
+   for (const by of ['Work type', 'Project', 'Agent', 'Model']) {
+    const list = await screen.findByRole('list', { name: 'Cost breakdown' });
+    expect(within(list).getAllByRole('listitem').map(li => li.textContent)).toEqual([expect.stringContaining('$3.00')]);
+    expect(screen.queryByText('No usage recorded yet.')).toBeNull();
+    const next = screen.queryByRole('radio', { name: by });
+    if (next) fireEvent.click(next);
+   }
+  });
+
+  it('says that usage without a price isn’t priced yet', async () => {
+   noTasks(3, 0);
+   expect(await screen.findByText('This usage isn’t priced yet.')).toBeTruthy();
+   expect(screen.queryByText('No usage recorded yet.')).toBeNull();
+  });
+
+  it('says when no usage matches the filters, and clears them', async () => {
+   const { calls } = noTasks(0, 0);
+   await screen.findByText('No usage recorded yet.');
+   fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+   await screen.findByRole('dialog', { name: 'Filters' });
+   choose('Agent', 'Codex');
+   fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+   expect(await screen.findByText(/No usage matches these filters/)).toBeTruthy();
+   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+   expect(await screen.findByText('No usage recorded yet.')).toBeTruthy();
+   expect(summaries(calls).at(-1)!.provider).toBe('');
+   expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Filters/ }));
+  });
  });
 
  it('filters by agent, work type, project and model in the Filters drawer, and counts the filters', async () => {

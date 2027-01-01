@@ -277,6 +277,35 @@ func OpenForRead(home string, src Sources, now time.Time, mode ReadMode) (db *DB
 	return db, db.IngestedOnce(), st, err
 }
 
+// wholeReadBudget is how long a read that needs the whole history waits for it.
+var wholeReadBudget = 20 * time.Second
+
+// OpenForWholeRead is OpenForRead for a read that cannot answer from part of
+// the history, as a timeline cannot. One pass reads trace files for a few
+// seconds only, so a large history that was never indexed takes several: they
+// run here, or in the process that holds the ingest lock, one after another.
+// Any other error, and a history still unfinished after the budget, is
+// returned as OpenForRead returns it.
+func OpenForWholeRead(home string, src Sources, now time.Time, mode ReadMode) (*DB, bool, ReadState, error) {
+	deadline := time.Now().Add(wholeReadBudget)
+	for {
+		db, ready, st, err := OpenForRead(home, src, now, mode)
+		if db == nil || db.TraceComplete() || mode == NoIngest || !time.Now().Before(deadline) {
+			return db, ready, st, err
+		}
+		var sources *SourceErrors
+		if err != nil && (!errors.As(err, &sources) || !OnlyTraceIncomplete(sources.Err)) {
+			return db, ready, st, err
+		}
+		db.Close()
+		if !st.Ingested {
+			time.Sleep(50 * time.Millisecond)
+		}
+		// A fresh heartbeat over a partial history must not skip the rest.
+		mode = ForceIngest
+	}
+}
+
 // sealedDays is the set of UTC days already folded into rollups.
 func (d *DB) sealedDays() (map[string]bool, error) {
 	rows, err := d.sql.Query(`SELECT utc_day FROM rollup_days`)

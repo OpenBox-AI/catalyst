@@ -78,7 +78,7 @@ func (a *app) answerHistoryQuery(q readindex.HistoryQuery, noIngest bool, fail f
 	if noIngest {
 		mode = readindex.NoIngest
 	}
-	db, ready, st, err := readindex.OpenForRead(home, indexSources(home), time.Now(), mode)
+	db, ready, st, err := readindex.OpenForWholeRead(home, indexSources(home), time.Now(), mode)
 	if err != nil || !ready {
 		db.Close()
 		return fail(&timeline.Error{Code: "index_unavailable"})

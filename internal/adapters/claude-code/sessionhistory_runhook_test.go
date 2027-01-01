@@ -9,13 +9,13 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
 )
 
-func claudeSessionHistory(t *testing.T, sid, root string, core func(string)) {
+func claudeSessionHistory(t *testing.T, sid, root string, core func(string)) hookflowtest.SessionHistory {
 	event := func(hook string, extra map[string]any) string {
 		extra["hook_event_name"], extra["session_id"], extra["cwd"] = hook, sid, root
 		raw, _ := json.Marshal(extra)
 		return string(raw)
 	}
-	hookflowtest.SessionHistory{Scope: goalScope(t, sid, root), Root: root, Failed: "PostToolUseFailure", Core: core,
+	return hookflowtest.SessionHistory{Scope: goalScope(t, sid, root), Root: root, Failed: "PostToolUseFailure", Core: core,
 		Start: event("SessionStart", map[string]any{"source": "startup"}), End: sessionEndPayload(sid, "other"),
 		Hook: func(hook, payload string) string { return runHookOut(t, hook, payload) },
 		Event: func(hook, id, command string) string {
@@ -35,12 +35,12 @@ func claudeSessionHistory(t *testing.T, sid, root string, core func(string)) {
 			decision, _ := denyOf(t, out)
 			return decision == ccDecisionDeny
 		},
-	}.Run(t)
+	}
 }
 
 func TestSessionHistory_Claude(t *testing.T) {
 	s := newClaudeReviewSession(t, "session-history")
-	claudeSessionHistory(t, s.sid, s.w.root, func(verdict string) { url, _ := serveEvaluate(t, verdict, 200, 0); evalCreds(t, url) })
+	claudeSessionHistory(t, s.sid, s.w.root, func(verdict string) { url, _ := serveEvaluate(t, verdict, 200, 0); evalCreds(t, url) }).Run(t)
 }
 
 // Personal mode checks the rule a second time, from the developer's own
@@ -51,5 +51,14 @@ func TestSessionHistoryPersonal_Claude(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claudeSessionHistory(t, "session-history-personal", root, nil)
+	claudeSessionHistory(t, "session-history-personal", root, nil).Run(t)
+}
+
+func TestLateRuleCheckPersonal_Claude(t *testing.T) {
+	standaloneHookEnv(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeSessionHistory(t, "late-rule-check", root, nil).RunLateRuleCheck(t)
 }

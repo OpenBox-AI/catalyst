@@ -10,7 +10,6 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
-	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow/hookflowtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/conformance"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/rulefile"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore/rulelock"
@@ -125,10 +124,6 @@ func TestLegacyRuleActionProducesAnAuditableCatalystVerdict(t *testing.T) {
 			// an explicit block asks for a revised action.
 			denied := conformance.ToolDenialRequiresRevision(out, "no-secrets")
 			if action == "acknowledge" {
-				if !strings.Contains(out, hookflowtest.OnlyCorrected) {
-					t.Fatalf("the first hold is not a correction: %s", out)
-				}
-				out = preToolUseWrite(t, cwd, sid)
 				denied = conformance.ToolDenialAsksDeveloper(out, "no-secrets")
 			}
 			if !denied {

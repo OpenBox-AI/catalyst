@@ -2,7 +2,6 @@ package claudecode
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
@@ -21,14 +20,7 @@ func TestStopMessage_Claude(t *testing.T) {
 			t.Fatalf("Personal mode is %t", !personal)
 		}
 		hold := func(id string) string { return s.backendEdit("", id, "organization: string;") }
-		// The first hold gives the agent its correction and asks nothing.
-		correct := func() {
-			_, first := denyOf(t, runHookOut(t, "PreToolUse", hold("corrected")))
-			if !strings.Contains(first, "Do this instead: ") || catalystChatLabel.MatchString(first) {
-				t.Fatalf("the first hold is not a correction: %s", first)
-			}
-		}
-		return hookflowtest.StopSession{Correct: correct, Scope: goalScope(t, s.sid, s.w.root), Provider: provider, Cwd: s.w.root, MaxReason: maxStopReasonBytes,
+		return hookflowtest.StopSession{Scope: goalScope(t, s.sid, s.w.root), Provider: provider, Cwd: s.w.root, MaxReason: maxStopReasonBytes,
 			Hold: func(id string) string { return s.chatHold(hold(id)) },
 			Stop: func(active bool, last string) string {
 				b, _ := json.Marshal(map[string]any{"hook_event_name": "Stop", "session_id": s.sid, "cwd": s.w.root, "stop_hook_active": active, "last_assistant_message": last})

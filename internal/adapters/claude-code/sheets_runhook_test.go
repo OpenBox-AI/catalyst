@@ -43,11 +43,11 @@ func TestSheetsWritesAreNotFileChanges(t *testing.T) {
 	}
 	update := map[string]any{"spreadsheetId": "fixture-spreadsheet-id", "data": []any{map[string]any{
 		"range": "Sheet1!A2:C2", "values": []any{[]any{"Thêm người dùng", "Đã xong", "Xóa dòng"}}}}}
-	if out := pre("sheets-update", "mcp__google-sheets__batch_update", update); !conformance.ContextOnlyToolAllow(out) {
+	if out := pre("sheets-update", "mcp__google-sheets__batch_update", update); out != "" {
 		t.Fatalf("a Sheets batch_update was denied: %q", out)
 	}
 	rowDelete := map[string]any{"spreadsheetId": "fixture-spreadsheet-id", "sheetId": 0, "startIndex": 4, "endIndex": 5}
-	if out := pre("sheets-delete", "mcp__google-sheets__delete_rows", rowDelete); !conformance.ContextOnlyToolAllow(out) {
+	if out := pre("sheets-delete", "mcp__google-sheets__delete_rows", rowDelete); !conformance.ToolAllow(out) {
 		t.Fatalf("a Sheets row delete was denied: %q", out)
 	}
 	edit := map[string]string{"file_path": filepath.Join(cwd, "src", "user.ts"), "old_string": "a", "new_string": "b"}

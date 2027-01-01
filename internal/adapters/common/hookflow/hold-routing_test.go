@@ -16,6 +16,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"github.com/openbox-ai/openbox-shift-left/internal/localcore/decide"
 	"github.com/openbox-ai/openbox-shift-left/internal/orgconstraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/atr"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/decision"
@@ -169,7 +170,8 @@ func TestAlwaysAskItemsNeedTheDeveloper(t *testing.T) {
 				f := newRouted(t, autonomous, tc.packs...)
 				f.file("example-backend/old/a.txt", "x")
 				input := bashInput(tc.command)
-				if !tc.stop {
+				// A clear rule set to Ask asks at once.
+				if asksAtOnce := !autonomous && strings.Contains(tc.command, "example-backend"); !tc.stop && !asksAtOnce {
 					out := f.refused("Bash", input)
 					if !strings.Contains(out, "Do this instead: ") || !strings.Contains(out, "Nothing was released") || len(f.questions()) != 0 || chatQuestionLabel.MatchString(out) {
 						t.Fatalf("the first hold is not a correction: %s", out)
@@ -745,7 +747,9 @@ func TestTraceShowsTheRouteOfEachHold(t *testing.T) {
 		f := newRouted(t, autonomous)
 		dir := withTraceDir(t)
 		input := bashInput("rm -rf example-backend/old")
-		f.refused("Bash", input)
+		if autonomous {
+			f.refused("Bash", input) // the correction
+		}
 		replyInChat(t, f.scope, askedLabel(t, f.refused("Bash", input))+": Allow once")
 		f.released("Bash", input).authorized()
 		rows, _, err := trace.Read(dir, func(r trace.Record) bool {
@@ -766,10 +770,34 @@ func TestTraceShowsTheRouteOfEachHold(t *testing.T) {
 				t.Errorf("the record holds the command: %s", raw)
 			}
 		}
-		want := []string{trace.StageDecisionFinding + " correction agent_revises",
-			trace.StageDecisionFinding + " always_ask developer cannot_be_undone", trace.StageDecisionRetry + " always_ask developer cannot_be_undone"}
+		want := []string{trace.StageDecisionFinding + " always_ask developer cannot_be_undone", trace.StageDecisionRetry + " always_ask developer cannot_be_undone"}
+		if autonomous {
+			want = slices.Insert(want, 0, trace.StageDecisionFinding+" correction agent_revises")
+		}
 		if !slices.Equal(got, want) {
 			t.Errorf("setting %t:\n%s\nwant\n%s", autonomous, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}
+
+// Advice comes first only where the owner of the rule did not choose to be
+// asked, or the agent decides.
+func TestAClearRuleSetToAskAsksOnTheFirstTry(t *testing.T) {
+	for _, routing := range []string{"off", "on"} {
+		for _, tc := range []struct {
+			action     string
+			autonomous bool
+			asks       bool
+		}{{"", false, true}, {decide.ActionAcknowledge, false, true}, {decide.ActionApprove, false, true}, {decide.ActionApprove, true, false}} {
+			f := newRouted(t, tc.autonomous)
+			t.Setenv(devconfig.EnvGuidedRouting, routing)
+			rule := backendRule
+			rule.OnViolation = tc.action
+			f.rules = []orgconstraints.Rule{rule}
+			out := f.refused("Write", write(t, filepath.Join(f.repo, "example-backend", "new.txt"), "x"))
+			if asked := len(f.questions()) == 1 && chatQuestionLabel.MatchString(out); asked != tc.asks || strings.Contains(out, catalystRevise) == tc.asks {
+				t.Errorf("routing %s, %q, agent decides %t: %s", routing, tc.action, tc.autonomous, out)
+			}
 		}
 	}
 }
@@ -778,7 +806,7 @@ func TestRevisionDoesNotChangeRetryAuthority(t *testing.T) {
 	for _, agent := range []bool{false, true} {
 		f := newRouted(t, agent)
 		t.Setenv(devconfig.EnvGuidedRouting, "off")
-		in := bashInput("rm -rf example-backend/old")
+		in := bashInput("cat ~/.aws/" + "credentials")
 		first := f.refused("Bash", in)
 		if !strings.Contains(first, catalystRevise) || len(f.questions()) != 0 {
 			t.Fatal("expected one correction without a grant")

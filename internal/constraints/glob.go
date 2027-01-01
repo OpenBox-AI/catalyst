@@ -15,7 +15,7 @@ const maxBraceExpansions = 256
 // segments; every other segment is a path.Match pattern; {a,b,c} groups
 // expand to alternatives (not nested). A malformed pattern matches nothing.
 func Match(pattern, file string) bool {
-	for _, p := range expandBraces(pattern) {
+	for _, p := range ExpandBraces(pattern) {
 		if matchSegments(splitSegments(p), splitSegments(file)) {
 			return true
 		}
@@ -61,9 +61,9 @@ func matchSegments(pat, segs []string) bool {
 	return len(segs) == 0
 }
 
-// expandBraces turns "a.{ts,tsx}" into ["a.ts", "a.tsx"]. An unbalanced
+// ExpandBraces turns "a.{ts,tsx}" into ["a.ts", "a.tsx"]. An unbalanced
 // brace is left as written (path.Match then treats it literally).
-func expandBraces(p string) []string {
+func ExpandBraces(p string) []string {
 	out := []string{p}
 	for {
 		var next []string

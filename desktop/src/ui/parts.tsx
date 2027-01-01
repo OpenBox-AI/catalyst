@@ -344,11 +344,22 @@ function ManualCommands({ intro, commands }: { intro: string; commands: string[]
  *  unseen. `actions` render as the footer row, in the order given: primary last.
  *  `scrollBody` keeps the header and actions visible while long content scrolls. */
 export function Modal({ label, title, icon, tone, wide, scrollBody, actions, onClose, children }: { label: string; title?: ReactNode; icon?: IconName; tone?: "danger"; wide?: boolean; scrollBody?: boolean; actions?: ReactNode; /** Given, Escape closes the dialog through it; a click outside still does nothing. */ onClose?: () => void; children: ReactNode }) {
+  // Read while rendering, before the dialog moves focus inside itself.
+  const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null));
+  /** Radix returns focus only to its own trigger, which no dialog here has. A menu item that opened
+   *  this is gone by now, so the page's title takes its place. */
+  const returnFocus = (event: Event) => {
+    event.preventDefault();
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const back = opener?.isConnected && opener !== document.body ? opener : document.querySelector<HTMLElement>("h1[tabindex]");
+    back?.focus({ preventScroll: true });
+  };
   return (
     <Dialog open onOpenChange={() => undefined}>
       <DialogContent
         showCloseButton={false}
         onEscapeKeyDown={(event) => { event.preventDefault(); onClose?.(); }}
+        onCloseAutoFocus={returnFocus}
         aria-modal="true"
         aria-describedby={undefined}
         className={cn(

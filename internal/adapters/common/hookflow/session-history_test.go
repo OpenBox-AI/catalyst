@@ -36,6 +36,8 @@ func TestPastCallKeepsOnlyTextThatMayBeKept(t *testing.T) {
 		{"plain", "go test ./...", "go test ./...", nil},
 		{"secret", "AWS_ACCESS_KEY_ID=" + secret + " go test ./...", "", nil},
 		{"too long", "go test " + strings.Repeat("x", constraints.MaxPastTargetBytes), "", nil},
+		{"cut by the check input", "go test " + strings.Repeat("x", 2*checkinput.MaxCommandBytes), "", nil},
+		{"cut inside a character", strings.Repeat("x", checkinput.MaxCommandBytes-3) + "😀", "", nil},
 		{"private", "go test ./...", "", func(in *PerCallInput) { in.Activity.ContentPrivate = true }},
 		{"excluded session", "go test ./...", "", func(in *PerCallInput) { in.Scope.RuleDecisionsOnly = true }},
 		{"capture off", "go test ./...", "", func(*PerCallInput) { t.Setenv(devconfig.EnvContentCapture, "0") }},

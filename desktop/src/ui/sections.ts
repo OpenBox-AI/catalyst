@@ -189,6 +189,7 @@ const OUTCOMES: Record<string, { tone: Extract<Tone, "ok" | "warn" | "gray">; la
   closed_mode_changed: { tone: "gray", label: "Closed: goal checks set to Warn" },
   advisory_only: { tone: "gray", label: "Closed: personal plan" },
   closed_session_ended: { tone: "gray", label: "Closed: chat ended" },
+  expired: { tone: "gray", label: "Closed: no answer in time" },
 };
 
 export function decisionOutcome(outcome: string): { tone: Extract<Tone, "ok" | "warn" | "gray">; label: string } {

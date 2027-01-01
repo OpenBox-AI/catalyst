@@ -124,7 +124,7 @@ export default function InstallBanner() {
     <Callout tone="warn" className="mb-0">
       <ErrorNote message={error ?? view?.error ?? null} />
       {view?.reinit_errors.map((e) => (
-        <p key={e} className="my-2 rounded-md bg-tint-error px-3 py-2 text-tint-error-foreground">
+        <p key={e} className="my-2 rounded-md bg-tint-error px-3 py-2 text-badge-error-fg">
           {e}
         </p>
       ))}

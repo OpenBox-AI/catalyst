@@ -44,7 +44,8 @@ func TestHeldActionThatOnlyTheDeveloperMayAllow_Muse(t *testing.T) {
 					out, _ := runHook(t, "PreToolUse", event)
 					return denyReasonOf(t, out)
 				}
-				if first := refused(shell("", "call-first", tc.command)); !strings.Contains(first, "Do this instead: ") || catalystChatLabel.MatchString(first) {
+				// A clear rule set to Ask asks at once, unless the agent decides.
+				if first := refused(shell("", "call-first", tc.command)); (mode == "agent" || !strings.Contains(tc.command, "src/api")) && (!strings.Contains(first, "Do this instead: ") || catalystChatLabel.MatchString(first)) {
 					t.Fatalf("the first hold is not a correction: %s", first)
 				}
 				refused(shell("child-agent", "call-child", tc.command))

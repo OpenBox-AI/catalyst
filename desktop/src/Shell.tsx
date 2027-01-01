@@ -9,9 +9,9 @@ import type { MenuState } from "./platform/menu";
 import { AnalyticsBanner } from "./screens/Analytics";
 import { PausedBanner } from "./screens/ProtectionLifecycle";
 import FindingDetail from "./screens/FindingDetail";
-import Attention from "./screens/Attention";
+import Attention, { DEFAULT_ATTENTION_VIEW, type AttentionViewState } from "./screens/Attention";
 import type { TimelineSelection } from "./screens/SessionActivityList";
-import Activity from "./screens/Activity";
+import Activity, { DEFAULT_ACTIVITY_VIEW, type ActivityViewState } from "./screens/Activity";
 import { BackupRecovery, useBackupStatus } from "./screens/BackupData";
 import Finops from "./screens/Finops";
 import Onboarding, { type Step as OnboardingStep } from "./screens/Onboarding";
@@ -43,7 +43,9 @@ import { HELP_TARGET, firstRunSteps, pageTourSteps, sessionTourSteps, tourTarget
 import { AppSidebar, type LeaveGuard, type SessionTab, ShellContext, type ShellApi, type SidebarMarks, Toolbar, Window, WindowNoticesContext } from "./ui/window";
 import { useTheme } from "./theme";
 
-type View = { section: Section; settingsTab?: string; protectionTab?: ProtectionTab } | { section: "sessions"; session: { ref: string; fromHistory?: boolean; tab?: SessionTab; entry?: SessionListEntry; activity?: TimelineSelection } };
+type SectionView = { section: Section; settingsTab?: string; protectionTab?: ProtectionTab };
+/** `from` is the page that opened the chat's own page, where Back returns; without it that is Workspace. */
+type View = SectionView | { section: "sessions"; session: { ref: string; fromHistory?: boolean; from?: { view: SectionView; opener: Opener | null }; tab?: SessionTab; entry?: SessionListEntry; activity?: TimelineSelection } };
 type Dialog = "about" | "updates" | "feedback" | "features";
 
 /** Below this width the sidebar is an icon rail. */
@@ -85,6 +87,48 @@ function focusSearch() {
   } else (visible ?? fields[0])?.focus();
 }
 
+/** The control on a page that opened a chat, by its name and its place among the page's controls of that
+ *  name. A page is built again on Back, so the element itself cannot be kept. */
+type Opener = { name: string; index: number; count: number };
+const CONTENT = '[data-slot="window-content"]';
+const controlName = (control: Element) => control.getAttribute("aria-label") ?? control.textContent ?? "";
+const controlsNamed = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>(`${CONTENT} :is(button, a, [role="button"])`)].filter((control) => controlName(control) === name);
+
+/** The control of the page that `target` sits in; null for one outside the page, such as in a dialog. */
+function openerOf(target: EventTarget): Opener | null {
+  const control = target instanceof Element ? target.closest(`${CONTENT} :is(button, a, [role="button"])`) : null;
+  if (!control) return null;
+  const name = controlName(control);
+  const same = controlsNamed(name);
+  return { name, index: same.findIndex((other) => other === control), count: same.length };
+}
+
+/** How long a page may take to show the control again after Back. */
+const RETURN_WAIT_MS = 5000;
+
+/** Puts focus back where a chat was opened: on the page's title at once, then on the control once the
+ *  page shows it, unless the person has moved focus since. Returns what stops the wait. */
+function returnFocus(opener: Opener | null): () => void {
+  const title = document.querySelector<HTMLElement>('[data-slot="toolbar"] h1');
+  title?.focus();
+  const settle = () => {
+    if (!opener) return true;
+    if (document.activeElement !== title && document.activeElement !== document.body) return true;
+    // With another number of them the list has changed (or is still loading), and the place says nothing.
+    const same = controlsNamed(opener.name);
+    if (same.length !== opener.count) return false;
+    same[opener.index]?.focus();
+    return true;
+  };
+  if (settle()) return () => undefined;
+  const observer = new MutationObserver(() => { if (settle()) stop(); });
+  const timer = window.setTimeout(() => stop(), RETURN_WAIT_MS);
+  const stop = () => { observer.disconnect(); window.clearTimeout(timer); };
+  observer.observe(document.body, { childList: true, subtree: true });
+  return stop;
+}
+
 /** What a section's page may do to the window it is shown in, and the tabs it shows. */
 interface PageActions {
   openSession: (ref: string, tab?: SessionTab, entry?: SessionListEntry) => void;
@@ -95,6 +139,8 @@ interface PageActions {
   onUninstalled: () => void;
   onRestored?: () => void;
   sessions: [SessionsListState, Dispatch<SetStateAction<SessionsListState>>];
+  attention: [AttentionViewState, Dispatch<SetStateAction<AttentionViewState>>];
+  activity: [ActivityViewState, Dispatch<SetStateAction<ActivityViewState>>];
   protectionTab: [ProtectionTab, (tab: ProtectionTab) => void];
   settings: { key: string; initialTab?: string; showTab?: string };
 }
@@ -250,6 +296,13 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
     if (restoreReadReady) setOpenedRestoredWorkspace(true);
   }, [restoreReadReady]);
   const [sessionsState, setSessionsState] = useState<SessionsListState>(DEFAULT_SESSIONS_LIST_STATE);
+  // Activity's and Decisions' tabs and filters, kept while a chat opened from them is shown.
+  const [activityState, setActivityState] = useState<ActivityViewState>(DEFAULT_ACTIVITY_VIEW);
+  const [attentionState, setAttentionState] = useState<AttentionViewState>(DEFAULT_ATTENTION_VIEW);
+  // The control pressed last, and the one that opened the chat Back has just closed.
+  const pressed = useRef<Opener | null>(null);
+  const [returned, setReturned] = useState<{ opener: Opener | null } | null>(null);
+  useEffect(() => (returned ? returnFocus(returned.opener) : undefined), [returned]);
   const [finding, setFinding] = useState<TodayEntry | null>(null);
   // Setup asks the usage-data question; a window that just finished it does not ask again.
   const [justOnboarded, setJustOnboarded] = useState(false);
@@ -349,6 +402,8 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
     // Resources, Storage and Vault are Settings tabs: their sections open Settings there.
     if (section === "resources" || section === "storage" || section === "vault") setView({ section: "settings", settingsTab: section });
     else setView({ section, settingsTab });
+    // Decisions asked for by name opens on what is waiting; Activity keeps its tab and filters.
+    if (section === "attention" && ("session" in view || view.section !== "attention")) setAttentionState(DEFAULT_ATTENTION_VIEW);
     refreshSummary();
   };
   const toggleSidebar = useCallback(() => setSidebarHidden((hidden) => !hidden), []);
@@ -758,10 +813,16 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
       setView({ section: "protection", protectionTab });
       refreshSummary();
     });
-  const openSession = (ref: string, tab?: SessionTab, entry?: SessionListEntry) => leave(() => setView({ section: "sessions", session: { ref, tab, entry, fromHistory: !!tab && "session" in view && !view.session.tab && view.session.ref === ref } }));
+  /** The page a chat is opened from; none from Workspace, whose own state brings its list back. */
+  const origin = () => ("session" in view ? view.session.from : view.section === "sessions" ? undefined : { view, opener: pressed.current });
+  const openSession = (ref: string, tab?: SessionTab, entry?: SessionListEntry) => leave(() => setView({ section: "sessions", session: { ref, tab, entry, from: tab && origin(), fromHistory: !!tab && "session" in view && !view.session.tab && view.session.ref === ref } }));
   const shell: ShellApi = {
     section: view.section,
-    navigate: go,
+    navigate: (section: Section, settingsTab?: string) => {
+      // A page's link to Activity means today's goal checks, whatever was last shown there.
+      if (section === "activity") setActivityState(DEFAULT_ACTIVITY_VIEW);
+      go(section, settingsTab);
+    },
     openSession,
     // Settings → Safety checks is the built-in checks' home again.
     openSettings: (pane) => go("settings", pane),
@@ -803,12 +864,12 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
       case "overview":
         return <Overview onOpenFinding={actions.openFinding} />;
       case "attention":
-        return <Attention onOpen={(ref, _id, activity) => actions.openDecision(ref, activity)} onReconcile={actions.resetSessionsList} />;
+        return <Attention view={actions.attention} onOpen={(ref, _id, activity) => actions.openDecision(ref, activity)} onReconcile={actions.resetSessionsList} />;
       case "protection":
         if (platform.uninstall.clearDesktopState && uninstallPending && prerequisites.doc === null) return <UninstallDiagnostics onBack={() => go("settings", "uninstall")} />;
         return <ProtectionPage tab={actions.protectionTab[0]} onTabChange={actions.protectionTab[1]} />;
       case "activity":
-        return <Activity onOpenFinding={actions.openFinding} />;
+        return <Activity view={actions.activity} onOpenFinding={actions.openFinding} />;
       case "finops":
         return <Finops />;
       case "sessions":
@@ -826,13 +887,15 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
   const settingsTab = "settingsTab" in view ? view.settingsTab : undefined;
   const realActions: PageActions = {
     openSession,
-    openDecision: (ref, activity) => leave(() => setView({ section: "sessions", session: { ref, tab: activity ? "timeline" : "goal", activity } })),
+    openDecision: (ref, activity) => leave(() => setView({ section: "sessions", session: { ref, tab: activity ? "timeline" : "goal", activity, from: origin() } })),
     openFinding: setFinding,
     openProtection,
     resetSessionsList,
     onUninstalled,
     onRestored: resetSession,
     sessions: [sessionsState, setSessionsState],
+    attention: [attentionState, setAttentionState],
+    activity: [activityState, setActivityState],
     protectionTab: ["protectionTab" in view ? (view.protectionTab ?? "agents") : "agents", (protectionTab) => setView({ section: "protection", protectionTab })],
     // Opening Settings on a tab opens it afresh there.
     settings: { key: settingsTab ?? "", initialTab: settingsTab },
@@ -843,8 +906,14 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
       onBack={() => setView({ section: "sessions" })} aside={<LiveNow />}
       onOpen={(ref, _id, entry) => openSession(ref, undefined, entry)} />;
   } else if ("session" in view) {
-    const { ref, tab, entry, activity, fromHistory } = view.session;
-    body = <Session key={ref} sessionRef={ref} entry={entry} initialTab={tab} initialActivity={activity} onBack={() => setView(fromHistory ? { section: "sessions", session: { ref, entry } } : { section: activity ? "attention" : "sessions" })} onChange={refreshAfterMutation} />;
+    const { ref, tab, entry, activity, from, fromHistory } = view.session;
+    const back = () => {
+      if (from) {
+        setView(from.view);
+        setReturned({ opener: from.opener });
+      } else setView({ section: "sessions", ...(fromHistory && { session: { ref, entry } }) });
+    };
+    body = <Session key={ref} sessionRef={ref} entry={entry} initialTab={tab} initialActivity={activity} onBack={() => leave(back)} onChange={refreshAfterMutation} />;
   } else body = sectionPage(view.section, realActions);
   const marks = marksOf(s, attention.doc?.total_items);
 
@@ -859,6 +928,8 @@ export default function Shell({ quitting = null, setupStep: firstSetupStep = "we
             onOpenChange={() => undefined}
             data-capture-root
             className="@container h-full"
+            onClickCapture={(event) => { pressed.current = openerOf(event.target); }}
+            onKeyDownCapture={(event) => { if (event.key === "Enter" || event.key === " ") pressed.current = openerOf(event.target); }}
             // The app's own sidebar width (224px) instead of shadcn's 16rem; the rail is 80px (w-20).
             style={{ "--sidebar-width": "var(--spacing-56)" } as CSSProperties}
           >

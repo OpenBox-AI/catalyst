@@ -180,3 +180,21 @@ func TestSnapshotDoesNotOverrideAnATRDeny(t *testing.T) {
 		t.Fatalf("snapshots = %+v, want no backup for a denied call", snaps)
 	}
 }
+
+// A deletion that the checks allow is backed up, and a deletion beside a
+// discard too.
+func TestSnapshotBeforeADeletion(t *testing.T) {
+	for _, command := range []string{"rm -f new.txt", "git checkout -- . && rm -f new.txt"} {
+		home, _, repo := safetyHome(t, devconfig.ModeStandalone)
+		gitRepoWithEdit(t, repo)
+		if err := os.WriteFile(filepath.Join(repo, "new.txt"), []byte("never added\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if denied, out := runSafety(t, toolCall(repo, "Bash", bashInput(command))); denied {
+			t.Fatalf("%s: stopped: %s", command, out)
+		}
+		if snaps, err := snapshot.List(home); err != nil || len(snaps) != 1 {
+			t.Errorf("%s: %d snapshots (%v), want 1", command, len(snaps), err)
+		}
+	}
+}

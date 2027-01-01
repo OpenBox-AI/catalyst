@@ -43,6 +43,9 @@ function setup(initialStep: Step = "welcome", overrides: Partial<Platform> = {},
 const SCREEN1 = "Choose your agents";
 /** The screen after it, before anything is installed. */
 const APPROVAL = "Allow background checks?";
+/** The steps at the top as a screen reader hears them. */
+const progress = () => within(screen.getByRole("list", { name: "Setup progress" })).getAllByRole("listitem")
+  .map((li) => `${/^\d?(.*?)( ?\(done\))?$/.exec(li.textContent ?? "")![1]}${li.textContent!.includes("(done)") ? " (done)" : ""}${li.getAttribute("aria-current") === "step" ? " (current)" : ""}`);
 /** What sits beside Turn on Catalyst while it is off. */
 const reason = () => document.querySelector('[data-slot="turn-on-reason"]')?.textContent ?? null;
 /** From Choose your agents to Allow background checks, then Continue: the install starts. */
@@ -407,7 +410,7 @@ describe("prerequisite-only onboarding", () => {
     expect(screen.getByRole("combobox", { name: "Default model" }).getAttribute("aria-invalid")).toBeNull();
     fireEvent.click(button("Turn on Catalyst"));
     expect(reason()).toBe("Choose at least one agent and a model to turn on Catalyst.");
-    expect(document.querySelector('[data-slot="turn-on-reason"]')!.className).toContain("text-destructive");
+    expect(document.querySelector('[data-slot="turn-on-reason"]')!.className).toContain("text-tint-error-foreground");
     expect(screen.getByRole("combobox", { name: "Default model" }).getAttribute("aria-invalid")).toBe("true");
     expect(claude.closest('[data-slot="card"]')!.className).toContain("border-destructive");
     expect(screen.getByRole("heading", { level: 1, name: SCREEN1 })).toBeTruthy();
@@ -439,7 +442,7 @@ describe("prerequisite-only onboarding", () => {
     // Sharing starts on: one line says so, and where to turn it off, before anything is installed.
     expect(screen.getByText("Catalyst shares app analytics by default, never your code or prompts. To turn this off, go to Settings → Privacy → Share app analytics.")).toBeTruthy();
     expect(screen.getByText("Catalyst installs a background service and connects it to Claude Code and Codex. Checks continue when you close the app.")).toBeTruthy();
-    expect(within(screen.getByRole("list", { name: "Setup progress" })).getByText("Turn on").closest("li")?.getAttribute("aria-current")).toBe("step");
+    expect(progress()).toEqual(["Choose agents (done)", "Allow checks (current)", "Turn on"]);
     fireEvent.click(screen.getByRole("button", { name: "What changes on this Mac?" }));
     const changesDialog = await screen.findByRole("dialog", { name: "What changes on this Mac?" });
     const changes = within(changesDialog).getByRole("region", { name: "What turning on changes" });
@@ -468,6 +471,7 @@ describe("prerequisite-only onboarding", () => {
     await heading(APPROVAL);
     fireEvent.click(button("Decline"));
     await heading("Catalyst is still not activated");
+    expect(progress()).toEqual(["Choose agents (done)", "Allow checks (current)", "Turn on"]);
     expect(screen.getByText("Turning it on needs your Mac password.")).toBeTruthy();
     expect(screen.getByText("No background checks were enabled.")).toBeTruthy();
     expect(within(footer()).getAllByRole("button").map((b) => b.textContent)).toEqual(["Back to agents", "Get help", "Try again"]);
@@ -492,21 +496,65 @@ describe("prerequisite-only onboarding", () => {
     expect(onOpenSettings).not.toHaveBeenCalled();
   });
 
-  it("says We can see Claude Code once its first session arrives", async () => {
+  const session = (tool: string, id: number, updated_at: string) => ({ session_ref: `sref1_${String(id).padStart(64, "0")}`, session_id: `s${id}`, tool, project_root: "/p", updated_at, goal: { text: "", status: "active", revision: 0 }, active_constraints: 0, pending_extraction: false, pending_question: false, recent_blocks: 0, drifted: false });
+
+  it.each([["claude-code", "Claude Code", "codex"], ["codex", "Codex", "muse"], ["muse", "Muse Code", "claude-code"]])(
+    "waits for an action of %s after setup, whatever history says", async (tool, name, other) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      onTestFinished(() => { vi.useRealTimers(); });
+      const old = session(tool, 1, "2026-03-01T09:00:00Z");
+      let sessions = [old];
+      const cli = fakeCli({ "session list --all": () => sessionList(sessions) });
+      const only = (): SetupPrerequisites => ({ ...ready(), tools: ready().tools.map((t) => ({ ...t, installed: true, sign_in: "signed_in", selected: t.provider === tool })) });
+      const overrides = { setupPrerequisites: vi.fn(async () => only()), setupStatus: vi.fn(async (): Promise<SetupState> => ({ phase: "idle", message: "" })) };
+      const first = setup("welcome", overrides, cli);
+      await heading(SCREEN1);
+      await waitFor(() => expect(screen.getByRole("checkbox", { name: `Use with ${other === "muse" ? "Muse Code" : other === "codex" ? "Codex" : "Claude Code"}` })).toBeTruthy());
+      for (const box of screen.getAllByRole("checkbox", { name: /^Use with / })) {
+        if ((box.getAttribute("aria-checked") === "true") !== (box.getAttribute("aria-label") === `Use with ${name}`)) fireEvent.click(box);
+      }
+      first.emit({ phase: "running", message: "" });
+      first.emit({ phase: "complete", message: "Verified", mode: "standalone" });
+      await heading("Catalyst is activated");
+      const waiting = await screen.findByText(`Waiting for ${name}’s first action…`);
+      // The waiting line sits under the agent's button, inside the Next step card.
+      expect(screen.getByRole("region", { name: "See your first action" }).contains(waiting)).toBe(true);
+      const poll = () => act(async () => { vi.advanceTimersByTime(FIRST_ACTION_POLL_MS); });
+      // Another agent's new session says nothing about this one.
+      sessions = [session(other, 2, new Date(Date.now() + 1000).toISOString()), old];
+      await poll();
+      expect(screen.queryByText(/^We can see/)).toBeNull();
+      await act(async () => { vi.advanceTimersByTime(FIRST_ACTION_WAIT_MS); });
+      expect(screen.getByText(`Nothing yet. Send a message in ${name}, or open the Workspace.`)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Open Workspace" })).toBeTruthy();
+      // A new session, or the older one with a new action.
+      sessions = [session(tool, 3, new Date(Date.now() + 1000).toISOString()), old];
+      await poll();
+      expect(await screen.findByText(`We can see ${name}.`)).toBeTruthy();
+    });
+
+  it("counts an older chat's new action, also after the app is opened again on this screen", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     onTestFinished(() => { vi.useRealTimers(); });
-    let sessions: Record<string, unknown>[] = [];
-    const cli = fakeCli({ scan: { lines: [] }, "session list --all": () => sessionList(sessions) });
-    const { emit } = setup("welcome", { setupPrerequisites: vi.fn(async () => ready()) }, cli);
+    let sessions = [session("claude-code", 1, "2026-03-01T09:00:00Z")];
+    const cli = fakeCli({ "session list --all": () => sessionList(sessions) });
+    const complete: SetupState = { phase: "complete", message: "Verified", mode: "standalone" };
+    const first = setup("welcome", { setupPrerequisites: vi.fn(async () => ready()) }, cli);
     await waitFor(() => expect(button("Turn on Catalyst").disabled).toBe(false));
-    emit({ phase: "complete", message: "Verified", mode: "standalone" });
-    await heading("Catalyst is activated");
-    const waiting = await screen.findByText("Waiting for Claude Code’s first action…");
-    // The waiting line sits under Open Claude Code, inside the Next step card.
-    expect(screen.getByRole("region", { name: "See your first action" }).contains(waiting)).toBe(true);
-    expect(waiting.previousElementSibling?.textContent).toBe("Open Claude Code");
-    sessions = [{ session_ref: `sref1_${"1".padStart(64, "0")}`, session_id: "s1", tool: "claude-code", project_root: "/p", updated_at: "2026-12-19T09:00:00Z", goal: { text: "", status: "active", revision: 0 }, active_constraints: 0, pending_extraction: false, pending_question: false, recent_blocks: 0, drifted: false }];
+    first.emit(complete);
+    await screen.findByText("Waiting for Claude Code’s first action…");
+    const finished = Date.now();
+    first.unmount();
+    vi.setSystemTime(finished + 3_600_000);
+    const again = () => setup("welcome", { setupPrerequisites: vi.fn(async () => ready()), setupStatus: vi.fn(async () => complete) }, cli);
+    const second = again();
+    await screen.findByText("Waiting for Claude Code’s first action…");
     await act(async () => { vi.advanceTimersByTime(FIRST_ACTION_POLL_MS); });
+    expect(screen.queryByText(/^We can see/)).toBeNull();
+    second.unmount();
+    // It acted while the app was closed, after setup.
+    sessions = [session("claude-code", 1, new Date(finished + 60_000).toISOString())];
+    again();
     expect(await screen.findByText("We can see Claude Code.")).toBeTruthy();
   });
 
@@ -718,13 +766,20 @@ describe("prerequisite-only onboarding", () => {
     const noMacWording = () => expect(document.body.textContent).not.toMatch(/macOS|\bMac\b|\/Library|password once/);
     noMacWording();
 
+    const turningOn = ["Choose agents (done)", "Allow checks (done)", "Turn on (current)"];
+    emit({ phase: "running", message: "", progress: { done: 1, total: 8, label: "Checking prerequisites" } });
+    await heading("Preparing local checks");
+    expect(progress()).toEqual(turningOn);
     emit({ phase: "running", message: "", progress: { done: 5, total: 8, label: "Installing protection" } });
     expect(await screen.findByText(windowsStrings.adminStep.waiting)).toBeTruthy();
+    await heading("Turning on Catalyst");
+    expect(progress()).toEqual(turningOn);
     noMacWording();
 
     const detail = "the administrator step was declined, so OpenBox's hooks were not installed for claude-code. Nothing was changed; anything installed before keeps working. Run the same command again to retry";
     emit({ phase: "rolled_back", message: "Restored", admin_failure: { ok: false, prompted: true, kind: "cancelled", detail, may_have_applied: false } });
     await heading("Permission declined");
+    expect(progress()).toEqual(["Choose agents (done)", "Allow checks (current)", "Turn on"]);
     const title = await screen.findByText("The administrator prompt was closed");
     expect(title.closest(".bg-secondary")).toBeTruthy();
     expect(title.closest(".bg-tint-warning")).toBeNull();

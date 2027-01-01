@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -289,6 +290,9 @@ func (r *safetyRun) atrWarning(ev RuntimeATRDecision, threatCheck string) string
 			why = "The security check could not verify the proposed operation."
 		} else if ev.Baseline == atr.VerdictAllow {
 			why = "ATR could not finish checking it."
+			if ev.scriptGap {
+				why = "Catalyst could not read a file that this command runs, so ATR did not check that file."
+			}
 		}
 		if rule := ev.DecidingRule; rule != "" {
 			title := ""
@@ -686,6 +690,9 @@ func renderCatalystSecurity(out *RuntimeATRDecision) {
 		reason = "ATR referred the security finding for review."
 	case out.Warned:
 		reason = "ATR could not finish checking the action."
+		if out.scriptGap {
+			reason = "Catalyst could not read a file that this command runs, so ATR did not check that file."
+		}
 	}
 	// At Warn the threat check tells the agent what it would have blocked.
 	warned := out.Warned
@@ -761,7 +768,12 @@ func evaluateATR(ctx context.Context, in RuntimeATRInput) RuntimeATRDecision {
 	if len(segments) == 0 {
 		segments = []atrSegment{{text: in.Content}}
 	}
-	scans := atrScanSegments(scan, engine, segments)
+	scans := atrScanSegments(scan, engine, segments, func(path string) bool {
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(in.cwd, path)
+		}
+		return in.ProjectRoot != "" && filepath.IsAbs(path) && insideDir(filepath.Clean(in.ProjectRoot), filepath.Clean(path))
+	})
 	if len(segments) == 1 && !segments[0].gap && (in.catalyst || in.Checkpoint == atr.CheckpointAIRequest) {
 		in.rescan = func(text string) atr.CheckpointScan {
 			result := scan(text)

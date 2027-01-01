@@ -449,6 +449,9 @@ func TestTelemetryCommandAbandonsButDoesNotDoubleCountADeliveryPastTheDrainDeadl
 	a.telemetryCtx = ctx
 	a.telemetryReady = func(bound string) { ready <- bound }
 
+	var abandoned []shutdownCloser
+	a.telemetryDrained = func(queues []shutdownCloser) { abandoned = queues }
+
 	done := make(chan int, 1)
 	go func() {
 		done <- a.runTelemetry([]string{"--addr", addr, "--elected", "--shutdown-grace", "100ms"})
@@ -490,8 +493,13 @@ func TestTelemetryCommandAbandonsButDoesNotDoubleCountADeliveryPastTheDrainDeadl
 	// otherwise it keeps running past t.Setenv's own teardown and races the
 	// fake core's Cleanup-driven shutdown with a real network call using an
 	// environment that no longer isolates it -- exactly the kind of leak the
-	// hermeticity guard exists to catch.
-	waitForInbox(fake, 2)
+	// hermeticity guard exists to catch. The fake has both events before the
+	// goroutine has recorded their answers, so the queue says when it is done.
+	drained, stop := context.WithTimeout(context.Background(), 15*time.Second)
+	defer stop()
+	if n := closeAllConcurrently(drained, abandoned...); n != 0 || len(fake.Inbox()) != 2 {
+		t.Errorf("%d drains still run and the fake got %d events, want 0 and 2", n, len(fake.Inbox()))
+	}
 }
 
 // TestTelemetryCommandHonoursEachToolsOwnRecordingPosture is the other half

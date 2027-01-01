@@ -966,6 +966,7 @@ const SPECS: &[Spec] = &[
             flag("--state", Value::OneOf(&["waiting", "resolved"])),
             flag("--history", Value::Switch),
             flag("--history-snapshot", Value::TimelineOpaque),
+            SESSION_REF,
             PROVIDER,
             PAGE,
             AS_OF,
@@ -2137,6 +2138,7 @@ mod tests {
         for args in [
             vec!["attention"],
             vec!["attention", "--provider", "codex", "--page", "2"],
+            vec!["attention", "--session-ref", &scope],
             vec!["attention", "--state", "resolved", "--history", "--history-snapshot", "abc_DEF-123"],
             vec!["attention", "notifications", "--after", "abc_DEF-123"],
             vec!["activity", "--since", "today"],
@@ -3343,6 +3345,7 @@ mod tests {
             &["attention", "--section", "questions"],
             &["attention", "--state", "answered"],
             &["attention", "--state"],
+            &["attention", "--session-ref", "raw-native-id"],
             &["attention", "notifications", "--state", "resolved"],
             &["status", "--questions"],
         ] {

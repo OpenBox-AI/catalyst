@@ -241,7 +241,7 @@ func TestSafetySettingsSubcommandsAndTheGuard(t *testing.T) {
 
 // safety show lists every security check, with the title and description the
 // Settings screen shows. On a fresh install every one of them warns, except
-// the optional packs, which are off.
+// the optional packs, which are off, and the clear harms, which are blocked.
 func TestSafetySettingsShowListsEverySecurityCheckAtWarn(t *testing.T) {
 	home := safetySettingsHome(t)
 	_, out, _ := safetySettingsRun(t, home, "show")
@@ -253,13 +253,15 @@ func TestSafetySettingsShowListsEverySecurityCheckAtWarn(t *testing.T) {
 	if err := json.Unmarshal([]byte(js), &v); err != nil {
 		t.Fatal(err)
 	}
-	if v.ProxySecretEnforceEffect != "recorded_only" || v.ProxySecretEnforce || len(v.Rules) != 0 || len(v.Checks) != 11+len(builtin.Optional) {
+	if v.ProxySecretEnforceEffect != "recorded_only" || v.ProxySecretEnforce || len(v.Rules) != 0 || len(v.Checks) != 11+len(builtin.Packs) {
 		t.Fatalf("json view = %+v", v)
 	}
 	for _, c := range v.Checks {
 		mode := "monitor"
 		if slices.Contains(builtin.Optional, c.Check) {
 			mode = "off"
+		} else if c.Check == builtin.CheckClearHarm {
+			mode = "enforce" // the test home is in Personal mode
 		}
 		if !c.Evaluated || c.Mode != mode || c.Title == "" || c.Description == "" || c.Locked {
 			t.Errorf("%s = %+v, want an evaluated, unlocked, titled check at %s", c.Check, c, mode)

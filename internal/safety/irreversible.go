@@ -174,6 +174,13 @@ func TypedShellText(tool string, input json.RawMessage) (string, bool) {
 	return typed.Input, true
 }
 
+// ReachesOutside reports one call that is known to act beyond the project's
+// files, such as a publication, a deployment, a message or a system change. A
+// call it does not know, such as a script, is not reported.
+func ReachesOutside(c shellcmd.Call, cwd, home string) bool {
+	return judge{home: home, tree: cwd}.call(c) != ""
+}
+
 func (j judge) call(c shellcmd.Call) string {
 	if !c.NameLiteral() {
 		return ""

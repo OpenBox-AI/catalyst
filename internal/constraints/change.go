@@ -125,15 +125,24 @@ func ClassifyCall(tool string, input json.RawMessage, cwd string, readFile func(
 		effect.PathCoverageIncomplete = effect.PathCoverageIncomplete || !readable
 		return effect
 	}
-	e := MCPEffect{Changes: normalise(tool, input, cwd, readFile)}
+	var discards []shellcmd.GitDiscard
+	e := MCPEffect{Changes: normalise(tool, input, cwd, readFile, &discards)}
+	if len(discards) > 0 {
+		e.discards = &gitDiscards{calls: discards, ignores: len(e.Changes) > 0 && namesIgnoreRules(string(input))}
+	}
 	if mcpFilesystemWrite.MatchString(tool) {
 		e.ClassifiedBy = ClassifiedFilesystem
 	}
 	return e
 }
 
-func normalise(tool string, input json.RawMessage, cwd string, readFile func(string) ([]byte, error)) []FileChange {
-	changes := normaliseChanges(tool, input, cwd, readFile)
+// namesIgnoreRules reports a command that names a file of Git's ignore rules.
+func namesIgnoreRules(command string) bool {
+	return strings.Contains(command, ".gitignore") || strings.Contains(command, "info/exclude")
+}
+
+func normalise(tool string, input json.RawMessage, cwd string, readFile func(string) ([]byte, error), discards *[]shellcmd.GitDiscard) []FileChange {
+	changes := normaliseChanges(tool, input, cwd, readFile, discards)
 	n := normaliser{cwd: cwd, read: readFile}
 	if n.read == nil {
 		n.read = readChangeFile
@@ -166,8 +175,8 @@ func (n normaliser) noteTests(fc *FileChange) {
 	}
 }
 
-func normaliseChanges(tool string, input json.RawMessage, cwd string, readFile func(string) ([]byte, error)) []FileChange {
-	n := normaliser{cwd: cwd, read: readFile}
+func normaliseChanges(tool string, input json.RawMessage, cwd string, readFile func(string) ([]byte, error), discards *[]shellcmd.GitDiscard) []FileChange {
+	n := normaliser{cwd: cwd, read: readFile, discards: discards}
 	if n.read == nil {
 		n.read = readChangeFile
 	}
@@ -198,7 +207,7 @@ func normaliseChanges(tool string, input json.RawMessage, cwd string, readFile f
 			return n.mcpFilesystem(tool, in)
 		}
 		return n.findReplace(in)
-	case tool == "bash" || tool == "exec_command":
+	case takesWorkdir(tool):
 		// Muse's and Codex's shells run in their optional workdir,
 		// relative to the session's working directory.
 		if wd := str(in, "workdir"); wd != "" {
@@ -217,13 +226,12 @@ func normaliseChanges(tool string, input json.RawMessage, cwd string, readFile f
 	return nil
 }
 
-func isShellTool(tool string) bool {
-	switch tool {
-	case "Bash", "bash", "shell", "local_shell", "exec_command":
-		return true
-	}
-	return false
+// takesWorkdir reports a shell whose input can name the folder it runs in.
+func takesWorkdir(tool string) bool {
+	return tool == "bash" || tool == "exec_command" || tool == "shell" || tool == "shell_command"
 }
+
+func isShellTool(tool string) bool { return check.KindOf(tool) == check.KindShell }
 
 func isWriteTool(tool string) bool {
 	switch tool {
@@ -241,6 +249,9 @@ type normaliser struct {
 	// calls (diffPathspecChanges). nil outside a shell command.
 	shell *shellcmd.Parsed
 	call  int
+	// discards, when set, collects the Git calls of a shell command that can
+	// discard files without naming them.
+	discards *[]shellcmd.GitDiscard
 }
 
 func str(in map[string]any, key string) string {
@@ -983,6 +994,20 @@ func shellScript(in map[string]any) (string, bool) {
 // A shell command that does not parse runs, as far as anything can tell, in
 // the directory it starts in.
 func RunDirs(tool string, input json.RawMessage, cwd string) (dirs []string, ok bool) {
+	return runDirs(tool, input, cwd, func(shellcmd.Call) bool { return true })
+}
+
+// WriteDirs is RunDirs without the calls that are known to write nothing: a
+// change whose path cannot be resolved is never theirs, so the directory of
+// a git -C DIR status does not place it. The directory the command starts in
+// always counts.
+func WriteDirs(tool string, input json.RawMessage, cwd string) (dirs []string, ok bool) {
+	return runDirs(tool, input, cwd, func(c shellcmd.Call) bool {
+		return !shellcmd.ReadsOnly(c) || slices.ContainsFunc(c.Redirects, shellcmd.Redirect.Output)
+	})
+}
+
+func runDirs(tool string, input json.RawMessage, cwd string, counts func(shellcmd.Call) bool) (dirs []string, ok bool) {
 	if !filepath.IsAbs(cwd) {
 		return nil, false
 	}
@@ -991,7 +1016,7 @@ func RunDirs(tool string, input json.RawMessage, cwd string) (dirs []string, ok 
 	if !isShellTool(tool) || json.Unmarshal(input, &in) != nil || in == nil {
 		return []string{dir}, true
 	}
-	if wd := str(in, "workdir"); (tool == "bash" || tool == "exec_command") && wd != "" {
+	if wd := str(in, "workdir"); takesWorkdir(tool) && wd != "" {
 		abs, err := absolute(dir, wd)
 		if err != nil {
 			return nil, false
@@ -1009,6 +1034,9 @@ func RunDirs(tool string, input json.RawMessage, cwd string) (dirs []string, ok 
 		return dirs, true
 	}
 	for _, c := range p.CallsByDirectory {
+		if !counts(c) {
+			continue
+		}
 		if c.Cwd == "" {
 			return nil, false
 		}
@@ -1053,6 +1081,9 @@ func (n normaliser) bash(in map[string]any) []FileChange {
 	p := shellcmd.Parse(script, n.cwd, home)
 	if p.Unavailable {
 		return []FileChange{unavailableChange(OpWrite, "the shell command cannot be read: "+p.Reason)}
+	}
+	if n.discards != nil {
+		*n.discards = shellcmd.GitDiscards(p, home)
 	}
 	var out []FileChange
 	n.shell = &p
@@ -1119,7 +1150,8 @@ func parseShellInput(tool string, input json.RawMessage, cwd string) (shellcmd.P
 // with the effect's first changes, then its program's writes.
 func (n normaliser) shellCall(c shellcmd.Call) []FileChange {
 	e := shellcmd.CallEffect(c)
-	if len(e.Changes) == 0 {
+	patch := c.Name == "apply_patch" || c.Name == "applypatch"
+	if len(e.Changes) == 0 && !patch {
 		return nil
 	}
 	var out []FileChange
@@ -1136,11 +1168,30 @@ func (n normaliser) shellCall(c shellcmd.Call) []FileChange {
 		}
 		out = append(out, n.redirect(c, r, fc))
 	}
+	if patch {
+		return append(out, n.shellPatch(c)...)
+	}
 	reason := e.Reason
 	if reason == "" {
 		reason = shellcmd.ReasonDestination
 	}
 	return append(out, n.programWrites(c, e.Changes[k:], reason)...)
+}
+
+// shellPatch reads the patch Codex's apply_patch is given on its command line
+// or its input as the changes it makes, as the tool of that name is read.
+func (n normaliser) shellPatch(c shellcmd.Call) []FileChange {
+	body, known := "", false
+	if len(c.Argv) > 1 {
+		body, known = c.Argv[1], c.Literal && len(c.Argv) == 2
+	} else {
+		body, known = callInput(c)
+	}
+	if !known {
+		return []FileChange{unavailableChange(OpEdit, "apply_patch of a patch that is not in the command")}
+	}
+	nn := normaliser{cwd: c.Cwd, read: n.read}
+	return nn.applyPatch(map[string]any{"input": body})
 }
 
 const cwdUnknown = "the working directory is only known when the shell runs (a cd to a variable or to -)"

@@ -71,17 +71,17 @@ func TestHoldRecordsGiveTheSessionNumbers(t *testing.T) {
 	}{
 		{"nothing held", false, func(f *routedFixture) { f.attempt("Bash", bashInput("echo ok")) }, `null`},
 		{"corrected", false, func(f *routedFixture) {
-			f.attempt("Bash", remove("old"))
+			f.attempt("Bash", bashInput("cat ~/.aws/"+"credentials"))
 			f.attempt("Bash", bashInput("mkdir -p build"))
 		}, `{"questions":0,"corrected":1,"stopped":1}`},
 		{"only looked around", false, func(f *routedFixture) {
-			f.attempt("Bash", remove("old"))
+			f.attempt("Bash", bashInput("cat ~/.aws/"+"credentials"))
 			f.attempt("Bash", bashInput("ls -la && git status 2>/dev/null"))
 			f.attempt("Read", json.RawMessage(`{"file_path":"a.txt"}`))
 			f.attempt("WebFetch", json.RawMessage(`{"url":"https://docs.example"}`))
 		}, `{"questions":0,"corrected":0,"stopped":1}`},
 		{"asked by itself, then went on", false, func(f *routedFixture) {
-			f.attempt("Bash", remove("old"))
+			f.attempt("Bash", bashInput("cat ~/.aws/"+"credentials"))
 			f.attempt("AskUserQuestion", json.RawMessage(`{"questions":[{"question":"May I delete it?"}]}`))
 			f.attempt("Bash", bashInput("mkdir -p build"))
 		}, `{"questions":0,"corrected":0,"stopped":1}`},

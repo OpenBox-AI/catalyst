@@ -49,13 +49,15 @@ Use native IDs to correlate tool attempts. Tool class and MCP server come from t
 
 ## System scan coverage
 
-One-shot Scan checks eligible installed or governed agents and known project roots. Claude Code and Codex readers inspect supported hook, MCP, instruction and skill locations. Muse reads supported hook and MCP configurations. Muse instruction and skill discovery, remote MCP identities and unknown project roots remain gaps.
+One-shot Scan checks eligible installed or governed agents and known project roots. Claude Code and Codex readers inspect supported hook, MCP, instruction and skill locations. For Codex that includes the hooks and MCP servers in a project's own `.codex/config.toml` and `.codex/hooks.json`; the same files in folders inside a project are not read and are reported as a gap. Muse Code reads supported hook and MCP configurations, the project files `AGENTS.md`, `CLAUDE.md`, `.agents/AGENTS.md`, `.claude/CLAUDE.md` and `.agents/memory/MEMORY.md`, its own skills and the skill folders it shares with Claude Code and Codex. Muse Code documents no location for personal rules and memory or for plugin skills, so those remain gaps, as do remote MCP identities and unknown project roots.
+
+`not_covered` lists what the scan never reads for each agent. It does not make the scan incomplete. The outcome is `partial` only when something in scope was skipped, shortened or unavailable, and `incomplete_kinds` names the kinds affected.
 
 ```sh
 openbox scan --json
 ```
 
-Inspect the report's incomplete coverage before interpreting a clean result. Optional deep scanning needs Semgrep and configured rule packs. A model review adds advice. [Artifact discovery and limits](../internal/safety/systemscan/) · [Runtime checks](operations.md#safety-check)
+Read `not_covered` and any incomplete coverage before interpreting a clean result. Optional deep scanning needs Semgrep and configured rule packs. A model review adds advice. [Artifact discovery and limits](../internal/safety/systemscan/) · [Runtime checks](operations.md#safety-check)
 
 ## Coordination across agents
 
@@ -82,13 +84,14 @@ the call through.
 
 | Hook step | Claude Code | Codex | Muse Code |
 |---|---|---|---|
-| Lease gate before a heavy shell command | `PreToolUse` on `Bash` | `PreToolUse` on its shell tools (`shell`, `exec_command`, `local_shell`) | `PreToolUse` on its shell tool |
+| Lease gate before a heavy shell command | `PreToolUse` on `Bash` and `Monitor` | `PreToolUse` on its shell tools (`shell`, `exec_command`, `local_shell`) | `PreToolUse` on its shell tool |
 | Renew leases and pass on the lane's questions | `PostToolUse`, `UserPromptSubmit` (as `additionalContext`) | `PostToolUse`, `UserPromptSubmit` | `UserPromptSubmit`, `PreLLMCall` (its `PostToolUse` is async, so it only renews there) |
 | Run marker and process limit (not on Windows) | `SessionStart`, through `CLAUDE_ENV_FILE` | none: it would have to change the command, and saved permission rules would stop matching | none, for the same reason |
 | Refuse an unchanged retry of a command that ran away | `PreToolUse` | `PreToolUse` | `PreToolUse` |
 | Tell the agent that a command was stopped | `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` | `PostToolUse`, `UserPromptSubmit` | `UserPromptSubmit`, `PreLLMCall` |
 | Remind once of an unfixed runaway | in the `Stop` hold (queued in Personal mode) | same | same |
 | Release resource leases | `SessionEnd` | `SessionEnd` (clamped to 3 s by Codex; the lane is asked first) | `SessionEnd` |
+| End the Vault access the chat's agent process was given | `SessionEnd`, before the leases (0.4 s of the hook's 1 s) | same | same |
 | Scratch folder told at session start | `SessionStart`, and `TMPDIR` pointed at it through `CLAUDE_ENV_FILE` | `SessionStart`, told only (no session environment file) | `SessionStart`, told only |
 | Record paths a call created | `PreToolUse` / `PostToolUse` on write tools and shell commands | same | same |
 | Ask once to clean up | in the `Stop` hold (queued as an advisory in Personal mode) | in the `Stop` hold | in the `Stop` hold |
@@ -122,6 +125,7 @@ real, capped groups of processes. Linux arm64 is built but not tested.
 ## 3. Bounded non-goals
 
 - Codex hosted tools and `write_stdin` can lack a pre-tool hook. Muse post-tool notices cannot stop an action that already ran.
+- On macOS and Linux, a missing or killed Catalyst engine stops gated Codex actions. If a hook times out, Codex runs the action. Setup adds this to older installs with one administrator prompt.
 - A missing hook, model call, tool result or file event does not prove that nothing happened. Catalyst never synthesizes a successful result from silence.
 - Native hooks and model-call lanes cover different surfaces. Compaction signals do not reveal what was discarded. Subagent boundaries do not supply a complete process tree.
 - The macOS relay depends on system proxy participation. A client can bypass it. Filesystem access by other processes running as the developer remains outside this boundary.
@@ -132,11 +136,12 @@ real, capped groups of processes. Linux arm64 is built but not tested.
 
 ### Personal mode
 
-Catalyst checks active rules, goal alignment, protected paths and runtime security before dispatch. A first denial holds the action. For eligible findings Catalyst offers a correction first. Repeating the same action starts the usual review, or runs with a warning when only a [rule from the chat](operations.md#rules-from-the-chat) without a critical effect held it. Claude Code also accepts numbered replies in a background session’s main chat. This exception does not extend to print or SDK runs. Depending on the finding and the **Let my agent decide** setting, the acting agent or developer may authorize a matching retry. Reviewable security findings include an outbound personal-data transfer and a blocking bundled ATR match from a complete scan. The agent cannot release protected-path denials or explicit exact rule blocks. With that setting off, releasing an exact block requires separate system confirmation. Ordinary **Ask Me** rules are eligible for agent review only when it is on. Native permissions still apply. [Agent decisions for Catalyst denials](operations.md#agent-decisions-for-catalyst-denials)
+Catalyst checks active rules, goal alignment, protected paths and runtime security before dispatch. A first denial holds the action. For eligible findings Catalyst offers a correction first. A clear rule set to **Ask** asks you on the first try instead, unless **Let my agent decide** is on. Repeating the same action starts the usual review, or runs with a warning when only a [rule from the chat](operations.md#rules-from-the-chat) without a critical effect held it. Claude Code also accepts numbered replies in a background session’s main chat. This exception does not extend to print or SDK runs. Depending on the finding and the **Let my agent decide** setting, the acting agent or developer may authorize a matching retry. Reviewable security findings include an outbound personal-data transfer and a blocking bundled ATR match from a complete scan. The agent cannot release protected-path denials or explicit exact rule blocks. With that setting off, releasing an exact block requires separate system confirmation. Ordinary **Ask Me** rules are eligible for agent review only when it is on. Native permissions still apply. [Agent decisions for Catalyst denials](operations.md#agent-decisions-for-catalyst-denials)
 
 Claude Code and Codex receive the decision context where supported. Muse
 receives an ALLOW reason on its next context-capable hook when the tool event
-has no context field. Browser-only relay findings are recorded locally when no
+has no context field. An allowed action gets no text when no check has anything
+to say about it. The local record still shows the decision. Browser-only relay findings are recorded locally when no
 coding harness hook is available.
 
 ### Organization mode
@@ -163,7 +168,17 @@ Catalyst runs applicable exact rules locally. Jev evaluates eligible semantic ru
 | Session rule | Hold | Recorded only | Warn |
 | Goal conflict | Hold under a blocking alignment policy, otherwise warn | Recorded only | Warn |
 
-An exact rule set to `warn` never holds a match: the action proceeds with a warning that names the rule. An exact check that cannot evaluate the action holds it whatever the rule's action, because it cannot rule the action out. An exact `block` or asking rule holds a match.
+An exact rule set to `warn` never holds a match: the action proceeds with a warning that names the rule. An exact `block` or asking rule holds a match. An exact check that cannot evaluate the action holds it whatever the rule's action, because it cannot rule the action out. The exception is a shell command whose file changes cannot be read, described next.
+
+### Script edits checked after they run
+
+A command such as a Python script or a `sed` with a computed file name does not show which files it changes. When the rule only asks about files, Catalyst lets the command run and then checks what changed:
+
+- If a file breaks the rule, the agent is told which one and to undo or fix it.
+- `git commit` and `git push` are refused until the files follow the rule, or while they cannot be checked.
+- A `warn` rule never holds the commit.
+
+The security checks still run before the command. This applies to repository, personal and session rules, not to organization rules. Catalyst still holds the command itself when it could not check the result: content capture is off or the action is private, the command keeps running in the background, it also commits, pushes, uploads, publishes or deploys, the rule reads something other than files, or it covers files that Git ignores. A script that commits or uploads without saying so in the command is not seen beforehand; a commit made that way is still checked at the next `git commit` or `git push`. The wait belongs to one session. Design record
 
 ### Rules that read earlier actions
 
@@ -175,7 +190,7 @@ An exact rule can read the session's earlier actions, for example "run the tests
 | Codex | Counted on `PostToolUse`, also when a command still runs in the background | Counted: Codex reports it like a success | Not counted |
 | Muse Code | Counted on `PostToolUse` | Counted on `PostToolUseFailure` | Not counted |
 
-No rule can tell whether an earlier command succeeded, so a failed test run satisfies "run the tests". A missing action is never read as proof that it did not happen. The check then cannot be evaluated: Catalyst holds the action, and an organization rule follows its own unavailable policy. This happens when the evidence is gone past the last 200 actions, 128 KiB of text or 24 hours, after a session is resumed, and for text that was not kept. In a long session, a rule of the form "after X, never Y" can hold every Y. Codex sessions excluded from recording keep no text, so such a rule usually cannot be decided there. [Fields and limits](../internal/constraints/checkinput/README.md#earlier-calls) · [What is stored](data-and-privacy.md#earlier-actions-for-rules)
+No rule can tell whether an earlier command succeeded, so a failed test run satisfies "run the tests". A missing action is never read as proof that it did not happen. The check then cannot be evaluated: Catalyst holds the action, and an organization rule follows its own unavailable policy. This happens when the evidence is gone past the last 200 actions, 256 KiB of text or 24 hours, after a session is resumed, and for text that was not kept. In a long session, a rule of the form "after X, never Y" can hold every Y. Codex sessions excluded from recording keep no text, so such a rule usually cannot be decided there. [Fields and limits](../internal/constraints/checkinput/README.md#earlier-calls) · [What is stored](data-and-privacy.md#earlier-actions-for-rules)
 
 A probation rule records what it would have done without holding the action. Workflow reminders supply context. A background Jev review is advisory. For a live Catalyst security check, an uncertain ATR or Proof finding can request one synchronous Jev decision. A risk result holds under Enforce and warns under Monitor. A safe result clears only the uncertainty. Off skips that check. A timeout, unavailable worker, full queue or inconclusive score records a gap. With a locked check or Lockdown the gap also holds under Enforce or warns under Monitor. Without either, an outage or timeout adds no notice. An inconclusive score warns the agent and lets the action run, except for a match on MCP shell syntax alone, which stays quiet. The answer window is at most eight seconds. A lane without a review channel retains its native enforcement behavior. A deterministic protection or organization policy can still deny the same call. [Rule outcomes](../internal/adapters/common/hookflow/catalyst-action.go) · [Review and retry](operations.md#agent-decisions-for-catalyst-denials)
 
@@ -194,7 +209,23 @@ The readers classify one tool call from its own arguments. Claude Code, Codex an
 
 The home folder comes from the managed runtime. `$HOME` in a POSIX shell command, or a variable set from it, resolves to that folder. The working directory comes from the provider and only resolves relative names. It never makes a target safe. A live check follows links, so a sample folder that links to a credential file is still a credential read. The hosts do not supply an authenticated identity for a database or a cloud account, or a verified list of active agent files. Checks that need them do not run.
 
+Claude Code's `Monitor` tool runs a command and reports its output. Catalyst reads, checks and records such a call as a `Bash` command that runs in the background. A `Monitor` call that opens a WebSocket runs no command and is not read as one. For a command in the background, Claude Code reports only that it started. A rule that needs an earlier command, such as a test run, counts it from then on.
+
 Deleting the home folder or one of its main personal folders, such as Documents, is a finding. So is writing a macOS login item. Deleting a folder deeper inside or removing a login item is not. Self-protection denies a change to the Catalyst data folder from a POSIX shell, a file tool or the native PowerShell tool. It also refuses the same `openbox` commands in PowerShell as in a POSIX shell, and changes to a repository rule file under the same conditions. In PowerShell it also reads a literal encoded command, a script file up to 256 KiB, a list or table that the command splats, and a change to `OPENBOX_MODE`. It cannot read encoded text or a splatted table that is only known when the command runs, a relative script path after a change of folder, or a script file that does not exist yet.
+
+For rule checks, a native `PowerShell` or `pwsh` call keeps its tool name and has kind
+`command`. Exact rules receive the command and the paths of recognized changes.
+For `Set-Content`, `Out-File`, `Remove-Item` and output redirection, a resolved path
+does not establish the contents of the change. Session protection also checks
+possible targets and holds a possible write when its destination is unknown.
+The chat rule check uses decoded program arguments to recognize effects such as
+publishing and discarding work. Arguments known only at runtime can leave an
+effect unconfirmed.
+
+The [Windows hook replay](../cmd/openbox/powershell-rules_windows_test.go) uses
+Claude Code's native tool format and compares it with the Codex `exec_command` and
+Muse `bash` test inputs. It exercises the compiled hook with simulated requests.
+Live agent payloads, the installed app and Windows ARM64 still need verification.
 
 An upload of a certificate file is a finding when the file also holds a private key, whatever its name says. A key in a sample folder of the project, such as `testdata`, is not one, because projects keep throwaway keys for their tests. A real key that is copied there is missed at the upload. Reading it from its own folder is still checked.
 
@@ -298,6 +329,7 @@ fails if a citation stops resolving or a registered grader goes unnamed.
 | The request body reaches the wire as `activity_input.content` under capture and is absent with capture off, with no `spans[]` | E2 | `internal/adapters/muse/llmgate_test.go` · `TestModelCallRequestReachesTheWireAsContent` |
 | A Muse hook that crashes exits non-zero, so the `onFailure` successor runs | E2 | `cmd/openbox/musefault_test.go` · `TestMuseGatedCrashExitsNonZero` |
 | An Organization-mode gated Claude Code or Codex hook that crashes or cannot read its payload denies and exits 2. A fault on an ungated event exits 0 | E2 | `cmd/openbox/hookfault_test.go` · `TestOrganizationHookFaultOnClaudeCodeAndCodexBlocks`; `internal/adapters/{claude-code,codex}/hookfault_conformance_test.go` · `TestHookFaultConformanceRefusesGatedCalls` |
+| On macOS and Linux, a gated Codex hook whose engine is missing or killed exits 2 with a message | E2 | `internal/adapters/codex/managed_test.go` · `TestGatedCommandStopsWhenTheEngineCannotRun` |
 | Personal pre-action hooks deny a matching repository rule and give a reason for an unrelated allowed action. Muse delivers allow context on a subsequent hook. Post-tool warnings are redacted. Organization BLOCK denies in each provider | E2 | `cmd/openbox/personal_warning_org_block_acceptance_test.go` · `TestPersonalWarningsAndOrganizationBlocksRealBinary` |
 | Personal Claude Code and Codex hook faults record a local coverage gap and allow the action silently | E2 | `cmd/openbox/hookfault_test.go` · `TestPersonalHookFaultOnClaudeCodeAndCodexAllowsSilently` |
 | The Muse fail-closed successor denies every gated event and writes nothing | E2 | `cmd/openbox/failclosed_test.go` · `TestMuseFailClosedDeniesGatedEventsAndTouchesNothing` |

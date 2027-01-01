@@ -139,6 +139,7 @@ func loadFrom(fsys fs.FS, root string) (*Corpus, error) {
 
 func loadCorpus(fsys fs.FS, root, tag string, lanes *LaneTable) (*Corpus, error) {
 	c := &Corpus{Tag: tag, byID: map[string]*Rule{}}
+	var files []string
 	err := fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -146,23 +147,29 @@ func loadCorpus(fsys fs.FS, root, tag string, lanes *LaneTable) (*Corpus, error)
 		if d.IsDir() || (path.Ext(p) != ".yaml" && path.Ext(p) != ".yml") {
 			return nil
 		}
-		raw, err := fs.ReadFile(fsys, p)
-		if err != nil {
-			return err
-		}
-		r, err := parseRule(raw, p)
-		if err != nil {
-			return err
-		}
-		if _, dup := c.byID[r.ID]; dup {
-			return fmt.Errorf("atr: duplicate rule id %s (%s)", r.ID, p)
-		}
-		c.byID[r.ID] = r
-		c.Rules = append(c.Rules, r)
+		files = append(files, p)
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("atr: load corpus: %w", err)
+	}
+	rules, errs := make([]*Rule, len(files)), make([]error, len(files))
+	parallelDo(len(files), func(i int) {
+		raw, err := fs.ReadFile(fsys, files[i])
+		if err == nil {
+			rules[i], err = parseRule(raw, files[i])
+		}
+		errs[i] = err
+	})
+	for i, r := range rules {
+		if errs[i] != nil {
+			return nil, fmt.Errorf("atr: load corpus: %w", errs[i])
+		}
+		if _, dup := c.byID[r.ID]; dup {
+			return nil, fmt.Errorf("atr: load corpus: atr: duplicate rule id %s (%s)", r.ID, files[i])
+		}
+		c.byID[r.ID] = r
+		c.Rules = append(c.Rules, r)
 	}
 	if len(c.Rules) == 0 {
 		return nil, fmt.Errorf("atr: no rule files under %s", root)

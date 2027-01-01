@@ -23,15 +23,7 @@ func TestStopMessage_Muse(t *testing.T) {
 			t.Fatalf("Personal mode is %t", !personal)
 		}
 		hold := func(id string) string { return s.apiEdit(s.sid, id, "/v2/login") }
-		// The first hold gives the agent its correction and asks nothing.
-		correct := func() {
-			out, _ := runHook(t, "PreToolUse", hold("corrected"))
-			first := denyReasonOf(t, out)
-			if !strings.Contains(first, "Do this instead: ") || catalystChatLabel.MatchString(first) {
-				t.Fatalf("the first hold is not a correction: %s", first)
-			}
-		}
-		return hookflowtest.StopSession{Correct: correct, Scope: museScope(t, s.sid, s.root), Provider: provider, Cwd: s.root, MaxReason: maxReasonBytes,
+		return hookflowtest.StopSession{Scope: museScope(t, s.sid, s.root), Provider: provider, Cwd: s.root, MaxReason: maxReasonBytes,
 			Hold: func(id string) string { return s.chatHold(hold(id)) },
 			Stop: func(active bool, last string) string {
 				out, _ := runHook(t, "Stop", payload("Stop", s.sid, s.root, map[string]any{"stop_hook_active": active, "last_assistant_message": last}))

@@ -3,6 +3,11 @@
 package model
 
 import (
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/runaway"
@@ -130,6 +135,7 @@ type Resource struct {
 	Restart string     `json:"restart,omitempty"` // how to bring it back after a stop
 	// RestartBlocked says why you could not restart it now (something runs in it), for what
 	// comes back by itself: the app offers Restart exactly when it is "". Worked out each sweep.
+	// For a leftover or a dev server a status says here why Restore would not work.
 	RestartBlocked string `json:"restart_blocked,omitempty"`
 	// Owner is the session that started or last held it, once that session is gone, and
 	// OwnerGoneAt when it went: the collector's strongest evidence that nobody needs it.
@@ -141,11 +147,243 @@ type Resource struct {
 	// ReleasedIdle: its lease was released because its holder let it sit idle and did not
 	// answer (the idle_lease auto-stop level).
 	ReleasedIdle bool `json:"released_idle,omitempty"`
-	// RestartArgv, RestartEnv and Cwd are how a stopped leftover is started again: exactly
-	// the command, environment (without secrets) and directory it was running with.
+	// RestartArgv, RestartEnv and Cwd are how a stopped leftover is started again: the
+	// command, the variables a restart keeps (SplitEnv) and the directory it was running with.
+	// Only OpenBox uses them, so a status never carries the first two (ForStatus).
 	RestartArgv []string `json:"restart_argv,omitempty"`
 	RestartEnv  []string `json:"restart_env,omitempty"`
+	// RestartWithout names the variables it had that a restart does not give it. Never a value.
+	RestartWithout []string `json:"restart_without,omitempty"`
 }
+
+// ForStatus is r as a status shows it: without its command line and environment.
+func (r Resource) ForStatus() Resource {
+	r.RestartArgv, r.RestartEnv = nil, nil
+	return r
+}
+
+// restartVars are the variables a program is given again: where to find programs and files, the
+// locale, and the usual switches of a dev server. A list of what is safe, because a credential
+// can have any name.
+var restartVars = map[string]bool{"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "SHELL": true, "PWD": true,
+	"TMPDIR": true, "TMP": true, "TEMP": true, "LANG": true, "LANGUAGE": true, "TZ": true, "TERM": true, "NO_COLOR": true, "FORCE_COLOR": true,
+	"PORT": true, "HOST": true, "HOSTNAME": true, "CI": true, "DEBUG": true, "NODE_ENV": true, "NODE_OPTIONS": true, "RAILS_ENV": true,
+	"RACK_ENV": true, "APP_ENV": true, "GO_ENV": true, "MIX_ENV": true, "FLASK_ENV": true, "FLASK_APP": true, "FLASK_DEBUG": true,
+	"DJANGO_SETTINGS_MODULE": true, "PYTHONUNBUFFERED": true, "npm_package_name": true, "npm_package_version": true, "npm_package_json": true, "HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true, "http_proxy": true, "https_proxy": true, "no_proxy": true,
+	"NODE_EXTRA_CA_CERTS": true, "SSL_CERT_FILE": true, "VIRTUAL_ENV": true, "CONDA_PREFIX": true, "GOPATH": true, "GEM_PATH": true}
+
+// MayKeepEnv reports a variable SplitEnv can keep, by its name and first letter alone: cheap
+// enough for every variable of every process. A name such as NVM_DIR or JAVA_HOME is a folder,
+// kept only when its value is an absolute path.
+func MayKeepEnv(k, v string) bool {
+	if restartVars[k] || strings.HasPrefix(k, "LC_") {
+		return true
+	}
+	// A path can be the secret itself (WEBHOOK_SECRET_PATH=/hook/9f3c).
+	for _, w := range []string{"SECRET", "TOKEN", "PASS", "CREDENTIAL", "AUTH", "KEY", "COOKIE", "SESSION", "PRIVATE", "HOOK"} {
+		if strings.Contains(k, w) {
+			return false
+		}
+	}
+	return strings.HasPrefix(v, "/") && (k == "PYTHONPATH" || strings.HasSuffix(k, "_HOME") || strings.HasSuffix(k, "_ROOT") ||
+		strings.HasSuffix(k, "_DIR") || strings.HasSuffix(k, "_DIRS") || strings.HasSuffix(k, "_PATH"))
+}
+
+// shellVars are what a shell, terminal, package manager or agent sets for itself: not kept, and
+// not worth naming as missing.
+var shellVars = regexp.MustCompile(`^(_|__CF\w*|OLDPWD|SHLVL|TERM_(PROGRAM|PROGRAM_VERSION|SESSION_ID)|COLORTERM|ITERM_(PROFILE|SESSION_ID)|XPC_(FLAGS|SERVICE_NAME)|SSH_(AUTH_SOCK|AGENT_PID|CLIENT|CONNECTION|TTY)|DBUS_SESSION_BUS_ADDRESS|VSCODE_(GIT|IPC)_\w*|LS_?COLORS|LESS|LESSOPEN|LESSCLOSE|PAGER|EDITOR|VISUAL|npm_(lifecycle|command|execpath|node_execpath|config_(user_agent|local_prefix|prefix|cache|globalconfig|userconfig|init_module|noproxy|node_gyp|global_prefix|npm_version))\w*|INIT_CWD|COMMAND_MODE|SECURITYSESSIONID|LaunchInstanceID|CLAUDECODE|CLAUDE_(CODE_(SESSION_ID|ENTRYPOINT)|PID)|CODEX_(THREAD_ID|SANDBOX\w*|CI)|AI_AGENT|OPENBOX_\w*)$`)
+
+// SplitEnv splits an environment (KEY=VALUE) into what a restart keeps and the names of what it
+// leaves out. No value of a variable that is left out goes further than this.
+func SplitEnv(env []string) (kept, without []string) {
+	for _, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		switch {
+		case !ok || k == "":
+		case MayKeepEnv(k, v) && !HasCredential(v):
+			kept = append(kept, kv)
+		default:
+			without = append(without, k)
+		}
+	}
+	return kept, WorthNaming(without)
+}
+
+// WorthNaming is names without what a shell, terminal, package manager or agent sets for itself.
+func WorthNaming(names []string) []string {
+	var out []string
+	for _, n := range names {
+		if !shellVars.MatchString(n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// SortWithout orders the names of variables a restart leaves out: credentials and addresses, which
+// a program most likely needs, before the rest.
+func SortWithout(names []string) {
+	first := make(map[string]bool, len(names))
+	for _, n := range names {
+		low := strings.ToLower(n)
+		first[n] = strings.HasSuffix(low, "_url") || strings.HasSuffix(low, "_uri") || strings.HasSuffix(low, "_dsn") || namesSecret(low, "x")
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		if first[a] != first[b] {
+			if first[a] {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+}
+
+// WithoutNote says which variables a restart leaves out, or "".
+func WithoutNote(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	list := strings.Join(names, ", ")
+	if n := 8; len(names) > n {
+		list = fmt.Sprintf("%s and %d more", strings.Join(names[:n], ", "), len(names)-n)
+	}
+	return "It starts without these variables, which OpenBox does not keep: " + list + ". If it needs one, start it yourself."
+}
+
+// SplitArgv is the command a restart keeps: argv, or nil when it holds a credential, since that
+// is not written down either.
+func SplitArgv(argv []string) []string {
+	for i, arg := range argv {
+		if HasCredential(arg) || i+1 < len(argv) && strings.HasPrefix(arg, "-") && !anotherOption(argv[i+1]) && namesSecret(arg, argv[i+1]) {
+			return nil
+		}
+	}
+	return argv
+}
+
+// anotherOption reports a word after an option that is the next option, not its value.
+func anotherOption(word string) bool {
+	return strings.HasPrefix(word, "--") || strings.HasPrefix(word, "-") && len(word) <= 2
+}
+
+// Hidden replaces a credential in a command line.
+const Hidden = "[hidden]"
+
+var (
+	// A password or a long token before the host of an address.
+	urlCredential = regexp.MustCompile(`(://)(?:[^\s/?#:@\[]*:[^\s/?#@]+|[^\s/?#:@]{20,})@`)
+	// The same, where the text was cut before the host.
+	cutCredential = regexp.MustCompile(`(://[^\s/?#:@]*:)([^\s/?#@]*[^\s/?#@\d…][^\s/?#@]*|\d{6,}…?)$`)
+	// A credential known by its own form.
+	knownToken = regexp.MustCompile(`(?i:\bbearer|authorization:\s*basic)\s+[\w.~+/=-]{8,}|\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_\w{8,}|glpat-[\w-]{8,}|xox[abprs]-[\w-]{8,}|sk-[\w-]{16,}|[sr]k_(?:live|test)_\w{8,}|(?:AKIA|ASIA)[A-Z0-9]{12,})`)
+	// A password with a / in it, before the host of an address.
+	slashCredential = regexp.MustCompile(`(\w+)(://[^\s/?#:@\[]*:)([^\s?#@]+)@`)
+	portOnly        = regexp.MustCompile(`^\d{1,5}/`)
+	// A name and what separates it from its value: name=, name: or --name.
+	named = regexp.MustCompile(`([\w.-]+)(["']?(?:=|:\s?)|\s+)`)
+
+	secretEnding = regexp.MustCompile(`(password|passwd|passphrase|pass|pwd|secret|credentials?|token|jwt|secretkeybase|(api|access|private|secret|encryption|signing|auth)key)$`)
+	plainEnding  = regexp.MustCompile(`(bypass|compass|(sort|primary|foreign|partition|shard|group|order|index|cache|public)key)$`)
+	plainValue   = regexp.MustCompile(`(?i)^(true|false|none|null|yes|no|on|off|auto)?$`)
+	authMode     = regexp.MustCompile(`(?i)^(basic|digest|bearer|oauth2?|oidc|jwt|token|password|cookie|session|local|github|google|ntlm|negotiate|any)$`)
+	smallNumber  = regexp.MustCompile(`^\d{1,6}$`)
+	nameParts    = regexp.MustCompile(`[-_.]+`)
+)
+
+// namesSecret reports a name whose value is a credential. A file, as in --key server.key, is not one.
+func namesSecret(name, value string) bool {
+	parts := nameParts.Split(strings.ToLower(strings.TrimLeft(name, "-")), -1)
+	whole, last := strings.Join(parts, ""), parts[len(parts)-1]
+	if parts[0] == "no" || plainEnding.MatchString(whole) || !secretEnding.MatchString(whole) && last != "pat" && last != "key" && last != "auth" {
+		return false
+	}
+	value = strings.Trim(value, `"'`)
+	guarded := whole != "pwd" && (strings.HasSuffix(whole, "pwd") || strings.Contains(last, "pass"))
+	switch {
+	case plainValue.MatchString(value), last == "auth" && authMode.MatchString(value),
+		!guarded && smallNumber.MatchString(value), whole == "pass" && len(value) == 1: // --max-token 4096, ffmpeg -pass 1
+		return false
+	case guarded:
+		return true
+	case strings.HasPrefix(value, "/"):
+		// /certs/server is a file, /bPxRfiK7MDENGwJalrXUtnFEMI/x= is not.
+		return whole != "pwd" && (strings.ContainsAny(value, "+=") || last != "key" && strings.Count(value, "/") == 1 ||
+			slices.ContainsFunc(strings.Split(value, "/"), func(part string) bool { return len(part) >= 20 && !strings.ContainsAny(part, "-_.") }))
+	}
+	return !strings.HasPrefix(value, "./") && !strings.HasPrefix(value, "../") && !strings.HasPrefix(value, "~") &&
+		!slices.Contains([]string{".pem", ".key", ".crt", ".json", ".txt"}, filepath.Ext(value))
+}
+
+// HideCredentials is a command line with the credentials it can recognise replaced. It no longer
+// shows where an argument ends, so after a secret option everything up to the next option goes. A
+// password in a one-letter option (mysql -pX, redis-cli -a X) looks like any other word and stays.
+func HideCredentials(s string) string {
+	s = urlCredential.ReplaceAllString(s, "${1}"+Hidden+"@")
+	s = slashCredential.ReplaceAllStringFunc(s, func(m string) string {
+		g := slashCredential.FindStringSubmatch(m)
+		web := strings.HasPrefix(g[1], "http") || strings.HasPrefix(g[1], "ws")
+		if g[3] == Hidden || web && portOnly.MatchString(g[3]) {
+			return m
+		}
+		return g[1] + g[2] + Hidden + "@"
+	})
+	s = knownToken.ReplaceAllString(s, Hidden)
+	for at := 0; ; {
+		m := named.FindStringSubmatchIndex(s[at:])
+		if m == nil {
+			return s
+		}
+		name, value := s[at+m[2]:at+m[3]], at+m[1]
+		option, spaced := strings.HasPrefix(name, "-"), strings.TrimSpace(s[at+m[4]:at+m[5]]) == ""
+		end := valueEnd(s, value, option)
+		first, _, _ := strings.Cut(s[value:], " ")
+		// A colon alone separates a script from its variant (npm run auth:dev), a host from its
+		// port and one folder from the next, except in a header (X-Api-Key:abc).
+		if s[at+m[4]:at+m[5]] == ":" && !strings.HasPrefix(strings.ToLower(name), "x-") {
+			at = value
+			continue
+		}
+		if (spaced && (!option || anotherOption(first))) || strings.HasPrefix(s[value:], Hidden) || !namesSecret(name, s[value:end]) {
+			at = value // the value can hold a name of its own
+			continue
+		}
+		s = s[:value] + Hidden + s[end:]
+		at = value + len(Hidden)
+	}
+}
+
+// valueEnd is where the value at i ends: at its closing quote, before the next option when an
+// option takes it, or at the next space or quote.
+func valueEnd(s string, i int, option bool) int {
+	rest := s[i:]
+	if rest != "" && (rest[0] == '"' || rest[0] == '\'') {
+		if n := strings.IndexByte(rest[1:], rest[0]); n >= 0 {
+			return i + n + 2
+		}
+		return len(s)
+	}
+	n := strings.IndexAny(rest, " \t\n\"'")
+	if option {
+		n = strings.Index(rest, " -")
+		if q := strings.IndexAny(rest, "\"'"); q >= 0 && (n < 0 || q < n) {
+			n = q
+		}
+	}
+	if n < 0 {
+		return len(s)
+	}
+	return i + n
+}
+
+// HideStored is HideCredentials for a line that was cut before it was stored, so an address in it
+// can end inside its password.
+func HideStored(s string) string {
+	return cutCredential.ReplaceAllString(HideCredentials(s), "${1}"+Hidden)
+}
+
+// HasCredential reports whether HideCredentials finds one.
+func HasCredential(s string) bool { return HideCredentials(s) != s }
 
 type Lease struct {
 	ID        string    `json:"id"`
@@ -297,6 +535,7 @@ type Leftover struct {
 	AskOnly bool     `json:"ask_only,omitempty"`
 	Argv    []string `json:"argv,omitempty"`
 	Env     []string `json:"env,omitempty"`
+	Without []string `json:"without,omitempty"` // names a restart leaves out (Resource.RestartWithout)
 	Cwd     string   `json:"cwd,omitempty"`
 }
 
@@ -387,8 +626,20 @@ type Accuracy struct {
 	Since     time.Time `json:"since"`
 }
 
+// AutoPurpose starts the purpose of a lease the hook took for a command.
+const AutoPurpose = "auto: "
+
+// StatedPurpose is a purpose for another session: what its holder said it is for, but no text of
+// a command it ran.
+func StatedPurpose(purpose string) string {
+	if strings.HasPrefix(purpose, AutoPurpose) {
+		return "a command it runs"
+	}
+	return purpose
+}
+
 // StateVersion is the current on-disk state format. Bump it and add a migration in store.
-const StateVersion = 3
+const StateVersion = 4
 
 type State struct {
 	Version   int                  `json:"version"`
@@ -400,6 +651,9 @@ type State struct {
 	// Waiters is the queue, kept so a restart does not drop requests their sessions were told
 	// would be granted.
 	Waiters []*Waiter `json:"waiters,omitempty"`
+	// UncleanedLogs are logs that still hold commands as typed because they could not be
+	// rewritten. Each start tries them again.
+	UncleanedLogs []string `json:"uncleaned_logs,omitempty"`
 	// HotSince and HotRefused carry a hot spell across a restart: when it began, and the
 	// sessions refused work during it, who are told when it has cooled.
 	HotSince   *time.Time `json:"hot_since,omitempty"`

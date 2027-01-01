@@ -57,7 +57,13 @@ func inspectionBasisFor(ctx context.Context, in PerCallInput, accept func([]byte
 		return ""
 	}
 	if shell {
-		if !constraints.ShellReadsOnly(in.Tool, in.Input, in.Cwd) || !inspectionCommandText.MatchString(value) {
+		// A structural observation has already verified the single quoted
+		// cat operand. Normalize separators only for the character check.
+		syntax := value
+		if accept != nil && in.Tool == "exec_command" {
+			syntax = filepath.ToSlash(value)
+		}
+		if !constraints.ShellReadsOnly(in.Tool, in.Input, in.Cwd) || !inspectionCommandText.MatchString(syntax) {
 			return ""
 		}
 		parsed := shellcmd.Parse(value, cwd, "")

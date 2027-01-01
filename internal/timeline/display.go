@@ -137,15 +137,17 @@ var proseNames = map[string]bool{"output": true, trace.ContentMessage: true}
 func cleanProse(s string, limit int) (string, bool) {
 	s, headCut := clipped(s, 4*limit+64)
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
-	s = strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n' || r == '\t' || r == '‌' || r == '‍':
+	if !plainText(s) {
+		s = strings.Map(func(r rune) rune {
+			switch {
+			case r == '\n' || r == '\t' || r == '‌' || r == '‍':
+				return r
+			case unsafeRune(r):
+				return ' '
+			}
 			return r
-		case unsafeRune(r):
-			return ' '
-		}
-		return r
-	}, s)
+		}, s)
+	}
 	lines := strings.Split(s, "\n")
 	out := make([]string, 0, len(lines))
 	blank := false
@@ -169,6 +171,17 @@ func cleanProse(s string, limit int) (string, bool) {
 	}
 	text, tailCut := clipped(strings.TrimRight(strings.Join(out, "\n"), "\n"), limit)
 	return text, headCut || tailCut
+}
+
+// plainText reports text of printable ASCII, tabs and line breaks alone, which
+// is most of what is recorded and holds nothing to replace.
+func plainText(s string) bool {
+	for i := range len(s) {
+		if b := s[i]; (b < ' ' || b > '~') && b != '\n' && b != '\t' {
+			return false
+		}
+	}
+	return true
 }
 
 // cleanLabels keeps only the allowlisted structural labels. A value with any

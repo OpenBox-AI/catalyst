@@ -535,6 +535,9 @@ func openBoxManagedHooks(hooks map[string]any, engine, provider string) bool {
 		}
 		matches := func(value any) bool {
 			cmd, ok := value.(string)
+			if provider == Codex {
+				cmd = strings.TrimSuffix(cmd, devconfig.CodexGateFallback)
+			}
 			return ok && cmd != "" && (cmd == want || cmd == windowsCommand || cmd == rewake || unquoted && cmd == engine+args ||
 				windowsCommand != "" && devconfig.PreviousWindowsCodexHookMatches(cmd, engine, event))
 		}
@@ -574,7 +577,7 @@ func loadCodexEndpoint(orig string) (endpointConfig, error) {
 	var cfg endpointConfig
 	data, err := readOptional(filepath.Join(orig, "config.toml"), 4<<20)
 	if err == nil && data != nil && toml.Unmarshal(data, &cfg) != nil {
-		err = errors.New("invalid Codex endpoint configuration")
+		err = errors.New("Codex’s config.toml has an error, so Codex may not start. Correct the file, then check again")
 	}
 	return cfg, err
 }

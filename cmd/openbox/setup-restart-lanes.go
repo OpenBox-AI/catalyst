@@ -12,6 +12,7 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/laneservice"
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/providers"
 	"github.com/openbox-ai/openbox-shift-left/internal/readindex"
 )
 
@@ -33,6 +34,37 @@ func (a *app) restartDesktopLanes(deadline time.Time) error {
 	return readindex.BeforeMigration(storeHome, func() error {
 		return restartInstalledLanes(runtime.GOOS, bin, a.desktopRestartLanes(), deadline)
 	})
+}
+
+// repairCodexConfig undoes damage an earlier version did to Codex's
+// config.toml, which keeps Codex from starting. The app checks its services
+// on every start, so nobody has to find a button for it. It never fails that
+// check: what cannot be done now is tried again at the next start.
+func (a *app) repairCodexConfig() {
+	path := providers.CodexConfigTOMLPath()
+	if !providers.NeedsCodexOtelRepair(path) {
+		return
+	}
+	home, err := devconfig.Home()
+	if err != nil {
+		return
+	}
+	unlock, err := lockProtection(home)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	// A pause or a removal puts the file back itself.
+	if lifecycle, err := readProtection(home); err != nil || lifecycle != nil {
+		return
+	}
+	// Neither may the file change under a setup that can still be rolled back.
+	if pending, err := setupPending(); err != nil || pending["recovery_required"] == true {
+		return
+	}
+	if _, err := providers.RepairCodexOtel(path); err != nil {
+		fmt.Fprintf(a.stderr, "warning: could not repair Codex's config.toml: %v\n", err)
+	}
 }
 
 func (a *app) desktopRestartLanes() []laneIdentity {

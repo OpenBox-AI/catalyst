@@ -203,6 +203,25 @@ func TestRedact_NoFalsePositives(t *testing.T) {
 	}
 }
 
+// The random name of a Mac account's temporary folder is no secret, and what
+// is under it is still judged.
+func TestRedact_MacTemporaryFolder(t *testing.T) {
+	const folder = "/var/folders/q7/x8k2m4bj1zv9d3nh6wtcfr5p0000gn/T/"
+	d := newSecretDetector()
+	for _, in := range []string{
+		"d=" + folder + `openbox-scratch-501/a189ec95b2c8; mkdir -p "$d"`,
+		"TMPDIR=/private" + folder,
+	} {
+		if out, cats, changed := d.Redact(in); changed {
+			t.Errorf("%q redacted to %q (%v)", in, out, cats)
+		}
+	}
+	tok := "aB3xK9pLmQ7rT2vW8yZ1cD4fG6hJ0nS5uE7iO3q"
+	if out, _, _ := d.Redact("d=" + folder + tok); strings.Contains(out, tok) || !strings.Contains(out, folder) {
+		t.Errorf("a random name under the folder: %q", out)
+	}
+}
+
 // TestRedact_NoOpAndEmpty: empty input and no-secret input return unchanged,
 // nil cats.
 func TestRedact_NoOpAndEmpty(t *testing.T) {
@@ -548,5 +567,53 @@ func TestRedact_AWSSecretShapeNeedsContext(t *testing.T) {
 		if out, _, changed := d.Redact(in); changed {
 			t.Errorf("redacted %q -> %q", in, out)
 		}
+	}
+}
+
+// Code that gets a credential from elsewhere holds none, so it is left as it
+// is. Anything that can hold the value itself is still redacted.
+func TestRedact_AssignmentFromCode(t *testing.T) {
+	r := NewRedactor()
+	for _, code := range []string{
+		"secret = store.cursor_secret(db)",
+		"secret = store.cursor_secret(db)\nfor name, cursor in cases:",
+		`{"command":"secret = store.cursor_secret(db)\nprint(1)"}`,
+		"secret := store.CursorSecret(ctx, db)",
+		"token = next_token(tokens, limit=20)",
+		"password = getpass()",
+		"token = client.auth.login(user).token",
+		"secret = rows.fetch_first(db)[0]",
+		"api_key = os.environ['SERVICE_API_KEY']",
+		`{"command":"api_key = os.environ[\"SERVICE_API_KEY\"]"}`,
+		`token := os.Getenv("SERVICE_TOKEN")`,
+		"const token = process.env.SERVICE_TOKEN;",
+	} {
+		if out, cats, changed := r.RedactText(code); changed {
+			t.Errorf("%q changed to %q (%v)", code, out, cats)
+		}
+	}
+	const value = "hunter2prod9"
+	for _, in := range []string{
+		"password = " + value,
+		`password = "` + value + `"`,
+		"PASSWORD=" + value + "(db)",
+		"password: " + value + "(db)",
+		`password = "` + value + `(db)"`,
+		"password = " + value + "(db)!x",
+		"password = " + value + "(db",
+		`token = authenticate_with("` + value + `")`,
+		`token = os.environ.get("SERVICE_TOKEN", "` + value + `")`,
+		"token = os.environ['" + value + "']",
+	} {
+		if _, cats, changed := r.RedactText(in); !changed {
+			t.Errorf("%q was left as it is", in)
+		} else if !slices.Contains(cats, "secret_assignment") {
+			t.Errorf("%q: categories %v", in, cats)
+		}
+	}
+	// The other detectors still read what the code holds.
+	key := "AKIA" + "IOSFODNN7EXAMPLE"
+	if out, _, _ := r.RedactText("secret = store.load(" + key + ")"); strings.Contains(out, key) {
+		t.Errorf("an access key in an argument survived: %q", out)
 	}
 }

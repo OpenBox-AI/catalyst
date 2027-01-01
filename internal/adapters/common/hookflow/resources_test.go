@@ -15,8 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/approvalsig/approvalsigtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/api"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/lane"
+	"github.com/openbox-ai/openbox-shift-left/internal/resources/model"
+	"github.com/openbox-ai/openbox-shift-left/internal/resources/sysinfo"
+	"github.com/openbox-ai/openbox-shift-left/internal/resources/vaultlane"
 )
 
 // fakeLane answers the resource API the way a test says, and records what
@@ -41,8 +45,13 @@ func (f *fakeLane) asked() []string {
 	return append([]string(nil), f.paths...)
 }
 
-// serveFakeLane serves f on a socket of its own and points the hooks at it.
 func serveFakeLane(t *testing.T, f *fakeLane) {
+	t.Helper()
+	serveLane(t, f)
+}
+
+// serveLane serves f on a socket of its own and points the hooks at it.
+func serveLane(t *testing.T, f lane.Handler) {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "obrh") // a unix socket path must stay short on macOS
 	if err != nil {
@@ -178,15 +187,124 @@ func TestResourceNoteRenewsAndReadsTheInbox(t *testing.T) {
 
 func TestResourceEndTellsTheLane(t *testing.T) {
 	f := &fakeLane{answer: func(path string, req api.Req) (any, error) {
-		if path != "/end" || req.Session != "s9" || req.Reason != "logout" {
+		if path != "/end" && path != "/vault/session_end" || req.Session != "s9" || req.Reason != "logout" {
 			t.Errorf("asked %s %+v", path, req)
 		}
 		return &api.CountResp{}, nil
 	}}
 	serveFakeLane(t, f)
 	ResourceEnd(quietLog, ResourceEvent{Agent: "claude", Session: "s9", Reason: "logout"})
-	if len(f.asked()) != 1 {
-		t.Fatalf("asked %v", f.asked())
+	if got := strings.Join(f.asked(), " "); got != "/vault/session_end /end" {
+		t.Fatalf("asked %s", got)
+	}
+	// A subagent's end leaves the Vault access of the chat that goes on.
+	ResourceEnd(quietLog, ResourceEvent{Agent: "muse", Session: "s9", Reason: "logout", Subagent: true})
+	if got := strings.Join(f.asked(), " "); got != "/vault/session_end /end /end" {
+		t.Fatalf("asked %s", got)
+	}
+}
+
+// A lane that never answers costs the hook one second, and a Vault that never
+// answers leaves the lane its part of it.
+func TestResourceEndKeepsItsBudget(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	ended := make(chan struct{}, 1)
+	serveFakeLane(t, &fakeLane{answer: func(path string, _ api.Req) (any, error) {
+		if path == "/end" {
+			ended <- struct{}{}
+		}
+		<-release
+		return &api.CountResp{}, nil
+	}})
+	start := time.Now()
+	ResourceEnd(quietLog, ResourceEvent{Agent: "claude", Session: "s"})
+	if took := time.Since(start); took > resourceEndBudget+500*time.Millisecond {
+		t.Errorf("the hook waited %s", took)
+	}
+	select {
+	case <-ended:
+	default:
+		t.Error("the lane was not told that the session ended")
+	}
+}
+
+// From the session end hook to the Vault, for each agent: the callers are named
+// from the process table, as for `openbox vault run` in the agent's shell.
+func TestSessionEndHookEndsVaultGrants(t *testing.T) {
+	t.Cleanup(approvalsigtest.Use())
+	app := api.Caller{PID: 1, Agent: "you", Session: "you", Human: true, ViaApp: true, App: "Catalyst.app"}
+	account := model.VaultAccount{Name: "staging", Kind: model.VaultPassword, Username: "test", MaxMinutes: 60}
+	keeper := vaultlane.New(vaultlane.Options{Dir: t.TempDir(), ProxyAddr: "127.0.0.1:0",
+		ProcStartID: func(pid int) (uint64, bool) { return uint64(pid), true },
+		Identify: func(ctx context.Context, path string, peer int, r api.Req) api.Caller {
+			switch path {
+			case "/vault/status", "/vault/offer", "/vault/answer", "/vault/accounts":
+				return app
+			}
+			return vaultlane.IdentifyFromProcs(ctx, path, peer, r)
+		}})
+	t.Cleanup(keeper.Close)
+	serveLane(t, &lane.Mux{
+		Default:  &fakeLane{answer: func(string, api.Req) (any, error) { return &api.CountResp{}, nil }},
+		Prefixes: map[string]lane.Handler{vaultlane.Prefix: keeper},
+	})
+	if err := resourceCall(5*time.Second, "/vault/accounts", api.Req{VaultAccounts: []model.VaultAccount{account}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sysinfo.Procs.Set(nil) })
+	// under makes this process a child of an agent.
+	under := func(agent string, pid int) {
+		sysinfo.Procs.Set(map[int]*sysinfo.Proc{os.Getpid(): {PID: os.Getpid(), PPID: pid}, pid: {PID: pid, Exe: "/opt/bin/" + agent}})
+	}
+	ask := func() (waits string) {
+		t.Helper()
+		err := resourceCall(5*time.Second, "/vault/request", api.Req{Via: "cli", Account: account.Name, Purpose: "test"}, nil)
+		if need := (*api.NeedsApproval)(nil); errors.As(err, &need) {
+			return need.ID
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return ""
+	}
+	approve := func(id string) {
+		t.Helper()
+		target, err := api.OfferFor(5*time.Second, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var shown model.VaultAsk
+		if err := json.Unmarshal(target.Held, &shown); err != nil {
+			t.Fatal(err)
+		}
+		plain, _ := json.Marshal(api.SealedAnswer{Material: map[string]string{"password": "generated-for-this-test"}, VaultAccounts: []model.VaultAccount{account}})
+		sealed, err := target.Seal(plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		yes := true
+		if err := resourceCall(5*time.Second, "/vault/answer", api.Req{ApprovalID: id, Approve: &yes, Sealed: sealed, VaultShown: &shown}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, agent := range []string{"claude", "codex", "muse"} {
+		mine, other := 900001+10*i, 900002+10*i
+		for _, pid := range []int{mine, other} {
+			under(agent, pid)
+			approve(ask())
+		}
+		under(agent, mine)
+		if ask() != "" {
+			t.Errorf("%s: the same chat was asked for again", agent)
+		}
+		ResourceEnd(quietLog, ResourceEvent{Agent: agent, Session: "chat-1", Reason: "clear"})
+		if ask() == "" {
+			t.Errorf("%s: the next chat kept the grant", agent)
+		}
+		under(agent, other)
+		if ask() != "" {
+			t.Errorf("%s: the end reached another process", agent)
+		}
 	}
 }
 

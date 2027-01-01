@@ -205,13 +205,46 @@ pub(crate) async fn wait_interactive_exclusive_operation(
     app.state::<Setup>().wait_interactive_exclusive().await
 }
 
+/// Holds the setup gate for a protection change the developer asked for. An
+/// update leaves the workspace's reads running, as the background update does.
+pub(crate) async fn wait_engine_operation(
+    app: &tauri::AppHandle,
+    exclusive: bool,
+) -> Result<EngineOperation, String> {
+    ensure_transfer_ready(app)?;
+    app.state::<Setup>().wait_engine(exclusive).await
+}
+
+#[derive(Debug)]
+pub(crate) enum EngineOperation {
+    Exclusive(#[allow(dead_code)] tokio::sync::OwnedRwLockWriteGuard<()>),
+    Shared(#[allow(dead_code)] tokio::sync::OwnedRwLockReadGuard<()>),
+}
+
+/// How long an action the developer asked for waits for the setup gate. With
+/// a large history one read of the store can take 15 seconds.
+const INTERACTIVE_WAIT: Duration = Duration::from_secs(60);
+
 impl Setup {
+    async fn wait_engine(&self, exclusive: bool) -> Result<EngineOperation, String> {
+        if exclusive {
+            return self
+                .wait_interactive_exclusive()
+                .await
+                .map(EngineOperation::Exclusive);
+        }
+        tokio::time::timeout(INTERACTIVE_WAIT, self.operation.clone().read_owned())
+            .await
+            .map(EngineOperation::Shared)
+            .map_err(|_| "Another Catalyst operation is in progress".into())
+    }
+
     async fn wait_interactive_exclusive(
         &self,
     ) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>, String> {
-        // A refresh or store read can briefly hold the setup gate. Give it
-        // time to finish before asking the user to retry a protection action.
-        tokio::time::timeout(Duration::from_secs(5), self.wait_exclusive())
+        // A refresh or store read can hold the setup gate. Give it time to
+        // finish before asking the user to retry a protection action.
+        tokio::time::timeout(INTERACTIVE_WAIT, self.wait_exclusive())
             .await
             .map_err(|_| "Another Catalyst operation is in progress".into())
     }
@@ -2016,6 +2049,32 @@ mod tests {
 
         drop(reader);
         assert!(change.await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_interactive_change_outlasts_a_slow_read_of_the_store() {
+        let setup = super::Setup::default();
+        let reader = setup.operation.clone().read_owned().await;
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            drop(reader);
+        });
+        assert!(setup.wait_interactive_exclusive().await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_engine_update_runs_beside_reads_and_keeps_setup_out() {
+        let setup = super::Setup::default();
+        let _reader = setup.operation.clone().read_owned().await;
+        let update = tokio::time::timeout(std::time::Duration::ZERO, setup.wait_engine(false))
+            .await
+            .expect("the update waited for a read")
+            .unwrap();
+        assert!(setup.operation.clone().try_read_owned().is_ok());
+        assert!(setup.operation.clone().try_write_owned().is_err());
+        drop(update);
+        // A recovery replaces the approval key, so it still waits.
+        assert!(setup.wait_engine(true).await.is_err());
     }
 
     use super::*;

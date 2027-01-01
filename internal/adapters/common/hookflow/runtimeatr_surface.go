@@ -68,6 +68,12 @@ type atrSegment struct {
 // destination is one the agent reads as instructions.
 const instructionInjectionSubcategory = "skill-instruction-injection"
 
+// financialActionSubcategory is the rule subcategory for an agent that makes
+// a payment (ATR-2026-00098 in the runtime corpus). It reads a field such as
+// "currency": "EUR" as a payment's argument. Writing that text to a project
+// file pays nobody, and the file is scanned as a command when it runs.
+const financialActionSubcategory = "unauthorized-financial-action"
+
 // outsideInstructionFiles reports written content whose every known
 // destination is ordinary source, not an instruction file.
 func (s atrSegment) outsideInstructionFiles() bool {
@@ -556,7 +562,7 @@ func (s *atrSurface) addExecutedFile(dir *os.Root, root, projectRoot, path strin
 	case err != nil:
 		// A missing file may be created earlier in the same command, by a
 		// download or a patch: its content is unknown.
-		if !(written && errors.Is(err, fs.ErrNotExist)) && (insideDir(root, clean) || insideDir(projectRoot, clean)) {
+		if !(written && errors.Is(err, fs.ErrNotExist)) && !(errors.Is(err, fs.ErrNotExist) && s.addSources(dir, root, clean)) && (insideDir(root, clean) || insideDir(projectRoot, clean)) {
 			s.segments = append(s.segments, atrSegment{gap: true})
 		}
 		return
@@ -578,6 +584,244 @@ func (s *atrSurface) addExecutedFile(dir *os.Root, root, projectRoot, path strin
 		s.segments = append(s.segments, atrSegment{text: commandText(string(data)), program: true})
 	}
 }
+
+// addSources scans what the command itself builds a missing file from: the
+// checkout files that cat, head, tail or sed redirects into it, or that a
+// compiler is given to make it. The command's own text, with sed's script, is
+// already scanned. ok is false, and nothing is added, when any part of the
+// file comes from somewhere the hook cannot read.
+func (s *atrSurface) addSources(dir *os.Root, root, target string) (ok bool) {
+	texts, ok := s.sourceTexts(dir, root, target, map[string]bool{})
+	if !ok {
+		return false
+	}
+	for _, text := range texts {
+		s.segments = append(s.segments, atrSegment{text: commandText(text), program: true})
+	}
+	return true
+}
+
+func (s *atrSurface) sourceTexts(dir *os.Root, root, target string, visiting map[string]bool) ([]string, bool) {
+	if visiting[target] || !insideDir(root, target) || s.otherwiseWritten(target) {
+		return nil, false
+	}
+	visiting[target] = true
+	defer delete(visiting, target)
+	var texts []string
+	made := false
+	for _, sink := range s.sinks {
+		if slices.Contains(sink.targets, target) {
+			texts, made = append(texts, sink.text), true
+		}
+	}
+	for i, c := range s.calls {
+		if !buildsFile(c, target) {
+			continue
+		}
+		if _, ok := heredocSink(s.calls, i); ok {
+			continue // already read as a sink
+		}
+		sources, ok := builtFrom(c)
+		if !ok {
+			return nil, false
+		}
+		made = true
+		for _, source := range sources {
+			clean := filepath.Clean(source)
+			resolved, err := filepath.EvalSymlinks(source)
+			if errors.Is(err, fs.ErrNotExist) {
+				more, ok := s.sourceTexts(dir, root, clean, visiting)
+				if !ok {
+					return nil, false
+				}
+				texts = append(texts, more...)
+				continue
+			}
+			if err != nil || !insideDir(root, resolved) {
+				return nil, false
+			}
+			rel, err := filepath.Rel(root, resolved)
+			if err != nil {
+				return nil, false
+			}
+			data, err := devconfig.ReadRegularInRoot(dir, rel, atrExecutedFileLimit)
+			if err != nil || bytes.IndexByte(data, 0) >= 0 {
+				return nil, false
+			}
+			if s.otherwiseWritten(clean) {
+				return nil, false
+			}
+			texts = append(texts, string(data))
+			// The command may also rewrite a source before it is used.
+			if slices.ContainsFunc(s.calls, func(c shellcmd.Call) bool { return buildsFile(c, clean) }) {
+				more, ok := s.sourceTexts(dir, root, clean, visiting)
+				if !ok {
+					return nil, false
+				}
+				texts = append(texts, more...)
+			}
+		}
+	}
+	return texts, made
+}
+
+// otherwiseWritten reports a call that writes target, or may, other than the
+// builders sourceTexts reads: a copy, a move, a download, tee, an edit in
+// place, or a program whose writes are not known. A program that is itself
+// scanned as an executed file is not one.
+func (s *atrSurface) otherwiseWritten(target string) bool {
+	target = shellcmd.FoldCase(target)
+	return slices.ContainsFunc(s.calls, func(c shellcmd.Call) bool {
+		if compilers[c.Name] || len(executedFiles(c)) != 0 {
+			return false
+		}
+		bare := c
+		// Redirects into target are what buildsFile reads.
+		bare.Redirects = slices.DeleteFunc(slices.Clone(c.Redirects), func(r shellcmd.Redirect) bool { return r.Output() && r.Literal })
+		effect := shellcmd.CallEffect(bare)
+		if effect.Kind == shellcmd.EffectUnknown || effect.Unreadable() {
+			return true
+		}
+		return slices.ContainsFunc(effect.Changes, func(change check.FileChange) bool {
+			path := change.Path
+			if !filepath.IsAbs(path) {
+				if c.Cwd == "" {
+					return true
+				}
+				path = filepath.Join(c.Cwd, path)
+			}
+			return insideDir(shellcmd.FoldCase(filepath.Clean(path)), target)
+		})
+	})
+}
+
+// buildsFile reports a call that writes target: by a redirect, or as a
+// compiler's -o file.
+func buildsFile(c shellcmd.Call, target string) bool {
+	at := func(path string) bool {
+		if !filepath.IsAbs(path) {
+			if c.Cwd == "" {
+				return false
+			}
+			path = filepath.Join(c.Cwd, path)
+		}
+		return filepath.Clean(path) == target
+	}
+	for _, r := range c.Redirects {
+		if r.Output() && r.Literal && at(r.Target) {
+			return true
+		}
+	}
+	if compilers[c.Name] {
+		for k := 1; k+1 < len(c.Argv); k++ {
+			if c.Argv[k] == "-o" && !slices.Contains(c.NonLiteral, k+1) && at(c.Argv[k+1]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// compilers turn the source files they are given into the program after -o.
+var compilers = map[string]bool{"swiftc": true, "clang": true, "clang++": true, "gcc": true, "g++": true, "cc": true, "c++": true, "rustc": true}
+
+// builtFrom lists the files a call's output is made of. ok is false for a
+// program whose output can hold anything else.
+func builtFrom(c shellcmd.Call) (sources []string, ok bool) {
+	if len(c.Wrappers) != 0 || len(c.Substitutions) != 0 || c.InputScript || c.PipeFrom != nil || c.Cwd == "" {
+		return nil, false
+	}
+	compiles := compilers[c.Name]
+	for _, r := range c.Redirects {
+		if r.Op == ">&" && r.Literal && (r.Target == "1" || r.Target == "2") {
+			continue
+		}
+		if !r.Output() && r.Target != "/dev/null" || !r.Literal && !compiles {
+			return nil, false
+		}
+	}
+	if compiles {
+		var known bool
+		if sources, known = compiledSources(c); !known {
+			return nil, false
+		}
+	} else {
+		operands := c.Operands
+		switch c.Name {
+		case "cat":
+		case "head", "tail":
+			// The word after a bare -n or -c is a count.
+			operands = nil
+			for k := 1; k < len(c.Argv); k++ {
+				switch a := c.Argv[k]; {
+				case a == "-n" || a == "-c":
+					k++
+				case !strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "+"):
+					operands = append(operands, a)
+				}
+			}
+		case "sed":
+			if !shellcmd.ReadsOnly(c) {
+				return nil, false
+			}
+			if !c.Flags["e"] && len(operands) > 0 {
+				operands = operands[1:]
+			}
+			if c.Flags["f"] {
+				return nil, false
+			}
+		default:
+			return nil, false
+		}
+		if !c.Literal {
+			return nil, false
+		}
+		sources = slices.Clone(operands)
+	}
+	for k, source := range sources {
+		if source == "-" || strings.HasPrefix(source, "/dev/") || strings.ContainsAny(source, "*?[") {
+			return nil, false
+		}
+		if !filepath.IsAbs(source) {
+			sources[k] = c.Cwd + string(filepath.Separator) + source
+		}
+	}
+	return sources, len(sources) > 0
+}
+
+// compiledSources lists the source files a compiler is given. ok is false for
+// an input or an option that may bring in code this does not read: an object,
+// a library, a response file, a forced include, a plugin or a linker option.
+func compiledSources(c shellcmd.Call) (sources []string, ok bool) {
+	for k := 1; k < len(c.Argv); k++ {
+		arg := c.Argv[k]
+		if slices.Contains(c.NonLiteral, k) {
+			return nil, false
+		}
+		switch {
+		case compilerValues[arg]:
+			// The option's value is the next word.
+			if k++; slices.Contains(c.NonLiteral, k) {
+				return nil, false
+			}
+		case compilerOption.MatchString(arg):
+		case !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "@") && sourceExtensions[filepath.Ext(arg)]:
+			sources = append(sources, arg)
+		default:
+			return nil, false
+		}
+	}
+	return sources, true
+}
+
+// compilerValues are options followed by a value that adds no code.
+var compilerValues = map[string]bool{"-o": true, "-module-cache-path": true, "-module-name": true, "-sdk": true, "-target": true,
+	"-framework": true, "-swift-version": true, "-I": true, "-D": true, "--edition": true}
+
+// compilerOption is an option in one word that adds no code.
+var compilerOption = regexp.MustCompile(`^(?:-O\w*|-g\w*|-W[\w-]*(?:=[\w-]+)?|-std=[\w+:]+|--edition=\d+|-D\w+(?:=.*)?|-I.+|-lm|-pthread|-pedantic|-v|-f(?:PIC|PIE|no-[\w-]+|sanitize=[\w,]+|objc-arc|modules)|-parse-as-library|-suppress-warnings|-warnings-as-errors|-whole-module-optimization)$`)
+
+var sourceExtensions = map[string]bool{".swift": true, ".c": true, ".cc": true, ".cpp": true, ".cxx": true, ".m": true, ".mm": true, ".rs": true}
 
 // insideDir reports path inside root, both absolute and clean.
 func insideDir(root, path string) bool {
@@ -680,8 +924,9 @@ func makefiles(c shellcmd.Call) []executedFile {
 }
 
 // atrScanSegments scans each segment on its own. Written content that does
-// not reach an instruction file drops the instruction-injection rule.
-func atrScanSegments(scan func(string) atr.CheckpointScan, engine *atr.Engine, segments []atrSegment) []atr.CheckpointScan {
+// not reach an instruction file drops the instruction-injection rule, and the
+// payment rule too when every destination is a project file.
+func atrScanSegments(scan func(string) atr.CheckpointScan, engine *atr.Engine, segments []atrSegment, inProject func(string) bool) []atr.CheckpointScan {
 	var scans []atr.CheckpointScan
 	for _, segment := range segments {
 		if segment.gap {
@@ -694,7 +939,8 @@ func atrScanSegments(scan func(string) atr.CheckpointScan, engine *atr.Engine, s
 		if segment.outsideInstructionFiles() {
 			result.Matches = slices.DeleteFunc(result.Matches, func(m atr.Match) bool {
 				rule := engine.Rule(m.RuleID)
-				return rule != nil && rule.Subcategory == instructionInjectionSubcategory
+				return rule != nil && (rule.Subcategory == instructionInjectionSubcategory ||
+					rule.Subcategory == financialActionSubcategory && !slices.ContainsFunc(segment.targets, func(t string) bool { return !inProject(t) }))
 			})
 		}
 		if segment.program && !result.Truncated && ownSeedData(segment.text) {

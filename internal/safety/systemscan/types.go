@@ -3,6 +3,7 @@ package systemscan
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/provider"
@@ -59,8 +60,11 @@ type ArtifactDescriptor struct {
 	Kind               ArtifactKind
 	SkillRoot          bool
 	Evidence           bool
-	Parse              func([]byte) ([]Projection, error)
-	OwnsHook           func(string) bool
+	// Shared marks another agent's own location, which this one reads as well: it
+	// says nothing about whether this agent is installed, and is read only when it is.
+	Shared   bool
+	Parse    func([]byte) ([]Projection, error)
+	OwnsHook func(string) bool
 }
 
 // Projection is private input to evaluation. Gap contains a fixed reason code
@@ -139,6 +143,13 @@ type Skip struct {
 	Detail string     `json:"detail,omitempty"`
 }
 
+// Uncovered is a surface the scan never reads, whatever is on this device. It
+// says what a complete scan does not claim; it is not something that was missed.
+type Uncovered struct {
+	Provider provider.Name `json:"provider"`
+	Surface  string        `json:"surface"`
+}
+
 // Evidence is a representative match, never a complete source file.
 type Evidence struct {
 	Excerpt   string `json:"excerpt,omitempty"`
@@ -210,20 +221,41 @@ type CheckerAdvice struct {
 type Result struct {
 	// Run orders this device's scans by when they started, so a reader can tell
 	// the newer of two results that share a scanned_at, in Unix microseconds. Omitted by a CLI that does not number runs.
-	Run           uint64          `json:"run,omitempty"`
-	Outcome       string          `json:"outcome"`
-	ScannedAt     time.Time       `json:"scanned_at"`
-	Corpus        Corpus          `json:"corpus"`
-	Scope         Scope           `json:"scope"`
-	Providers     []ProviderState `json:"providers"`
-	Summary       Summary         `json:"summary"`
-	Findings      []Finding       `json:"findings"`
-	Skips         []Skip          `json:"skips"`
-	CheckerAdvice []CheckerAdvice `json:"checker_advice,omitempty"`
+	Run       uint64          `json:"run,omitempty"`
+	Outcome   string          `json:"outcome"`
+	ScannedAt time.Time       `json:"scanned_at"`
+	Corpus    Corpus          `json:"corpus"`
+	Scope     Scope           `json:"scope"`
+	Providers []ProviderState `json:"providers"`
+	Summary   Summary         `json:"summary"`
+	Findings  []Finding       `json:"findings"`
+	Skips     []Skip          `json:"skips"`
+	// NotCovered lists the fixed limits of the scan for each agent found.
+	NotCovered []Uncovered `json:"not_covered"`
+	// IncompleteKinds are the kinds of artifact that something was skipped,
+	// shortened or left unevaluated in. An omission that can touch any kind lists them all.
+	IncompleteKinds []ArtifactKind  `json:"incomplete_kinds"`
+	CheckerAdvice   []CheckerAdvice `json:"checker_advice,omitempty"`
+}
+
+// incomplete records that something of a kind was left out; "" is every kind.
+func (r *Result) incomplete(kind ArtifactKind) {
+	kinds := []ArtifactKind{kind}
+	if kind == "" {
+		kinds = []ArtifactKind{HookCommand, Instruction, MCPLaunchCommand, MCPToolDefinition, ProjectSource, Skill}
+	}
+	for _, k := range kinds {
+		if i, found := slices.BinarySearch(r.IncompleteKinds, k); !found {
+			r.IncompleteKinds = slices.Insert(r.IncompleteKinds, i, k)
+		}
+	}
 }
 
 func (r *Result) setOutcome() {
 	s := r.Summary
+	if s.FindingsOmitted+s.UnknownSeverities+r.Scope.RootsOmitted > 0 || r.Scope.Regexp2Exhausted {
+		r.incomplete("")
+	}
 	r.Outcome, r.Scope.Coverage = "complete", "none"
 	if s.Scanned > 0 {
 		r.Scope.Coverage = "complete"

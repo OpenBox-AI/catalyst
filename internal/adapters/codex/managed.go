@@ -205,7 +205,40 @@ func managedCodexCommand(engine, event string) string {
 	if cmd, windows := devconfig.WindowsCodexHookCommand(engine, event); windows {
 		return cmd
 	}
-	return `"` + engine + `" hook codex ` + ManagedHookArg + " " + event
+	cmd := `"` + engine + `" hook codex ` + ManagedHookArg + " " + event
+	if HookName(event).Gated() {
+		cmd += devconfig.CodexGateFallback
+	}
+	return cmd
+}
+
+// ManagedRequirementsOutdated reports a gated handler this installer wrote on
+// macOS or Linux before it added CodexGateFallback. The handler still governs,
+// so it counts as installed, but setup rewrites it. The unquoted spelling comes
+// from the fleet template: IT owns that file and updates it.
+func ManagedRequirementsOutdated(doc []byte) bool {
+	parsed, err := parseRequirements(doc)
+	if err != nil {
+		return false
+	}
+	hooks, _ := parsed["hooks"].(map[string]any)
+	for ev := range gatedHooks {
+		groups, _ := hooks[string(ev)].([]any)
+		for _, g := range groups {
+			group, _ := g.(map[string]any)
+			handlers, _ := group["hooks"].([]any)
+			for _, h := range handlers {
+				handler, _ := h.(map[string]any)
+				cmd := managedHandlerCommand(handler)
+				engine, rest, ok := managedEngineToken(cmd)
+				if ok && rest == "hook codex "+ManagedHookArg+" "+string(ev) && strings.HasPrefix(cmd, `"/`) &&
+					cmd != managedCodexCommand(engine, string(ev)) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // Read the installed engine so setup can verify its target during an upgrade.
@@ -215,7 +248,7 @@ func managedEngineToken(cmd string) (engine, rest string, ok bool) {
 	if strings.Contains(cmd, "\n") || len(cmd) > 2 && cmd[0] != '"' && cmd[2] == '"' {
 		return devconfig.SplitWindowsCodexHookCommand(cmd)
 	}
-	return stripEngineToken(cmd)
+	return stripEngineToken(strings.TrimSuffix(cmd, devconfig.CodexGateFallback))
 }
 
 // stripManagedBlock removes the lines from the begin marker to the end marker

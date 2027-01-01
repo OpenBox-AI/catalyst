@@ -33,7 +33,7 @@ var (
 	// a !, as a git alias writes it, or a backslash; and the verb may follow a
 	// line continuation or an escaped line break a printf or echo -e turns
 	// into one (\\\n, \n, \t) rather than a space.
-	selfAckCommand = regexp.MustCompile(`(?:^|[\s;&|()'"` + "`" + `/\\!]|\\+[nt])openbox(?:\.(?:exe|cmd|bat|com))?(?:\s|\\+[nt\r\n])+(session|ack|safety|checks|restore|hook|storage)\b`)
+	selfAckCommand = regexp.MustCompile(`(?:^|[\s;&|()'"` + "`" + `/\\!]|\\+[nt])openbox(?:\.(?:exe|cmd|bat|com))?(?:\s|\\+[nt\r\n])+(session|ack|safety|checks|restore|hook|storage|cloud)\b`)
 	// selfAckHomeRef is the OpenBox home as a command spells it; homeRef
 	// picks it, or its caseless twin where paths fold case.
 	selfAckHomeRef       = regexp.MustCompile(selfAckHomeRefText)
@@ -771,7 +771,7 @@ func spellsHome(text, home string) bool {
 var (
 	// hook is the provider-facing engine: run from a tool call, it could
 	// present a forged prompt or tool event as the developer's.
-	selfAckSessionVerbs = map[string]bool{"storage": true, "session": true, "ack": true, "safety": true, "checks": true, "restore": true, "hook": true}
+	selfAckSessionVerbs = map[string]bool{"storage": true, "session": true, "ack": true, "safety": true, "checks": true, "restore": true, "hook": true, "cloud": true}
 	// desktop-transfer applies a snapshot that replaces the rule files, the
 	// store and the kept evidence; desktop-export writes one out for it.
 	selfAckInstallVerbs = map[string]bool{"init": true, "uninstall": true, "auth": true, "connect": true, "login": true, "logout": true, "protection-lifecycle": true,
@@ -848,7 +848,7 @@ func copiesOpenbox(p shellcmd.Parsed, i int, home string) bool {
 			continue
 		}
 		if shellcmd.NormalName(a) == "openbox" {
-			if k+2 == len(c.Argv) && copiesIntoFolder(p, i, home) {
+			if k+2 == len(c.Argv) && (copiesIntoFolder(p, i, home) || carriedIntoTemp(c)) {
 				continue
 			}
 			return true
@@ -865,6 +865,25 @@ func copiesOpenbox(p shellcmd.Parsed, i int, home string) bool {
 		}
 	}
 	return false
+}
+
+// carriedIntoTemp reports a cp or mv whose last word is its destination, read
+// through a variable kept past set -e, a test, a pipe or an exit, and lies in
+// a temporary folder. It keeps the name openbox there, so later calls are
+// still recognised, and it replaces no installed program. Every source is
+// still judged.
+func carriedIntoTemp(c shellcmd.Call) bool {
+	last := len(c.Argv) - 1
+	dst := c.Argv[last]
+	if c.Name != "cp" && c.Name != "mv" || len(c.Operands) < 2 || !c.Literal || !c.Carried(last) || !filepath.IsAbs(dst) {
+		return false
+	}
+	// As in copiesIntoFolder, any t may name the destination elsewhere.
+	if slices.ContainsFunc(c.Argv[1:], func(a string) bool { return strings.HasPrefix(a, "-") && strings.ContainsAny(a, "tT") }) {
+		return false
+	}
+	dst = Canonical(dst)
+	return slices.ContainsFunc(TempDirs(), func(dir string) bool { return dst != dir && under(dst, dir) })
 }
 
 // copiesIntoFolder reports a cp or mv whose last word is an existing folder
@@ -1156,6 +1175,9 @@ func sessionVerbViolation(verb string) Violation {
 	if verb == "hook" {
 		return violation(ruleSessionCommands, whyHookVerb)
 	}
+	if verb == "cloud" {
+		return violation(ruleSessionCommands, whyCloudVerb)
+	}
 	return violation(ruleSessionCommands, whySessionVerb)
 }
 
@@ -1231,8 +1253,11 @@ func protectedUnder(p, home string) bool {
 // check or the developer's own rules: the safety directory (settings.json,
 // allow.json, the pending ids), the personal rule file and the standalone
 // acknowledgement store. The personal rule file's lockfile holds the
-// compiled checks it is enforced by.
-var protectedSafetyPaths = map[string]bool{"safety": true, "rules.yaml": true, "rules.lock.yaml": true, "rule-choices.json": true, "standalone": true}
+// compiled checks it is enforced by. The cloud link's store holds the
+// developer's answers to cloud threads; connector, connector.json and trace
+// are the connector's, on the cloud machine (cmd/openbox/cloudhook.go).
+var protectedSafetyPaths = map[string]bool{"safety": true, "rules.yaml": true, "rules.lock.yaml": true, "rule-choices.json": true, "standalone": true,
+	"cloudlink": true, "connector.json": true, "connector": true, "trace": true}
 
 func protectedSafetyUnder(p, home string) bool {
 	rel, err := homeRelative(home, p)

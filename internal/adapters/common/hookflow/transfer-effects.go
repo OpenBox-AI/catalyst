@@ -53,7 +53,7 @@ func (e *CatalystActionEvaluation) restrictedCopy(ctx context.Context, in PerCal
 		if ctx.Err() != nil {
 			return ""
 		}
-		t, ok := placeTarget(root, full, false)
+		t, ok := explicitTarget(root, full, false)
 		if !ok || t.id != "file" {
 			return ""
 		}

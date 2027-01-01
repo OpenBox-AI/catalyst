@@ -215,8 +215,8 @@ func TestStandaloneVerdictWithoutAMatchingRule(t *testing.T) {
 			armEgressTripwire(t)
 			cwd := tc.checkout(t)
 			edit := map[string]string{"file_path": filepath.Join(cwd, "src", "x.txt"), "old_string": "a", "new_string": "b"}
-			if out := runHookOut(t, "PreToolUse", preToolPayload("standalone-verdict", cwd, "Edit", "toolu_v", edit)); !conformance.ContextOnlyToolAllow(out) {
-				t.Fatalf("PreToolUse answered %q, want an allow", out)
+			if out := runHookOut(t, "PreToolUse", preToolPayload("standalone-verdict", cwd, "Edit", "toolu_v", edit)); out != "" {
+				t.Fatalf("PreToolUse answered %q, want no text", out)
 			}
 			raw, err := hookflow.ReadSegments(os.Getenv(devconfig.EnvEnforcementFile))
 			if err != nil {

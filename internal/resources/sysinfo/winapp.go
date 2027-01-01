@@ -146,8 +146,9 @@ func windowedProgram(file string) bool {
 	return false
 }
 
-// winDesktop is the Catalyst app's program.
-const winDesktop = "openbox-desktop.exe"
+// winDesktop is the Catalyst app's program, in lower case. The Rune package
+// names its own (runeapp.go).
+var winDesktop = "openbox-desktop.exe"
 
 // windowsAppCaller reports whether a caller is the Catalyst app: the openbox.exe that is installed
 // beside the app and that the app itself started, with no agent anywhere above them. programs is

@@ -198,10 +198,13 @@ func TestInstallRequiresAgentID(t *testing.T) {
 // exact shape ManagedRequirementsInstalled and the ownership parse read back.
 func TestManagedCodexCommandShape(t *testing.T) {
 	got := managedCodexCommand("/opt/open box/openbox", "PreToolUse")
-	if want := `"/opt/open box/openbox" hook codex --managed PreToolUse`; got != want {
+	if want := `"/opt/open box/openbox" hook codex --managed PreToolUse` + devconfig.CodexGateFallback; got != want {
 		t.Errorf("managed command = %q, want %q", got, want)
 	}
-	if _, rest, ok := stripEngineToken(got); !ok || !ownedInvocation.MatchString(rest) {
+	if ungated := managedCodexCommand("/opt/openbox", "PostToolUse"); ungated != `"/opt/openbox" hook codex --managed PostToolUse` {
+		t.Errorf("an ungated hook changed: %q", ungated)
+	}
+	if _, rest, ok := managedEngineToken(got); !ok || !ownedInvocation.MatchString(rest) {
 		t.Errorf("the managed command is not read back as OpenBox's: rest %q ok %v", rest, ok)
 	}
 }

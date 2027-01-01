@@ -350,11 +350,20 @@ func scanDepth(ctx context.Context, c Call, depth int) ([]decision.Finding, erro
 		}
 		if set.owner[r.ID] != "" {
 			structural[r.ID] = packRules[r.ID](parsed)
+			if r.ID == loginKeyRule && !structural[r.ID] {
+				// The facts leave ~ unread in a command with several steps.
+				if twin, ok := facts.SSHFolderTwin(c.Command, input.ActiveHome); ok {
+					named := input
+					named.Command = twin
+					structural[r.ID] = facts.AddsLoginKey(facts.Analyze(named))
+				}
+			}
 			// One open question stands for the whole pack.
 			owner := set.owner[r.ID]
 			open := func() bool {
 				if unread(parsed) {
-					return packHints[owner].MatchString(c.Command)
+					hint := packHints[owner]
+					return hint != nil && hint.MatchString(c.Command)
 				}
 				ask := packQuestions[r.ID]
 				return ask != nil && ask(parsed)

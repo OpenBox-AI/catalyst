@@ -212,8 +212,9 @@ func (q *LaneQueue) Dropped() uint64 { return atomic.LoadUint64(&q.dropped) }
 // already relies on, never a resend. Deliberately NOT added to Dropped():
 // unlike DeliverPool's own abandoned delivery (which really is lost), this
 // record survives on disk and will be counted -- exactly once, by whichever
-// drainer reclaims it -- so counting it here too would double it. Safe to
-// call once; a later call is a no-op returning 0.
+// drainer reclaims it -- so counting it here too would double it. A later
+// call starts nothing either and waits, up to its own ctx, for what an
+// earlier one left running.
 //
 // Setting closed happens under the SAME q.mu a concurrent Kick's own
 // wg.Add(1) is inside (see Kick's own doc): by the time this unlocks, every
@@ -222,10 +223,6 @@ func (q *LaneQueue) Dropped() uint64 { return atomic.LoadUint64(&q.dropped) }
 // below can never race a wg.Add it has not already accounted for.
 func (q *LaneQueue) Close(ctx context.Context) (abandoned int) {
 	q.mu.Lock()
-	if q.closed {
-		q.mu.Unlock()
-		return 0
-	}
 	q.closed = true
 	q.mu.Unlock()
 

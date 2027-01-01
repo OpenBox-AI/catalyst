@@ -76,6 +76,17 @@ func codexManagedHook(engine, event string) string {
 	return fmt.Sprintf("[features]\nhooks = true\n[[hooks.%s]]\n[[hooks.%s.hooks]]\ntype = \"command\"\ncommand = %q\n", event, event, `"`+engine+`" hook codex --managed `+event)
 }
 
+func TestCodexModelCheckRecognizesTheGateFallback(t *testing.T) {
+	const engine = "/managed/openbox"
+	current := func() bool { return true }
+	for suffix, ok := range map[string]bool{devconfig.CodexGateFallback: true, devconfig.CodexGateFallback + " ; other": false, " || other": false} {
+		doc := strings.Replace(codexManagedHook(engine, "PreToolUse"), "PreToolUse\"\n", "PreToolUse"+strings.Trim(fmt.Sprintf("%q", suffix), `"`)+"\"\n", 1)
+		if err := validateCodexHookPolicy([]byte(doc), engine, current); (err == nil) != ok {
+			t.Errorf("%q: %v", suffix, err)
+		}
+	}
+}
+
 func TestWindowsCodexModelCheckRecognizesTheInstalledHook(t *testing.T) {
 	const engine = `C:\Program Files\OpenBox\openbox.exe`
 	command, ok := devconfig.WindowsCodexHookCommand(engine, "SessionStart")

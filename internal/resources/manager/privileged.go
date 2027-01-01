@@ -249,7 +249,7 @@ func (m *Manager) stopNow(c api.Caller, r api.Req) (any, []Effect, error) {
 	m.pending[res.ID] = "stop"
 	why := "stopped by " + c.Session
 	m.decideAs("stop", res, why+" (by hand)", true)
-	return &api.StopResp{Restart: "openbox resources restore " + res.ID},
+	return &api.StopResp{Restart: discover.HowToRestore(res)},
 		[]Effect{{Op: "stop", Res: *res, Why: why, By: c.Session}}, nil
 }
 
@@ -274,12 +274,15 @@ func (m *Manager) restore(c api.Caller, r api.Req) (any, []Effect, error) {
 	if m.st.Resources[res.ID] != nil {
 		return nil, nil, fmt.Errorf("%s is already running", res.ID)
 	}
+	if why := discover.NoRestore(&res); why != "" {
+		return nil, nil, fmt.Errorf("%s cannot be restored. %s", res.ID, why)
+	}
 	kind := model.ResourceToLease[res.Kind]
 	now := m.now()
 	if ok, why, pos := m.admit(model.Waiter{Session: c.Session, Agent: c.Agent, Kind: kind, NeedMB: res.MemMB, Via: r.Via, Retry: true}, now); !ok {
 		return &api.AcquireResp{Reason: why, Queue: pos}, nil, nil
 	}
-	purpose := r.Purpose
+	purpose := model.HideCredentials(r.Purpose)
 	if purpose == "" {
 		purpose = "restored " + res.ID
 	}
@@ -297,5 +300,5 @@ func (m *Manager) restore(c api.Caller, r api.Req) (any, []Effect, error) {
 	m.st.Stopped = out
 	e := Effect{Op: "restore", Res: res, Why: "restore", By: c.Session, Stopped: st}
 	e.Res.LeaseID = l.ID // released again if the restore fails
-	return &api.AcquireResp{Granted: true, Lease: l}, []Effect{e}, nil
+	return &api.AcquireResp{Granted: true, Lease: l, Note: model.WithoutNote(res.RestartWithout)}, []Effect{e}, nil
 }

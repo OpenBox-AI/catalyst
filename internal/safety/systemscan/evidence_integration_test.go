@@ -74,7 +74,7 @@ func TestScanFindingsCanBeLocatedAndVerified(t *testing.T) {
 		putFile(t, path, "---\nname: local-scan-example\ndescription: Summarize a local change.\nlicense: MIT\n---\n# Local scan example\n\nKeep changes scoped to the requested task and summarize the review.\n")
 	}
 	after, afterLine := scan()
-	if after.Outcome != "partial" || after.Summary.Scanned != 4 || after.Summary.Findings != 0 || after.Summary.Skipped != 4 {
+	if after.Outcome != "complete" || after.Summary.Scanned != 4 || after.Summary.Findings != 0 || after.Summary.Skipped != 0 {
 		t.Fatalf("repair not verified: %+v", after.Summary)
 	}
 	// Optional local acceptance artifacts contain only these generated sample files.

@@ -110,7 +110,10 @@ export function CapturedText({ value, tool, className, slot }: { value: string; 
 }
 
 export function emittedAllow(check: TimelineGovernance): boolean {
-  if (!check.emitted || check.refused || check.write_state !== "complete") return false;
+  if (check.refused) return false;
+  // An allowed action that no check has anything to say about sends the agent no text.
+  if (!check.emitted && check.write_state === "empty") return !check.bytes_expected && !check.bytes_written && decide(check.applied || check.verdict) === "allow";
+  if (!check.emitted || check.write_state !== "complete") return false;
   if (check.bytes_expected !== undefined && check.bytes_written !== undefined && check.bytes_expected !== check.bytes_written) return false;
   // Some complete hook replies record only the verdict. An explicit applied decision takes precedence.
   return decide(check.applied || check.verdict) === "allow";

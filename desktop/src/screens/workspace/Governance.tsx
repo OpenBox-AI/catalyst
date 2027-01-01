@@ -126,7 +126,7 @@ function GoalAndRules({ doc, readOnly, checks, refresh, open }: { doc: SessionDo
         <div className="grid grid-cols-3 gap-2">
           <Count n={counts.allowed} label="Allowed" tone="bg-tint-success text-tint-success-foreground" />
           <Count n={counts.warned} label="Warned" tone="bg-tint-warning text-tint-warning-foreground" />
-          <Count n={counts.stopped} label="Stopped" tone="bg-tint-error text-tint-error-foreground" />
+          <Count n={counts.stopped} label="Stopped" tone="bg-tint-error text-badge-error-fg" />
         </div>
         {checks.data!.more && <p className="text-xs text-muted-foreground">From the latest {checks.data!.items.length} actions.</p>}
       </> : <p className="text-xs text-muted-foreground">{checks.failed ? "Couldn’t load this chat’s checks." : "Checking timeline…"}</p>}

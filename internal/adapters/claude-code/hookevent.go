@@ -305,6 +305,17 @@ type HookEvent struct {
 	ElicitationContent json.RawMessage `json:"content"`
 }
 
+// UnmarshalJSON reads a hook payload, with a Monitor command as the Bash call
+// it is (hookflow.MonitorAsBash), once, for every check and record.
+func (e *HookEvent) UnmarshalJSON(raw []byte) error {
+	type plain HookEvent
+	if err := json.Unmarshal(raw, (*plain)(e)); err != nil {
+		return err
+	}
+	e.ToolName, e.ToolInput = hookflow.MonitorAsBash(e.ToolName, e.ToolInput)
+	return nil
+}
+
 const maxHookPayload = hookflow.MaxHookPayload // 32 MiB
 
 // ParseHookEvent decodes a Claude Code hook payload from r over a bounded

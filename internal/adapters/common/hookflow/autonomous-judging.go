@@ -60,12 +60,12 @@ func autonomousLocalGate(ctx context.Context, stdout io.Writer, logger *log.Logg
 	if bad, violation := constraints.ProtectedChange(protected, home); bad {
 		return deny(selfProtectionText(tool, violation))
 	}
-	if len(protected) > 0 {
+	if effect.CanChangeFiles() {
 		state, err := constraints.Load(scope)
 		if err != nil || state.Recovery != nil {
 			return deny(localGateFailedText)
 		}
-		if findings := constraints.CheckProtection(state, protected); len(findings) > 0 {
+		if findings := effect.CheckProtection(state); len(findings) > 0 {
 			return deny(constraints.ProtectionDenyText(findings))
 		}
 	}
@@ -151,7 +151,7 @@ func autonomousPerCallGate(ctx context.Context, stdout io.Writer, logger *log.Lo
 	attempt := constraints.NewAttempt(in.Tool, in.Input, in.Cwd, in.ToolUseID)
 	effect := classifyCall(in.Scope, in.Cwd, in.Tool, in.Input)
 	effect.Changes = f.call.Changes
-	if findings := constraints.CheckProtection(s, effect.ProtectionChanges()); len(findings) > 0 {
+	if findings := effect.CheckProtection(s); len(findings) > 0 {
 		return deny(constraints.ProtectionDenyText(findings))
 	}
 	if reason := f.operationHold(); reason != "" {

@@ -5,7 +5,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -27,7 +26,7 @@ var (
 // preview text, mixed instructions and unrecognized operations retain their
 // usual review. A local finding uses the rule's existing action and authority.
 func (e *CatalystActionEvaluation) checkExplicitEffect(ctx context.Context, in PerCallInput, f perCallFrame, rule constraints.ActiveRule, classes *catalystClasses, inspection string) bool {
-	if rule.Source != constraints.SourceSession || !e.describe || rule.Probation() || rule.Selector != nil || in.Activity.ContentPrivate || runtime.GOOS == "windows" ||
+	if rule.Source != constraints.SourceSession || !e.describe || rule.Probation() || rule.Selector != nil || in.Activity.ContentPrivate ||
 		f.native != nil || f.external != nil || f.commandGap || classes.evidence == nil ||
 		classes.evidence.Coverage != "complete" {
 		return false
@@ -45,19 +44,19 @@ func (e *CatalystActionEvaluation) checkExplicitEffect(ctx context.Context, in P
 	if d.privacyOverlap {
 		return false
 	}
-	if m := singleFileInstruction.FindStringSubmatch(text); m != nil && (m[1] == "") != (m[3] == "") {
+	if m := singleFileInstruction.FindStringSubmatch(filepath.ToSlash(text)); m != nil && (m[1] == "") != (m[3] == "") {
 		name := m[2]
 		if !unambiguousToolInput(in.Input) || !filepath.IsLocal(name) || path.Clean(name) != name || strings.Contains(name, "\\") {
 			return false
 		}
-		s, ok := readScopeFacts(in, f, inspection)
+		s, ok := explicitScopeFacts(in, f, inspection)
 		// A multi-command pipeline may create a directory as preparation
 		// for its one file write. Do not treat that as a second file.
 		if !ok || !s.changesKnown || len(s.changes) == 0 || s.shell != nil && (len(s.shell.Calls) != 1 ||
 			s.shell.Calls[0].Name == "mkdir" || s.shell.Calls[0].Name == "rmdir") {
 			return false
 		}
-		id, dir, ok := fileIdentity(f.call.Root, filepath.FromSlash(name))
+		id, dir, ok := explicitFileIdentity(f.call.Root, filepath.FromSlash(name))
 		if !ok || dir {
 			return false
 		}
@@ -75,9 +74,9 @@ func (e *CatalystActionEvaluation) checkExplicitEffect(ctx context.Context, in P
 		if !outside && (removed || !s.onlyLocalFiles(f.call.Root, classes.evidence) || classes.runStateWrite(f) != "") {
 			return false
 		}
-		e.facts = append(e.facts, scopeFileFact(f.call.Root, scopeTarget{rel: name, id: id}))
+		e.facts = append(e.facts, explicitFileFact(f.call.Root, scopeTarget{rel: name, id: id}))
 		for _, target := range s.changes {
-			e.facts = append(e.facts, scopeFileFact(f.call.Root, target))
+			e.facts = append(e.facts, explicitFileFact(f.call.Root, target))
 		}
 		if outside {
 			e.judgedFinding(rule, "local", judgedViolating, "The action changes a path outside the only file allowed by this instruction.", actionFile(f))
@@ -229,7 +228,7 @@ var fileStatusWords = regexp.MustCompile(`(?i)\b(?:(?:existing|new|old) |(?:crea
 
 func (e *CatalystActionEvaluation) ruleContext(ctx context.Context, in PerCallInput, f perCallFrame, rule constraints.ActiveRule, d *RuntimeATRDecision) string {
 	if rule.Source != constraints.SourceSession || rule.Probation() || rule.Selector != nil || !e.describe || in.Activity.ContentPrivate ||
-		runtime.GOOS == "windows" || d == nil || d.privacyOverlap || d.Coverage != "complete" || d.reading == nil || f.commandGap || f.native != nil || f.external != nil {
+		d == nil || d.privacyOverlap || d.Coverage != "complete" || d.reading == nil || f.commandGap || f.native != nil || f.external != nil {
 		return ""
 	}
 	if ctx.Err() != nil {
@@ -262,12 +261,12 @@ func (e *CatalystActionEvaluation) ruleContext(ctx context.Context, in PerCallIn
 	if !fileStatusWords.MatchString(rule.Text) || !nativeFileChange(in, f) || !unambiguousToolInput(in.Input) {
 		return ""
 	}
-	s, ok := readScopeFacts(in, f, "")
+	s, ok := explicitScopeFacts(in, f, "")
 	if !ok || len(s.changes) != 1 || s.changes[0].delete || !s.onlyLocalFiles(f.call.Root, d) {
 		return ""
 	}
 	t := s.changes[0]
-	e.facts = append(e.facts, scopeFileFact(f.call.Root, t))
+	e.facts = append(e.facts, explicitFileFact(f.call.Root, t))
 	if t.id == "" {
 		return "The target is a new file. No existing file is being edited."
 	}

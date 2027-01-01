@@ -154,6 +154,7 @@ pub fn cached_read(args: &[String], stdin: Option<&str>) -> Option<CachedRead> {
     let (kind, cap, takes_stdin) = match argv.as_slice() {
         ["session", "list"]
         | ["session", "list", "--all"]
+        | ["session", "list", "--workspace-view", "all", "--all"]
         | ["session", "list", "--state", "needs-you" | "on-track" | "released"] => {
             ("session_list", DECODED_CAP, false)
         }
@@ -598,7 +599,7 @@ mod tests {
     fn every_fixture_document_reads_byte_for_byte() {
         let m = manifest();
         assert_eq!(m.read_contract, READ_CONTRACT);
-        assert_eq!(m.documents.len(), 8);
+        assert_eq!(m.documents.len(), 9);
         let copy = fixture_copy();
         let now = at(heartbeat_ns(&copy.db) + 1_000_000_000);
         let reader = StoreReader::new(Some(copy.db.clone()));
@@ -622,7 +623,7 @@ mod tests {
                 StoreRead::Fallback { reason } => panic!("{}: fell back: {reason:?}", doc.file),
             }
         }
-        assert_eq!(reader.diagnostics().direct, 8);
+        assert_eq!(reader.diagnostics().direct, 9);
     }
 
     #[test]
@@ -671,6 +672,7 @@ mod tests {
                 "2026-11-20T00:00:00Z",
             ],
             vec!["session", "list", "--state", "all"],
+            vec!["session", "list", "--workspace-view", "chats", "--all"],
             vec!["session", "show", "--session-ref", r.as_str()],
             vec!["timeline", "--session-ref", r.as_str()],
             vec!["timeline", "--session-ref", r.as_str(), "--raw"],

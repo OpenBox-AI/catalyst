@@ -258,7 +258,7 @@ func changedCheckout(changes []constraints.FileChange) (root string, placed bool
 //
 // A change whose path cannot be resolved (a command that does not parse, a
 // write to a variable, git apply of its input) is placed in the directories
-// the action runs in (runDirs, from constraints.RunDirs), so the rules of that
+// the action runs in (runDirs, from constraints.WriteDirs), so the rules of that
 // checkout still apply to it. With no run directories it cannot be placed.
 func ruleTargetCheckout(changes []constraints.FileChange, directory string, runDirs []string) (root string, err error) {
 	var sawTarget bool
@@ -556,7 +556,7 @@ func (o *OrgGate) actionSource(fs localcore.FileSource, changes []constraints.Fi
 		}
 		return o.sourceForTarget(fs, root)
 	}
-	dirs, _ := constraints.RunDirs(tool, input, cwd)
+	dirs, _ := constraints.WriteDirs(tool, input, cwd)
 	for i, d := range dirs {
 		dirs[i] = constraints.Canonical(d)
 	}

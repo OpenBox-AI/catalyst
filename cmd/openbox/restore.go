@@ -224,7 +224,7 @@ func restoreList(home string, asJSON bool, stdout, stderr io.Writer) int {
 		return exitOK
 	}
 	if len(all) == 0 {
-		fmt.Fprintln(stdout, "No snapshots. OpenBox saves one before a local destructive git command.")
+		fmt.Fprintln(stdout, "No snapshots. OpenBox saves one before a command deletes files or discards changes in a Git project.")
 		return exitOK
 	}
 	userHome, _ := os.UserHomeDir()

@@ -36,6 +36,13 @@ func (d *DB) projectSnapshot(ctx context.Context, dir string, snapshot *Snapshot
 // ReadTimeline projects and searches all retained scoped evidence before paging.
 // A body failure returns no partial page or changed total.
 func (d *DB) ReadTimeline(ctx context.Context, dir, scope, encoded string, filters timeline.Filters, cursor string, fromEnd bool) (*Snapshot, timeline.Result, error) {
+	return d.ReadTimelineSized(ctx, dir, scope, encoded, filters, cursor, fromEnd, timeline.PageSize, nil)
+}
+
+// ReadTimelineSized is ReadTimeline with pages of size actions. A page that
+// fits refuses is cut to half the size, down to an ordinary page, from the
+// same projection: that is what a read of a long session costs.
+func (d *DB) ReadTimelineSized(ctx context.Context, dir, scope, encoded string, filters timeline.Filters, cursor string, fromEnd bool, size int, fits func(*Snapshot, timeline.Result) bool) (*Snapshot, timeline.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	f, err := filters.Normalize()
@@ -50,12 +57,17 @@ func (d *DB) ReadTimeline(ctx context.Context, dir, scope, encoded string, filte
 	if err != nil {
 		return nil, timeline.Result{}, err
 	}
-	// Coverage gaps are reported by the raw trace modes, not the list.
-	result, err := timeline.Query(ctx, scope, snapshot.Encoded, activities, f, cursor, fromEnd)
-	if err != nil {
-		return nil, timeline.Result{}, err
+	for {
+		// Coverage gaps are reported by the raw trace modes, not the list.
+		result, err := timeline.QuerySized(ctx, scope, snapshot.Encoded, activities, f, cursor, fromEnd, size)
+		if err != nil {
+			return nil, timeline.Result{}, err
+		}
+		if size == timeline.PageSize || fits == nil || fits(snapshot, result) {
+			return snapshot, result, nil
+		}
+		size = max(size/2, timeline.PageSize)
 	}
-	return snapshot, result, nil
 }
 
 // ReadTurns summarizes the requested turns from the same list-only projection

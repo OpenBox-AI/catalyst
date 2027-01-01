@@ -503,8 +503,9 @@ func (m *Manager) track(p *sysinfo.Proc, session, agent, via string, mb float64,
 		return
 	}
 	info := m.infos.get(p)
+	argv, env, without := info.Restart()
 	lo := &model.Leftover{PID: p.PID, Start: p.Start, Session: session, Agent: agent, Found: now, Via: via,
-		AskOnly: isApp(p.Exe), Argv: info.Argv, Env: info.EnvList()}
+		AskOnly: isApp(p.Exe), Argv: argv, Env: env, Without: without}
 	m.st.Leftovers[key] = lo
 	what := "kept running after it ended"
 	if via == "env" {
@@ -668,14 +669,14 @@ func (m *Manager) withLeftovers(found []*model.Resource, procs map[int]*sysinfo.
 				r.Cwd = lo.Cwd
 			}
 			if len(r.RestartArgv) == 0 && len(lo.Argv) > 0 {
-				r.RestartArgv, r.RestartEnv = lo.Argv, lo.Env
+				r.RestartArgv, r.RestartEnv, r.RestartWithout = lo.Argv, lo.Env, lo.Without
 			}
 			r.AskOnly = r.AskOnly || (lo.AskOnly && isApp(p.Exe))
 			continue
 		}
 		r := &model.Resource{ID: "left:" + key, Kind: model.RKLeftover, Source: "procs",
-			Name: filepath.Base(p.Exe), Detail: trunc(p.Args, 90), PID: p.PID, ProcStart: p.Start, MemMB: m.treeSize(p, children, procs, m.procMB), CPU: p.CPU,
-			Cwd: lo.Cwd, StartedBy: lo.Session, AskOnly: lo.AskOnly && isApp(p.Exe), RestartArgv: lo.Argv, RestartEnv: lo.Env,
+			Name: filepath.Base(p.Exe), Detail: trunc(model.HideCredentials(p.Args), 90), PID: p.PID, ProcStart: p.Start, MemMB: m.treeSize(p, children, procs, m.procMB), CPU: p.CPU,
+			Cwd: lo.Cwd, StartedBy: lo.Session, AskOnly: lo.AskOnly && isApp(p.Exe), RestartArgv: lo.Argv, RestartEnv: lo.Env, RestartWithout: lo.Without,
 			Restart: "openbox resources restore left:" + key}
 		if gone != nil {
 			r.Owner, r.OwnerGoneAt = lo.Session, gone
@@ -692,7 +693,7 @@ func (m *Manager) withLeftovers(found []*model.Resource, procs map[int]*sysinfo.
 		}
 		kind := sysinfo.AgentKind(p)
 		found = append(found, &model.Resource{ID: "agent:" + strconv.Itoa(pid), Kind: model.RKStaleAgent, Source: "procs",
-			Name: agentTitle(kind), Detail: fmt.Sprintf("no terminal, not heard from in %dh+: %s", staleAgentHours, trunc(p.Args, 60)),
+			Name: agentTitle(kind), Detail: fmt.Sprintf("no terminal, not heard from in %dh+: %s", staleAgentHours, trunc(model.HideCredentials(p.Args), 60)),
 			PID: pid, ProcStart: p.Start, MemMB: m.treeSize(p, children, procs, m.procMB), CPU: p.CPU, AskOnly: true, Restart: "start the agent again"})
 	}
 	m.keepRestartInfo(found, procs)
@@ -716,9 +717,7 @@ func (m *Manager) keepRestartInfo(found []*model.Resource, procs map[int]*sysinf
 		if len(r.RestartArgv) > 0 || !discover.Restartable(r) || m.infos == nil || !sysinfo.SameProcess(p, r.ProcStart) {
 			continue
 		}
-		if info := m.infos.get(p); len(info.Argv) > 0 {
-			r.RestartArgv, r.RestartEnv = info.Argv, info.EnvList()
-		}
+		r.RestartArgv, r.RestartEnv, r.RestartWithout = m.infos.get(p).Restart()
 	}
 }
 
@@ -854,23 +853,8 @@ func (m *Manager) starterGone(s string, r *model.Resource, procs map[int]*sysinf
 }
 
 func agentTitle(agent string) string {
-	switch agent {
-	case "claude":
-		return "Claude Code"
-	case "codex":
-		return "Codex"
-	case "muse":
-		return "Muse Code"
-	case "gemini":
-		return "Gemini CLI"
-	case "aider":
-		return "Aider"
-	case "opencode":
-		return "OpenCode"
-	case "cursor":
-		return "Cursor"
-	case "", "you":
+	if agent == "" || agent == "you" {
 		return "You"
 	}
-	return agent
+	return model.AgentName(agent)
 }

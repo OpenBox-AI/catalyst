@@ -19,7 +19,7 @@ func ScanArtifacts(name provider.Name, home string, getenv func(string) string, 
 	case provider.Codex:
 		descriptors, gaps = codex.ScanArtifactDescriptors(home, getenv, roots)
 	case provider.Muse:
-		descriptors, gaps = muse.ScanArtifactDescriptors(home, roots)
+		descriptors, gaps = muse.ScanArtifactDescriptors(home, getenv, roots)
 	default:
 		return nil, nil, provider.ErrUnknown
 	}

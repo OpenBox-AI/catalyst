@@ -175,6 +175,9 @@ and evidence gaps. Build coverage alone does not verify a native workflow.
 - Fleet-wide enforcement requires [managed settings](../deployments/managed/README.md)
   and device or network controls. Gaps in hooks or model-call routes can
   leave missing evidence. No activity in the log does not prove an idle tool.
+- Claude cloud threads can use your rules, Decisions and history
+  [through a link you set up](operations.md#claude-cloud-threads). Goals, judged
+  rules and undo do not work there yet.
 - Desktop targets macOS and Windows. Windows needs a signed all-users
   installation. Linux uses the CLI. Vault and the optional browser relay
   are macOS features. Check [setup and platform limits](getting-started.md).

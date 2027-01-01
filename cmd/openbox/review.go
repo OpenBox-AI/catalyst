@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -270,22 +271,55 @@ func buildReview(home string, since time.Time, label string, now time.Time, db *
 		return a.Rule < b.Rule
 	})
 	v.Rules, v.Page = pageOf(v.Rules, req)
-	v.Alignment = alignmentSummary(home, since, now, req.AsOf, db, persistAlignment)
-	v.Quality = qualitySummary(db, since, req.AsOf)
-	v.ChatWrong = unconfirmedChatWrong(db, since, req.AsOf)
+	read := readReviewRecords(db, since, req.AsOf)
+	v.Alignment = alignmentFrom(home, since, now, req.AsOf, db, persistAlignment, func(since time.Time) ([]trace.Record, error) {
+		// What is retained can start later than the window.
+		return slices.DeleteFunc(read.goals, func(r trace.Record) bool { return r.TS.Before(since) }), read.err
+	})
+	if read.err == nil {
+		v.Quality = qualitySummary(read.quality, since, req.AsOf)
+		v.ChatWrong = unconfirmedChatWrong(read.labels)
+	}
 	return v, nil
 }
 
-// unconfirmedChatWrong reads the window's chat labels that no wrong mark
+// reviewRecords are the trace records review's cards count, each card's own.
+type reviewRecords struct {
+	goals, quality, labels []trace.Record
+	err                    error
+}
+
+// readReviewRecords reads the window once for all cards. A window holds every
+// recorded step, so a read for each card would cost as much again.
+func readReviewRecords(db *readindex.DB, since, asOf time.Time) reviewRecords {
+	var out reviewRecords
+	label := func(line []byte) bool { return bytes.Contains(line, []byte(`"`+trace.StageCheckLabel+`"`)) }
+	out.err = db.EachTrace(readindex.TraceScan{Since: since, Until: asOf, Headers: true, Prefilter: func(line []byte) bool {
+		return qualityPrefilter(line) || goalCoveragePrefilter(line) || label(line)
+	}}, func(line []byte) bool {
+		var r trace.Record
+		if json.Unmarshal(line, &r) != nil {
+			return true
+		}
+		if goalCoveragePrefilter(line) {
+			out.goals = append(out.goals, r)
+		}
+		if qualityPrefilter(line) {
+			out.quality = append(out.quality, r)
+		}
+		if label(line) {
+			out.labels = append(out.labels, r)
+		}
+		return true
+	})
+	return out
+}
+
+// unconfirmedChatWrong is the window's chat labels that no wrong mark
 // confirmed yet, newest first, at most maxReviewChatWrong of them. Like the
 // quality card, it is left out when the trace cannot be read: the rules
 // table does not depend on it.
-func unconfirmedChatWrong(db *readindex.DB, since, asOf time.Time) []reviewChatWrong {
-	recs, _, err := traceRecords(db, readindex.TraceScan{Since: since, Until: asOf},
-		func(line []byte) bool { return bytes.Contains(line, []byte(`"`+trace.StageCheckLabel+`"`)) }, nil)
-	if err != nil {
-		return nil
-	}
+func unconfirmedChatWrong(recs []trace.Record) []reviewChatWrong {
 	var out []reviewChatWrong
 	confirmed := map[string]bool{}
 	for _, rec := range recs {

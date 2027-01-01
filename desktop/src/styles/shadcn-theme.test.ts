@@ -156,6 +156,49 @@ describe("design-system focus ring covers every shadcn control", () => {
   });
 });
 
+describe("Error text", () => {
+  const vars = (css: string) => Object.fromEntries([...css.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)].map(([, name, value]) => [name!, value!.trim()]));
+  const themes = (sheet: string): [Record<string, string>, Record<string, string>] => {
+    const css = stripComments(read(sheet));
+    const dark = css.search(/^[^{}]*dark[^{}]*\{/m);
+    return [vars(css.slice(0, dark)), vars(css.slice(dark, dark + css.slice(dark).search(/^\}/m)))];
+  };
+  const [tokens, app] = [themes("tokens.css"), themes("app-tokens.css")];
+  const shared = { ...vars(theme), ...tokens[0], ...app[0] };
+  const palettes = { light: shared, dark: { ...shared, ...tokens[1], ...app[1] } };
+  const luminance = (palette: Record<string, string>, name: string): number => {
+    let value = `var(${name})`;
+    while (value.startsWith("var(")) value = palette[value.slice(4, -1)] ?? "";
+    expect(value, name).toMatch(/^#[0-9a-f]{6}$/i);
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(value.slice(i, i + 2), 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+
+  it.each([
+    ["--color-tint-error-foreground", "--card"],
+    ["--color-tint-error-foreground", "--popover"],
+    ["--color-tint-error-foreground", "--background"],
+    ["--color-badge-error-fg", "--color-tint-error"],
+    ["--color-badge-error-fg", "--accent"],
+  ])("%s on %s has at least 4.5:1 contrast in light and dark", (text, background) => {
+    expect(luminance(palettes.dark, background)).toBeLessThan(0.1);
+    for (const [name, palette] of Object.entries(palettes)) {
+      const [low, high] = [luminance(palette, text), luminance(palette, background)].sort((a, b) => a - b);
+      expect((high! + 0.05) / (low! + 0.05), name).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("never takes the solid button's background colour, nor the plain error colour on the error tint", () => {
+    const files = [...appSources(SRC), ...readdirSync(UI).map((file) => join(UI, file))];
+    const text = files.map((path) => [relative(SRC, path), readFileSync(path, "utf8")] as const);
+    expect(text.filter(([, source]) => /\btext-destructive(?!-foreground)/.test(source)).map(([file]) => file)).toEqual([]);
+    expect(text.filter(([, source]) => /\bbg-tint-error [^"]*(?<!:)\btext-tint-error-foreground/.test(source)).map(([file]) => file)).toEqual([]);
+  });
+});
+
 describe("The sidebar's current place", () => {
   it("labels it in brand-800 in light mode, where brand-700 on the tint falls short of 4.5:1, and keeps the soft foreground in dark mode", () => {
     const appTokens = stripComments(read("app-tokens.css"));

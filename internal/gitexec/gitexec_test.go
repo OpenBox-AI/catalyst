@@ -95,3 +95,27 @@ func TestEnvironLeavesOutWhatLoadsOtherCode(t *testing.T) {
 		t.Error("a Git that PATH chose lost its environment")
 	}
 }
+
+func TestFiltersOff(t *testing.T) {
+	for key, want := range map[string]string{"filter.lfs.clean": "lfs", "filter.a.b.process": "a.b", "filter.x": "", "core.filemode": ""} {
+		if got, ok := FilterDriver(key); got != want || ok != (want != "") {
+			t.Errorf("FilterDriver(%q) = %q, %v", key, got, ok)
+		}
+	}
+	if name, ok := FilterDriver("filter..clean"); name != "" || !ok {
+		t.Errorf("the driver with an empty name = %q, %v", name, ok)
+	}
+	got := FiltersOff(map[string]bool{"b": true, "a": true})
+	want := []string{"-c", "filter.a.clean=", "-c", "filter.a.smudge=", "-c", "filter.a.process=", "-c", "filter.a.required=",
+		"-c", "filter.b.clean=", "-c", "filter.b.smudge=", "-c", "filter.b.process=", "-c", "filter.b.required="}
+	if !slices.Equal(got, want) {
+		t.Errorf("FiltersOff = %q", got)
+	}
+	// git -c would read this one as the driver "a" with a value.
+	if got := FiltersOff(map[string]bool{"a=b": true}); len(got) != 4 || got[0] != "--config-env=filter.a=b.clean="+emptySetting {
+		t.Errorf("FiltersOff = %q", got)
+	}
+	if !slices.Contains(Environ(), emptySetting+"=") {
+		t.Error("Environ lacks the empty setting")
+	}
+}

@@ -23,7 +23,7 @@ func NativeMCPInvocation(provider, tool string, roots ...string) *constraints.MC
 		return &constraints.MCPInvocation{Verified: true, Discovery: true}
 	}
 	switch check.KindOf(tool) {
-	case check.KindFile, check.KindFileWrite, check.KindShell:
+	case check.KindFile, check.KindFileWrite, check.KindShell, check.KindPowerShell:
 		return &constraints.MCPInvocation{Verified: true, NonMCP: true}
 	}
 	if provider == "muse" {

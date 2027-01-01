@@ -8,7 +8,6 @@ import (
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
-	"github.com/openbox-ai/openbox-shift-left/internal/readindex"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/earned"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
@@ -76,13 +75,9 @@ func qualityPrefilter(line []byte) bool {
 	return bytes.Contains(line, []byte(`"`+trace.StageHookIn+`"`)) && bytes.Contains(line, []byte(`"PreToolUse"`))
 }
 
-// qualitySummary reads the window's records into the card. It returns nil
-// when the trace cannot be read.
-func qualitySummary(db *readindex.DB, since, asOf time.Time) *qualityView {
-	recs, _, err := traceRecords(db, readindex.TraceScan{Since: since, Until: asOf, Headers: true}, qualityPrefilter, nil)
-	if err != nil {
-		return nil
-	}
+// qualitySummary counts the window's records into the card, nil when it
+// would be empty.
+func qualitySummary(recs []trace.Record, since, asOf time.Time) *qualityView {
 	v := buildQuality(recs, since)
 	v.Activity = summarizeCheckActivity(recs, since, asOf, devconfig.RetentionDays())
 	if v.CallsChecked == 0 && len(v.Items) == 0 && v.Activity == nil {

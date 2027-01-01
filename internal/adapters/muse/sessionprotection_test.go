@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig/devconfigtest"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,6 +33,45 @@ func TestSessionProtectionPolicyOffAdapter(t *testing.T) {
 	out := run("PreToolUse", map[string]any{"tool_name": "write_file", "tool_input": map[string]string{"path": filepath.Join(root, "protected/file"), "content": "changed"}})
 	if !strings.Contains(out, "Session file protection is active") {
 		t.Fatalf("adapter bypassed protection with alignment off: %s", out)
+	}
+	// A whole-tree Git command names no protected file.
+	t.Setenv("GIT_CONFIG_COUNT", "0")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	file := filepath.Join(root, "protected", "file")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("init", "-q")
+	git("add", ".")
+	git("commit", "-qm", "one")
+	shell := func(command string) string {
+		return run("PreToolUse", map[string]any{"tool_name": "bash", "tool_input": map[string]string{"command": command}})
+	}
+	discards := []string{"git checkout .", "git restore .", "git reset --hard", "git stash"}
+	for _, command := range discards {
+		if out := shell(command); strings.Contains(out, "Session file protection is active") {
+			t.Errorf("%s was held with nothing to lose: %s", command, out)
+		}
+	}
+	if err := os.WriteFile(file, []byte("unsaved"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range discards {
+		if out := shell(command); !strings.Contains(out, "Session file protection is active") || !strings.Contains(out, "protected/file") {
+			t.Errorf("%s passed: %s", command, out)
+		}
+	}
+	if out := shell("apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: protected/new\n+x\n*** End Patch\nEOF"); !strings.Contains(out, "Session file protection is active") {
+		t.Errorf("a patch sent through the shell passed: %s", out)
 	}
 	run("SessionStart", map[string]any{"source": "clear"})
 	s, _ := constraints.Load(scope)

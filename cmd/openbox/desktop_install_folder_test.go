@@ -36,8 +36,8 @@ func TestWindowsInstallerRunsOnlyItsOwnWebView2Setup(t *testing.T) {
 	if err := json.Unmarshal(conf, &tauri); err != nil {
 		t.Fatal(err)
 	}
-	if mode := tauri.Bundle.Windows.Webview.Type; mode != "embedBootstrapper" {
-		t.Errorf("webviewInstallMode = %q, so the setup would not come inside the installer", mode)
+	if mode := tauri.Bundle.Windows.Webview.Type; mode != "skip" {
+		t.Errorf("webviewInstallMode = %q, but the app draws its own window and needs no WebView2", mode)
 	}
 	text := strings.ReplaceAll(string(nsi), "\r\n", "\n")
 	_, section, found := strings.Cut(text, "\nSection WebView2\n")

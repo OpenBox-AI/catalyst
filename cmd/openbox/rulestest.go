@@ -372,6 +372,7 @@ func replayHistory(ctx context.Context, req replayRequest) (*replayView, error) 
 				unattributed = append(unattributed, rc)
 				return true
 			}
+			in.ToolName, in.ToolInput = hookflow.MonitorAsBash(in.ToolName, in.ToolInput)
 			if !inRepo(in.Cwd) {
 				return true
 			}

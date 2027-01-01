@@ -191,7 +191,7 @@ func Decide(s State, changes []FileChange, a Attempt) Decision {
 // Decide runs the applicable local policies for the call. Uncertain MCP
 // targets are visible to protection and unavailable-coverage handling.
 func (e MCPEffect) Decide(s State, a Attempt) Decision {
-	if findings := CheckProtection(s, e.ProtectionChanges()); len(findings) > 0 {
+	if findings := e.CheckProtection(s); len(findings) > 0 {
 		return Decision{Deny: true, Findings: findings, Reason: ProtectionDenyText(findings), protection: true}
 	}
 	changes := e.PolicyChanges()

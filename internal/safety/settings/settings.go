@@ -474,6 +474,9 @@ func resolve(dir string, in inputs) (Settings, error) {
 	for _, ch := range cat.Checks {
 		known[ch.ID] = true
 		s.Checks[ch.ID], s.CheckSources[ch.ID] = cat.Default(ch.ID, s.Preset), SourcePreset
+		if in.standalone && ch.ID == builtin.CheckClearHarm {
+			s.Checks[ch.ID] = cat.PersonalDefault(ch.ID, s.Preset)
+		}
 	}
 	// The developer's own history moves a preset mode before any layer above
 	// it: a check at enforce steps back to monitor on a signed demotion the
@@ -529,6 +532,11 @@ func resolve(dir string, in inputs) (Settings, error) {
 		v := fileChecks[id]
 		if _, ok := modeRank[v]; ok && known[id] {
 			base := cat.Default(id, checkPreset)
+			if id == builtin.CheckClearHarm {
+				// Whatever mode the process that writes the file runs in, the
+				// value has to count for a Personal hook too.
+				base = cat.PersonalDefault(id, checkPreset)
+			}
 			if m, set := managed.Checks[id]; set && !locked[id] {
 				if _, valid := modeRank[m]; valid {
 					base = m
@@ -588,11 +596,11 @@ func resolve(dir string, in inputs) (Settings, error) {
 		}
 	}
 	// Personal mode offers Off and Warn only: a check any developer-owned
-	// layer, the preset or measurement put at enforce watches instead. Only a
-	// managed lock, applied next, blocks there.
+	// layer, the preset or measurement put at enforce watches instead. Only
+	// clear_harm and a managed lock, applied next, block there.
 	if in.standalone {
 		for id, mode := range s.Checks {
-			if mode == Enforce {
+			if mode == Enforce && id != builtin.CheckClearHarm {
 				s.Checks[id] = Monitor
 			}
 		}

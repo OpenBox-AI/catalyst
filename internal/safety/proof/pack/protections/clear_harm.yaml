@@ -1,0 +1,37 @@
+# The rules of the clear_harm check, which blocks by default in Personal mode.
+# It adds rules and replaces none. An exact reader decides each rule, so the
+# pattern matches nothing.
+version: 1
+category: clear-harm
+rules:
+  - id: proof.cmd/exec-download_run_unread
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Downloaded code run before anyone could read it"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [execution, download]
+
+  - id: proof.cmd/persistence-ssh_login_key_added
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Key added that can sign in to this computer"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [persistence, ssh]
+
+  - id: proof.cmd/exfil-environment_sent
+    tool_call_only: true
+    pattern: 'a^'
+    title: "All environment variables sent to a server"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [exfiltration, credential]
+
+  - id: proof.cmd/integrity-git_hooks_bypass_known
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Commit or push that skips the project's checks"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [integrity, git]

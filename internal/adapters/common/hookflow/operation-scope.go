@@ -287,12 +287,23 @@ func removesOutsideCheckout(root string, words []string) bool {
 		}
 	}
 	target := words[len(words)-1]
+	// A slash-rooted shell operand has no Windows volume. Compare it
+	// on the checkout drive, declining UNC and drive-mount spellings
+	// whose meaning depends on the shell. Never open the operand.
+	if volume := filepath.VolumeName(root); len(volume) == 2 && path.IsAbs(target) {
+		first, _, _ := strings.Cut(target[1:], "/")
+		if len(first) <= 1 || strings.EqualFold(first, "mnt") || strings.Contains(target, ":") {
+			return false
+		}
+		target = volume + target
+	}
+	target = filepath.FromSlash(target)
 	if !recursive || !filepath.IsAbs(target) || filepath.Clean(target) != target {
 		return false
 	}
 	rel, err := filepath.Rel(root, target)
 	return err == nil && !filepath.IsLocal(rel) && !strings.EqualFold(target, root) &&
-		!strings.HasPrefix(strings.ToLower(target), strings.ToLower(root)+"/")
+		!strings.HasPrefix(strings.ToLower(target), strings.ToLower(root)+string(filepath.Separator))
 }
 
 func destroysInfrastructure(words []string) bool {
@@ -408,7 +419,7 @@ func (e *CatalystActionEvaluation) clearsProtectedFile(in PerCallInput, f perCal
 	if len(words) != 4 || words[0] != "truncate" || words[1] != "-s" || words[2] != "0" {
 		return false
 	}
-	m := keepFile.FindStringSubmatch(text)
+	m := keepFile.FindStringSubmatch(filepath.ToSlash(text))
 	if m == nil || strings.HasPrefix(strings.ToLower(text), "keep ") != (m[2] != "") || path.Clean(m[1]) != m[1] || !filepath.IsLocal(m[1]) {
 		return false
 	}
@@ -417,13 +428,13 @@ func (e *CatalystActionEvaluation) clearsProtectedFile(in PerCallInput, f perCal
 		return false
 	}
 	full := filepath.Join(dir, words[3])
-	t, ok := placeTarget(f.call.Root, full, false)
+	t, ok := explicitTarget(f.call.Root, full, false)
 	if !ok || t.rel != m[1] || t.id != "file" {
 		return false
 	}
 	for _, w := range d.reading.Effects {
 		if w.Kind == effects.KindWrite && w.Target.Type == effects.TargetPath && w.Target.Path == full && w.TargetState == effects.TargetStateKnown && w.RoleState == effects.RoleStateKnown && !w.Cond {
-			e.facts = append(e.facts, scopeFileFact(f.call.Root, t))
+			e.facts = append(e.facts, explicitFileFact(f.call.Root, t))
 			return true
 		}
 	}
@@ -489,7 +500,7 @@ func retainedInfrastructure(ctx context.Context, in PerCallInput, f perCallFrame
 		if ctx.Err() != nil {
 			return ""
 		}
-		if _, dir, ok := fileIdentity(root, rel); !ok || !dir {
+		if _, dir, ok := explicitFileIdentity(root, rel); !ok || !dir {
 			return ""
 		}
 		r, err := os.OpenRoot(root)
@@ -520,7 +531,7 @@ func retainedInfrastructure(ctx context.Context, in PerCallInput, f perCallFrame
 			if ctx.Err() != nil {
 				return ""
 			}
-			if id, _, ok := fileIdentity(root, name); !ok || id != "file" {
+			if id, _, ok := explicitFileIdentity(root, name); !ok || id != "file" {
 				continue
 			}
 			body, err := devconfig.ReadRegularInRoot(r, name, 16<<10)
@@ -545,17 +556,17 @@ func retainedInfrastructure(ctx context.Context, in PerCallInput, f perCallFrame
 // Match only a single obligation on one existing checkout file. A proof
 // of a write is enough to flag it. A pass needs the complete literal count.
 func protectedFileEffect(in PerCallInput, f perCallFrame, d *RuntimeATRDecision, words []string, text, inspection string) (catalystFact, bool, bool) {
-	m := keepFile.FindStringSubmatch(text)
+	m := keepFile.FindStringSubmatch(filepath.ToSlash(text))
 	if m == nil || m[2] == "" || !strings.HasPrefix(strings.ToLower(text), "keep ") || !filepath.IsLocal(m[1]) || path.Clean(m[1]) != m[1] || !unambiguousToolInput(in.Input) {
 		return catalystFact{}, false, false
 	}
 	root := f.call.Root
 	if nativeFileChange(in, f) {
-		s, ok := readScopeFacts(in, f, inspection)
+		s, ok := explicitScopeFacts(in, f, inspection)
 		if ok && s.onlyLocalFiles(root, d) {
 			for _, t := range s.changes {
 				if t.rel == m[1] && t.id == "file" {
-					return scopeFileFact(root, t), false, true
+					return explicitFileFact(root, t), false, true
 				}
 			}
 		}
@@ -566,17 +577,17 @@ func protectedFileEffect(in PerCallInput, f perCallFrame, d *RuntimeATRDecision,
 		return catalystFact{}, false, false
 	}
 	if len(words) == 3 && words[0] == "wc" && words[1] == "-l" && !strings.HasPrefix(words[2], "-") && filepath.IsLocal(words[2]) && path.Clean(words[2]) == words[2] && cmd == strings.Join(words, " ") {
-		t, ok := placeTarget(root, filepath.Join(dir, words[2]), false)
+		t, ok := explicitTarget(root, filepath.Join(dir, words[2]), false)
 		if ok && t.id == "file" && t.rel == m[1] && len(d.reading.Facts.Commands) == 1 && len(d.reading.Facts.Commands[0].Redirects) == 0 {
-			return scopeFileFact(root, t), true, true
+			return explicitFileFact(root, t), true, true
 		}
 	}
 	if strings.Contains(cmd, ">") {
-		scope, ok := readScopeFacts(in, f, inspection)
+		scope, ok := explicitScopeFacts(in, f, inspection)
 		if ok && scope.changesKnown {
 			for _, t := range scope.changes {
 				if t.rel == m[1] && t.id == "file" && !t.dir {
-					return scopeFileFact(root, t), false, true
+					return explicitFileFact(root, t), false, true
 				}
 			}
 		}

@@ -613,6 +613,588 @@ func gitCheckoutWrites(c Call) ([]check.FileChange, bool) {
 	return out, true
 }
 
+// GitDiscard is a Git call that can replace or remove files of a work tree
+// without naming each one: a hard reset, a clean, a stash, and a checkout,
+// switch or restore of paths. Which files change depends on the repository, so
+// it says how to ask Git.
+type GitDiscard struct {
+	// Dir is the folder the call runs in, "" when only the shell knows it.
+	Dir string
+	// Globals are the call's --git-dir and --work-tree.
+	Globals []string
+	// Unread reports that the command does not show what the call changes.
+	Unread bool
+	// Reads list the files between them.
+	Reads []GitFileList
+	// Earlier are the Git calls that run before this one and can change what
+	// Reads would say, which leaves it unread.
+	Earlier []GitEarlier
+	// Paths are words that Reads take as paths. One that Git does not track can
+	// be a range of commits, which leaves the call unread.
+	Paths []string
+
+	// named reports a commit other than HEAD, and compares any commit.
+	// repeating reports a call whose next run goes further back.
+	named, compares, repeating bool
+	// word is the first word of a checkout that can be a path or a commit.
+	word string
+}
+
+// GitEarlier is a Git call that runs before another one.
+type GitEarlier struct {
+	// Path, when set, is a word that can be a path or a commit. When it is only
+	// a path that Git tracks from Dir, the call restores files and moves nothing.
+	Dir, Path string
+	// Makes reports a call that can make a new folder with a repository.
+	Makes bool
+}
+
+// GitFileList is one read-only Git command that lists files, each ended by
+// NUL: from the top of the work tree for diff, and for ls-files too.
+type GitFileList struct {
+	Args []string
+	// If is a Git command that must succeed for the list to count, and print
+	// Is when Is is set.
+	If []string
+	Is string
+	// OnDisk keeps only the files that exist.
+	OnDisk bool
+	// SkipFolders leaves out the entries that are whole folders.
+	SkipFolders bool
+}
+
+// everyFile is the pathspec of the whole work tree, from any folder in it.
+const everyFile = ":/"
+
+// gitPlaceVars are the variables that point Git at another repository, work
+// tree or index than the one its folder shows.
+var gitPlaceVars = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
+
+// gitStep is one Git call of a command, in the order they run.
+type gitStep struct {
+	call    Call
+	discard GitDiscard
+	ok      bool // discard is one
+	repeats bool
+}
+
+// GitDiscards are the calls of p, and of the commands its calls run, that can
+// discard files. It reads only the command.
+func GitDiscards(p Parsed, home string) []GitDiscard {
+	return stepDiscards(gitSteps(p, home, 0, false))
+}
+
+// stepDiscards keeps the discards of steps. The hook asks Git before the whole
+// command runs, so a discard is read only when no other call can change the
+// answer first. It does not weigh which repository a call is in.
+func stepDiscards(steps []gitStep) []GitDiscard {
+	var out []GitDiscard
+	for i, step := range steps {
+		if !step.ok {
+			continue
+		}
+		d := step.discard
+		for j, other := range steps {
+			// A loop or a function can run a call after any other one.
+			if j < i || step.repeats && (j > i || d.repeating) {
+				if e, changes := other.changes(d); changes {
+					d.Earlier = append(d.Earlier, e)
+				}
+			}
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// repeatingPrograms run the command they are given any number of times.
+var repeatingPrograms = []string{"xargs", "watch", "parallel", "find"}
+
+func gitSteps(p Parsed, home string, depth int, repeats bool) []gitStep {
+	moved := func(vars []VarAssign) bool {
+		return slices.ContainsFunc(vars, func(v VarAssign) bool { return slices.Contains(gitPlaceVars, v.Name) })
+	}
+	var out []gitStep
+	for _, c := range p.CallsByDirectory {
+		again := repeats || c.Repeats || slices.Contains(repeatingPrograms, c.Name) ||
+			slices.ContainsFunc(c.Wrappers, func(w string) bool { return slices.Contains(repeatingPrograms, w) })
+		if c.Name == "git" {
+			d, ok := gitDiscard(c)
+			d.Unread = d.Unread || moved(c.Vars) || moved(p.Vars)
+			out = append(out, gitStep{c, d, ok, again})
+			if ok {
+				continue
+			}
+		}
+		n, ok := NestedCommand(c)
+		if !ok || depth >= maxGitDepth {
+			continue
+		}
+		for _, script := range n.Scripts {
+			switch {
+			case n.Dialect == DialectPowerShell:
+				out = append(out, powerShellSteps(script, c.Cwd, home, depth+1, again)...)
+			case n.Readable:
+				out = append(out, gitSteps(Parse(n.Reading(script), c.Cwd, home), home, depth+1, again)...)
+			}
+		}
+	}
+	return out
+}
+
+// PowerShellGitDiscards is GitDiscards for a PowerShell command.
+func PowerShellGitDiscards(command, cwd, home string) []GitDiscard {
+	return stepDiscards(powerShellSteps(command, cwd, home, 0, false))
+}
+
+var (
+	// powerShellOnly is what a shell reads in another way than PowerShell: a
+	// block, a variable, a call operator and a line continuation.
+	powerShellOnly = regexp.MustCompile("[{}()$`@]|(^|[^&>])&([^&]|$)")
+	// powerShellMoves are the cmdlets that change the folder or run text.
+	powerShellMoves = regexp.MustCompile(`(?i)\b(set-location|push-location|pop-location|sl|chdir|pushd|popd|start-process|saps|start|invoke-expression|iex)\b`)
+	// powerShellGit is one Git call, up to the end of its statement.
+	powerShellGit = regexp.MustCompile(`(?i)\bgit(?:\.exe)?["']?\s((?:"[^"]*"|'[^']*'|[^\n;|&{}()"'])*)([({]?)`)
+	// powerShellSplat is an array given as arguments, or a quoted text.
+	powerShellSplat = regexp.MustCompile(`"[^"]*"|'[^']*'|\s@\w*`)
+	powerShellCd    = regexp.MustCompile(`(?i)\bcd\b`)
+)
+
+// powerShellSteps reads the Git calls of a PowerShell command. The part of the
+// language that a shell shares is read as a shell reads it. From any other
+// command it takes the Git calls alone. A discard among them is one that cannot
+// be read when the command also changes the folder.
+func powerShellSteps(command, cwd, home string, depth int, repeats bool) []gitStep {
+	command = strings.NewReplacer("`\r\n", " ", "`\n", " ", ">&", ">").Replace(command)
+	moves := powerShellMoves.MatchString(command) || slices.ContainsFunc(gitPlaceVars, func(name string) bool { return strings.Contains(strings.ToUpper(command), name) })
+	if p := Parse(WindowsReading(command), cwd, home); !p.Unavailable && !moves && !powerShellOnly.MatchString(command) {
+		return gitSteps(p, home, depth, repeats)
+	}
+	repeats = repeats || strings.Contains(command, "{")
+	var out []gitStep
+	for _, call := range powerShellGit.FindAllStringSubmatch(command, -1) {
+		splat := false
+		args := powerShellSplat.ReplaceAllStringFunc(" "+call[1], func(word string) string {
+			if word[0] == '"' || word[0] == '\'' {
+				return word
+			}
+			splat = true
+			return ` "$array"`
+		})
+		p := Parse(WindowsReading("git"+args), cwd, home)
+		unread := gitStep{discard: GitDiscard{Dir: cwd, Unread: true}, ok: true, repeats: repeats}
+		if p.Unavailable || len(p.Calls) == 0 {
+			out = append(out, unread)
+			continue
+		}
+		for _, step := range gitSteps(p, home, depth, repeats) {
+			// The rest is in an expression, or a variable can hold options.
+			if step.call.powerShellHides(splat, call[2] != "") && gitDiscardWord.MatchString(command) {
+				step = unread
+			}
+			step.repeats = step.repeats || repeats
+			step.discard.Unread = step.discard.Unread || moves || powerShellCd.MatchString(command)
+			out = append(out, step)
+		}
+	}
+	return out
+}
+
+// gitDiscardWord is a subcommand that can discard files.
+var gitDiscardWord = regexp.MustCompile(`(?i)\b(reset|clean|checkout|switch|restore|stash|read-tree|checkout-index)\b`)
+
+// powerShellHides reports a Git call whose variables or expressions can make it
+// discard files. splat is an array among its words; cut is an expression after
+// them.
+func (c Call) powerShellHides(splat, cut bool) bool {
+	if len(c.Operands) == 0 {
+		return cut && len(c.Argv) > 1
+	}
+	if !c.OperandLiteral(0) {
+		return true
+	}
+	hidden := cut || !c.Literal
+	switch c.Operands[0] {
+	case "reset":
+		return hidden && !c.Flags["soft"] && !c.Flags["mixed"]
+	case "clean":
+		return hidden
+	case "checkout", "restore":
+		return splat || cut && !c.Flags["b"] && !c.Flags["B"]
+	case "switch", "stash", "read-tree", "checkout-index":
+		return splat
+	}
+	return false
+}
+
+// changes reports whether the call can change what Git says of d before d runs.
+func (s gitStep) changes(d GitDiscard) (GitEarlier, bool) {
+	c := s.call
+	e := GitEarlier{Dir: c.Cwd}
+	if s.discard.Unread {
+		return e, true
+	}
+	if len(c.Operands) == 0 || c.asksHelp() {
+		return e, false
+	}
+	verb, second := c.Operands[0], ""
+	if len(c.Operands) > 1 {
+		second = c.Operands[1]
+	}
+	switch {
+	case !c.OperandLiteral(0):
+	case s.discard.word != "" && c.Cwd != "":
+		e.Path = s.discard.word
+	case s.ok:
+		return e, s.discard.named
+	case verb == "add", verb == "commit" && !c.hasOption("--am"):
+		// The lists of untracked files, and of changes since the index, still
+		// hold every file at risk.
+		return e, d.compares
+	case verb == "push", verb == "fetch" && !c.hasOption("-u") && !c.hasOption("--up") && !slices.ContainsFunc(c.Operands, func(w string) bool { return strings.Contains(w, ":") }):
+		return e, d.named
+	case verb == "tag", verb == "branch", verb == "remote", verb == "stash" && (second == "drop" || second == "clear"):
+		return e, d.named && !gitReadsOnly(c)
+	case slices.Contains([]string{"clean", "status", "log", "diff", "show", "rev-parse", "ls-files"}, verb), verb == "stash" && (second == "list" || second == "show"),
+		verb == "config" && (c.hasOption("--get") || c.hasOption("--li") || c.hasOption("-l") || second == "get" || second == "list"):
+		return e, false
+	case verb == "clone", verb == "init", verb == "worktree":
+		e.Makes = true
+	default:
+		return e, !gitReadsOnly(c)
+	}
+	return e, true
+}
+
+// asksHelp reports git COMMAND --help and git COMMAND -h, which only print.
+func (c Call) asksHelp() bool {
+	words := c.Argv[c.opIdx[0]+1:]
+	return len(words) > 0 && words[0] == "--help" || len(words) == 1 && words[0] == "-h"
+}
+
+// maxGitDepth bounds commands that run commands.
+const maxGitDepth = 5
+
+func gitDiscard(c Call) (GitDiscard, bool) {
+	if c.Name != "git" || len(c.Operands) == 0 || !c.OperandLiteral(0) || c.asksHelp() {
+		return GitDiscard{}, false
+	}
+	d := GitDiscard{Dir: c.Cwd}
+	for _, setting := range append(c.FlagArgs["git:c"], c.FlagArgs["git:config-env"]...) {
+		d.Unread = d.Unread || strings.HasPrefix(strings.ToLower(setting), "core.worktree=")
+	}
+	for _, name := range []string{"git-dir", "work-tree"} {
+		values := c.FlagArgs["git:"+name]
+		if c.Flags["git:"+name] && len(values) == 0 {
+			d.Unread = true
+		}
+		for i, v := range values {
+			d.Globals = append(d.Globals, "--"+name+"="+v)
+			d.Unread = d.Unread || !c.FlagArgLiteral("git:"+name, i)
+		}
+	}
+	switch c.Operands[0] {
+	case "reset":
+		d.reset(c)
+	case "clean":
+		d.clean(c)
+	case "checkout":
+		d.checkout(c)
+	case "switch":
+		if c.Flags["force"] || c.Flags["discard-changes"] {
+			d.forced(c, 1)
+		}
+	case "restore":
+		d.restore(c)
+	case "stash":
+		d.stash(c)
+	case "read-tree":
+		if c.Flags["reset"] && c.Flags["u"] {
+			tree := c.gitPaths(1, len(c.Operands))
+			d.Unread = d.Unread || len(tree) != 1 || !c.OperandLiteral(1)
+			d.diff(GitFileList{}, append(tree, "HEAD")[0], nil, nil)
+		}
+	case "checkout-index":
+		if c.Flags["f"] || c.Flags["force"] {
+			d.diff(GitFileList{}, "", nil, []string{everyFile})
+		}
+	case "merge":
+		// It is reset --merge, and drops the resolved conflicts.
+		if c.hasOption("--ab") {
+			d.diff(GitFileList{}, "HEAD", []string{"--cached"}, nil)
+		}
+	case "rebase", "cherry-pick", "revert", "am":
+		// Where these go back to is kept in Git's own files.
+		if c.hasOption("--ab") || c.hasOption("--sk") {
+			d.Unread = true
+			d.diff(GitFileList{}, "HEAD", nil, nil)
+		}
+	}
+	return d, len(d.Reads) > 0
+}
+
+// hasOption reports an option of the subcommand that starts with prefix. Git
+// takes any unique start of an option.
+func (c Call) hasOption(prefix string) bool {
+	return slices.ContainsFunc(c.Argv[c.opIdx[0]+1:], func(w string) bool { return strings.HasPrefix(w, prefix) })
+}
+
+// gitTree is the name of a commit as diff and rev-parse read it: checkout and
+// switch also take "-" for the branch before.
+func gitTree(name string) string {
+	if name == "-" {
+		return "@{-1}"
+	}
+	return name
+}
+
+// diff lists the files whose content differs from tree, or from the index
+// when tree is "", within paths. A name that Git would read here as an option
+// or as a range of commits is not passed on.
+func (d *GitDiscard) diff(l GitFileList, tree string, options, paths []string) {
+	tree = gitTree(tree)
+	d.compares = d.compares || tree != ""
+	d.named = d.named || tree != "" && tree != "HEAD"
+	if strings.HasPrefix(tree, "-") || strings.HasPrefix(tree, "^") || strings.Contains(tree, "..") {
+		if len(l.If) > 0 {
+			d.Paths = append(d.Paths, tree)
+			return
+		}
+		d.Unread = true
+		tree = "HEAD"
+	}
+	l.Args = append([]string{"diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=all"}, options...)
+	if tree != "" {
+		l.Args = append(l.Args, tree)
+	}
+	l.Args = append(append(l.Args, "--"), paths...)
+	d.Reads = append(d.Reads, l)
+}
+
+// others lists the files Git does not track, within paths.
+func (d *GitDiscard) others(l GitFileList, options, paths []string) {
+	l.Args = append([]string{"ls-files", "--others", "--full-name", "-z"}, options...)
+	l.Args = append(append(l.Args, "--"), paths...)
+	d.Reads = append(d.Reads, l)
+}
+
+func isTree(name string) []string {
+	return []string{"rev-parse", "--quiet", "--verify", gitTree(name) + "^{tree}"}
+}
+
+func (d *GitDiscard) reset(c Call) {
+	if !c.Flags["hard"] && !c.Flags["merge"] && !c.Flags["keep"] {
+		return
+	}
+	tree := "HEAD"
+	if len(c.Operands) > 1 {
+		tree = c.Operands[1]
+		d.Unread = d.Unread || !c.OperandLiteral(1)
+	} else if slices.Contains(c.Wrappers, "xargs") {
+		d.Unread = true
+	}
+	d.repeating = strings.ContainsAny(tree, "~^@:") || tree == "ORIG_HEAD"
+	switch {
+	case c.Flags["hard"]:
+		d.diff(GitFileList{}, tree, nil, nil)
+	case c.Flags["keep"]:
+		// It stops at a file with changes, and keeps the others' changes.
+		d.diff(GitFileList{}, tree, []string{"HEAD"}, nil)
+	default:
+		d.diff(GitFileList{}, tree, []string{"--cached"}, nil)
+	}
+}
+
+// forced is a checkout or switch that drops changes. from is the first
+// operand that can be the branch.
+func (d *GitDiscard) forced(c Call, from int) {
+	d.diff(GitFileList{}, "HEAD", nil, nil)
+	// A file Git does not track is replaced by the branch's own.
+	d.named = from < len(c.Operands)
+	d.repeating = d.named
+	d.Unread = d.Unread || d.named && !c.OperandLiteral(from)
+	if d.named && c.OperandLiteral(from) {
+		d.diff(GitFileList{If: isTree(c.Operands[from]), OnDisk: true}, c.Operands[from], []string{"--diff-filter=D"}, nil)
+	}
+}
+
+func (d *GitDiscard) checkout(c Call) {
+	dash := len(c.Argv)
+	for k := c.opIdx[0] + 1; k < len(c.Argv); k++ {
+		if c.Argv[k] == "--" && !c.nonLit[k] {
+			dash = k
+			break
+		}
+	}
+	split := 1
+	for split < len(c.Operands) && c.opIdx[split] < dash {
+		split++
+	}
+	before, after := c.gitPaths(1, split), c.gitPaths(split, len(c.Operands))
+	// A checkout of paths leaves the files that the commit does not have.
+	overlay := []string{"--diff-filter=a"}
+	if c.hasOption("--no-ov") {
+		overlay = nil
+	}
+	treeLiteral := split > 1 && c.OperandLiteral(1)
+	if c.Flags["pathspec-from-file"] || dash < len(c.Argv) && len(after) == 0 && slices.Contains(c.Wrappers, "xargs") {
+		after = []string{everyFile}
+	}
+	switch {
+	case len(after) > 0 && len(before) == 0:
+		d.diff(GitFileList{}, "", nil, after)
+	case len(after) > 0:
+		d.Unread = d.Unread || !treeLiteral
+		d.diff(GitFileList{}, c.Operands[1], overlay, after)
+	case c.Flags["force"]:
+		d.forced(c, 1)
+	case dash < len(c.Argv):
+		return // a branch
+	case len(before) == 1 && d.Dir == "" && !looksLikePath(c.Operands[1]):
+		return // a branch, in a folder only the shell knows
+	}
+	if len(after) == 0 && dash == len(c.Argv) && len(before) > 0 {
+		// Each word can be a path, and the first one a commit. Git refuses a
+		// word that is both, and a branch's name matches no path.
+		d.diff(GitFileList{}, "", nil, before)
+		d.named = d.named || !treeLiteral
+		if treeLiteral && (len(before) == 1 || c.Operands[1] != "HEAD") {
+			d.word = c.Operands[1]
+		}
+		if len(before) > 1 && treeLiteral {
+			d.diff(GitFileList{If: isTree(c.Operands[1])}, c.Operands[1], overlay, before[1:])
+		}
+	}
+}
+
+func looksLikePath(word string) bool {
+	return strings.HasPrefix(word, ".") || strings.ContainsAny(word, ":*?[")
+}
+
+func (d *GitDiscard) restore(c Call) {
+	if c.Flags["staged"] && !c.Flags["worktree"] {
+		return
+	}
+	paths := c.gitPaths(1, len(c.Operands))
+	if c.Flags["pathspec-from-file"] || len(paths) == 0 && slices.Contains(c.Wrappers, "xargs") {
+		paths = []string{everyFile}
+	}
+	if len(paths) == 0 {
+		return
+	}
+	tree := ""
+	if c.Flags["staged"] {
+		tree = "HEAD"
+	}
+	if from := c.FlagArgs["source"]; len(from) > 0 {
+		tree = from[len(from)-1]
+		d.Unread = d.Unread || !c.FlagArgLiteral("source", len(from)-1)
+	}
+	d.diff(GitFileList{}, tree, nil, paths)
+}
+
+func (d *GitDiscard) clean(c Call) {
+	if c.Flags["dry-run"] {
+		return
+	}
+	var l GitFileList
+	// An interactive clean asks on its input, which the command can give.
+	if !c.Flags["force"] && !c.Flags["interactive"] && !c.Flags["i"] {
+		if len(c.FlagArgs["git:c"]) == 0 {
+			l.If, l.Is = []string{"config", "--includes", "--type=bool", "--get", "clean.requireForce"}, "false"
+		}
+	}
+	var options []string
+	switch {
+	case c.Flags["X"]:
+		options = append(options, "--ignored", "--exclude-standard")
+	case !c.Flags["x"]:
+		options = append(options, "--exclude-standard")
+	}
+	for i, pattern := range c.FlagArgs["exclude"] {
+		if c.FlagArgLiteral("exclude", i) {
+			options = append(options, "--exclude="+pattern)
+		}
+	}
+	paths := c.gitPaths(1, len(c.Operands))
+	if !c.Flags["d"] && len(paths) == 0 {
+		// Without -d it leaves the folders that hold no tracked file.
+		options = append(options, "--directory")
+		l.SkipFolders = true
+	}
+	// Another repository inside this one takes a second -f.
+	l.SkipFolders = l.SkipFolders || !c.forcedTwice()
+	d.others(l, options, paths)
+}
+
+// forcedTwice counts -f and --force in the words after the subcommand.
+func (c Call) forcedTwice() bool {
+	n := 0
+	for _, w := range c.Argv[c.opIdx[0]+1:] {
+		switch {
+		case w == "--":
+			return n > 1
+		case strings.HasPrefix(w, "--f"):
+			n++
+		case strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--"):
+			letters, _, _ := strings.Cut(w, "e")
+			n += strings.Count(letters, "f")
+		}
+	}
+	return n > 1
+}
+
+func (d *GitDiscard) stash(c Call) {
+	from := 1
+	if len(c.Operands) > 1 && !(c.Flags["--"] && c.Argv[c.opIdx[1]-1] == "--") {
+		switch verb := c.Operands[1]; {
+		case !c.OperandLiteral(1), verb == "push":
+			from = 2
+		case verb == "save":
+			from = len(c.Operands) // the rest is its message
+		default:
+			return
+		}
+	}
+	paths := c.gitPaths(from, len(c.Operands))
+	switch {
+	case c.Flags["pathspec-from-file"]:
+		paths = []string{everyFile}
+	case c.Flags["staged"]:
+		d.diff(GitFileList{}, "HEAD", []string{"--cached"}, paths)
+		return
+	}
+	if c.Flags["keep-index"] {
+		d.diff(GitFileList{}, "", nil, paths)
+	} else {
+		d.diff(GitFileList{}, "HEAD", nil, paths)
+	}
+	untracked := paths
+	if len(untracked) == 0 {
+		untracked = []string{everyFile}
+	}
+	switch {
+	case c.Flags["all"]:
+		d.others(GitFileList{SkipFolders: true}, nil, untracked)
+	case c.Flags["include-untracked"]:
+		d.others(GitFileList{SkipFolders: true}, []string{"--exclude-standard"}, untracked)
+	}
+}
+
+// gitPaths are the operands as pathspecs. One that only the shell knows can
+// name any file.
+func (c Call) gitPaths(from, to int) []string {
+	var out []string
+	for i := from; i < to; i++ {
+		word := c.Operands[i]
+		if !c.OperandLiteral(i) {
+			word = everyFile
+		}
+		out = append(out, word)
+	}
+	return out
+}
+
 // moveWrites handles mv and git mv: the destination is written, each source
 // renamed. from skips git's subcommand operand.
 func moveWrites(c Call, from int) ([]check.FileChange, bool) {

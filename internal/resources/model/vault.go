@@ -126,3 +126,25 @@ const (
 
 // Live reports whether the grant can still be used at now.
 func (g *VaultGrant) Live(now time.Time) bool { return g.Ended == nil && now.Before(g.Expires) }
+
+// AgentName is how a coding agent is named to a person, from the name the process table gives it
+// (sysinfo.AgentKind). One it does not know keeps that name.
+func AgentName(agent string) string {
+	switch agent {
+	case "claude":
+		return "Claude Code"
+	case "codex":
+		return "Codex"
+	case "muse":
+		return "Muse Code"
+	case "gemini":
+		return "Gemini CLI"
+	case "aider":
+		return "Aider"
+	case "opencode":
+		return "OpenCode"
+	case "cursor":
+		return "Cursor"
+	}
+	return agent
+}

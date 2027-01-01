@@ -49,9 +49,13 @@ hooks = true
 # the tool run when it kills a hook at its timeout. SessionEnd is 3 s because Codex
 # clamps it to 3 s; every other event is 5 s.
 #
-# Whether Codex honours this declaration on a deployed fleet, and what it does when
-# the hook is missing, crashes, hangs or prints invalid output, is pending live
-# confirmation; until then treat the Codex mandate as declared, not proven.
+# The `|| /bin/sh -c ...` part of the gated commands is for macOS and Linux. Codex
+# runs the action when a hook fails without exit 2 and a message, so this stops the
+# action when the engine is missing or killed. It cannot cover a timeout. On
+# Windows use the commands `openbox init --provider codex` writes instead.
+#
+# Checked on Linux with Codex 0.180.0 and a scripted model. Other systems and a
+# deployed fleet are pending live confirmation.
 
 [[hooks.SessionStart]]
 
@@ -64,7 +68,7 @@ timeout = 5
 
 [[hooks.UserPromptSubmit.hooks]]
 type = "command"
-command = "OPENBOX_BIN hook codex --managed UserPromptSubmit"
+command = "OPENBOX_BIN hook codex --managed UserPromptSubmit || /bin/sh -c 'echo \"OpenBox Catalyst could not check this, so it was stopped. Run openbox doctor in your own terminal.\" >&2; exit 2'"
 timeout = 30
 
 [[hooks.PreToolUse]]
@@ -72,14 +76,14 @@ matcher = "*"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = "OPENBOX_BIN hook codex --managed PreToolUse"
+command = "OPENBOX_BIN hook codex --managed PreToolUse || /bin/sh -c 'echo \"OpenBox Catalyst could not check this, so it was stopped. Run openbox doctor in your own terminal.\" >&2; exit 2'"
 timeout = 30
 
 [[hooks.PermissionRequest]]
 
 [[hooks.PermissionRequest.hooks]]
 type = "command"
-command = "OPENBOX_BIN hook codex --managed PermissionRequest"
+command = "OPENBOX_BIN hook codex --managed PermissionRequest || /bin/sh -c 'echo \"OpenBox Catalyst could not check this, so it was stopped. Run openbox doctor in your own terminal.\" >&2; exit 2'"
 timeout = 30
 
 [[hooks.PostToolUse]]

@@ -37,6 +37,7 @@ var presetTable = map[string][3]string{
 	CheckSelfProtection:       {"monitor", "monitor", "enforce"},
 	CheckProxySecretHold:      {"off", "monitor", "enforce"},
 	// The optional packs stay off until someone selects them.
+	"clear_harm":                 {"monitor", "monitor", "enforce"},
 	"cloud_production":           {"off", "off", "off"},
 	"database_destruction":       {"off", "off", "off"},
 	"infrastructure_destruction": {"off", "off", "off"},
@@ -90,5 +91,28 @@ func TestCatalogue_PresetDefaults(t *testing.T) {
 	}
 	if got := cat.Default("no_such_check", "recommended"); got != "" {
 		t.Errorf("an unknown check has no default, got %q", got)
+	}
+}
+
+// Personal mode warns where a preset says Block. The clear harms are the
+// exception: they block there unless the preset is Relaxed.
+func TestCatalogue_PersonalDefaults(t *testing.T) {
+	cat, err := Catalogue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, presets := range presetTable {
+		for i, preset := range []string{"relaxed", "recommended", "lockdown"} {
+			want := presets[i]
+			switch {
+			case id == CheckClearHarm && preset != "relaxed":
+				want = "enforce"
+			case want == "enforce":
+				want = "monitor"
+			}
+			if got := cat.PersonalDefault(id, preset); got != want {
+				t.Errorf("%s %s in Personal mode = %q, want %s", id, preset, got, want)
+			}
+		}
 	}
 }

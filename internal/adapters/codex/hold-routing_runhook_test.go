@@ -49,7 +49,8 @@ func TestHeldActionThatOnlyTheDeveloperMayAllow_Codex(t *testing.T) {
 					}
 					return reason
 				}
-				if !tc.final {
+				// A clear rule set to Ask asks at once, unless the agent decides.
+				if !tc.final && (mode == "agent" || !strings.Contains(tc.command, "example-backend")) {
 					if first := refused(shell("", "call-first", tc.command)); !strings.Contains(first, "Do this instead: ") || catalystChatLabel.MatchString(first) {
 						t.Fatalf("the first hold is not a correction: %s", first)
 					}

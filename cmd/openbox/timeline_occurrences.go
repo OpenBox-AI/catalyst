@@ -40,15 +40,12 @@ const (
 func activityOccurrences(ctx context.Context, db *readindex.DB, dir string, r timelineRequest, evidence []string) []timelineOccurrence {
 	out := []timelineOccurrence{}
 	var spans []trace.Record
-	for i, id := range evidence {
-		if i == maxOccurrenceEvidence {
-			break
+	// What could be read before an error still names its processes.
+	rows, _ := db.ReadEvidenceRows(ctx, dir, r.scope, r.snapshot, evidence[:min(len(evidence), maxOccurrenceEvidence)])
+	for _, row := range rows {
+		if row.Record.PID != 0 {
+			spans = append(spans, row.Record)
 		}
-		row, err := db.ReadEvidence(ctx, dir, r.scope, r.snapshot, id)
-		if err != nil || row.Record.PID == 0 {
-			continue
-		}
-		spans = append(spans, row.Record)
 	}
 	if len(spans) == 0 {
 		return out

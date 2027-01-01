@@ -137,7 +137,7 @@ export function OpenAgentFailure({ provider, failure, busy, onOpen }: { provider
     <Callout tone="warn" title={`Couldn’t open ${name}`}>
       <div data-slot="open-agent-error" data-failure={kind} className="flex flex-col gap-2.5">
         <p>{w.said}</p>
-        {downloading && <p className="text-destructive">{downloading}</p>}
+        {downloading && <p className="text-tint-error-foreground">{downloading}</p>}
         <div className="flex flex-wrap items-center gap-2.5">
           {w.actions}
           <Explain question="What happened?" className="text-sm" wide

@@ -1035,6 +1035,10 @@ func TestListTypedPromptAfterASystemReminderIsTheDevelopers(t *testing.T) {
 			Prompt{State: "captured", Text: "ship it"}},
 		{"only a reminder", "<system-reminder>\nnothing typed\n</system-reminder>", Prompt{State: "injected"}},
 		{"a task notification", "<task-notification>done</task-notification>", Prompt{State: "injected"}},
+		{"the developer's project message", `<wake reason="mention"><project id="c"><thread ts="t"><message trigger="true" from="human" trust="principal">ship it</message></thread></project></wake>`,
+			Prompt{State: "captured", Text: "ship it"}},
+		{"another Claude's project message", `<wake reason="mention"><project id="c"><thread ts="t"><message trigger="true" from="agent" trust="relay">ship it</message></thread></project></wake>`,
+			Prompt{State: "injected"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1175,5 +1179,54 @@ func TestListTurnCountsOmittedMessages(t *testing.T) {
 	}
 	if last, _ := entries[maxMessageEntries-1].(map[string]any); last["text"] != "step 49" {
 		t.Fatalf("last kept message = %v, want the 50th", last)
+	}
+}
+
+// A long page holds what the short ones it stands for hold, in one piece, and
+// either size goes on where the other stopped.
+func TestQuerySizedPagesHoldTheSameLines(t *testing.T) {
+	var records []trace.Record
+	for i := range 130 {
+		turn := fmt.Sprintf("turn-%d", i/40)
+		if i%40 == 0 {
+			records = append(records, typedPromptRecord(fmt.Sprintf("prompt-%d", i), turn, fmt.Sprintf("step %d", i), time.Duration(i*10)*time.Second))
+		}
+		records = append(records, actionRecord(fmt.Sprintf("call-%d", i), turn, time.Duration(i*10+1)*time.Second, "succeeded"))
+	}
+	activities := listActivities(t, "", records...)
+	walk := func(sizes ...int) (ids []string) {
+		cursor, fromEnd := "", true
+		for i := 0; ; i++ {
+			size := sizes[min(i, len(sizes)-1)]
+			page, err := QuerySized(t.Context(), testScope, "snapshot", activities, Filters{}, cursor, fromEnd, size)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if page.Page.Size != size || len(page.Items) > size || page.Page.Total != 130 {
+				t.Fatalf("page %+v with %d items, asked for %d", page.Page, len(page.Items), size)
+			}
+			var older []string
+			for _, item := range page.Items {
+				older = append(older, item.ID)
+			}
+			ids = append(older, ids...)
+			if cursor, fromEnd = page.Page.PreviousCursor, false; cursor == "" {
+				return ids
+			}
+		}
+	}
+	want := walk(PageSize)
+	if len(want) != 130 {
+		t.Fatalf("%d lines", len(want))
+	}
+	for _, sizes := range [][]int{{MaxPageSize}, {PageSize, MaxPageSize}, {60, PageSize, 90}} {
+		if got := walk(sizes...); !slices.Equal(got, want) {
+			t.Errorf("sizes %v: %d lines in another order", sizes, len(got))
+		}
+	}
+	for _, size := range []int{0, PageSize - 1, MaxPageSize + 1} {
+		if _, err := QuerySized(t.Context(), testScope, "snapshot", activities, Filters{}, "", true, size); err == nil {
+			t.Errorf("size %d was accepted", size)
+		}
 	}
 }

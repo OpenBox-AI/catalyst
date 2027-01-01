@@ -53,7 +53,7 @@ export default function HandOff({ session, onClose, onDone }: { session: Session
   if (done) {
     const name = chosen ? toolName(chosen.tool) : "The other session";
     return (
-      <Modal label="Handed over" title="Handed over" actions={<Button onClick={onClose}>Done</Button>}>
+      <Modal label="Handed over" title="Handed over" onClose={onClose} actions={<Button onClick={onClose}>Done</Button>}>
         <p className="text-sm">{name} will pick it up on its next prompt.</p>
         {done.goal_set && done.goal && <Note>Its goal is now: <span data-user-content="">{done.goal}</span></Note>}
         {done.kept_goal && <Note>It kept the goal it already had: <span data-user-content="">{done.kept_goal}</span></Note>}

@@ -322,7 +322,8 @@ The CLI and desktop use the [history query schema](../api/history-query.v1.schem
 | Directory | Purpose |
 | --- | --- |
 | `cmd/` | CLI and Git integration |
-| `desktop/` | React interface, Tauri shell and native helpers |
+| `rune-desktop/` | The desktop app, which [compile-app.sh](../desktop/scripts/compile-app.sh) builds |
+| `desktop/` | Shared app sources, the earlier React interface, native helpers and packaging |
 | `internal/` | Go engine, adapters, local storage and checks |
 | `api/` | Versioned schemas |
 | `deployments/`, `init/` | Managed settings and service examples |

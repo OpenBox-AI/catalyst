@@ -14,7 +14,7 @@ Select a [release tag](https://github.com/OpenBox-AI/catalyst/tags) for the sour
 
 ## Download and get started
 
-**Personal mode** works without an OpenBox organization account. You still sign in to your chosen coding tool. The **Recommended** safety preset warns about risks and blocks nothing by itself. The four optional production packs start off. Personal safety settings offer **Off** and **Warn**. Separate rules, protected files and administrator policies can still stop actions. [Check modes](docs/operations.md#security-check-modes) · [Provider limits](docs/coverage.md) · [What setup changes](docs/footprint.md)
+**Personal mode** works without an OpenBox organization account. You still sign in to your chosen coding tool. The **Recommended** safety preset warns about risks and blocks four [clear harms](docs/operations.md#clear-harms), such as running a downloaded script unread. The four optional production packs start off. The other personal safety checks offer **Off** and **Warn**. Separate rules, protected files and administrator policies can still stop actions. [Check modes](docs/operations.md#security-check-modes) · [Provider limits](docs/coverage.md) · [What setup changes](docs/footprint.md)
 
 1. Choose the [desktop download for your OS and processor](docs/getting-started.md#desktop-setup) from [GitHub Releases](https://github.com/OpenBox-AI/catalyst/releases). On Windows, [verify the publisher](docs/getting-started.md#windows-install-for-all-users) before granting administrator access. A CLI archive installs only the CLI. To build from source on macOS, follow [contributor setup](docs/contributing.md#desktop-development-macos).
 2. On **Choose your agents**, tick one agent and sign in. Choose the model under

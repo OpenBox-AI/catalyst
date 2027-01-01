@@ -10,6 +10,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/codex"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 )
 
 // codexTemplateTimeouts is the per-event timeout `openbox init --provider
@@ -93,7 +94,11 @@ func TestCodexRequirementsTemplate_DeclaresGatedHooksWithCeilingTimeout(t *testi
 		}
 		h := handlers[0]
 		cmd, _ := h["command"].(string)
-		if h["type"] != "command" || !strings.HasSuffix(cmd, " hook codex "+codex.ManagedHookArg+" "+event) {
+		wantEnd := " hook codex " + codex.ManagedHookArg + " " + event
+		if codex.HookName(event).Gated() {
+			wantEnd += devconfig.CodexGateFallback
+		}
+		if h["type"] != "command" || !strings.HasSuffix(cmd, wantEnd) {
 			t.Errorf("%s: handler %v, want type command running `hook codex --managed %s`", event, h, event)
 		}
 		if got, _ := h["timeout"].(int64); got != want {

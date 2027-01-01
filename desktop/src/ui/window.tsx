@@ -1,4 +1,4 @@
-import { type ReactNode, createContext, useContext, useRef } from "react";
+import { type ReactNode, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { useApp } from "../app-context";
 import type { SessionListEntry } from "../cli/types";
@@ -16,7 +16,7 @@ import {
   SidebarMenuItem,
   SidebarGroupLabel,
 } from "@/components/ui/sidebar";
-import { Upcoming } from "./controls";
+import { CompactToolbar, Upcoming } from "./controls";
 import { Icon, type IconName } from "./icons";
 import { Badge, Tabs } from "./parts";
 import { Wordmark } from "./logo";
@@ -137,13 +137,30 @@ export type ViewTabs<K extends string> = {
  * as `children` and in this order: scope pop-ups, filters, search, then actions with at most one
  * primary, last. `views` adds the section's underline tabs on their own row under it. `page` is the
  * section whose page it heads: the product tour points at it (`data-tour="page-<section>"`), the one
- * control a section's page shows with or without data.
+ * control a section's page shows with or without data. A toolbar narrower than `compactBelow`
+ * (its own width, so the sidebar counts) shows its segmented filters as pop-ups, so the title and
+ * every control fit.
  */
-export function Toolbar<K extends string>({ title, subtitle, icon, onBack, views, page, children }: { title: ReactNode; subtitle?: ReactNode; icon?: ReactNode; onBack?: () => void; views?: ViewTabs<K>; page?: Section; children?: ReactNode }) {
+export function Toolbar<K extends string>({ title, subtitle, icon, onBack, views, page, compactBelow, children }: { title: ReactNode; subtitle?: ReactNode; icon?: ReactNode; onBack?: () => void; views?: ViewTabs<K>; page?: Section; compactBelow?: number; children?: ReactNode }) {
+  const header = useRef<HTMLElement>(null);
+  const [compact, setCompact] = useState(false);
+  useLayoutEffect(() => {
+    const element = header.current;
+    if (!element || compactBelow === undefined) return;
+    const measure = () => {
+      const width = element.getBoundingClientRect().width;
+      // Nothing is measured while the page is not laid out.
+      if (width > 0) setCompact(width < compactBelow);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [compactBelow]);
   return (
     // "deep": a press on the title or any empty spot moves the window, and a double-click zooms it, as in a
     // Mac toolbar; buttons, tabs, pop-ups and the search field inside still take their own clicks.
-    <header data-slot="toolbar" data-tauri-drag-region="deep" data-tour={page && pageTarget(page)} className="border-b bg-page">
+    <header ref={header} data-slot="toolbar" data-tauri-drag-region="deep" data-tour={page && pageTarget(page)} className="border-b bg-page">
       <div className="flex h-13 items-center gap-3 px-(--page-gutter) @max-window-narrow:gap-2">
         {onBack && (
           <ShadButton variant="ghost" size="icon-sm" aria-label="Back" title="Back" className="-ml-2 flex-none text-muted-foreground" onClick={onBack}>
@@ -153,7 +170,8 @@ export function Toolbar<K extends string>({ title, subtitle, icon, onBack, views
         {icon}
         <div className="flex min-w-0 flex-1 flex-col justify-center">
           <div className="flex min-w-0 items-center gap-2">
-            <h1 className="truncate font-heading text-base font-semibold text-foreground">{title}</h1>
+            {/* Focusable by the app only: Back puts focus here when the row that opened a chat is gone. */}
+            <h1 tabIndex={-1} className="truncate font-heading text-base font-semibold text-foreground outline-none">{title}</h1>
           </div>
           {subtitle && (
             <p data-slot="toolbar-subtitle" className="truncate text-xs text-muted-foreground">
@@ -161,7 +179,7 @@ export function Toolbar<K extends string>({ title, subtitle, icon, onBack, views
             </p>
           )}
         </div>
-        {children && <div className="flex min-w-0 flex-none items-center gap-2">{children}</div>}
+        {children && <div className="flex min-w-0 flex-none items-center gap-2"><CompactToolbar value={compact}>{children}</CompactToolbar></div>}
       </div>
       {views && (
         <Tabs

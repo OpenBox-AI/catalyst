@@ -86,14 +86,16 @@ const GAP_LABELS = new Map([
   ["claude_unsupported_mcp_identity", "Claude Code connected tool Catalyst can’t identify"],
   ["codex_additional_hooks", "Additional Codex automatic actions"],
   ["codex_additional_instructions", "Additional Codex instructions"],
+  ["codex_nested_project_settings", "Codex settings in folders inside a project"],
   ["codex_non_command_hook", "Codex automatic actions"],
   ["codex_unsupported_mcp_identity", "Codex connected tool Catalyst can’t identify"],
-  ["muse_instructions", "Muse Code instructions"],
-  ["muse_skills", "Muse Code skills"],
+  ["muse_instructions", "Your own Muse Code rules and memory"],
+  ["muse_skills", "Skills from Muse Code plugins"],
   ["muse_mcp", "Muse Code connected tools"],
   ["muse_unsupported_mcp_identity", "Muse Code connected tool Catalyst can’t identify"],
   ["muse_non_command_hook", "Muse Code automatic actions"],
   ["remote_mcp_identity", "Online connected tool"],
+  ["skill_deep_scan", "Code inside skills, which the deep Security Check reads"],
 ]);
 
 const locationName = (l: ScanLocation) => `${l.label} · ${l.root_ordinal ? `Project ${l.root_ordinal} · ` : ""}${humanize(l.scope)}`;
@@ -260,6 +262,13 @@ function Report({ result, scan, findings = true }: { result: ScanDoc; scan: Scan
           ))}
         </Card>
       )}
+      {!!result.not_covered?.length && (
+        <Card title="Not covered by this check" label="Not covered by this check">
+          {result.not_covered.map(({ provider, surface }) => (
+            <SettingRow key={`${provider} ${surface}`} title={toolName(provider)} description={withDevice(GAP_LABELS.get(surface) ?? humanize(surface), device)} />
+          ))}
+        </Card>
+      )}
       {result.providers.length > 0 && (
         <Card title="Agents" label="Checked agents">
           {result.providers.map((p) => (
@@ -403,8 +412,9 @@ function areaResult(scan: ScanController, kinds: ScanFinding["kind"][]): { tone:
   if (!report) return { tone: "gray", label: scan.status === "error" ? "Not checked" : "Not run yet" };
   const found = report.findings.filter((f) => kinds.includes(f.kind)).length;
   if (found > 0) return { tone: "warn", label: `${found} to review` };
-  if (report.scope.coverage === "partial") return { tone: "warn", label: "Partly checked" };
-  if (report.scope.coverage === "none") return { tone: "gray", label: "Nothing to check" };
+  const missed = report.incomplete_kinds;
+  if (report.scope.coverage === "partial" && (!missed || missed.some((kind) => kinds.includes(kind)))) return { tone: "warn", label: "Partly checked" };
+  if (report.summary.scanned === 0) return { tone: "gray", label: "Nothing to check" };
   return { tone: "ok", label: "Checked" };
 }
 

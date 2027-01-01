@@ -58,8 +58,8 @@ func TestNativeExtractionGapsStayInCoverage(t *testing.T) {
 				if hook == "PreToolUse" {
 					withGap = out
 				}
-				if hook == "PreToolUse" && tool != "muse" && !strings.Contains(out, "ALLOW") {
-					t.Errorf("ordinary allowance missing: %s", out)
+				if hook == "PreToolUse" && tool != "muse" && out != "" && !strings.Contains(out, "ALLOW") {
+					t.Errorf("not an ordinary allowance: %s", out)
 				}
 				records, _, err := trace.Read(f.traceDir, func(r trace.Record) bool {
 					return r.Provider == tool && r.EventType == hook && r.Stage == trace.StageNoticeGap && r.Detail["reason_code"] == "extraction_unavailable"

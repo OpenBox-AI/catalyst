@@ -296,7 +296,7 @@ describe("Scan", () => {
     expect(screen.getByText(/1 report label shortened/)).toBeTruthy();
     expect(screen.getByText(/1 project root omitted/)).toBeTruthy();
     expect(screen.getByText(/evaluation time limit/i)).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "Not checked" })).getByText(/Additional Codex automatic actions/)).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Not checked" })).getByText("Tool details missing")).toBeTruthy();
     expect(within(summaryCard()).getByText("High")).toBeTruthy();
   });
 
@@ -434,8 +434,36 @@ describe("Scan", () => {
       expect(cli.argsOf()).toEqual(["scan"]);
     });
 
-    it("never calls an area Checked when the check left items out", async () => {
+    it("calls only the area that items were left out of Partly checked", async () => {
       renderWith(<SecurityCheck />, fakeCli({ scan: { lines: [golden("partial")] } }));
+      fireEvent.click(screen.getByRole("button", { name: "Run Security Check" }));
+      await screen.findByRole("button", { name: "Retry Security Check" });
+      expect(within(area("Connected tools")).getByText("Partly checked")).toBeTruthy();
+      expect(within(area("Agent settings")).getByText("Checked")).toBeTruthy();
+      expect(within(area("Instructions and skills")).getByText("Checked")).toBeTruthy();
+      expect(screen.getByText(/^Check incomplete: /)).toBeTruthy();
+    });
+
+    it("calls no area Checked when the check read nothing", async () => {
+      const report = JSON.parse(golden("no-providers"));
+      report.outcome = report.scope.coverage = "partial";
+      report.incomplete_kinds = ["hook-command"];
+      report.providers[0] = { ...report.providers[0], installed: true, skipped: 1 };
+      report.summary.skipped = 1;
+      report.skips = [{ provider: report.providers[0].name, scope: "user", label: "settings.json", reason: "malformed" }];
+      renderWith(<SecurityCheck />, fakeCli({ scan: { lines: [doc(report)] } }));
+      fireEvent.click(screen.getByRole("button", { name: "Run Security Check" }));
+      await screen.findByRole("button", { name: "Retry Security Check" });
+      expect(within(area("Agent settings")).getByText("Partly checked")).toBeTruthy();
+      expect(within(area("Connected tools")).getByText("Nothing to check")).toBeTruthy();
+      expect(screen.queryByText("Checked")).toBeNull();
+    });
+
+    it("never calls an area Checked when an older CLI doesn’t say where items were left out", async () => {
+      const report = JSON.parse(golden("partial"));
+      delete report.incomplete_kinds;
+      delete report.not_covered;
+      renderWith(<SecurityCheck />, fakeCli({ scan: { lines: [doc(report)] } }));
       fireEvent.click(screen.getByRole("button", { name: "Run Security Check" }));
       await screen.findByRole("button", { name: "Retry Security Check" });
       expect(screen.queryByText("Checked")).toBeNull();

@@ -1,6 +1,7 @@
 package hookflow
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,4 +32,35 @@ func ParseHookName[H ~string](s string, known map[H]bool, tool string) (H, error
 		return "", fmt.Errorf("unknown %s hook %q", tool, s)
 	}
 	return h, nil
+}
+
+// MonitorAsBash is a tool call with Claude Code's Monitor tool, which runs its
+// command as Bash runs one in the background, read as that Bash call. Whatever
+// reads a recorded payload itself needs it too. Any other call, and a Monitor
+// call that only opens a WebSocket, stays as it is.
+func MonitorAsBash(tool string, input json.RawMessage) (string, json.RawMessage) {
+	if tool != "Monitor" {
+		return tool, input
+	}
+	var in map[string]json.RawMessage
+	if json.Unmarshal(input, &in) != nil {
+		return tool, input
+	}
+	if command := string(in["command"]); command == "" || command == "null" || command == `""` {
+		return tool, input
+	}
+	if !unambiguousToolInput(input) {
+		return "Bash", input // a repeated key stays visible to the checks
+	}
+	delete(in, "timeout_ms")
+	delete(in, "persistent")
+	in["run_in_background"] = json.RawMessage("true")
+	// Some checks match the raw text, so "&", "<" and ">" stay as Bash sends them.
+	var call bytes.Buffer
+	enc := json.NewEncoder(&call)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(in) != nil {
+		return "Bash", input
+	}
+	return "Bash", bytes.TrimSpace(call.Bytes())
 }

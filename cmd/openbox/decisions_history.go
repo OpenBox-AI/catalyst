@@ -30,6 +30,19 @@ func collectDecisionHistory(db *readindex.DB, providerName string, req pageReq, 
 			byReference[k] = append(byReference[k], f)
 		}
 	}
+	// A cloud thread's question names the findings that its own machine recorded.
+	linkedTo := func(ref string, item attentionItem) []readindex.FindingDecision {
+		if len(item.findingRefs) == 0 {
+			return byReference[key{ref, item.QuestionID}]
+		}
+		var out []readindex.FindingDecision
+		for _, f := range findings {
+			if f.SessionRef == ref && slices.Contains(item.findingRefs, f.Ref) {
+				out = append(out, f)
+			}
+		}
+		return out
+	}
 
 	seen := map[string]bool{}
 	sessions := map[string]sessionDisplay{}
@@ -44,7 +57,7 @@ func collectDecisionHistory(db *readindex.DB, providerName string, req pageReq, 
 		waiting, resolved := sessionDecisions(r)
 		for _, item := range waiting {
 			seen[item.ID] = true
-			if linked := byReference[key{ref, item.QuestionID}]; len(linked) == 1 {
+			if linked := linkedTo(ref, item); len(linked) == 1 {
 				seen[linked[0].ID()] = true
 			}
 		}
@@ -53,7 +66,7 @@ func collectDecisionHistory(db *readindex.DB, providerName string, req pageReq, 
 				continue
 			}
 			seen[item.ID] = true
-			linked := byReference[key{ref, item.QuestionID}]
+			linked := linkedTo(ref, item)
 			if len(linked) == 1 {
 				seen[linked[0].ID()] = true
 			}

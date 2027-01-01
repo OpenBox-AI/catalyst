@@ -83,7 +83,7 @@ func TestCodexExternalConversations(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := CodexExternalConversations(ids); !maps.Equal(got, map[string]bool{"desktop": true, "terminal": true, "fork": true}) {
+	if got := CodexExternalConversations(ids); !maps.Equal(got, map[string]bool{"desktop": true, "terminal": true, "fork": true, "attached": true}) {
 		t.Fatalf("external conversations = %v", got)
 	}
 	exec(`DROP TABLE thread_spawn_edges`)

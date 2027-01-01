@@ -106,14 +106,27 @@ finding wrong or lowering protection.
 
 A normal scan reads supported agent configurations, instructions, skills and
 tool definitions locally. It excludes provider credential stores and transcripts.
-**Scan with Model Review** can send eligible redacted finding excerpts to the
+**Check with model review** can send eligible redacted finding excerpts to the
 configured checker. [Scope by provider](coverage.md#system-scan-coverage)
 
 ## Resource lane, vault and storage cleanup
 
-Workload records may include command lines and restart environments. Secret-looking
-environment names are filtered, but unusual variable names and command arguments
-can still disclose secrets. Scratch trash contains the actual files moved there.
+To start a stopped program again, Catalyst keeps its command, its folder and a
+short list of variables such as `PATH`, `HOME`, `PORT` and `NODE_ENV`. Of every
+other variable it keeps only the name, and tells you which ones a restored program
+starts without. It keeps no command that holds a recognizable credential, so you
+start that program again yourself. `openbox resources status` shows no environment
+and hides the credentials it recognizes in command lines, by their form or by
+the name of their option. That can't find every one. For example, a password in
+a one-letter option, such as `mysql -pPASSWORD` or `redis-cli -a PASSWORD`, stays.
+
+When an agent runs a heavy command, the resource log, the receipts and the status
+keep it with those credentials hidden. An agent whose command has to wait is told
+which kinds of work hold the memory, not the commands. Anyone who can run
+`openbox resources status`, an agent included, can still see them there. Commands that earlier
+versions wrote to these logs are removed when the service starts after the update.
+
+Scratch trash contains the actual files moved there.
 Inspect it before emptying it or uninstalling. A move to trash still uses disk
 space. The default recovery period is seven days. Restore wanted files before
 expiration. A missing end signal or an idle session does not make files disposable.
@@ -133,7 +146,7 @@ their own [network and credential boundaries](data-and-privacy.md#team-presence)
 
 | Look here | What it contains |
 |---|---|
-| Catalyst home, normally `~/.openbox/` | Settings, plaintext credentials, session memory, safety findings, rule snapshots and downloaded agent runtimes |
+| Catalyst home, normally `~/.openbox/` | Settings, plaintext credentials, session memory, safety findings, rule snapshots, [backups made before a deletion](operations.md#undo-a-deletion) and downloaded agent runtimes |
 | `store/openbox.db` under Catalyst home | Local history, search index and FinOps data |
 | `resources/`, `storage/`, `multiplayer/` | Workload and grant metadata, scratch trash, local peer records, the Agent Sync room (claims, and agent questions and replies kept 2 hours), and cached team presence |
 | OS runtime directory | Trace and delivery queue. Default roots are `~/Library/Application Support/openbox/` on macOS, `~/.config/openbox/` on Linux and `%AppData%\openbox\` on Windows. |

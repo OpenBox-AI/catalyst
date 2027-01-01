@@ -1,6 +1,7 @@
 package hookflow
 
 import (
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/builtin"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/decision"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/settings"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
@@ -36,10 +37,11 @@ func checkTrace(action decision.Action) checkOutcome {
 
 // hookCheckMode is a check's mode for one hook call. A Personal hook offers
 // Off and Warn only, as the resolver does in standalone: Block watches there
-// unless a managed or server lock holds the check.
+// unless a managed or server lock holds the check. clear_harm is the
+// exception: it can block there.
 func hookCheckMode(s settings.Settings, personal bool, check string) string {
 	mode := s.Mode(check)
-	if personal && mode == settings.Enforce && !s.Locked(check) {
+	if personal && mode == settings.Enforce && check != builtin.CheckClearHarm && !s.Locked(check) {
 		return settings.Monitor
 	}
 	return mode

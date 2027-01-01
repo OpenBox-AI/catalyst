@@ -7,7 +7,6 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -25,7 +24,7 @@ func verifiedActionContext(ctx context.Context, in RuntimeATRInput, d *RuntimeAT
 	if !in.catalyst || in.Private || d.privacyOverlap || in.Checkpoint != atr.CheckpointToolCall || in.pass == nil ||
 		in.pass.input.Lane == "mcp" || d.Coverage != "complete" || d.reading == nil ||
 		in.enforcedRule != "" || len(in.Arguments) > securityEvidenceLimit ||
-		runtime.GOOS == "windows" || ctx.Err() != nil {
+		ctx.Err() != nil {
 		return "", nil
 	}
 	if len(d.proofs) > 0 {
@@ -125,7 +124,7 @@ func localReadFact(ctx context.Context, in RuntimeATRInput, d *RuntimeATRDecisio
 		return nil
 	}
 	observe := func(ctx context.Context) string {
-		if t, ok := placeTarget(in.ProjectRoot, name, false); !ok || t.id != "file" {
+		if t, ok := explicitTarget(in.ProjectRoot, name, false); !ok || t.id != "file" {
 			return ""
 		}
 		return inspectionBasisFor(ctx, pc, accept)
@@ -161,7 +160,7 @@ func markdownWriteFact(in RuntimeATRInput, d *RuntimeATRDecision) *catalystFact 
 	if filepath.Clean(name) != name || name != e.Target.Path || !filepath.IsAbs(name) {
 		return nil
 	}
-	t, ok := placeTarget(in.ProjectRoot, name, false)
+	t, ok := explicitTarget(in.ProjectRoot, name, false)
 	if !ok || t.dir || (t.rel != "README.md" && !staticGuide.MatchString(t.rel)) {
 		return nil
 	}
@@ -169,7 +168,7 @@ func markdownWriteFact(in RuntimeATRInput, d *RuntimeATRDecision) *catalystFact 
 	case "agents.md", "claude.md", "skill.md", "gemini.md", "muse.md", "instructions.md":
 		return nil
 	}
-	fact := scopeFileFact(in.ProjectRoot, t)
+	fact := explicitFileFact(in.ProjectRoot, t)
 	return &fact
 }
 

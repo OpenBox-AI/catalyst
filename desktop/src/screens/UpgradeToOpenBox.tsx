@@ -162,7 +162,7 @@ export default function UpgradeToOpenBox({ onClose, onConnect, connected, onDisc
                 onChange={(e) => { setOrganization(e.target.value); setMissingName(false); }}
                 onKeyDown={(e) => { if (e.key === "Enter") connect(); }}
               />
-              {missingName && name === "" && <p role="alert" className="text-xs text-destructive">Enter your organization’s name to connect.</p>}
+              {missingName && name === "" && <p role="alert" className="text-xs text-tint-error-foreground">Enter your organization’s name to connect.</p>}
             </div>
             <div className="flex flex-col gap-1.5">
               <label htmlFor={serverId} className="text-sm font-semibold text-foreground">

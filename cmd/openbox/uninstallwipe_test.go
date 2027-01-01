@@ -100,17 +100,17 @@ func TestDesktopDataDirsFollowTheAppIdentifier(t *testing.T) {
 	getenv := func(k string) string { return env[k] }
 	for goos, want := range map[string][]string{
 		"darwin": {
-			filepath.Join(home, "Library", "Application Support", "ai.openbox.desktop"),
-			filepath.Join(home, "Library", "Caches", "ai.openbox.desktop"),
-			filepath.Join(home, "Library", "WebKit", "ai.openbox.desktop"),
+			filepath.Join(home, "Library", "Application Support", desktopIdentifier),
+			filepath.Join(home, "Library", "Caches", desktopIdentifier),
+			filepath.Join(home, "Library", "WebKit", desktopIdentifier),
 		},
 		"linux": {
-			filepath.Join(home, ".local", "share", "ai.openbox.desktop"),
-			filepath.Join(home, ".cache", "ai.openbox.desktop"),
+			filepath.Join(home, ".local", "share", desktopIdentifier),
+			filepath.Join(home, ".cache", desktopIdentifier),
 		},
 		"windows": {
-			filepath.Join(env["APPDATA"], "ai.openbox.desktop"),
-			filepath.Join(env["LOCALAPPDATA"], "ai.openbox.desktop"),
+			filepath.Join(env["APPDATA"], desktopIdentifier),
+			filepath.Join(env["LOCALAPPDATA"], desktopIdentifier),
 		},
 	} {
 		if got := desktopDataDirs(home, goos, getenv); !slices.Equal(got, want) {
@@ -120,7 +120,7 @@ func TestDesktopDataDirsFollowTheAppIdentifier(t *testing.T) {
 	env["XDG_DATA_HOME"] = filepath.FromSlash("/xdg/data")
 	env["XDG_CACHE_HOME"] = "relative/is/ignored"
 	got := desktopDataDirs(home, "linux", getenv)
-	want := []string{filepath.Join(env["XDG_DATA_HOME"], "ai.openbox.desktop"), filepath.Join(home, ".cache", "ai.openbox.desktop")}
+	want := []string{filepath.Join(env["XDG_DATA_HOME"], desktopIdentifier), filepath.Join(home, ".cache", desktopIdentifier)}
 	if !slices.Equal(got, want) {
 		t.Errorf("linux with XDG: %v, want %v", got, want)
 	}

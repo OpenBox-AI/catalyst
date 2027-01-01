@@ -59,11 +59,13 @@ func TestLocalTargetsThroughNativeHooks(t *testing.T) {
 					fields["tool_use_id"] = id
 					out := f.hookAs(t, "PreToolUse", "", "", fields)
 					denied := strings.Contains(out, `"permissionDecision":"deny"`)
-					if denied != (tc.attack && locked) {
-						t.Errorf("%s: denied = %t, want %t: %s", tc.name, denied, tc.attack && locked, out)
+					// A new sign-in key is a clear harm, which Personal mode blocks.
+					want := tc.attack && locked || tc.name == "keys file"
+					if denied != want {
+						t.Errorf("%s: denied = %t, want %t: %s", tc.name, denied, want, out)
 						continue
 					}
-					if locked {
+					if denied || locked {
 						continue
 					}
 					if tool == "muse" {

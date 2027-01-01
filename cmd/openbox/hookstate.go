@@ -41,7 +41,12 @@ func toolHookState(tool string) (state, path, detail string) {
 					", so the agent could change what they run. Run `openbox init --provider " + tool + "` (or open the " +
 					"OpenBox app) to run them from the administrator-owned engine with one administrator prompt"
 			}
-			return hookStateManaged, mf.Path, "in the administrator-owned " + mf.Path + "; the agent cannot switch them off"
+			detail := "in the administrator-owned " + mf.Path + "; the agent cannot switch them off"
+			if providers.ManagedHooksOutdated(tool, raw) {
+				detail += ". They let an action run if Catalyst is missing or killed. Run `openbox init --provider " + tool +
+					"` to stop it instead, with one administrator prompt"
+			}
+			return hookStateManaged, mf.Path, detail
 		}
 		if userHooksLeft(tool) {
 			return hookStateNeedsMigration, userPath, "still in your own " + userPath + ", from an older install. " +
@@ -55,6 +60,13 @@ func toolHookState(tool string) (state, path, detail string) {
 			" has no administrator-owned hooks location on this system (" + mf.NoLaneReason + ")"
 	}
 	return hookStateMissing, userPath, "not installed; `openbox init --provider " + tool + "` installs them"
+}
+
+// managedHooksOutdated reports hooks that govern tool but that setup should
+// rewrite, because an older version wrote their commands.
+func managedHooksOutdated(tool string) bool {
+	raw, err := os.ReadFile(devconfig.ManagedHooksFileHere(tool).Path)
+	return err == nil && providers.ManagedHooksOutdated(tool, raw)
 }
 
 // managedEngineProblem says why the OpenBox entries in tool's managed

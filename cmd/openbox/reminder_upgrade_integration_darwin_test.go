@@ -72,7 +72,7 @@ func TestProviderUsesFirstChangeChoiceAfterKeyRotation(t *testing.T) {
 				}
 				held := strings.Contains(out.String(), `"permissionDecision":"deny"`)
 				told := strings.Contains(out.String(), text)
-				if held != step.hold || told != step.hold || (!held && tool != "muse" && !strings.Contains(out.String(), "ALLOW")) {
+				if held != step.hold || told != step.hold || (!held && tool != "muse" && out.Len() != 0 && !strings.Contains(out.String(), "ALLOW")) {
 					t.Fatalf("%s: unexpected provider response: %q (%s)", step.id, out, errOut)
 				}
 			}

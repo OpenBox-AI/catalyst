@@ -109,6 +109,15 @@ export const attentionGroups = SESSIONS.flatMap((s, index) => {
     route: { type: "open_session", session_ref: ref },
   }];
 });
+/** The decisions each of those chats has waiting past the one listed, which "Show more" reads. */
+export const attentionRest: Record<string, (typeof attentionGroups)[number]["items"]> = Object.fromEntries(attentionGroups.map((group) => [
+  group.session_ref,
+  Array.from({ length: group.remaining_items }, (_, n) => {
+    const [first] = group.items;
+    const code = `${first!.question_id}${n + 2}`;
+    return { ...first!, id: `attention-${code}`, question_id: code, summary: `${first!.summary} (step ${n + 2})`, action: { ...first!.action, question_id: code } };
+  }),
+]));
 export const waitingTotal = attentionGroups.reduce((n, g) => n + g.item_count, 0);
 export const waitingByAgent = attentionGroups.reduce<Record<string, number>>((n, g) => ({ ...n, [g.provider]: (n[g.provider] ?? 0) + g.item_count }), {});
 

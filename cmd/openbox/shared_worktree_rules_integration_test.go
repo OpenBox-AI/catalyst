@@ -156,7 +156,7 @@ func replaySharedWorktreeRules(t *testing.T, bin, tool string) {
 	git("-C", repo, "worktree", "add", "-q", "--detach", fresh)
 	start(fresh, "fresh-worktree")
 	requireSharedRuleDeny(t, hook(fresh, "fresh-worktree", "PreToolUse", "docs/guide.md"), ruleID)
-	if out := hook(linked, "existing-worktree", "PreToolUse", "docs/other.md"); !strings.Contains(personalWarningContext(t, out), "ALLOW") {
+	if out := hook(linked, "existing-worktree", "PreToolUse", "docs/other.md"); out != "" && !strings.Contains(personalWarningContext(t, out), "ALLOW") {
 		t.Fatalf("out-of-scope action lacked a reasoned allow: %s", out)
 	}
 
@@ -175,7 +175,7 @@ func replaySharedWorktreeRules(t *testing.T, bin, tool string) {
 	if _, code, errs := runRulesJSON(t, request, args...); code == exitOK || len(*declined) != 1 || !strings.Contains((*declined)[0], "a check supplied with the rule") {
 		t.Fatalf("declined edit: exit %d, prompts %q, stderr %s", code, *declined, errs)
 	}
-	if out := hook(linked, "existing-worktree", "PreToolUse", "docs/other.md"); !strings.Contains(personalWarningContext(t, out), "ALLOW") {
+	if out := hook(linked, "existing-worktree", "PreToolUse", "docs/other.md"); out != "" && !strings.Contains(personalWarningContext(t, out), "ALLOW") {
 		t.Fatalf("declined edit changed the shared scope: %s", out)
 	}
 
@@ -189,13 +189,18 @@ func replaySharedWorktreeRules(t *testing.T, bin, tool string) {
 
 func requireSharedRuleDeny(t *testing.T, out, ruleID string) {
 	t.Helper()
+	requireSharedRuleDenial(t, out, ruleID, "This action breaks the rule")
+}
+
+func requireSharedRuleDenial(t *testing.T, out, ruleID, reason string) {
+	t.Helper()
 	var line struct {
 		Hook struct {
 			Decision string `json:"permissionDecision"`
 			Reason   string `json:"permissionDecisionReason"`
 		} `json:"hookSpecificOutput"`
 	}
-	if err := json.Unmarshal([]byte(out), &line); err != nil || line.Hook.Decision != "deny" || !strings.Contains(line.Hook.Reason, ruleID) || !strings.Contains(line.Hook.Reason, "CEL") {
+	if err := json.Unmarshal([]byte(out), &line); err != nil || line.Hook.Decision != "deny" || !strings.Contains(line.Hook.Reason, ruleID) || !strings.Contains(line.Hook.Reason, reason) {
 		t.Fatalf("native response omitted the deciding shared rule %s: %s", ruleID, out)
 	}
 }

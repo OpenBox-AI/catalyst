@@ -151,6 +151,9 @@ func observeGoalToolResult(logger *log.Logger, scope constraints.Scope, activity
 	var phase constraints.AttemptPhase
 	if _, err := constraints.Update(scope, func(s *constraints.State) error {
 		constraints.FinishCall(s, toolUseID, refused)
+		if refused {
+			constraints.DropRuleChecks(s, toolUseID)
+		}
 		if scope.RuleDecisionsOnly {
 			constraints.SettleAskReservation(s, key, fp)
 			return nil

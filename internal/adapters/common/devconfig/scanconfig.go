@@ -53,6 +53,9 @@ func (c ScanHookConfig[Handler]) Handlers(visit func(Handler)) {
 type ScanHook struct {
 	Type     string `json:"type"`
 	Selector string `json:"-"`
+	// Codex only: the command for Windows, under either of its names.
+	CommandWindows      string `json:"commandWindows"`
+	CommandWindowsAlias string `json:"command_windows"`
 	ScanCommand
 }
 

@@ -30,6 +30,8 @@ type clientCall struct {
 	written []string
 	// stdin is the literal here-document of the call, if it has one.
 	stdin string
+	// ownStdin reports a call that does not read the pipe before it.
+	ownStdin bool
 	// direct reports a call without a launcher, a folder or another shell.
 	direct bool
 }
@@ -80,7 +82,7 @@ func clientCalls(f Facts, nested bool) []clientCall {
 		if len(argv) == 0 || opaqueWord(argv[0]) {
 			continue
 		}
-		call := clientCall{program: programName(argv[0]), args: argv[1:], pipeline: c.PipelineID, direct: !nested && c.Program != "" && c.Program == programName(argv[0])}
+		call := clientCall{program: programName(argv[0]), args: argv[1:], pipeline: c.PipelineID, ownStdin: c.ownStdin, direct: !nested && c.Program != "" && c.Program == programName(argv[0])}
 		call.written = written
 		if !moves {
 			call.folder = f.CWD

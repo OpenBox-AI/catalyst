@@ -926,7 +926,7 @@ func tooManyObservedLines(lines []string) bool {
 // WorktreeEffect is measured over a native tool's observation window.
 // Unhooked changes can occur in the same window.
 type WorktreeEffect struct {
-	after                *worktreeSnapshot
+	before, after        *worktreeSnapshot
 	independentJudgement bool
 	evaluated            bool
 	sets                 []windowRuleSet
@@ -1123,7 +1123,7 @@ func finishWorktreeSnapshot(ctx context.Context, root string, pending *window, c
 		}
 	}
 	after := scanWorktreeWithBaseline(ctx, root, capture, pending.Before)
-	e.after = after
+	e.before, e.after = pending.Before, after
 	var capped bool
 	e.Changes, capped = compareWorktree(root, pending.Before, after)
 	e.Outcome = "no_change"

@@ -1,9 +1,9 @@
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { cn } from "cn";
 import { Button as ShadButton } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useApp, useAttentionReconciliation, useCli, useDocument, usePagedDocument } from "../app-context";
+import { chatDecisionsArgs, useApp, useAttentionReconciliation, useCli, useDocument, usePagedDocument } from "../app-context";
 import { Locked } from "./Locked";
 import { TeamSuggestion } from "../ui/TeamSuggestion";
 import { isAttention, isConfigGet, isSession, type AttentionDoc, type AttentionGroup, type AttentionItem, type AttentionState, type ErrorEvent } from "../cli/types";
@@ -12,7 +12,7 @@ import { HandoffReview } from "./handoff-review";
 import { Pager } from "../ui/Pager";
 import { Button, Field, SegmentedControl } from "../ui/controls";
 import { CardBody, Heading, Note, Page } from "../ui/layout";
-import { Badge, Card, ConfirmDialog, ErrorNote, Loading, Toggle, clock, humanize, toolName, when } from "../ui/parts";
+import { Badge, Card, ConfirmDialog, ErrorNote, Loading, Spinner, Toggle, clock, humanize, toolName, when } from "../ui/parts";
 import { ALLOW_ONCE, DRIFT_ALLOWED, KEEP_BLOCKED, decisionKind, decisionOutcome } from "../ui/sections";
 import { Toolbar, Window, useShell } from "../ui/window";
 import type { TimelineSelection } from "./SessionActivityList";
@@ -221,7 +221,10 @@ export function Decision({
         </div>
       </div>
       <p className="text-sm wrap-anywhere">{why}</p>
-      {item.target && (
+      {item.target && item.cloud_action && (
+        <code className="block rounded-lg bg-muted px-2.5 py-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere text-foreground" data-user-content="">{item.target}</code>
+      )}
+      {item.target && !item.cloud_action && (
         <Note className="wrap-anywhere">
           <span className="font-medium">The change</span>{" "}
           <span className="font-mono text-foreground" data-user-content="">{item.target}</span>
@@ -489,16 +492,40 @@ function visibleItems(group: AttentionGroup): AttentionItem[] {
   return group.items.filter((item) => !(item.kind === "transfer" && group.transfer_review));
 }
 
+/** A chat's full list of waiting decisions, as last read; `items` is null until a read succeeds. */
+interface FullList { items: AttentionItem[] | null; error: string | null; loading: boolean }
+
+/** Keeps one chat's full list read and re-read with the page's own, and hands it to the page. */
+function FullListReader({ sessionRef, onRead }: { sessionRef: string; onRead: (sessionRef: string, list: FullList) => void }) {
+  const { doc, error, loading } = useDocument(chatDecisionsArgs(sessionRef), isAttention);
+  useEffect(() => {
+    // A chat with nothing left waiting has no group.
+    onRead(sessionRef, { items: doc && (doc.groups.find((group) => group.session_ref === sessionRef)?.items ?? []), error, loading });
+  }, [sessionRef, doc, error, loading, onRead]);
+  return null;
+}
+
+/** The tab shown, the agent it is filtered to ("" for every agent), and the rows opened or closed by hand. */
+export interface AttentionViewState { state: AttentionState; provider: string; opened: Record<string, boolean> }
+export const DEFAULT_ATTENTION_VIEW: AttentionViewState = { state: "waiting", provider: "", opened: {} };
+
 /** Every paused action across all projects, waiting or resolved, grouped by project. */
 export default function Attention({
+  view,
   onOpen,
   onReconcile,
 }: {
+  /** What is shown, kept by the window for Back from a chat; without it the page keeps its own. */
+  view?: [AttentionViewState, Dispatch<SetStateAction<AttentionViewState>>];
   onOpen: (sessionRef: string, sessionId: string, activity?: TimelineSelection) => void;
   onReconcile: (sessionRef: string) => void;
 }) {
-  const [provider, setProvider] = useState<string>("");
-  const [state, setState] = useState<AttentionState>("waiting");
+  const own = useState(DEFAULT_ATTENTION_VIEW);
+  const [{ provider, state, opened }, setView] = view ?? own;
+  const setProvider = (next: string) => setView((current) => ({ ...current, provider: next }));
+  const setState = (next: AttentionState) => setView((current) => ({ ...current, state: next }));
+  // The first waiting decision starts open.
+  const setOpened = (next: SetStateAction<Record<string, boolean>>) => setView((current) => ({ ...current, opened: typeof next === "function" ? next(current.opened) : next }));
   const [legacyHistory, setLegacyHistory] = useState(false);
   const filter = provider ? ["--provider", provider] : [];
   const waitingArgs = ["attention", ...filter];
@@ -515,11 +542,18 @@ export default function Attention({
   const [notice, setNotice] = useState<string | null>(null);
   // Decisions whose status a failed submit left unknown: they offer only Check again.
   const [unconfirmed, setUnconfirmed] = useState(() => new Set<string>());
-  // After a request resolved elsewhere leaves the list, focus goes to the decision now in its place.
-  const [focusAfter, setFocusAfter] = useState<{ id: string; index: number } | null>(null);
-  // Rows opened or closed by hand, and projects collapsed; the first waiting decision starts open.
-  const [opened, setOpened] = useState<Record<string, boolean>>({});
+  // After an answered request leaves the list, focus goes to the decision now in its place. `lost`: only
+  // if it went with that request. `saving`: its result message is still to come.
+  const [focusAfter, setFocusAfter] = useState<{ id: string; index: number; lost?: boolean; saving?: boolean } | null>(null);
   const [closedProjects, setClosedProjects] = useState(() => new Set<string>());
+  // Chats whose decisions past the preview were asked for, by session ref, and the last ask: which
+  // decisions were on screen then, so focus can move to the first new one.
+  const [fullLists, setFullLists] = useState<Record<string, FullList>>({});
+  // Saved here. A chat's full list read before that, or kept after a failed read, still holds them.
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
+  const [showingMore, setShowingMore] = useState<{ sessionRef: string; known: Set<string> } | null>(null);
+  const [moreNotice, setMoreNotice] = useState("");
+  const readFullList = useCallback((sessionRef: string, list: FullList) => setFullLists((lists) => (sessionRef in lists ? { ...lists, [sessionRef]: list } : lists)), []);
   const submitting = useRef(false);
   const noticeRef = useRef<HTMLDivElement>(null);
   const attentionDoc = attention.doc;
@@ -528,9 +562,15 @@ export default function Attention({
   const oldHelperCount = state === "waiting" && !legacyHistory && NO_HISTORY_FLAG.test(other.error ?? "");
   useEffect(() => { if (oldHelper || oldHelperCount) setLegacyHistory(true); }, [oldHelper, oldHelperCount]);
 
+  const refreshAll = () => {
+    attention.refresh();
+    for (const sessionRef of Object.keys(fullLists)) documents.reloadArgs(chatDecisionsArgs(sessionRef));
+  };
+  const refreshRef = useRef(refreshAll);
+  refreshRef.current = refreshAll;
   useEffect(() => {
     const refresh = () => {
-      if (globalThis.document.visibilityState === "visible") attention.refresh();
+      if (globalThis.document.visibilityState === "visible") refreshRef.current();
     };
     window.addEventListener("focus", refresh);
     globalThis.document.addEventListener("visibilitychange", refresh);
@@ -544,11 +584,19 @@ export default function Attention({
   const openEvidence = (group: AttentionGroup, item: AttentionItem, id: string) =>
     onOpen(group.session_ref, group.session_id, { id, label: item.summary, at: item.asked_at, status: null });
 
-  /** Runs one decision's CLI answer, then reconciles it out of the waiting list. One submit at a time:
+  /** Where a decision is among those waiting, and whether the keyboard is on it. */
+  const placeOf = (id: string) => {
+    const rows = [...globalThis.document.querySelectorAll<HTMLElement>("[data-decision-id]")];
+    const index = Math.max(0, rows.findIndex((node) => node.dataset.decisionId === id));
+    return { rows, index, held: rows[index]?.closest("li")?.contains(globalThis.document.activeElement) ?? false };
+  };
+
+  /** Runs one decision's CLI answer, then reconciles it out of the waiting list and shows `said`. One submit at a time:
    *  a second click before the first returns does nothing, and a failed answer is never sent again. */
-  async function settle(group: AttentionGroup, item: AttentionItem, args: string[]): Promise<boolean> {
-    if (submitting.current) return false;
+  async function settle(group: AttentionGroup, item: AttentionItem, args: string[], said?: string): Promise<void> {
+    if (submitting.current) return;
     submitting.current = true;
+    const { index, held } = placeOf(item.id);
     setHandoffId(item.kind === "handoff" ? item.id : null);
     setBusyItem(item.id);
     setNotice(null);
@@ -559,13 +607,13 @@ export default function Attention({
       await recheck(item, out?.kind === "error" && out.body !== undefined, out?.kind === "error" ? out.body : undefined);
       setBusyItem(null);
       submitting.current = false;
-      return false;
+      return;
     }
     setBusyItem(null);
     submitting.current = false;
     if (!out || out.kind !== "result" || !out.ok) {
       if (item.kind === "handoff") {
-        attention.refresh();
+        refreshAll();
         if (out?.kind === "error" && /rules or checkout changed/i.test(out.message)) {
           setOutdated((ids) => new Set(ids).add(item.id));
           answer.setError("The rules or checkout changed. Choose Review again to check the current work or Dismiss handover to close this request without approval.");
@@ -573,12 +621,15 @@ export default function Attention({
           answer.setError("Couldn’t save the handover decision. Check the current request and try again.");
         }
       }
-      return false;
+      return;
     }
+    setAnswered((ids) => new Set(ids).add(item.id));
+    if (held) setFocusAfter({ id: item.id, index, lost: true, saving: true });
     onReconcile(item.session_ref);
     attention.goTo(1);
-    await reconciliation.track(group, item, provider);
-    return true;
+    await reconciliation.track(group, item, provider, item.session_ref in fullLists);
+    if (said) setNotice(said);
+    setFocusAfter((current) => (current?.id === item.id ? { ...current, saving: false } : current));
   }
 
   /** Reads a decision's current status after a submit that did not succeed, without resubmitting it.
@@ -586,17 +637,19 @@ export default function Attention({
    *  focus to the next waiting decision. Unknown: only Check again is offered. `refused` is null for a
    *  plain Check again, which submitted nothing. */
   async function recheck(item: AttentionItem, refused: boolean | null, error?: ErrorEvent) {
-    const index = [...globalThis.document.querySelectorAll<HTMLElement>("[data-decision-id]")].findIndex((node) => node.dataset.decisionId === item.id);
-    const [waitingDoc, session] = await Promise.all([
+    const { index } = placeOf(item.id);
+    const [waitingDoc, fullDoc, session] = await Promise.all([
       documents.load(["attention", ...filter], isAttention),
+      item.session_ref in fullLists ? documents.load(chatDecisionsArgs(item.session_ref), isAttention) : undefined,
       documents.load(["session", "show", "--session-ref", item.session_ref], isSession),
     ]);
     // The sidebar badge counts every agent's decisions.
     if (provider) documents.reloadArgs(["attention"]);
     attention.goTo(1);
-    const listed = waitingDoc?.groups.some((g) => g.items.some((i) => i.id === item.id)) ?? false;
+    const listed = [waitingDoc, fullDoc].some((doc) => doc?.groups.some((g) => g.items.some((i) => i.id === item.id)));
     const asked = session?.questions?.some((q) => q.id === item.id) ?? false;
-    const resolved = !!waitingDoc && !listed && session?.questions !== undefined && !asked;
+    // The chat’s details never list a drift pause, so without the full list they can’t speak for one.
+    const resolved = !!waitingDoc && (fullDoc !== null || item.action.type === "answer") && !listed && session?.questions !== undefined && !asked;
     setUnconfirmed((ids) => {
       const next = new Set(ids);
       if (resolved || listed || asked) next.delete(item.id);
@@ -609,6 +662,7 @@ export default function Attention({
       else if (refused === null) answer.setError(null);
       return;
     }
+    setAnswered((ids) => new Set(ids).add(item.id));
     answer.setError(null);
     onReconcile(item.session_ref);
     const history = await documents.load(["attention", "--state", "resolved", ...(legacyHistory ? [] : ["--history"]), ...filter], isAttention);
@@ -624,15 +678,8 @@ export default function Attention({
     const at = record?.resolved_at ? ` at ${clock(record.resolved_at)}` : answeredAt ? ` at ${clock(answeredAt)}` : "";
     const outcome = record?.outcome ? `: ${decisionOutcome(record.final_decision === "allow" ? "once" : record.outcome).label}` : "";
     setNotice(`${refused ? "Already resolved" : "No longer waiting. Resolved"}${by}${at}${outcome}.${refused ? " Your choice wasn’t applied." : ""}`);
-    setFocusAfter({ id: item.id, index: Math.max(0, index) });
+    setFocusAfter({ id: item.id, index });
   }
-
-  useEffect(() => {
-    if (!focusAfter || !attentionDoc || attentionDoc.groups.some((g) => g.items.some((i) => i.id === focusAfter.id))) return;
-    const remaining = [...globalThis.document.querySelectorAll<HTMLElement>("[data-decision-id]")];
-    (remaining[Math.min(focusAfter.index, remaining.length - 1)] ?? noticeRef.current)?.focus();
-    setFocusAfter(null);
-  }, [attentionDoc, focusAfter]);
 
   // A retry can legitimately leave the same item waiting. It isn't a saved answer.
   async function retryVerification(item: AttentionItem) {
@@ -642,7 +689,7 @@ export default function Attention({
     const out = await answer.run(unverifiedHandoff(item)
       ? ["session", "review-handoff", item.session_ref]
       : ["session", "recheck-handoff", item.session_ref, item.question_id]);
-    attention.refresh();
+    refreshAll();
     onReconcile(item.session_ref);
     setBusyItem(null);
     setNotice(null);
@@ -675,24 +722,24 @@ export default function Attention({
   async function reply(group: AttentionGroup, item: AttentionItem, verdict: "continue" | "stop", reason: string) {
     if (item.action.type !== "answer") return;
     const agent = toolName(item.provider);
-    if (await settle(group, item, ["session", "answer", "--session-ref", item.action.session_ref, ...(reason ? [`--reason=${reason}`] : []), item.action.question_id, verdict])) {
-      setNotice(verdict === "continue"
+    await settle(group, item, ["session", "answer", "--session-ref", item.action.session_ref, ...(reason ? [`--reason=${reason}`] : []), item.action.question_id, verdict],
+      verdict === "continue"
         ? `Allowed once. No rule changed. Go back to ${agent} and tell it to continue. If it tries this again later, Catalyst will ask you again.`
         : `Kept blocked. ${agent} was told not to do this.`);
-    }
   }
 
   /** Allows a drift pause's exact action once, behind the signed macOS confirmation the CLI shows. */
   async function allowDriftOnce(group: AttentionGroup, item: AttentionItem, reason: string) {
     if (item.action.type !== "allow_drift_once") return;
     const { session_ref, goal_revision, question_id } = item.action;
-    if (await settle(group, item, ["session", "drift", "allow-once", "--session-ref", session_ref, "--goal-revision", String(goal_revision), ...(reason ? [`--reason=${reason}`] : []), question_id])) {
-      setNotice(DRIFT_ALLOWED);
-    }
+    await settle(group, item, ["session", "drift", "allow-once", "--session-ref", session_ref, "--goal-revision", String(goal_revision), ...(reason ? [`--reason=${reason}`] : []), question_id], DRIFT_ALLOWED);
   }
 
-  /** Keep blocked on a drift pause: nothing to send, since it stays blocked unanswered; the card closes. */
+  /** Keep blocked on a drift pause: nothing to send, since it stays blocked unanswered; the card closes
+   *  and focus moves on to the next one. */
   function keepDriftBlocked(item: AttentionItem) {
+    const { rows, index, held } = placeOf(item.id);
+    if (held) (rows[index + 1] ?? rows[index])?.focus();
     setOpened((current) => ({ ...current, [item.id]: false }));
     setNotice(`Kept blocked. ${toolName(item.provider)} can’t do this unless you allow it.`);
   }
@@ -715,9 +762,48 @@ export default function Attention({
     const existing = groupsBySession.get(group.session_ref);
     groupsBySession.set(group.session_ref, existing ? { ...existing, items: [...existing.items, ...group.items] } : group);
   }
-  const groups = [...groupsBySession.values()];
+  const listedIds = new Set((attentionDoc?.groups ?? []).flatMap((group) => group.items.map((item) => item.id)));
+  // From a full list that couldn’t be read again: it may be answered by now, so it can’t be answered here.
+  const isStale = (item: AttentionItem) => !!fullLists[item.session_ref]?.error && !listedIds.has(item.id);
+  const groups = [...groupsBySession.values()].map((group) => {
+    const { items: more, error } = fullLists[group.session_ref] ?? {};
+    if (!more) return group;
+    const items = [...group.items, ...more.filter((item) => !answered.has(item.id) && !group.items.some((listed) => listed.id === item.id))];
+    // Below zero when a list that couldn’t be read again still shows a decision answered since, so the project's count stays right.
+    const remaining = group.item_count - items.length;
+    return { ...group, items, remaining_items: error ? remaining : Math.max(0, remaining) };
+  });
   const projects = projectGroups(groups);
   const shownIds = new Set(groups.flatMap((group) => group.items.map((item) => item.id)));
+  useEffect(() => {
+    if (!focusAfter || !attentionDoc || shownIds.has(focusAfter.id)) return;
+    // An answer still being saved is shown below the list; it is not waiting.
+    const remaining = placeOf(focusAfter.id).rows.filter((node) => shownIds.has(node.dataset.decisionId!));
+    const active = globalThis.document.activeElement;
+    const movedOn = focusAfter.lost && active && active !== globalThis.document.body;
+    if (!movedOn && remaining.length === 0 && focusAfter.saving) return;
+    if (!movedOn) (remaining[Math.min(focusAfter.index, remaining.length - 1)] ?? noticeRef.current ?? globalThis.document.querySelector<HTMLElement>("h1[tabindex]"))?.focus();
+    setFocusAfter(null);
+  });
+
+  const showMore = (group: AttentionGroup) => {
+    const { session_ref: sessionRef } = group;
+    setShowingMore({ sessionRef, known: new Set(group.items.map((item) => item.id)) });
+    setMoreNotice("");
+    setFullLists((lists) => ({ ...lists, [sessionRef]: { items: null, error: null, ...lists[sessionRef], loading: true } }));
+    documents.reloadArgs(chatDecisionsArgs(sessionRef));
+  };
+  useEffect(() => {
+    const list = showingMore && fullLists[showingMore.sessionRef];
+    if (!showingMore || !list || list.loading) return;
+    // Try again can be clicked before this runs for the failed read. That request stays.
+    setShowingMore((current) => (current === showingMore ? null : current));
+    if (list.error || !list.items) return;
+    const group = groups.find((g) => g.session_ref === showingMore.sessionRef);
+    const added = (group ? visibleItems(group) : []).filter((item) => !showingMore.known.has(item.id));
+    setMoreNotice(added.length === 0 ? "Nothing more is waiting in this chat." : `${added.length} more ${added.length === 1 ? "decision" : "decisions"} shown.`);
+    [...globalThis.document.querySelectorAll<HTMLElement>("[data-decision-id]")].find((node) => node.dataset.decisionId === added[0]?.id)?.focus();
+  });
   // An answer still reconciling belongs to the waiting list it was answered from.
   const detached = state === "waiting" ? [...reconciliation.pending.values()].filter((record) => !shownIds.has(record.item.id)) : [];
   const order = projects.flatMap((project) => project.sessions.flatMap((group) => visibleItems(group).map((item) => item.id)));
@@ -744,6 +830,9 @@ export default function Attention({
     setState(next);
     setOpened({});
     setClosedProjects(new Set());
+    setFullLists({});
+    setShowingMore(null);
+    setMoreNotice("");
     setNotice(null);
     answer.setError(null);
   };
@@ -809,7 +898,7 @@ export default function Attention({
   const firstId = order[0];
   const row = (group: AttentionGroup, item: AttentionItem) => {
     const pending = reconciliation.pending.get(item.id);
-    const disabled = busyItem === item.id || !!pending || busyItem !== null;
+    const disabled = busyItem === item.id || !!pending || busyItem !== null || isStale(item);
     const activityId = item.activity_id;
     return (
       <DecisionRow
@@ -858,13 +947,17 @@ export default function Attention({
         {attention.error && !oldHelper && (
           <div className="flex flex-col items-start gap-2">
             <ErrorNote title="Couldn't load decisions" message={attention.error} />
-            <Button variant="secondary" size="sm" onClick={attention.refresh}>Refresh</Button>
+            <Button variant="secondary" size="sm" onClick={refreshAll}>Refresh</Button>
           </div>
         )}
         {/* A refreshed list can remove the request before its failure is displayed. */}
         {(!handoffId || !shownIds.has(handoffId)) && <ErrorNote message={answer.error} />}
         {notice && <div role="status" ref={noticeRef} tabIndex={-1} className="outline-none"><Callout tone="brand">{notice}</Callout></div>}
         {!attentionDoc && (!attention.error || oldHelper) && <Loading label="Loading decisions…" />}
+        {state === "waiting" && groups.filter((group) => group.session_ref in fullLists).map((group) => (
+          <FullListReader key={group.session_ref} sessionRef={group.session_ref} onRead={readFullList} />
+        ))}
+        <div role="status" aria-label="More decisions" className="sr-only">{moreNotice}</div>
         {projects.map((project, index) => {
           const open = !closedProjects.has(project.key);
           return (
@@ -883,9 +976,26 @@ export default function Attention({
                   {group.transfer_review && <div className="px-4 py-3"><TransferReviewNotice review={group.transfer_review}
                     onOpenGoal={group.transfer_review.status === "pending" ? () => openGroup(group) : undefined} /></div>}
                   <ul className="m-0 list-none p-0">{visibleItems(group).map((item) => row(group, item))}</ul>
-                  {group.remaining_items > 0 && (
-                    <div className="border-t px-4 py-2">
-                      <Button variant="link" size="sm" className="px-0" onClick={() => openGroup(group)}>Show {group.remaining_items} more in this session</Button>
+                  {(group.remaining_items > 0 || fullLists[group.session_ref]?.error) && (
+                    <div className="flex flex-col items-start gap-2 border-t px-4 py-2">
+                      {fullLists[group.session_ref]?.error && !fullLists[group.session_ref]!.loading ? (
+                        <>
+                          <ErrorNote title={fullLists[group.session_ref]!.items ? "Couldn’t refresh this chat’s decisions" : "Couldn’t load the other decisions"} message={fullLists[group.session_ref]!.error} />
+                          <div className="flex flex-wrap gap-2">
+                            <Button variant="secondary" size="sm" onClick={() => showMore(group)}>Try again</Button>
+                            <Button variant="link" size="sm" onClick={() => openGroup(group)}>Open chat</Button>
+                          </div>
+                        </>
+                      ) : group.remaining_items <= 0 ? (
+                        <Note>Refreshing…</Note>
+                      ) : state === "waiting" ? (
+                        <Button variant="link" size="sm" className="px-0" aria-busy={fullLists[group.session_ref]?.loading || undefined} onClick={() => showMore(group)}>
+                          {fullLists[group.session_ref]?.loading && <Spinner />}
+                          Show {group.remaining_items} more in this chat
+                        </Button>
+                      ) : (
+                        <Button variant="link" size="sm" className="px-0" onClick={() => openGroup(group)}>Open chat to see {group.remaining_items} more</Button>
+                      )}
                     </div>
                   )}
                 </div>

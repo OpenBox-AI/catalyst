@@ -18,10 +18,12 @@ import (
 // (catalystClasses), so the agent is told them instead, at a session's first
 // prompt and whenever they change, and the developer sees their class in
 // `openbox rules show --local`. Both read the class through catalystClasses,
-// so a rule is listed as a reminder exactly when Catalyst skips it.
+// so a rule is listed as a reminder exactly when Catalyst skips it. The agent
+// is also told a mixed rule, of which Catalyst checks only what it forbids.
 
 // workflowReminders are the repository and personal rules of the session's
-// checkout that Catalyst skips as workflow rules, in a stable order: the
+// checkout that Catalyst skips as workflow rules, and the mixed ones of which
+// it checks only what they forbid (catalystClass.limit), in a stable order: the
 // repository's first, then the developer's, each by label. Nothing is
 // reminded when the rules cannot be read; Catalyst then checks or blocks
 // every action on its own path.
@@ -53,7 +55,7 @@ func loadWorkflowReminders(scope constraints.Scope, visit func(constraints.Activ
 			continue
 		}
 		class := classes.of(active)
-		if class.class != ruleclass.Workflow {
+		if class.class != ruleclass.Workflow && class.limit == "" {
 			continue
 		}
 		i := slices.IndexFunc(rules, func(r orgconstraints.Rule) bool {
@@ -64,10 +66,14 @@ func loadWorkflowReminders(scope constraints.Scope, visit func(constraints.Activ
 			continue
 		}
 		ref := ""
-		if visit != nil {
+		moment := class.moment
+		if class.limit != "" {
+			// The rule is still checked, so its duties are already tracked.
+			moment = "every_prompt"
+		} else if visit != nil {
 			ref = visit(active, root, class)
 		}
-		out = append(out, constraints.RuleReminder{Ref: ref, UID: active.UID, Moment: class.moment, Label: label, Text: strings.Join(strings.Fields(rules[i].Instruction), " "),
+		out = append(out, constraints.RuleReminder{Ref: ref, UID: active.UID, Moment: moment, Label: label, Text: strings.Join(strings.Fields(rules[i].Instruction), " "),
 			Paths: active.Scope, Personal: active.Source == constraints.SourcePersonal})
 	}
 	slices.SortStableFunc(out, func(a, b constraints.RuleReminder) int {

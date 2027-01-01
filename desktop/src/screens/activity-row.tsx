@@ -1,16 +1,27 @@
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useContext } from "react";
 import { cn } from "cn";
-import { Button, SegmentedControl, type SegmentOption } from "../ui/controls";
+import { Button, CompactToolbar, PopUp, SegmentedControl } from "../ui/controls";
 import { OPENS, SettingRow, opens } from "../ui/layout";
 import { Card, EmptyState } from "../ui/parts";
 
+/** One choice of a toolbar filter; its label is text, so a pop-up can show it too. */
+export type FilterOption<K extends string> = { value: K; label: string };
+
+/** A pop-up item cannot carry "", so the option that filters nothing goes by this value there. */
+const EVERY = "openbox:every";
+
 /** A toolbar filter as a segmented switch with its name beside it: Period, Agent, Group by. The
- *  control carries the same name for assistive technology, so the visible word is not read twice. */
-export function Segmented<K extends string>({ label, options, value, onChange, tour }: { label: string; options: readonly SegmentOption<K>[]; value: K; onChange: (value: K) => void; tour?: string }) {
+ *  control carries the same name for assistive technology, so the visible word is not read twice.
+ *  In a toolbar too narrow for the switch it is a pop-up with the same name and choices. */
+export function Segmented<K extends string>({ label, options, value, onChange, tour, again }: { label: string; options: readonly FilterOption<K>[]; value: K; onChange: (value: K) => void; tour?: string; /** The pop-up's last item, for a choice that is made again (a pop-up does not report its current item). */ again?: string }) {
+  const compact = useContext(CompactToolbar);
   return (
     <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
       <span aria-hidden="true">{label}</span>
-      <SegmentedControl label={label} options={options} value={value} onChange={onChange} tour={tour} />
+      {compact
+        ? <PopUp label={label} items={options.map((option) => ({ value: option.value || EVERY, label: option.label }))} value={value || EVERY}
+            onChange={(next) => { const picked = options.find((option) => (option.value || EVERY) === next); if (picked) onChange(picked.value); }} other={again} onOther={() => onChange(value)} tour={tour} />
+        : <SegmentedControl label={label} options={options} value={value} onChange={onChange} tour={tour} />}
     </span>
   );
 }

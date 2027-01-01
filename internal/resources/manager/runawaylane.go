@@ -32,6 +32,7 @@ func NewRunawayLane(dir, version string, log *slog.Logger) *RunawayLane {
 	cfg, notes := store.LoadConfig(dir, mem.TotalMB)
 	st, more := store.LoadState(dir, l.now())
 	l.cfg, l.st, l.notes = cfg, st, append(notes, more...)
+	l.dirty = true // what loading cleaned is written again
 	for _, n := range l.notes {
 		log.Warn(n)
 	}

@@ -19,7 +19,7 @@ func inspectionDescription(in RuntimeATRInput) string {
 		return in.Content
 	}
 	rel, err := filepath.Rel(in.ProjectRoot, name)
-	if err != nil || !filepath.IsLocal(rel) || strings.Contains("/"+filepath.ToSlash(rel), "/.") || strings.ContainsAny(rel, "\\\r\n") {
+	if err != nil || !filepath.IsLocal(rel) || strings.Contains("/"+filepath.ToSlash(rel), "/.") || strings.ContainsAny(filepath.ToSlash(rel), "\\\r\n") {
 		return in.Content
 	}
 	render := func(file string) string {
@@ -54,7 +54,7 @@ func singleLocalInspection(ctx context.Context, in RuntimeATRInput, d *RuntimeAT
 		if resolved, err := filepath.EvalSymlinks(name); err != nil || resolved != name {
 			return ""
 		}
-		t, ok := placeTarget(in.ProjectRoot, name, false)
+		t, ok := explicitTarget(in.ProjectRoot, name, false)
 		if !ok || t.id != "file" {
 			return ""
 		}

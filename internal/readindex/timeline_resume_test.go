@@ -110,3 +110,51 @@ func (f *fixture) cursor(t *testing.T, source string) cursor {
 	}
 	return cur
 }
+
+// A read that needs the whole history gets it in one call, however many
+// passes that takes, also when a daemon left a fresh heartbeat over a part.
+func TestWholeReadContinuesPartialPasses(t *testing.T) {
+	for _, heartbeat := range []bool{false, true} {
+		f := newFixture(t)
+		withTraceChunks(t, 1, 0) // one line per pass
+		day := testNow.AddDate(0, 0, -3)
+		path := filepath.Join(f.src.TraceDir, "trace-"+day.Format(time.DateOnly)+".jsonl")
+		for i := range 5 {
+			appendFile(t, path, traceLine(day.Add(time.Duration(i)*time.Second), "s1", "hook.in")+"\n")
+		}
+		if heartbeat {
+			src := f.src
+			src.Heartbeat = true
+			if _, err := f.db.Ingest(src, testNow); err == nil {
+				t.Fatal("one pass read the whole history")
+			}
+		}
+		db, ready, _, err := OpenForWholeRead(f.home, f.src, testNow, IngestIfStale)
+		if err != nil || !ready || !db.TraceComplete() {
+			t.Fatalf("heartbeat %v: ready %v, err %v", heartbeat, ready, err)
+		}
+		if n := count(t, db, `SELECT COUNT(*) FROM trace`); n != 5 {
+			t.Fatalf("heartbeat %v: %d of 5 rows", heartbeat, n)
+		}
+		db.Close()
+	}
+}
+
+// Past its budget the same read reports the part it has as unfinished.
+func TestWholeReadStopsAtItsBudget(t *testing.T) {
+	f := newFixture(t)
+	withTraceChunks(t, 1, 0)
+	old := wholeReadBudget
+	wholeReadBudget = 0
+	t.Cleanup(func() { wholeReadBudget = old })
+	day := testNow.AddDate(0, 0, -3)
+	path := filepath.Join(f.src.TraceDir, "trace-"+day.Format(time.DateOnly)+".jsonl")
+	for i := range 3 {
+		appendFile(t, path, traceLine(day.Add(time.Duration(i)*time.Second), "s1", "hook.in")+"\n")
+	}
+	db, _, _, err := OpenForWholeRead(f.home, f.src, testNow, IngestIfStale)
+	defer db.Close()
+	if err == nil || db.TraceComplete() {
+		t.Fatalf("an unfinished history was called complete: %v", err)
+	}
+}

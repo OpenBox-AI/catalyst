@@ -291,4 +291,20 @@ func Restartable(r *model.Resource) bool {
 	return !r.AskOnly && (r.Kind == model.RKLeftover || r.Kind == model.RKServer)
 }
 
+// NoRestore says why a stopped process has nothing to be started again with, or "".
+func NoRestore(r *model.Resource) string {
+	if !Restartable(r) || len(r.RestartArgv) > 0 {
+		return ""
+	}
+	return "OpenBox has no command to start it with: it did not see one, or the command held a credential, which it does not keep. Start it yourself"
+}
+
+// HowToRestore is how to bring back what OpenBox stops.
+func HowToRestore(r *model.Resource) string {
+	if NoRestore(r) != "" {
+		return "start it yourself; OpenBox has no command to start it with"
+	}
+	return "openbox resources restore " + r.ID
+}
+
 func HowToResume(r *model.Resource) string { return "openbox resources resume " + r.ID }

@@ -103,19 +103,25 @@ func New(c *Corpus, o Options) *Engine {
 			want[id] = true
 		}
 	}
+	var todo []*Rule
 	for _, r := range c.Rules {
-		if want != nil && !want[r.ID] {
-			continue
+		if want == nil || want[r.ID] {
+			todo = append(todo, r)
 		}
+	}
+	e.rules = make([]*compiledRule, len(todo))
+	parallelDo(len(todo), func(i int) {
+		r := todo[i]
 		opts := lanes.optionsFor(r.ID)
 		if s, ok := o.Options[r.ID]; ok {
 			if po, err := parseOptions(s); err == nil {
 				opts = po
 			}
 		}
-		cr := compileRuleOpts(r, opts, false, o.AsTested)
-		e.rules = append(e.rules, cr)
-		e.byID[r.ID] = cr
+		e.rules[i] = compileRuleOpts(r, opts, true, o.AsTested)
+	})
+	for _, cr := range e.rules {
+		e.byID[cr.Rule.ID] = cr
 	}
 	return e
 }
@@ -967,3 +973,17 @@ func (e *Engine) LaneCounts() (re2, regexp2 int) {
 
 // Tag is the corpus tag the engine was built from.
 func (e *Engine) Tag() string { return e.tag }
+
+// parallelDo runs do(0..n-1) on every available CPU and waits.
+func parallelDo(n int, do func(int)) {
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(n, runtime.GOMAXPROCS(0)) {
+		wg.Go(func() {
+			for i := int(next.Add(1)) - 1; i < n; i = int(next.Add(1)) - 1 {
+				do(i)
+			}
+		})
+	}
+	wg.Wait()
+}

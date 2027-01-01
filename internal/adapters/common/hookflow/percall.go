@@ -1111,6 +1111,9 @@ type perCallFrame struct {
 	external     *constraints.ExternalAction
 	classifiedBy string
 	autonomous   bool
+	// connector is the input of an MCP call, for the on-device judge only
+	// (proposedEffect). It is never stored.
+	connector json.RawMessage
 }
 
 // PerCallChange is the per-call decision of whether a call changes
@@ -1205,6 +1208,9 @@ func perCallFrameForState(in PerCallInput, s constraints.State, pc PerCallChange
 		shape.MCP = NativeMCPInvocation(in.Scope.Provider, in.Tool, in.Cwd, in.Scope.Checkout)
 	}
 	frame := perCallFrame{s: s, call: call, kind: kind, changing: changing, shape: shape, external: external, classifiedBy: pc.ClassifiedBy, autonomous: in.Reservation.autonomous}
+	if _, _, ok := check.SplitMCP(in.Tool); ok {
+		frame.connector = in.Input
+	}
 	projected, err := constraints.ProjectMCPCommand(in.Tool, in.Input, shape.MCP)
 	if err != nil {
 		frame.commandGap = true
@@ -1233,9 +1239,9 @@ func (f perCallFrame) goalShellTool() string {
 	return ""
 }
 
-// action is what the judge sees of the call: an external action by its
-// server and tool alone (its input stays out), anything else as
-// actionSummary.
+// action is the call as text that may be stored or shown: an external action
+// by its server and tool alone (its input stays out), anything else as
+// actionSummary. proposedEffect gives the on-device judge the input too.
 func (f perCallFrame) action() string {
 	if f.external != nil {
 		return f.external.String()

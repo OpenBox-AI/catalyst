@@ -43,6 +43,7 @@ type attentionItem struct {
 	Provider            string          `json:"provider"`
 	Kind                string          `json:"kind"`
 	Target              string          `json:"target,omitempty"`
+	CloudAction         bool            `json:"cloud_action,omitempty"` // Target is the whole action a cloud thread asks for, not a path
 	CheckID             string          `json:"check_id,omitempty"`
 	Paths               []string        `json:"paths,omitempty"`
 	Summary             string          `json:"summary"`
@@ -50,6 +51,7 @@ type attentionItem struct {
 	AskedAt             time.Time       `json:"asked_at"`
 	Outcome             string          `json:"outcome,omitempty"`
 	Actor               string          `json:"actor,omitempty"`
+	findingRefs         []string        // the findings behind a cloud thread's question
 	Execution           string          `json:"execution,omitempty"`
 	ActivityID          string          `json:"activity_id,omitempty"`
 	DecisionReason      string          `json:"decision_reason,omitempty"`
@@ -120,6 +122,7 @@ func (a *app) runAttention(args []string) int {
 	providerName := fs.String("provider", "", "filter by provider")
 	state := fs.String("state", attentionWaiting, "waiting (decisions to make) or resolved (decisions made or closed)")
 	history := fs.Bool("history", false, "include advisory history and page every decision")
+	ref := fs.String("session-ref", "", "every waiting decision of this one chat")
 	historySnapshot := fs.String("history-snapshot", "", "continue a history snapshot")
 	getPage := pageFlags(fs)
 	readMode := noIngestFlag(fs)
@@ -128,8 +131,9 @@ func (a *app) runAttention(args []string) int {
 	}
 	if fs.NArg() != 0 || !*asJSON || (*providerName != "" && !isSupportedProvider(*providerName)) ||
 		(*state != attentionWaiting && *state != attentionResolved) || (*history && *state != attentionResolved) ||
-		(!*history && *historySnapshot != "") {
-		return a.errorf("usage: openbox attention --json [--state waiting|resolved] [--history [--history-snapshot TOKEN]] [--provider claude-code|codex|muse] [--page N] [--as-of T] [--no-ingest]")
+		(!*history && *historySnapshot != "") ||
+		(*ref != "" && (!sessionRefPattern.MatchString(*ref) || *state != attentionWaiting || *providerName != "")) {
+		return a.errorf("usage: openbox attention --json [--state waiting|resolved] [--history [--history-snapshot TOKEN]] [--provider claude-code|codex|muse] [--session-ref REF] [--page N] [--as-of T] [--no-ingest]")
 	}
 	now := sessionNow()
 	req, err := getPage(now)
@@ -148,7 +152,7 @@ func (a *app) runAttention(args []string) int {
 		}
 		return a.printIndexedDocument(doc, indexState)
 	}
-	groups, providerCounts, totalItems := collectAttention(db, *providerName, *state, req.AsOf)
+	groups, providerCounts, totalItems := collectAttention(db, *providerName, *ref, *state, req.AsOf)
 	page, info := pageOfSize(groups, req, attentionPageSize)
 	return a.printIndexedDocument(attentionView{AsOf: req.AsOf, ProviderCounts: providerCounts, TotalGroups: len(groups),
 		TotalItems: totalItems, Groups: page, Page: info}, indexState)
@@ -159,8 +163,9 @@ func isSupportedProvider(name string) bool {
 }
 
 // collectAttention groups each session's waiting or resolved decisions, as
-// of asOf (when they were asked, or resolved), newest session first.
-func collectAttention(db *readindex.DB, providerName, state string, asOf time.Time) ([]attentionGroup, map[string]int, int) {
+// of asOf (when they were asked, or resolved), newest session first. A group
+// previews its first few items; ref selects one session and lists them all.
+func collectAttention(db *readindex.DB, providerName, ref, state string, asOf time.Time) ([]attentionGroup, map[string]int, int) {
 	groups := []attentionGroup{}
 	counts := map[string]int{}
 	total := 0
@@ -169,6 +174,9 @@ func collectAttention(db *readindex.DB, providerName, state string, asOf time.Ti
 		at = decisionActivity
 	}
 	for _, r := range listSessions(db) {
+		if ref != "" && r.token() != ref {
+			continue
+		}
 		waiting, resolved := sessionDecisions(r)
 		decisions := waiting
 		if state == attentionResolved {
@@ -192,7 +200,11 @@ func collectAttention(db *readindex.DB, providerName, state string, asOf time.Ti
 			Project: filepath.Base(r.state.ProjectRoot), ProjectRoot: r.state.ProjectRoot, Goal: r.state.EffectiveGoal().Text,
 			Kind: attentionKind(items), LastActivity: at(items[0]), ItemCount: len(items),
 			Route: attentionAction{Type: "open_session", SessionRef: r.token()}}
-		g.Items = append([]attentionItem(nil), items[:min(attentionPreviewSize, len(items))]...)
+		preview := min(attentionPreviewSize, len(items))
+		if ref != "" {
+			preview = len(items)
+		}
+		g.Items = append([]attentionItem(nil), items[:preview]...)
 		g.RemainingItems = len(items) - len(g.Items)
 		groups = append(groups, g)
 		total += len(items)

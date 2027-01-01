@@ -65,13 +65,11 @@
           },
           {
             "applied": "",
-            "bytes_expected": 114,
-            "bytes_written": 114,
-            "emitted": true,
+            "emitted": false,
             "refused": false,
             "source": "evaluate",
             "verdict": "ALLOW",
-            "write_state": "complete"
+            "write_state": "empty"
           }
         ],
         "kind": "tool",
@@ -211,13 +209,11 @@
           },
           {
             "applied": "",
-            "bytes_expected": 114,
-            "bytes_written": 114,
-            "emitted": true,
+            "emitted": false,
             "refused": false,
             "source": "evaluate",
             "verdict": "ALLOW",
-            "write_state": "complete"
+            "write_state": "empty"
           }
         ],
         "kind": "tool",
@@ -314,13 +310,11 @@
         },
         {
           "applied": "",
-          "bytes_expected": 114,
-          "bytes_written": 114,
-          "emitted": true,
+          "emitted": false,
           "refused": false,
           "source": "evaluate",
           "verdict": "ALLOW",
-          "write_state": "complete"
+          "write_state": "empty"
         }
       ],
       "content": {
@@ -429,13 +423,11 @@
           "evidence_id": "e1_0000000000000000000000000000000000000000000000000000000000000009",
           "governance": {
             "applied": "",
-            "bytes_expected": 114,
-            "bytes_written": 114,
-            "emitted": true,
+            "emitted": false,
             "refused": false,
             "source": "evaluate",
             "verdict": "ALLOW",
-            "write_state": "complete"
+            "write_state": "empty"
           },
           "tool": "Bash"
         },
@@ -1039,13 +1031,11 @@
             },
             "governance": {
               "applied": "",
-              "bytes_expected": 114,
-              "bytes_written": 114,
-              "emitted": true,
+              "emitted": false,
               "refused": false,
               "source": "evaluate",
               "verdict": "ALLOW",
-              "write_state": "complete"
+              "write_state": "empty"
             },
             "kind": "tool",
             "labels": {
@@ -1187,8 +1177,8 @@
             "turn_id": "turn-1"
           },
           "detail": {
-            "stdout": "{\"hookSpecificOutput\":{\"additionalContext\":\"ALLOW — No check denied the action.\",\"hookEventName\":\"PreToolUse\"}}\n",
-            "stdout_bytes": 114
+            "stdout": "",
+            "stdout_bytes": 0
           },
           "dur_ms": 1,
           "event_type": "PreToolUse",

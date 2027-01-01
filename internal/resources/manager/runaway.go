@@ -206,6 +206,10 @@ func project(repo, cwd string) string {
 	return cwd
 }
 
+// shownCmd is the part of a command that may be stored or shown: the hook's copy without secrets.
+// A hook too old to send one gets none.
+func shownCmd(r api.Req) string { return model.HideCredentials(r.CmdShown) }
+
 // judgeCommand answers a command before it runs. It returns why it is refused, or "" and how
 // many processes it may add when that is not the usual number. Must hold mu.
 func (m *core) judgeCommand(c api.Caller, r api.Req, now time.Time) (refuse string, limit int) {
@@ -214,7 +218,7 @@ func (m *core) judgeCommand(c api.Caller, r api.Req, now time.Time) (refuse stri
 	}
 	keys := commands.Keys(r.Cmd)
 	a := &awaited{session: c.Session, agent: c.Agent, cwd: r.Cwd, project: project(r.Repo, r.Cwd), cmd: r.Cmd, keys: keys, at: now,
-		shown: runaway.CommandText(r.CmdShown), limits: runaway.Limits{Processes: m.cfg.RunProcesses}}
+		shown: runaway.CommandText(shownCmd(r)), limits: runaway.Limits{Processes: m.cfg.RunProcesses}}
 	if a.shown == "" {
 		a.shown = "a command"
 	}

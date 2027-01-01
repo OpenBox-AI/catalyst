@@ -165,7 +165,7 @@ export default function VideoFrames({ file, onAdd, onCancel }: Props) {
       </>}
       <p role="status" className="text-sm text-muted-foreground">{pending ? "Preparing local previews…" :
         frames.length === 8 ? "Remove a preview to choose another time." : chosen.length + (chosen.length === 1 ? " frame selected" : " frames selected")}</p>
-      {(error || tooLarge) && <p role="alert" className="text-sm text-destructive">{error || tooLarge}</p>}
+      {(error || tooLarge) && <p role="alert" className="text-sm text-tint-error-foreground">{error || tooLarge}</p>}
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
         <Button type="button" disabled={pending || !chosen.length || !!tooLarge} onClick={() => onAdd(chosen)}>Add to draft</Button>

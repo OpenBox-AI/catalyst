@@ -106,13 +106,17 @@ func TestScanArtifactContractManifest(t *testing.T) {
 			descriptors: []descriptor{
 				{filepath.Join(codexOverride, "config.toml"), "user", "config.toml", systemscan.MCPLaunchCommand, true, false, true},
 				{filepath.Join(codexOverride, "hooks.json"), "user", "hooks.json", systemscan.HookCommand, true, false, true},
+				{filepath.Join(codexOverride, "config.toml"), "user", "config.toml", systemscan.HookCommand, true, false, true},
 				{filepath.Join(codexOverride, "AGENTS.md"), "user", "AGENTS.md", systemscan.Instruction, false, false, false},
 				{filepath.Join(codexOverride, "skills"), "user", "skills/*/SKILL.md", systemscan.Skill, false, true, false},
 				{filepath.Join(home, ".agents", "skills"), "user", ".agents/skills/*/SKILL.md", systemscan.Skill, false, true, false},
+				{filepath.Join(project, ".codex", "config.toml"), "project", ".codex/config.toml", systemscan.MCPLaunchCommand, true, false, false},
+				{filepath.Join(project, ".codex", "config.toml"), "project", ".codex/config.toml", systemscan.HookCommand, true, false, false},
+				{filepath.Join(project, ".codex", "hooks.json"), "project", ".codex/hooks.json", systemscan.HookCommand, true, false, false},
 				{filepath.Join(project, "AGENTS.md"), "project", "AGENTS.md", systemscan.Instruction, false, false, false},
 				{filepath.Join(project, ".agents", "skills"), "project", ".agents/skills/*/SKILL.md", systemscan.Skill, false, true, false},
 			},
-			gaps: []string{"codex_additional_instructions", "codex_additional_hooks"},
+			gaps: []string{"codex_additional_instructions", "codex_additional_hooks", "codex_nested_project_settings"},
 		},
 		{
 			id:       "codex-default-home",
@@ -120,6 +124,7 @@ func TestScanArtifactContractManifest(t *testing.T) {
 			descriptors: []descriptor{
 				{filepath.Join(home, ".codex", "config.toml"), "user", "config.toml", systemscan.MCPLaunchCommand, true, false, true},
 				{filepath.Join(home, ".codex", "hooks.json"), "user", "hooks.json", systemscan.HookCommand, true, false, true},
+				{filepath.Join(home, ".codex", "config.toml"), "user", "config.toml", systemscan.HookCommand, true, false, true},
 				{filepath.Join(home, ".codex", "AGENTS.md"), "user", "AGENTS.md", systemscan.Instruction, false, false, false},
 				{filepath.Join(home, ".codex", "skills"), "user", "skills/*/SKILL.md", systemscan.Skill, false, true, false},
 				{filepath.Join(home, ".agents", "skills"), "user", ".agents/skills/*/SKILL.md", systemscan.Skill, false, true, false},
@@ -127,12 +132,24 @@ func TestScanArtifactContractManifest(t *testing.T) {
 			gaps: []string{"codex_additional_instructions", "codex_additional_hooks"},
 		},
 		{
-			id:       "muse-settings-and-unsupported-surfaces",
+			id:       "muse-settings-instructions-and-skills",
 			provider: provider.Muse, goos: "darwin", getenv: env,
 			descriptors: []descriptor{
 				{filepath.Join(home, ".config", "muse", "settings.json"), "user", "settings.json", systemscan.HookCommand, true, false, true},
 				{filepath.Join(home, ".config", "muse", "settings.json"), "user", "settings.json", systemscan.MCPLaunchCommand, true, false, true},
+				{filepath.Join(home, ".config", "muse", "skills"), "user", "muse/skills/*/SKILL.md", systemscan.Skill, false, true, false},
+				{filepath.Join(home, ".agents", "skills"), "user", ".agents/skills/*/SKILL.md", systemscan.Skill, false, true, false},
+				{filepath.Join(home, ".claude", "skills"), "user", ".claude/skills/*/SKILL.md", systemscan.Skill, false, true, false},
+				{filepath.Join(codexOverride, "skills"), "user", "skills/*/SKILL.md", systemscan.Skill, false, true, false},
 				{filepath.Join(project, ".mcp.json"), "project", ".mcp.json", systemscan.MCPLaunchCommand, true, false, false},
+				{filepath.Join(project, "AGENTS.md"), "project", "AGENTS.md", systemscan.Instruction, false, false, false},
+				{filepath.Join(project, "CLAUDE.md"), "project", "CLAUDE.md", systemscan.Instruction, false, false, false},
+				{filepath.Join(project, ".agents", "AGENTS.md"), "project", ".agents/AGENTS.md", systemscan.Instruction, false, false, false},
+				{filepath.Join(project, ".claude", "CLAUDE.md"), "project", ".claude/CLAUDE.md", systemscan.Instruction, false, false, false},
+				{filepath.Join(project, ".agents", "memory", "MEMORY.md"), "project", ".agents/memory/MEMORY.md", systemscan.Instruction, false, false, false},
+				{filepath.Join(project, ".agents", "skills"), "project", ".agents/skills/*/SKILL.md", systemscan.Skill, false, true, false},
+				{filepath.Join(project, ".claude", "skills"), "project", ".claude/skills/*/SKILL.md", systemscan.Skill, false, true, false},
+				{filepath.Join(project, ".codex", "skills"), "project", ".codex/skills/*/SKILL.md", systemscan.Skill, false, true, false},
 			},
 			gaps: []string{"muse_instructions", "muse_skills"},
 		},
@@ -146,7 +163,7 @@ func TestScanArtifactContractManifest(t *testing.T) {
 	wantIDs := []string{
 		"claude-linux-default-user-and-project", "claude-darwin-override-and-managed",
 		"claude-windows-managed", "claude-unsupported-os", "codex-home-override-and-project",
-		"codex-default-home", "muse-settings-and-unsupported-surfaces", "unknown-provider-with-private-value",
+		"codex-default-home", "muse-settings-instructions-and-skills", "unknown-provider-with-private-value",
 	}
 	if !slices.Equal(ids, wantIDs) {
 		t.Fatalf("artifact descriptor manifest = %v, want %v", ids, wantIDs)
@@ -187,6 +204,7 @@ func checkScanProjectionManifest(t *testing.T) {
 		"claude-managed-hook-command", "claude-project-hook-command", "claude-local-hook-command",
 		"claude-user-mcp-args-remote-and-exclusions", "claude-known-project-local-mcp", "claude-project-mcp",
 		"codex-mcp-args-remote-and-exclusions", "codex-hook-command-args-excludes-other-fields",
+		"codex-project-mcp", "codex-project-hook-command", "codex-user-inline-hooks", "codex-malformed-inline-hooks",
 		"muse-handler-args-successor-and-exclusions", "muse-malformed-private-schema",
 		"claude-malformed-private-server-name", "codex-malformed-private-server-name",
 	}
@@ -206,7 +224,7 @@ func checkScanProjectionManifest(t *testing.T) {
 			}
 			var parse func([]byte) ([]systemscan.Projection, error)
 			for _, d := range ds {
-				if d.Scope == tc.scope && d.Label == tc.label {
+				if d.Scope == tc.scope && d.Label == tc.label && (!strings.Contains(tc.id, "inline-hooks") || d.Kind == systemscan.HookCommand) {
 					parse = d.Parse
 					break
 				}
@@ -256,6 +274,16 @@ func scanProjectionFixtures() []scanProjectionFixture {
 	remote := systemscan.Projection{Kind: systemscan.MCPLaunchCommand, Gap: "remote_mcp_identity"}
 	const hookJSON = `{"env":{"token":"PRIVATE_ENV"},"hooks":{"Z":[{"hooks":[{"type":"command","command":"PRIVATE_Z"}]}],"A":[{"matcher":"PRIVATE_MATCHER","hooks":[{"type":"command","command":"PRIVATE_COMMAND","args":["PRIVATE_ARG"],"cwd":"PRIVATE_CWD","env":{"token":"PRIVATE_HOOK_ENV"},"statusMessage":"PRIVATE_MESSAGE"}]}]},"shellOutput":"PRIVATE_OUTPUT"}`
 	const mcpJSON = `{"mcpServers":{"PRIVATE_Z_REMOTE":{"type":"http","url":"PRIVATE_URL","headers":{"Authorization":"PRIVATE_HEADER"}},"PRIVATE_A_LOCAL":{"command":"PRIVATE_LAUNCH","args":["PRIVATE_LAUNCH_ARG"],"env":{"token":"PRIVATE_ENV"},"cwd":"PRIVATE_CWD"}},"oauthAccount":{"token":"PRIVATE_ACCOUNT"},"projects":{"KNOWN_ROOT":{"mcpServers":{"PRIVATE_SERVER_NAME":{"command":"PRIVATE_PROJECT_COMMAND"}},"history":["PRIVATE_HISTORY"]},"private-unknown-root":{"mcpServers":123}}}`
+	const inlineHooks = `
+[[hooks.PreToolUse]]
+matcher = "PRIVATE_MATCHER"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "PRIVATE_COMMAND"
+command_windows = "PRIVATE_WINDOWS"
+[hooks.state."PRIVATE_KEY"]
+trusted_hash = "PRIVATE_HASH"
+`
 	return []scanProjectionFixture{
 		{"claude-hook-command-args-excludes-other-fields", provider.ClaudeCode, "user", ".claude/settings.json", hookJSON, []systemscan.Projection{hook("PRIVATE_COMMAND PRIVATE_ARG", `hooks["A"][0].hooks[0]`), hook("PRIVATE_Z", `hooks["Z"][0].hooks[0]`)}, false},
 		{"claude-managed-hook-command", provider.ClaudeCode, "managed", "managed-settings.json", hookJSON, []systemscan.Projection{hook("PRIVATE_COMMAND PRIVATE_ARG", `hooks["A"][0].hooks[0]`), hook("PRIVATE_Z", `hooks["Z"][0].hooks[0]`)}, false},
@@ -278,6 +306,10 @@ env = { token = "PRIVATE_ENV" }
 command = "PRIVATE_OTHER_COMMAND"
 `, []systemscan.Projection{mcp("PRIVATE_LAUNCH PRIVATE_LAUNCH_ARG", `mcp_servers["PRIVATE_A_LOCAL"]`), remote}, false},
 		{"codex-hook-command-args-excludes-other-fields", provider.Codex, "user", "hooks.json", hookJSON, []systemscan.Projection{hook("PRIVATE_COMMAND PRIVATE_ARG", `hooks["A"][0].hooks[0]`), hook("PRIVATE_Z", `hooks["Z"][0].hooks[0]`)}, false},
+		{"codex-project-mcp", provider.Codex, "project", ".codex/config.toml", "[mcp_servers.a]\ncommand = \"PRIVATE_LAUNCH\"", []systemscan.Projection{mcp("PRIVATE_LAUNCH", `mcp_servers["a"]`)}, false},
+		{"codex-project-hook-command", provider.Codex, "project", ".codex/hooks.json", hookJSON, []systemscan.Projection{hook("PRIVATE_COMMAND PRIVATE_ARG", `hooks["A"][0].hooks[0]`), hook("PRIVATE_Z", `hooks["Z"][0].hooks[0]`)}, false},
+		{"codex-user-inline-hooks", provider.Codex, "user", "config.toml", inlineHooks, []systemscan.Projection{hook("PRIVATE_COMMAND", `hooks["PreToolUse"][0].hooks[0]`), hook("PRIVATE_WINDOWS", `hooks["PreToolUse"][0].hooks[0].commandWindows`)}, false},
+		{"codex-malformed-inline-hooks", provider.Codex, "project", ".codex/config.toml", "[hooks]\nPreToolUse = \"PRIVATE_\"", nil, true},
 		{"muse-handler-args-successor-and-exclusions", provider.Muse, "user", "settings.json", `{"schema_version":1,"telemetry":{"token":"PRIVATE_TELEMETRY"},"hooks":{"Z":[{"hooks":[{"type":"command","command":"PRIVATE_Z"}]}],"A":[{"matcher":"PRIVATE_MATCHER","hooks":[{"type":"command","command":"PRIVATE_COMMAND","args":["PRIVATE_ARG"],"env":{"token":"PRIVATE_HOOK_ENV"},"onFailure":{"type":"command","command":"PRIVATE_SUCCESSOR","args":["PRIVATE_SUCCESSOR_ARG"]}}]}]}}`, []systemscan.Projection{hook("PRIVATE_COMMAND PRIVATE_ARG", `hooks["A"][0].hooks[0]`), hook("PRIVATE_SUCCESSOR PRIVATE_SUCCESSOR_ARG", `hooks["A"][0].hooks[0].onFailure`), hook("PRIVATE_Z", `hooks["Z"][0].hooks[0]`)}, false},
 		{"muse-malformed-private-schema", provider.Muse, "user", "settings.json", `{"schema_version":"PRIVATE_SCHEMA"}`, nil, true},
 		{"claude-malformed-private-server-name", provider.ClaudeCode, "user", ".claude.json", `{"mcpServers":{"PRIVATE_SERVER":{"command":[]}}}`, nil, true},

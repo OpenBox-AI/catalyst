@@ -43,7 +43,7 @@ console.log(width)
 EOF`
 			out := call("local", script)
 			context := personalWarningContext(t, out)
-			if tool == "muse" && out != "" || tool != "muse" && !strings.Contains(context, "ALLOW") {
+			if tool == "muse" && out != "" || tool != "muse" && context != "" && !strings.Contains(context, "ALLOW") {
 				t.Fatalf("unexpected simulator response %q", out)
 			}
 			requireSharedRuleDeny(t, call("blocked", "export S="+quote(filepath.Join(f.repo, "docs"))+`; cd "$S"; echo test > protected.js`), label)

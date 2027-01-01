@@ -80,9 +80,10 @@ export interface TimelineCoverage { completeness: TimelineCompleteness; gaps: st
 /** `previous_cursor` reads the lines just older than a list page; absent at the session's oldest line. */
 export interface TimelinePage { size: number; total: number; next_cursor: string; previous_cursor?: string }
 interface TimelineGroupBase { thread_id?: string; turn_id?: string; activity_ids: string[]; continued_before: boolean; continued_after: boolean }
-export const timelinePromptStates = ["captured", "capture_disabled", "injected", "withheld", "none"] as const;
+export const timelinePromptStates = ["captured", "capture_disabled", "injected", "withheld", "not_recorded", "none"] as const;
 /** What the developer typed: a captured prompt or slash command; capture switched off; a turn a
- *  background task started (injected); a prompt recorded but not shown (withheld); or records no
+ *  background task started (injected); a prompt recorded but not shown (withheld); a cloud thread's turn, whose prompts stay in the
+ *  cloud (not_recorded); or records no
  *  typed prompt started (none). `activity_id` names the prompt's own activity when one is shown;
  *  `truncated` says the list cut `text` (the activity holds the full text). Both are absent from an
  *  older CLI. */

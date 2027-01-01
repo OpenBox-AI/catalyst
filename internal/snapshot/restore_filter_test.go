@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/gitexec"
 )
 
 // ignoredFileUnderAFilter makes the case the check that refuses a filtered work
@@ -109,8 +111,33 @@ func TestConfigFactsReadsADriverNameWithASpace(t *testing.T) {
 	if !drivers["has space"] || !drivers["plain"] || len(drivers) != 2 {
 		t.Fatalf("drivers = %v", drivers)
 	}
-	cfg := driversOff(drivers)
+	cfg := gitexec.FiltersOff(drivers)
 	if len(cfg) != 16 || cfg[1] != "filter.has space.clean=" {
 		t.Fatalf("cfg = %q", cfg)
+	}
+}
+
+// Git looks inside a submodule with the submodule's own configuration. A
+// snapshot holds nothing of one, so taking it starts none of its filters.
+func TestTakeStartsNoFilterOfASubmodule(t *testing.T) {
+	work, home := repo(t)
+	sub := filepath.Join(work, "lib")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, sub, "init", "-q")
+	write(t, sub, "f.txt", "ab")
+	write(t, sub, ".gitattributes", "*.txt filter=y\n")
+	git(t, sub, "add", ".")
+	git(t, sub, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "lib")
+	git(t, work, "add", "lib")
+	marker := filepath.Join(t.TempDir(), "filter-ran")
+	git(t, sub, "config", "filter.y.clean", "sh -c 'echo ran >> "+filepath.ToSlash(marker)+"; cat'")
+	write(t, sub, "f.txt", "cd") // the same size, so git has to compare the content
+	if _, err := Take(context.Background(), Options{Home: home, Session: "s"}, work); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a submodule's filter ran while the snapshot was taken")
 	}
 }

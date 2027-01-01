@@ -263,7 +263,7 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 				action, findings := catalystChatAction(in.Tool, in.Cwd, in.Input), catalystFindingsKey(ev, *security, inspection)
 				if receipt, ok := p.takeDeveloperRelease(ctx, in.Activity, in.Tool, in.Input, action, ev.approval, findings); ok {
 					chatReceipt = &receipt
-					reason = "The developer allowed this attempt once in the coding-agent chat."
+					reason = developerAllowedLine()
 					approved = true
 					break
 				}
@@ -348,7 +348,7 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 		if identity.agent == "" && ev.current(ctx) {
 			if receipt, ok := takeCatalystChatRelease(ctx, in.Scope, action, ev.approval, findings, bypass, nil); ok {
 				chatReceipt = &receipt
-				reason = "The developer allowed this attempt once in the coding-agent chat."
+				reason = developerAllowedLine()
 				if receipt.Bypass != "" {
 					reason = "The developer allowed this attempt once in the coding-agent chat, bypassing " + receipt.Bypass + "."
 				}
@@ -587,8 +587,13 @@ func (g EnforceGate) apply(ctx context.Context, stdout io.Writer, logger *log.Lo
 		return ApplyDecision(stdout, dec, localRedaction, t.ToolInput(), c)
 	}
 	d, _ := MapVerdict(dec.Evaluation, c)
-	note := TraceActivityFrom(ctx).DeliverAgentNotices(AgentNotice{Kind: NoticeNote, Reason: "ALLOW — " + g.catalyst.reason})
-	if d == "" {
+	note := ""
+	// The agent pays to read every word, so an action with nothing to report
+	// gets no text. The local record still says that it was allowed.
+	if g.catalyst.reason != nothingToReport {
+		note = TraceActivityFrom(ctx).DeliverAgentNotices(AgentNotice{Kind: NoticeNote, Reason: "ALLOW — " + g.catalyst.reason})
+	}
+	if d == "" && note != "" {
 		c = WithContext(c, "PreToolUse", note)
 	}
 	res := ApplyDecision(stdout, dec, localRedaction, t.ToolInput(), c)

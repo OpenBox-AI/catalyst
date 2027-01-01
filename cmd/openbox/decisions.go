@@ -25,7 +25,9 @@ const (
 	// decisionClosedSessionEnded resolves what a sealed session left open.
 	decisionClosedSessionEnded = "closed_session_ended"
 	decisionAdvisoryOnly       = "advisory_only"
-	decisionDismissed          = "dismissed"
+	// decisionExpired resolves a cloud thread's question nobody answered in time.
+	decisionExpired   = "expired"
+	decisionDismissed = "dismissed"
 )
 
 // desktopDecisionRationale validates a supplied rationale before any approval.
@@ -163,6 +165,10 @@ func sessionDecisions(r sessionRef) (waiting, resolved []attentionItem) {
 		default:
 			waiting = append(waiting, item)
 		}
+	}
+	if s.CloudThread != nil {
+		open, closed := cloudDecisions(r)
+		waiting, resolved = append(waiting, open...), append(resolved, closed...)
 	}
 	sortDecisions(waiting, func(item attentionItem) time.Time { return item.AskedAt })
 	sortDecisions(resolved, decisionActivity)

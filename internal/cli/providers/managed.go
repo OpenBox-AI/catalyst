@@ -123,6 +123,12 @@ func ManagedHooksAt(name string, doc []byte, engine, home string) bool {
 	return len(engines) > 0
 }
 
+// ManagedHooksOutdated reports a complete managed install that setup should
+// still rewrite, because an older installer wrote its commands.
+func ManagedHooksOutdated(name string, doc []byte) bool {
+	return provider.Name(name) == provider.Codex && codex.ManagedRequirementsOutdated(doc)
+}
+
 // ManagedHooksMentioned is the hook runtime's cheap check: the managed
 // document carries at least one of provider's managed handlers. A user-level
 // handler stands down while it does, so a hook never runs twice.

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -280,5 +282,34 @@ func TestWorkflowSubjectFollowsConfiguredModel(t *testing.T) {
 	compileAll(t)
 	if e, ok := storedClass(t, root, "contrast"); !ok || e.Subject != "ui" || e.Model != selection.Identity() || *calls != 2 {
 		t.Fatalf("after model change: %+v, calls=%d", e, *calls)
+	}
+}
+
+// A mixed rule stored by an earlier version has its way of working classified
+// once, and keeps its class and its probation clock. A rule that asks is
+// left as it is.
+func TestBackgroundClassificationReadsAMixedRuleOnce(t *testing.T) {
+	root, file, calls := classFixture(t)
+	const work = "Plan each change with a definition of done."
+	rules := "version: 2\nrules:\n  - id: mixed\n    text: " + work + " Do not keep dead code.\n    on_violation: warn\n  - id: asks\n    text: " + work + " Do not keep old flags.\n    on_violation: acknowledge\n"
+	if err := os.WriteFile(file, []byte(rules), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	compileAll(t)
+	before, ok := storedClass(t, root, "mixed")
+	if !ok || before.Class != ruleclass.Unclear || before.Work != "" {
+		t.Fatalf("mixed = %+v %t", before, ok)
+	}
+	a, _, _ := testApp(nil)
+	*calls = 0
+	for range 2 {
+		a.classifyCheckoutRules(log.New(io.Discard, "", 0), root)
+	}
+	after, _ := storedClass(t, root, "mixed")
+	if *calls != 1 || after.Work != ruleclass.Workflow || after.Class != before.Class || !after.Updated.Equal(before.Updated) {
+		t.Fatalf("calls %d, before %+v, after %+v", *calls, before, after)
+	}
+	if e, _ := storedClass(t, root, "asks"); e.Work != "" {
+		t.Fatalf("asks = %+v", e)
 	}
 }

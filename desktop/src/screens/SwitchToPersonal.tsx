@@ -33,7 +33,7 @@ export function SwitchToPersonal({ agents, controlPlane, onConfirm, onCancel }: 
         <li>Your organization&rsquo;s policy no longer decides these agents&rsquo; actions.</li>
       </Part>
       <Part title="What applies in Personal mode">
-        <li>Local safety checks, with Off and Warn only. A check set to Block warns instead.</li>
+        <li>Local safety checks. Only clear harms, such as running a downloaded script unread, are blocked. Any other check set to Block warns instead.</li>
         <li>Project and personal rules, chat goals, history, usage and costs. Records stay on this {device}.</li>
         <li>The AI model you chose (for example Claude) still receives the parts of your requests Catalyst needs to check them.</li>
       </Part>

@@ -101,7 +101,10 @@ func (d *discovery) auditSkillBundles(ctx context.Context, engine scanEngine, r 
 		for _, file := range files.secrets {
 			auditBundledSecrets(file, "secret-", add)
 		}
-		if structural == nil {
+		if structural == nil && !d.deep {
+			// Only a deep scan runs the structural rules, so a standard one missed nothing.
+			d.eachProvider(locations, func(p *ProviderState) { d.notCovered(p.Name, "skill_deep_scan") })
+		} else if structural == nil {
 			d.skipSkillLocations(locations, "Semgrep structural analysis was unavailable.")
 		} else {
 			hits, complete := structural(ctx, files.ast)
@@ -148,7 +151,7 @@ func scanBundledScripts(ctx context.Context, engine scanEngine, scripts []Source
 
 func (d *discovery) skipSkillLocations(locations []Location, detail string) {
 	d.eachProvider(locations, func(p *ProviderState) { p.Skipped++ })
-	d.skip(nil, locations[0], SkillDeepScanUnavailable, detail)
+	d.skip(nil, Skill, locations[0], SkillDeepScanUnavailable, detail)
 }
 
 func unavailableSkillEvidence() *Evidence { return &Evidence{Mapping: "unavailable"} }
@@ -168,7 +171,7 @@ func skillFileLocations(locations []Location, dir, relativePath string) []Locati
 func (d *discovery) auditProjectStructure(ctx context.Context, r *SafeReader, structural StructuralScanner) {
 	loc := Location{Scope: "project", Label: "Project source"}
 	if len(d.roots) == 0 {
-		d.skip(nil, loc, ProjectDeepScanUnavailable, "No known project roots were available for structural analysis.")
+		d.skip(nil, ProjectSource, loc, ProjectDeepScanUnavailable, "No known project roots were available for structural analysis.")
 		return
 	}
 	for i, root := range d.roots {
@@ -190,7 +193,7 @@ func (d *discovery) auditProjectStructure(ctx context.Context, r *SafeReader, st
 			d.result.Summary.Scanned++
 		}
 		if structural == nil {
-			d.skip(nil, loc, ProjectDeepScanUnavailable, "Semgrep and both local rule packs are required for structural analysis.")
+			d.skip(nil, ProjectSource, loc, ProjectDeepScanUnavailable, "Semgrep and both local rule packs are required for structural analysis.")
 		} else {
 			hits, complete := structural(ctx, files.ast)
 			for _, hit := range hits {
@@ -198,11 +201,11 @@ func (d *discovery) auditProjectStructure(ctx context.Context, r *SafeReader, st
 					&Evidence{Mapping: "source", Line: hit.Line, EndLine: hit.Line})
 			}
 			if !complete {
-				d.skip(nil, loc, ProjectDeepScanUnavailable, "Semgrep did not complete structural analysis.")
+				d.skip(nil, ProjectSource, loc, ProjectDeepScanUnavailable, "Semgrep did not complete structural analysis.")
 			}
 		}
 		if files.deepIncomplete {
-			d.skip(nil, loc, ProjectDeepScanUnavailable, "Some project source files could not be inspected within the scan limits.")
+			d.skip(nil, ProjectSource, loc, ProjectDeepScanUnavailable, "Some project source files could not be inspected within the scan limits.")
 		}
 	}
 }

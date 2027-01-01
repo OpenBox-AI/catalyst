@@ -65,8 +65,7 @@ const InspectionPrefix = "The proposed action is an inspection. It will read "
 type AdjudicationItem struct {
 	// NativeShellTool identifies the provider wrapper in a goal action
 	// summary. It is local scoring metadata and never goes on the wire.
-	NativeShellTool  string `json:"-"`
-	AdditionalDuties bool   `json:"-"`
+	NativeShellTool string `json:"-"`
 	// WholeFileReplacement requires a single complete patch and an exact
 	// comparison of all removed text with the file in the checkout.
 	WholeFileReplacement bool   `json:"-"`

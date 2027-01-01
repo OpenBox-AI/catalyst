@@ -3,6 +3,7 @@
 package store
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,7 @@ func TestMigrateFromVersion1(t *testing.T) {
 	}
 	now := time.Now()
 	st, notes := LoadState(dir, now)
-	if st.Version != model.StateVersion || len(notes) != 2 {
+	if st.Version != model.StateVersion || len(notes) != 3 {
 		t.Fatalf("version %d, notes %v", st.Version, notes)
 	}
 	if !st.Leases["a"].LastUsed.Equal(now) || st.Leases["a"].Evidence == "" {
@@ -108,5 +109,88 @@ func TestRotatingFile(t *testing.T) {
 	}
 	if fi, _ := os.Stat(p); fi.Size() > 100 {
 		t.Errorf("current file is %d bytes, over the limit", fi.Size())
+	}
+}
+
+// A file written before only safe variables were kept loses the rest when it is loaded.
+func TestLoadDropsStoredCredentials(t *testing.T) {
+	dir := t.TempDir()
+	env := `["DATABASE_URL=postgres://a:SYNTH@db/x","DB_PASS=SYNTH","STRIPE_KEY=SYNTH","ENCRYPTION_KEY=SYNTH","GH_PAT=SYNTH","MYSQL_PWD=SYNTH","PATH=/bin"]`
+	res := `{"id":"srv:1","detail":"node s.js --password SYNTH","restart_argv":["node","s.js"],"restart_env":` + env + `}`
+	old := `{"version":3,"resources":{"srv:1":` + res + `},"stopped":[{"resource":` + res + `},{"resource":{"id":"srv:2","detail":"node s.js --db postgres://app:SYNTH","restart_argv":["node","--password=SYNTH"]}}],
+		"leases":{"a":{"id":"a","cmd":"DB_PASS=SYNTH npm run build","purpose":"auto: DB_PASS=SYNTH npm run build"}},
+		"leftovers":{"9":{"pid":9,"argv":["x"],"env":` + env + `}}}`
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := LoadState(dir, time.Now())
+	b, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "SYNTH") {
+		t.Fatalf("a stored credential is still there: %s", b)
+	}
+	r := st.Stopped[0].Resource
+	if len(r.RestartArgv) != 2 || strings.Join(r.RestartEnv, " ") != "PATH=/bin" || len(r.RestartWithout) != 6 || len(st.Leftovers["9"].Without) != 6 {
+		t.Fatalf("a restart lost what it needs: %+v", r)
+	}
+}
+
+// Logs written before commands were stored without secrets lose the commands, once.
+func TestLoadCleansCommandsFromLogs(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "resources")
+	if err := os.MkdirAll(filepath.Join(dir, "receipts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(p, s string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant := "2026-12-30 10:00:00 GRANT a compose 2.0 GB to s (claude): auto: DB_PASSWORD=SYNTH docker compose up -d\n"
+	files := []string{filepath.Join(dir, "events.log"), filepath.Join(dir, "events.log.1"), filepath.Join(home, "resources.log"), filepath.Join(dir, "receipts", "p.txt")}
+	write(files[0], grant+"2026-12-30 10:00:01 HEAVY session s grew; recorded as lease b (last command: cat > .env <<EOF\n# 2026-12-30 prod\nPASS=SYNTH\n\nEOF)\n2026-12-30 10:00:02 RUNAWAY stopped ./load.sh --password SYNTH of s\n2026-12-30 10:00:02 OVERRIDE from Terminal: allow one run of ./load.sh SYNTH\n2026-12-30 10:00:02 GRANT c heavy 1.0 GB to s (claude): my tests\n")
+	write(files[1], grant)
+	write(files[2], `time=x level=INFO msg="GRANT a (claude): auto: DB_PASSWORD=SYNTH docker" event=GRANT`+"\n"+`time=x level=INFO msg="RUNAWAY stopped ./load.sh --password \"SYNTH\" of s" event=RUNAWAY`+"\n")
+	write(files[3], "2026-12-30 10:00  compose  asked 2.0 GB  used 1.0 GB  next time ask 1.2 GB  DB_PASSWORD=SYNTH docker compose up -d\n")
+	write(filepath.Join(dir, "state.json"), `{"version":3,"leases":{"a":{"id":"a","kind":"compose","cmd":"x SYNTH","purpose":"auto: x SYNTH"},"b":{"id":"b","purpose":"my tests"}},"incidents":[{"id":"i","command":"./load.sh --password SYNTH"}],"waiters":[{"kind":"compose","cmd":"x SYNTH","purpose":"auto: x SYNTH"}]}`)
+	// A file that can't be cleaned is tried again at the next start.
+	blocked := filepath.Join(dir, "receipts", "blocked.txt")
+	if err := os.Mkdir(blocked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if st, notes := LoadState(dir, time.Now()); len(st.UncleanedLogs) != 1 || !strings.Contains(strings.Join(notes, "\n"), "blocked.txt") {
+		t.Errorf("after a failure: %q, notes %q", st.UncleanedLogs, notes)
+	} else if b, err := json.Marshal(st); err != nil {
+		t.Fatal(err)
+	} else {
+		write(filepath.Join(dir, "state.json"), string(b))
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	write(blocked, "2026-12-30 10:00  compose  asked 2.0 GB  used 1.0 GB  next time ask 1.2 GB  x SYNTH\n")
+	files = append(files, blocked)
+	st, _ := LoadState(dir, time.Now())
+	if b, _ := json.Marshal(st); len(st.UncleanedLogs) != 0 || st.Version != model.StateVersion || strings.Contains(string(b), "SYNTH") || st.Leases["b"].Purpose != "my tests" {
+		t.Errorf("a stored command is still there: %s", b)
+	}
+	for _, p := range files {
+		b, _ := os.ReadFile(p)
+		if strings.Contains(string(b), "SYNTH") || !strings.Contains(string(b), "[command removed]") {
+			t.Errorf("%s still has a command: %s", p, b)
+		}
+	}
+	if b, _ := os.ReadFile(files[0]); !strings.Contains(string(b), ": my tests\n") {
+		t.Errorf("a stated purpose was lost: %s", b)
+	}
+	write(filepath.Join(dir, "state.json"), `{"version":4}`)
+	write(files[0], grant)
+	LoadState(dir, time.Now())
+	if b, _ := os.ReadFile(files[0]); string(b) != grant {
+		t.Error("a current log was changed")
 	}
 }

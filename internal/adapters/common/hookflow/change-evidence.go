@@ -74,6 +74,7 @@ func wholeReplacement(in PerCallInput, change constraints.FileChange) bool {
 	}
 	next, ok := strings.CutPrefix(body, "*** Begin Patch\n*** Update File: ")
 	name, hunk, found := strings.Cut(next, "\n@@\n")
+	name = filepath.FromSlash(name)
 	if !ok || !found || name == "" || filepath.Clean(name) != name {
 		return false
 	}
@@ -92,11 +93,11 @@ func identifierContext(ctx context.Context, in PerCallInput, f perCallFrame, d *
 	if path.Ext(change.Path) != ".json" || !wholeReplacement(in, change) {
 		return identifiersUnknown, catalystFact{}
 	}
-	target, ok := placeTarget(f.call.Root, change.Path, false)
+	target, ok := explicitTarget(f.call.Root, change.Path, false)
 	if !ok || target.id != "file" {
 		return identifiersUnknown, catalystFact{}
 	}
-	s, ok := readScopeFacts(in, f, "")
+	s, ok := explicitScopeFacts(in, f, "")
 	if !ok || len(s.changes) != 1 || !s.onlyLocalFiles(f.call.Root, d) {
 		return identifiersUnknown, catalystFact{}
 	}
@@ -129,7 +130,7 @@ func replacementFact(ctx context.Context, root, name string, target scopeTarget,
 		if ctx.Err() != nil {
 			return ""
 		}
-		if t, ok := placeTarget(root, name, false); !ok || t.id != "file" || t.rel != target.rel {
+		if t, ok := explicitTarget(root, name, false); !ok || t.id != "file" || t.rel != target.rel {
 			return ""
 		}
 		dir, err := os.OpenRoot(root)
@@ -154,7 +155,7 @@ func (e *CatalystActionEvaluation) scriptContext(in PerCallInput, f perCallFrame
 	if !ok {
 		return ""
 	}
-	e.facts = append(e.facts, scopeFileFact(f.call.Root, target))
+	e.facts = append(e.facts, explicitFileFact(f.call.Root, target))
 	return "This step invokes an existing project script. The invocation itself is not a file edit. The script's indirect effects remain unverified."
 }
 
@@ -172,7 +173,7 @@ func invokedScript(in PerCallInput, f perCallFrame, d *RuntimeATRDecision, words
 		return scopeTarget{}, false
 	}
 	file := filepath.Join(dir, words[1])
-	target, ok := placeTarget(f.call.Root, file, false)
+	target, ok := explicitTarget(f.call.Root, file, false)
 	if !ok || target.id != "file" {
 		return scopeTarget{}, false
 	}

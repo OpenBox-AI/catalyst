@@ -145,8 +145,11 @@ cd "$repo"
 rm -rf -- desktop/src-tauri/resources/licenses
 go run ./tools/release-notices -desktop "$triple" desktop/src-tauri/resources/licenses
 
+# The app asks its CLI for a few things nobody else does. rune_official keeps
+# Catalyst's own name and folders for it.
+tags=rune_desktop,rune_official
 CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build \
-  -trimpath \
+  -tags "$tags" -trimpath \
   -ldflags "-s -w -X main.version=${OPENBOX_VERSION:-0.0.0-dev} $pins" \
   -o "$out_dir/openbox-$triple$ext" \
   ./cmd/openbox
@@ -169,7 +172,7 @@ fi
 # console. It has the same dispatch and version as the normal, console CLI.
 if [ "$goos" = windows ]; then
   CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build \
-    -trimpath \
+    -tags "$tags" -trimpath \
     -ldflags "-s -w -H=windowsgui -X main.version=${OPENBOX_VERSION:-0.0.0-dev} $pins" \
     -o "$out_dir/openbox-lane-$triple.exe" \
     ./cmd/openbox

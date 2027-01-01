@@ -34,10 +34,10 @@ describe("UpdateWindow", () => {
     expect(await screen.findByText("A new version of Catalyst is available")).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "Software update" }).getAttribute("aria-modal")).toBe("true");
     expect(screen.getByRole("heading", { name: "A new version of Catalyst is available" })).toBeTruthy();
-    expect(screen.getByText("Catalyst 0.3.0 is available. You have version 0.2.0. Would you like to install it now?")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Install update" }));
+    expect(screen.getByText("Catalyst 0.3.0 is available. You have version 0.2.0. Do you want to install the new update?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Update now" }));
     await waitFor(() => expect(platform.updateChoose).toHaveBeenCalledWith("install"));
-    fireEvent.click(screen.getByRole("button", { name: "Remind me later" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Skip this version" }));
     await waitFor(() => expect(platform.updateChoose).toHaveBeenCalledWith("later"));
     expect(platform.updateChoose).toHaveBeenCalledWith("skip");
@@ -52,13 +52,29 @@ describe("UpdateWindow", () => {
     await waitFor(() => expect(platform.updateClose).toHaveBeenCalled());
   });
 
-  it("follows the Rust side from offer to download to ready", async () => {
+  it("treats Escape on the offer as Cancel", async () => {
+    const { platform } = show(available);
+    fireEvent.keyDown(await screen.findByRole("dialog", { name: "Software update" }), { key: "Escape" });
+    await waitFor(() => expect(platform.updateChoose).toHaveBeenCalledWith("later"));
+    expect(platform.updateChoose).toHaveBeenCalledOnce();
+  });
+
+  it("goes from the download to the install without another question", async () => {
+    const { push } = show({ phase: "downloading", version: "0.3.0", downloaded: 1, total: 2 });
+    await screen.findByText("Downloading Catalyst 0.3.0…");
+    push({ phase: "installing", version: "0.3.0" });
+    expect(await screen.findByText("Installing Catalyst 0.3.0…")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("says what holds the install back and lets the person start it", async () => {
     const { push, platform } = show(available);
     await screen.findByText("A new version of Catalyst is available");
     push({ phase: "downloading", version: "0.3.0", downloaded: 0, total: null });
     expect(await screen.findByText("0.0 MB")).toBeTruthy();
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBeNull();
-    push({ phase: "ready", version: "0.3.0" });
+    push({ phase: "ready", version: "0.3.0", reason: "Close active Workspace sessions before installing the update." });
+    expect(await screen.findByText("Close active Workspace sessions before installing the update.")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Install and relaunch" }));
     await waitFor(() => expect(platform.updateInstall).toHaveBeenCalled());
     push({ phase: "installing", version: "0.3.0" });
@@ -110,7 +126,7 @@ describe("UpdateWindow", () => {
         throw new Error("no update is on offer");
       }),
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Install update" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Update now" }));
     expect((await screen.findByRole("alert")).textContent).toContain("no update is on offer");
   });
 });

@@ -20,9 +20,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/provider"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/api"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/lane"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/model"
+	"github.com/openbox-ai/openbox-shift-left/internal/resources/sysinfo"
 	"github.com/openbox-ai/openbox-shift-left/internal/resources/vaultlane"
 )
 
@@ -337,6 +339,22 @@ func TestVaultReasonFitsThePrompt(t *testing.T) {
 	r := vaultReason(ask)
 	if len([]rune(r)) > 300 || strings.ContainsAny(r, "\n\r") || !strings.HasPrefix(r, "give Codex gh: contents:read") {
 		t.Fatalf("%q", r)
+	}
+}
+
+// The Touch ID prompt names an agent as the app does, whatever the process table calls it.
+func TestVaultReasonNamesTheAgent(t *testing.T) {
+	names := map[string]string{"claude": "Claude Code", "codex": "Codex", "muse": "Muse Code", "you": "you"}
+	for _, id := range []provider.Name{provider.ClaudeCode, provider.Codex, provider.Muse} {
+		if kind := sysinfo.AgentKind(&sysinfo.Proc{Exe: "/opt/bin/" + strings.TrimSuffix(string(id), "-code")}); !sysinfo.Hooked(kind) || names[kind] == "" {
+			t.Errorf("%s is %q in the process table, which has no name here", id, kind)
+		}
+	}
+	for agent, name := range names {
+		r := vaultReason(&model.VaultAsk{Account: "demo-api", Kind: model.VaultAPIKey, Minutes: 30, Agent: agent, Purpose: "test"})
+		if !strings.HasPrefix(r, "give "+name+" demo-api: ") {
+			t.Errorf("%s: %q", agent, r)
+		}
 	}
 }
 

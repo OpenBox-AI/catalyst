@@ -100,7 +100,7 @@ func TestNativeFirstChangeReminderDelivery(t *testing.T) {
 				assertAllowed := func(id string, payload map[string]any) {
 					t.Helper()
 					out := call(id, payload)
-					if (tool == "muse" && out != "") || (tool != "muse" && !strings.Contains(out, "ALLOW")) || strings.Contains(out, `"permissionDecision":"deny"`) || strings.Contains(out, firstText) {
+					if (tool == "muse" && out != "") || (tool != "muse" && out != "" && !strings.Contains(out, "ALLOW")) || strings.Contains(out, `"permissionDecision":"deny"`) || strings.Contains(out, firstText) {
 						t.Fatalf("%s %s: expected an allowance without the scout reminder, got %s", turn, id, out)
 					}
 				}
@@ -128,7 +128,7 @@ func TestNativeFirstChangeReminderDelivery(t *testing.T) {
 					change := observedNativeCommand(tool, "printf one > worker-note.txt")
 					for _, attempt := range []string{"first", "retry"} {
 						out := f.hookAs(t, "PreToolUse", "", "", change, map[string]any{"turn_id": turn + "-worker", "tool_use_id": turn + "-worker-" + attempt})
-						if attempt == "first" && !strings.Contains(out, "DENY — Reminder:") || attempt == "retry" && !strings.Contains(out, "ALLOW") {
+						if attempt == "first" && !strings.Contains(out, "DENY — Reminder:") || attempt == "retry" && out != "" && !strings.Contains(out, "ALLOW") {
 							t.Fatalf("%s worker %s: %s", turn, attempt, out)
 						}
 					}
@@ -215,7 +215,7 @@ func TestNativeEarlyWorkflowGuidance(t *testing.T) {
 				t.Fatal("missing first-change guidance in prompt")
 			}
 			first := call("PreToolUse", "first", observedNativeCommand(tool, "echo changed > docs/guide.md"))
-			if first.PermissionDecision == "deny" || strings.Contains(first.PermissionDecisionReason, text) || !(tool == "muse" && first == (output{}) || strings.Contains(first.AdditionalContext, "ALLOW")) {
+			if first.PermissionDecision == "deny" || strings.Contains(first.PermissionDecisionReason, text) || !(first == (output{}) || tool != "muse" && strings.Contains(first.AdditionalContext, "ALLOW")) {
 				t.Fatalf("unexpected retry %+v", first)
 			}
 			s, err := constraints.Load(f.scope)

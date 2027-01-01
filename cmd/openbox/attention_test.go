@@ -320,3 +320,63 @@ func TestAttentionPendingTransferWithoutChatQuestion(t *testing.T) {
 		}
 	}
 }
+
+func TestAttentionListsEveryWaitingItemOfOneChat(t *testing.T) {
+	for _, providerName := range []string{"claude-code", "codex", "muse"} {
+		t.Run(providerName, func(t *testing.T) {
+			isolateHome(t)
+			at := time.Now().Add(-time.Hour).UTC()
+			seedProviderAttentionAsks(t, providerName, "busy-chat", 5, at)
+			seedProviderAttentionAsks(t, providerName, "other-chat", 1, at)
+			load := func(args ...string) attentionView {
+				t.Helper()
+				a, out, errb := testApp(nil)
+				if code := a.run(append([]string{"attention", "--json"}, args...)); code != exitOK {
+					t.Fatalf("exit %d: %s", code, errb)
+				}
+				var doc attentionView
+				if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+					t.Fatal(err)
+				}
+				return doc
+			}
+			var busy attentionGroup
+			for _, g := range load().Groups {
+				if g.ItemCount == 5 {
+					busy = g
+				}
+			}
+			if len(busy.Items) != attentionPreviewSize || busy.RemainingItems != 2 {
+				t.Fatalf("the first load is not limited: %+v", busy)
+			}
+			one := load("--session-ref", busy.SessionRef)
+			if one.TotalGroups != 1 || one.TotalItems != 5 || len(one.Groups) != 1 {
+				t.Fatalf("one chat = %+v", one)
+			}
+			g := one.Groups[0]
+			if g.SessionRef != busy.SessionRef || len(g.Items) != 5 || g.RemainingItems != 0 {
+				t.Fatalf("group = %+v", g)
+			}
+			seen := map[string]bool{}
+			for i, item := range g.Items {
+				seen[item.ID] = true
+				if item.Action.Type != "answer" || (i < len(busy.Items) && item.ID != busy.Items[i].ID) {
+					t.Fatalf("item %d = %+v", i, item)
+				}
+			}
+			if len(seen) != 5 {
+				t.Fatalf("items repeat: %v", seen)
+			}
+			if none := load("--session-ref", "sref1_"+strings.Repeat("0", 64)); none.TotalGroups != 0 || none.Groups == nil {
+				t.Fatalf("unknown chat = %+v", none)
+			}
+		})
+	}
+	ref := "sref1_" + strings.Repeat("0", 64)
+	for _, args := range [][]string{{"--session-ref", "raw"}, {"--session-ref", ref, "--state", "resolved"}, {"--session-ref", ref, "--provider", "codex"}} {
+		a, _, _ := testApp(nil)
+		if code := a.run(append([]string{"attention", "--json"}, args...)); code == exitOK {
+			t.Errorf("%v accepted", args)
+		}
+	}
+}

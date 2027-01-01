@@ -59,7 +59,7 @@ describe("This is wrong", () => {
     // A check stepping back is said prominently, in its own panel.
     expect(done.querySelector('[data-slot="wrong-change"]')?.textContent).toContain("dangerous_commands steps back to monitor: 5 of 12 answers marked wrong in 30 days");
     expect(within(done).getByText("A check now only warns")).toBeTruthy();
-    fireEvent.click(within(done).getByRole("button", { name: "Done" }));
+    fireEvent.keyDown(done, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     // The row has the answer without a full reload: a badge, no button, and no second read.
     expect(story.getByText("Marked wrong")).toBeTruthy();

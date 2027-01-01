@@ -51,6 +51,9 @@ func TestRunHookResourceLaneMuse(t *testing.T) {
 		done <- lane.Serve(ctx, dir, laneFunc(func(path string, req api.Req) (any, error) {
 			mu.Lock()
 			asked = append(asked, path+" "+req.Agent)
+			if req.Cmd != "" && (req.CmdShown == "" || strings.Contains(req.CmdShown, "SYNTH")) {
+				t.Errorf("%s: the command to store is %q", path, req.CmdShown)
+			}
 			mu.Unlock()
 			switch path {
 			case "/told":
@@ -88,7 +91,7 @@ func TestRunHookResourceLaneMuse(t *testing.T) {
 	event := func(name string) string { return strings.ReplaceAll(fixture(t, name, session), "/tmp/proj", checkout) }
 
 	var out bytes.Buffer
-	pre := strings.ReplaceAll(event("pre-tool-use-bash"), `"ls -la"`, `"kind create cluster"`)
+	pre := strings.ReplaceAll(event("pre-tool-use-bash"), `"ls -la"`, `"DB_PASSWORD=SYNTHpw9x kind create cluster"`)
 	RunHook("PreToolUse", strings.NewReader(pre), &out, quiet)
 	if !strings.Contains(out.String(), "not enough memory for a cluster lease") {
 		t.Fatalf("PreToolUse = %q\nlog: %s", out.String(), logs.String())
@@ -102,8 +105,18 @@ func TestRunHookResourceLaneMuse(t *testing.T) {
 	mu.Lock()
 	got := strings.Join(asked, "|")
 	mu.Unlock()
-	if want := "/touch muse|/renew muse|/inbox muse|/told muse|/end muse"; got != want {
+	if want := "/touch muse|/renew muse|/inbox muse|/told muse|/vault/session_end muse|/end muse"; got != want {
 		t.Fatalf("the lane was asked %q, want %q", got, want)
+	}
+	// A subagent's end releases its leases and leaves the chat's Vault access.
+	const child = "muse-resource-child"
+	writeParentJournal(t, pointSessionLogs(t), session, linkRecord(session, child, "reminder"))
+	RunHook("SessionEnd", strings.NewReader(strings.ReplaceAll(event("session-end"), session, child)), io.Discard, quiet)
+	mu.Lock()
+	after := strings.TrimPrefix(strings.Join(asked, "|"), got)
+	mu.Unlock()
+	if after != "|/end muse" {
+		t.Errorf("a subagent's end asked the lane %q", after)
 	}
 
 	// A command that ran away: told before the next model call, and refused

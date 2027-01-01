@@ -1083,7 +1083,10 @@
           "type": "object",
           "properties": {
             "size": {
-              "const": 25
+              "description": "25, or what --page-size asked for. A page whose answer would be too large is cut to a smaller size.",
+              "type": "integer",
+              "minimum": 25,
+              "maximum": 500
             },
             "total": {
               "type": "integer",

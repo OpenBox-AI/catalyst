@@ -195,6 +195,21 @@
       "srs": []
     },
     {
+      "id": "clear_harm",
+      "title": "Clear harm",
+      "checkpoint": "tool_call",
+      "severity": "critical",
+      "category": "excessive-autonomy",
+      "technique": {"category": "excessive-autonomy", "subcategory": "clear-harm"},
+      "lane": "tool_calls",
+      "references": [],
+      "modes": {"relaxed": "monitor", "recommended": "monitor", "lockdown": "enforce"},
+      "description": "Running downloaded code before it can be read, adding a key that can sign in to this computer, sending all environment variables to a server, or skipping the project's commit checks. Personal mode can block these.",
+      "on_unknown": "ask_once",
+      "fast_path": false,
+      "srs": []
+    },
+    {
       "id": "cloud_production",
       "title": "Cloud deletion",
       "checkpoint": "tool_call",

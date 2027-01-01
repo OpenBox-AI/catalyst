@@ -66,7 +66,7 @@ commit view returns 404.
 
 ## Commit stamping is automatic
 
-Claude Code, Codex and Muse set up Git hooks at session start in a repository and before an agent Git command. Existing hooks remain intact. Repositories with custom `core.hooksPath` need manual setup. Check **Rules → Commit Stamping** or run:
+Claude Code, Codex and Muse set up Git hooks at session start in a repository and before an agent Git command. Existing hooks remain intact. Repositories with custom `core.hooksPath` need manual setup. Check **Rules → Link commits to chats** or run:
 
 ```sh
 repo=$(git rev-parse --show-toplevel) &&

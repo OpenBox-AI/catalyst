@@ -42,7 +42,8 @@ export class WorkspaceGovernance {
     for (const { doc: session } of this.records.values()) {
       const { session_ref, session_id, tool, project_root, goal, questions } = session;
       const item = questions?.[0];
-      if (!item || (provider && tool !== provider)) continue;
+      const ref = flag(args, "--session-ref");
+      if (!item || (provider && tool !== provider) || (ref && session_ref !== ref)) continue;
       groups.push({ session_ref, session_id, provider: tool, project_root, project: project_root.split(/[\\/]/).pop() || project_root,
         goal: goal.text, kind: item.kind, last_activity: item.asked_at, item_count: 1, remaining_items: 0, items: [item],
         route: { type: "open_session", session_ref } });
