@@ -200,7 +200,7 @@ function ProblemLine({ action, agent, reason, onWanted, onMarkedWrong, selected,
 /** The files or commands a folded run touched, named briefly: "client.go, retry.go +4". */
 function runTargets(actions: Action[]): string {
   if (!actions.every((a) => ["read", "edit"].includes(verbOf(a.tool).key))) return "";
-  const names = [...new Set(actions.map((a) => a.target.split("/").at(-1) ?? a.target).filter(Boolean))];
+  const names = [...new Set(actions.flatMap((a) => a.files ?? [a.target]).map((file) => file.split("/").at(-1) ?? file).filter(Boolean))];
   return names.length > 2 ? `${names.slice(0, 2).join(", ")} +${names.length - 2}` : names.join(", ");
 }
 
@@ -421,7 +421,9 @@ export function countsOf(document: TimelineListDoc, agent: Agent, projectRoot?: 
     if (item.marker) continue;
     const action = actionOf(item, agent, projectRoot);
     if (isAttention(action.status)) counts.attention += 1;
-    if (isEdit(action.tool) && action.target) files.add(action.target);
+    if (!isEdit(action.tool)) continue;
+    // A patch whose saved input names no file still changed one.
+    for (const file of action.files ? (action.files.length ? action.files : [`unnamed ${action.id}`]) : [action.target]) if (file) files.add(file);
   }
   counts.changes = files.size;
   return counts;

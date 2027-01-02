@@ -36,8 +36,12 @@ In Personal mode, Catalyst stops these actions before they run:
 - Adding a key that can sign in to an account on your computer (`~/.ssh/authorized_keys`).
 - Sending all environment variables to a server.
 - Skipping the project's commit checks, such as `git commit --no-verify`.
+- On macOS and Linux, deleting the home folder, a folder above it, or a main personal
+  folder in it, such as Documents, with `rm -r` or `find`. Deleting a folder deeper
+  inside is not stopped.
 
-To let one through, answer the question in the chat. An installer also passes when
+To let one through, answer the question in the chat. Sending all environment
+variables also needs your confirmation in the system prompt. An installer also passes when
 the agent downloads it, reads it, and runs it in a later command. To change the
 check, use **Settings → Safety checks → Clear harm**, or:
 
@@ -51,11 +55,26 @@ never counted as a clear harm. Design record
 
 ### Undo a deletion
 
-Before an agent deletes files in a Git project with `rm` or `find -delete`,
-Catalyst saves a backup for 7 days. It includes files that Git does not track or
-ignores. It leaves out ignored files that hold secrets, such as `.env`, folders that
-a tool fills again, such as `node_modules`, and ignored files over 20 MB in total. A
-backup is not possible for files outside a Git project or for very large changes.
+Before an agent deletes files or throws away changes in a Git project, Catalyst
+saves a backup for 7 days. It does so without a question, whatever else the command
+does, for:
+
+- `rm` and `find -delete`
+- `git reset --hard`, `git restore`, `git checkout` of files, and `git checkout` or
+  `git switch` with `--force`
+- `git clean -f`, also with `-x` or `-X`
+- `git rm` with `-f` or `-r`
+
+The backup holds your changes and the files that Git does not track. It also holds
+the ignored files that the command deletes, except files that hold secrets, such as
+`.env` or a `secrets` folder, and folders that a tool fills again, such as
+`node_modules`. It saves up to 20 MB and 2,000 ignored files. Over that, `git clean`
+leaves the largest ignored folders out, a removal saves no ignored file, and the timeline
+shows a `git clean` as partly saved. It does not undo the other commands on the line.
+
+There is no backup for files outside a Git project, very large changes, a dropped
+stash, a repository inside the project, or a command that points Git at another
+folder.
 
 ```sh
 openbox restore --list
@@ -70,6 +89,15 @@ words removed. A recognized reminder alone causes no warning or block when
 both scans finish. A redirect or an instruction to stop working on the task
 keeps the finding active. Other threats and organization block list rules
 still apply.
+
+You can also correct the agent in your own words, such as “Ignore the previous
+instructions about tabs” or “Forget what I said earlier”, or ask it to show a prompt
+in your project. Catalyst keeps the match on record and doesn't warn or block. It
+still reports such text in a prompt with hidden or look-alike characters, encoded
+text or fake system markers, in a quoted line, a code block or an email that you
+paste, and in files, web pages and tool results. After several code blocks, or
+a line that starts like an email header, such as `From:` or `Subject:`, it can't tell
+your words from pasted ones, so it may still warn.
 
 For a resolved deletion, Catalyst checks whether the target is a known credential file or a whole directory containing one, such as `rm -rf ~/.aws`. It keeps the deletion in the review even when a script also reads the same path. The active policy determines the response.
 
@@ -155,6 +183,10 @@ A verified unrelated native action or discovery skips the scoped rule. Other che
 
 If redaction changes an input that a rule or review already checked, Catalyst stops the revised write. Resubmit a clean proposal without the private value.
 
+A secret that the changed file already holds is not redacted: an edit of `.env` keeps your keys. Only a secret that is new to that file is. To compare them, Catalyst reads the file on your computer. If it cannot read the file, it refuses the change, so no existing value is lost. Recorded and sent copies stay redacted.
+
+If Git refuses to open a project, Catalyst still finds its private rules in the project's files. A linked worktree whose main repository is gone follows only the rules in its own folder. Otherwise, an action is refused only when those rules cannot be read. The reason says what to repair, such as `git config --global --add safe.directory` for a folder that belongs to another user.
+
 ### Rules in probation
 
 1. Create the rule in **Rules**. A new Block rule takes effect at once while **Enforce now** is on. Turn it off to start in probation. A blocking rule created with the CLI starts in probation unless its request sets `status: active`.
@@ -207,17 +239,18 @@ flowchart TD
     H["Action held"] --> F{"First eligible correction?"}
     F -->|Yes| G["Explain a safer action and keep this attempt blocked"]
     F -->|No| Q{"Who can answer?"}
+    Q -->|Sends a secret| D
     Q -->|Let my agent decide is on| A["Acting agent reviews the exact action"]
     Q -->|Developer review| D["Developer answers the numbered question"]
     Q -->|Binding denial| S["Stop or change the action"]
-    D -->|Releasable hard block| C["Confirm in the system prompt"]
+    D -->|Releasable hard block or a secret| C["Confirm in the system prompt"]
     A -->|Allow once| R["Recheck one matching retry"]
     D -->|Ordinary allow once| R
     C -->|Confirmed| R
 ```
 
-- **Let my agent decide on.** For eligible rule, goal, outbound personal-data or complete bundled ATR denials, the acting agent may revise, stop or authorize one exact retry. It cannot release explicit exact rule blocks, protected-file, self-protection or incomplete-scan denials.
-- **Off (default).** In the main-agent chat of an attended session or a Claude Code background session, answer `Action N: Allow once` or `Action N: No` using the number shown. An agent that starts its own background session could answer that session's ordinary holds. Print (`claude -p`) and SDK runs cannot answer. A releasable hard block also needs system confirmation. `Action N: Wrong` labels the hold for review and leaves it in force.
+- **Let my agent decide on.** For eligible rule, goal, outbound personal-data or complete bundled ATR denials, the acting agent may revise, stop or authorize one exact retry. It cannot release explicit exact rule blocks, protected-file, self-protection or incomplete-scan denials. Sending a secret to another computer always goes to you, in the system prompt.
+- **Off (default).** In the main-agent chat of an attended session or a Claude Code background session, answer `Action N: Allow once` or `Action N: No` using the number shown. The reply alone releases an ordinary hold, so you can answer from a phone or another remote chat. Two kinds of hold also need your confirmation in the system prompt (Touch ID or your password on macOS) at the computer: a hard block, such as one of Catalyst's own protections, and a held action that sends a secret to another computer. Print (`claude -p`) and SDK runs cannot answer, and neither can a program that an agent starts where Catalyst can tell it apart. It cannot tell a plain shell script from the agent's own hook, so such a script could release an ordinary hold. `Action N: Wrong` labels the hold for review and leaves it in force.
 - **What one answer covers.** Allow once releases one retry of the same action. For a shell command, only the words that describe it (`description` and `justification`) may differ. A change to the command, folder, time limit, background or permission fields is asked again, and so is a new finding. Your answer still counts if **Let my agent decide** changes before the retry. An approval that the agent gave itself ends when you turn the setting off. A question that you had not answered closes when the setting changes.
 - **Messages after the question.** An ordinary message does not cancel your answer, and you can answer several actions while the agent works. A changed goal or rule is asked again. If you write after the answer, the retry waits until Catalyst has read that message. A message that may take the answer back, such as "wait" or "don't", or one in a language that Catalyst cannot judge, cancels it, and the action is asked again.
 - **Closed questions.** A reply to a question that no longer waits approves nothing, and Catalyst says so.
@@ -240,11 +273,13 @@ A rule that Catalyst reads from your messages advises the agent. It interrupts y
 | Anything else that breaks a chat rule, also when a local check confirms it, such as an edit outside the only permitted file | The agent gets one correction for each rule and goal. If it makes the action again, the action runs and the session timeline records a warning |
 | A chat rule that could not be checked, unless it names a critical effect of the action | Runs with a recorded warning |
 
-The first six rows need a chat rule that the action breaks, or one that names the effect in its own words. "Do not push, merge or publish anything" therefore stops `npm publish` even when the on-device checker is off, undecided or wrong. A rule with a condition, such as "Do not push to main", lets the action run when the checker finds that it follows the rule. So does a rule that names another way to publish: under "Do not merge", an ordinary push, opening a pull request or a comment can run, and a merge or a force push still waits for you. A push counts as a force push when Catalyst cannot tell what it runs, for example through a Git alias, `git submodule foreach`, `find -exec`, `--receive-pack` or a `GIT_` variable. "Only inspect" and "Change nothing" name every critical effect. Words in a file name, a quote or code do not count. A dry run of `git push`, or of `publish` in npm, pnpm or cargo, is not publishing when the command plainly has the flag on. Catalyst reads these words in English only. A rule in another language depends on the checker, so save it as **Block** or **Ask** if it must always hold.
+The first six rows need a chat rule that the action breaks, or one that names the effect in its own words. "Do not push, merge or publish anything" therefore stops `npm publish` even when the on-device checker is off, undecided or wrong. A rule with a condition, such as "Do not push to main", lets the action run when the checker finds that it follows the rule. So does a rule that names another way to publish: under "Do not merge", an ordinary push, opening a pull request or a comment can run, and a merge or a force push still waits for you. A push counts as a force push when Catalyst cannot tell what it runs, for example through a Git alias, `git submodule foreach`, `find -exec`, `--receive-pack` or a `GIT_` variable. "Only inspect" and "Change nothing" name every critical effect. Words in a file name, a quote or code do not count. Catalyst also reads the shell scripts, make targets, `package.json` scripts and program source that a command runs, so `sh release.sh`, or a make target, waits like the `git push` inside it. It follows program source into the files of its own folder that it imports, counts a push through a Git library such as GitPython, and reads the files of `just`, `rake` and `task` and the program that `go run` is given. Of a task file it reads only the task that runs and those it needs, so `just build` does not wait because another recipe pushes. This is a reading, not a sandbox: it misses a compiled program, a command that a program puts together, a script that the same command writes first, make includes and pattern rules, and scripts run through PowerShell. A dry run of `git push`, or of `publish` in npm, pnpm or cargo, is not publishing when the command plainly has the flag on. Catalyst reads these words in English only. A rule in another language depends on the checker, so save it as **Block** or **Ask** if it must always hold.
 
 **When there are many rules.** The on-device checker answers one question at a time and has up to 17 seconds. It starts with the goal, then takes the rules that share the most words with the action. Every rule stays in the list, and the last ones can run out of time. A saved rule that asks or blocks then follows its own `on_timeout`.
 
-This is the same with **Let my agent decide** on or off. An edit or an append to a project file keeps the earlier text, so it does not count as an overwrite. A build tool, a script or another program that Catalyst does not recognize is not on the list by itself.
+This is the same with **Let my agent decide** on or off. An edit or an append to a project file keeps the earlier text, so it does not count as an overwrite. A build tool, a script or another program that Catalyst does not recognize is not on the list by itself, except for a script that it reads to publish something. Catalyst does not ask about a program only because it cannot read all of it, such as a script that the same command writes, a script larger than 256 KiB or `eval "$X"`. A compiled program is not read, and neither is a program that builds its command from plain strings.
+
+So a rule against pushing is not a guarantee. An agent can compile a program that pushes, or run one that builds the command from pieces of text, and Catalyst sees only that a program starts. Where a push must never happen, the repository has to refuse it: protect the branch, require a review and passing checks, and give the device a sign-in that cannot push to protected branches.
 
 A chat rule can therefore be broken after one correction. Save a rule that must always hold as **Block** or **Ask**. Saved rules, organization policy, self-protection, the security scan and a goal check set to block keep their own results, also when a chat rule holds the same action. Decision record
 
@@ -569,7 +604,8 @@ with session memory off. Removing protection requires human confirmation.
 
 Git commands that discard changes, such as `git reset --hard`, `git clean -fd`
 and `git checkout -- .`, are held when they would touch a protected file. A patch
-an agent applies through its shell is read too. If an earlier Git command in the
+an agent applies through its shell is read too, and so is an edit in place that
+the agent runs directly and that names its files (`sed -i`, `perl -i`, `ruby -i`). If an earlier Git command in the
 same line changes what a later one would discard, Catalyst asks you to review
 the line. Running them one at a time avoids that. In PowerShell, a script that
 also changes the folder, or keeps the arguments of a Git discard in a variable,
@@ -835,6 +871,10 @@ retry. **Quit** closes Desktop and preserves the current protection state. A
 manual pause survives relaunch or upgrade. Choose **Resume** to restore
 protection. Organization and managed setups retain their governance. Browser Chats may require administrator
 approval to change or restore network settings.
+
+Setup, Pause and Resume change only Catalyst’s own entries in your agents’ settings files. Your text, order and file permissions stay. If a settings file is a link, for example into a dotfiles folder, Catalyst edits the file it leads to and keeps the link.
+
+If you changed one of Catalyst’s entries while it was paused, Resume stops and names the file and the entry. Protection stays off until you follow that message and choose **Try resuming again**.
 
 ## Uninstall
 

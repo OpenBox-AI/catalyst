@@ -12,7 +12,9 @@ import (
 )
 
 type Sources struct {
-	InventoryDir            string
+	InventoryDir string
+	// RecentRoots are the folders agents worked in lately, newest first.
+	RecentRoots             []string
 	StructuralScan          StructuralScanner
 	StructuralScanRequested bool
 	StructuralRules         *StructuralRules
@@ -44,7 +46,7 @@ func discover(reader *SafeReader, src Sources) (discovery, error) {
 		d.skip(nil, "", Location{Scope: "system", Label: "OpenBox inventory"}, reason, "")
 	}
 	var issues []SkipReason
-	d.roots, d.result.Scope.RootsOmitted, issues = reader.knownRoots(inv)
+	d.roots, d.result.Scope.RootsOmitted, issues = reader.knownRoots(inv, src.RecentRoots)
 	d.result.Scope.KnownRoots = len(d.roots)
 	for _, issue := range issues {
 		d.skip(nil, "", Location{Scope: "project", Label: "Known project roots"}, issue, "")
@@ -98,6 +100,10 @@ func (d *discovery) locate(p *ProviderState, descriptor ArtifactDescriptor) Loca
 
 func (d *discovery) inspect(r *SafeReader, p *ProviderState, descriptor ArtifactDescriptor) {
 	loc := d.locate(p, descriptor)
+	if descriptor.Folder != "" {
+		d.inspectFolder(r, p, descriptor)
+		return
+	}
 	if descriptor.SkillRoot {
 		names, reason := r.children(descriptor.Path)
 		if reason != "" {
@@ -116,8 +122,9 @@ func (d *discovery) inspect(r *SafeReader, p *ProviderState, descriptor Artifact
 		}
 		return
 	}
-	raw := r.read(descriptor.Path, descriptor.Parse != nil)
-	if raw.present && (descriptor.Evidence || (descriptor.Parse == nil && descriptor.Scope == "user" && !descriptor.Shared)) &&
+	text := descriptor.Parse == nil || descriptor.Text
+	raw := r.read(descriptor.Path, !text)
+	if raw.present && (descriptor.Evidence || (text && descriptor.Scope == "user" && !descriptor.Shared)) &&
 		(descriptor.Scope != "managed" || raw.reason != "") {
 		p.Installed = true
 	}
@@ -157,13 +164,50 @@ func (d *discovery) inspect(r *SafeReader, p *ProviderState, descriptor Artifact
 			p.Governed = true
 			managedMarker = true
 		}
-		d.add(p, raw.id, entry, item.Kind, item.Text, false)
+		d.add(p, raw.id, entry, item.Kind, item.Text, raw.truncated)
 	}
 	// An OpenBox-managed file can outlive the executable. Its marker is
 	// governance evidence; a separate provider config or artifact can prove presence.
 	if descriptor.Evidence && descriptor.Scope == "managed" && !managedMarker {
 		p.Installed = true
 	}
+}
+
+// maxFolderDepth is how far below a folder its files are read.
+const maxFolderDepth = 5
+
+// inspectFolder reads every file of one kind in a folder and the folders in it.
+func (d *discovery) inspectFolder(r *SafeReader, p *ProviderState, descriptor ArtifactDescriptor) {
+	number, left := 0, r.limits.DirectoryEntries
+	var walk func(dir string, depth int)
+	walk = func(dir string, depth int) {
+		loc := d.locate(p, descriptor)
+		if depth > maxFolderDepth {
+			d.skip(p, descriptor.Kind, loc, EntryBudget, "")
+			return
+		}
+		dirs, files, count, reason := r.folder(dir, descriptor.Folder, left)
+		left -= count
+		if reason != "" {
+			d.readIssue(p, descriptor.Kind, loc, reason, false)
+			return
+		}
+		for _, name := range files {
+			if r.ctx.Err() != nil {
+				d.skip(p, descriptor.Kind, loc, TimeBudget, "")
+				return
+			}
+			number++
+			file := descriptor
+			file.Path, file.Folder = filepath.Join(dir, name), ""
+			file.Label = fmt.Sprintf("%s/file-%d%s", strings.TrimSuffix(descriptor.Label, "/*"+descriptor.Folder), number, descriptor.Folder)
+			d.inspect(r, p, file)
+		}
+		for _, name := range dirs {
+			walk(filepath.Join(dir, name), depth+1)
+		}
+	}
+	walk(descriptor.Path, 1)
 }
 
 func (d *discovery) readIssue(p *ProviderState, kind ArtifactKind, loc Location, reason SkipReason, evidence bool) {

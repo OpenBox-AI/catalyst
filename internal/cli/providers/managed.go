@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	claudecode "github.com/openbox-ai/openbox-shift-left/internal/adapters/claude-code"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/codex"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/muse"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/setuptransaction"
 	"github.com/openbox-ai/openbox-shift-left/internal/provider"
@@ -167,4 +169,32 @@ func UserHooksPath(name string) (string, error) {
 	default:
 		return "", fmt.Errorf("%w", unknownProvider(name))
 	}
+}
+
+// AdminEngineOnly reports a tool whose hooks stay in the developer's own
+// settings, for want of an administrator-owned file, and run the
+// administrator-owned engine from there: Muse on macOS. The agent can still
+// take the hooks out, which the hook guard undoes, but it cannot replace what
+// they run, and that engine takes the tool's enrollment from the
+// administrator's record.
+func AdminEngineOnly(name string) bool {
+	return runtime.GOOS == "darwin" && provider.Name(name) == provider.Muse && !devconfig.ManagedHooksFileHere(name).HasLane()
+}
+
+// UserHooksAtAdminEngine reports whether an AdminEngineOnly tool's own
+// settings hold OpenBox's complete hooks, all at that engine.
+func UserHooksAtAdminEngine(name string) bool {
+	if !AdminEngineOnly(name) {
+		return false
+	}
+	raw, err := os.ReadFile(MuseSettingsPath())
+	return err == nil && muse.UserHooksAt(raw, devconfig.AdminEnginePath())
+}
+
+// PointUserHooksAtAdminEngine makes them so.
+func PointUserHooksAtAdminEngine(name string) error {
+	if !AdminEngineOnly(name) {
+		return fmt.Errorf("%s does not run the administrator-owned engine from its own settings", name)
+	}
+	return muse.PointUserHooks(devconfig.AdminEnginePath())
 }

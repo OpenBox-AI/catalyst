@@ -46,9 +46,13 @@ func TestChatHoldProjectsDeveloperDecision(t *testing.T) {
 			answer := row(trace.StageDecisionResponse, "UserPromptSubmit", "prompt", "", tc.reply, 3*time.Second)
 			answer.Activity.Kind, answer.Activity.Tool = "prompt", ""
 			answer.Detail["actor"], answer.Detail["channel"] = "developer", "chat"
+			// A bypass needs the system prompt; any other reply is only a chat reply.
+			confirmation := "unverified_chat"
 			if tc.bypass {
+				confirmation = "system_prompt"
 				answer.Detail["protection_bypass"] = true
 			}
+			answer.Detail["confirmation"] = confirmation
 			rows := []trace.Record{finding, row(trace.StageDecisionNotice, "PreToolUse", "hold", "call-held", "model", time.Second), hold, answer}
 			if tc.retry != "" {
 				retry := row(trace.StageDecisionRetry, "PreToolUse", "retry", "call-retry", tc.retry, 4*time.Second)
@@ -80,7 +84,7 @@ func TestChatHoldProjectsDeveloperDecision(t *testing.T) {
 			for _, got := range []timeline.Item{list.Items[0], detail.Item} {
 				h := got.HoldOutcome
 				if got.Status != wantStatus || h == nil || h.Source != "catalyst" || h.FinalDecision != wantFinal || h.Decision == nil ||
-					h.Decision.Actor != "developer" || h.Decision.Outcome != tc.reply || h.Decision.ProtectionBypass != tc.bypass {
+					h.Decision.Actor != "developer" || h.Decision.Outcome != tc.reply || h.Decision.ProtectionBypass != tc.bypass || h.Decision.Confirmation != confirmation {
 					t.Fatalf("projected item = %+v, hold = %+v, decision = %+v", got, h, h.Decision)
 				}
 			}

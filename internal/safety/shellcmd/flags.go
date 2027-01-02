@@ -174,7 +174,7 @@ func baseInterpreter(name string) string {
 		return "node"
 	case name == "perl" || strings.HasPrefix(name, "perl5"):
 		return "perl"
-	case name == "ruby":
+	case name == "ruby" || strings.HasPrefix(name, "ruby") && name[4] >= '0' && name[4] <= '9':
 		return "ruby"
 	}
 	return ""

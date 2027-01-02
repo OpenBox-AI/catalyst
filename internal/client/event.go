@@ -418,5 +418,12 @@ type DevEvent struct {
 	// Never credentials/secrets (INV-1) or raw content (INV-2).
 	Metadata map[string]any `json:"metadata,omitempty"`
 
+	// ContentWithheld marks a call sent for a decision without its command,
+	// arguments or file text. It reaches activity_input.content_withheld, so
+	// a policy that reads content can hold the call instead of finding
+	// nothing to match. Set in the process that sends the call, never read
+	// from a queued event.
+	ContentWithheld bool `json:"-"`
+
 	contentStripped bool
 }

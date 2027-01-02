@@ -142,6 +142,146 @@ func (c *Checked) ReadsCommand() bool {
 	return reads
 }
 
+// commandPatterns are the patterns a check gives command_matches.
+type commandPatterns struct {
+	// triggers are what the rule is about, and exceptions those that stop it:
+	// the ones under a negation. One used in a comparison is both.
+	triggers, exceptions []string
+	// Whether a pattern of either use is computed (["a", "b"].exists(p, …)).
+	computedTrigger, computedException bool
+}
+
+func (c *Checked) commandPatterns() commandPatterns {
+	var p commandPatterns
+	lists := map[string][]string{} // the texts a loop variable stands for
+	var walk func(e ast.Expr, trigger, exception bool)
+	walk = func(e ast.Expr, trigger, exception bool) {
+		switch e.Kind() {
+		case ast.CallKind:
+			call := e.AsCall()
+			args := call.Args()
+			switch call.FunctionName() {
+			case "command_matches":
+				texts := literalTexts(args[0])
+				if args[0].Kind() == ast.IdentKind {
+					texts = lists[args[0].AsIdent()]
+				}
+				if trigger {
+					p.triggers = append(p.triggers, texts...)
+					p.computedTrigger = p.computedTrigger || texts == nil
+				}
+				if exception {
+					p.exceptions = append(p.exceptions, texts...)
+					p.computedException = p.computedException || texts == nil
+				}
+				return
+			case operators.LogicalNot:
+				trigger, exception = exception, trigger
+			case operators.LogicalAnd, operators.LogicalOr:
+			case operators.Conditional:
+				walk(args[0], true, true)
+				args = args[1:]
+			default:
+				trigger, exception = true, true
+			}
+			if call.IsMemberFunction() {
+				walk(call.Target(), trigger, exception)
+			}
+			for _, arg := range args {
+				walk(arg, trigger, exception)
+			}
+		case ast.ComprehensionKind:
+			loop := e.AsComprehension()
+			walk(loop.IterRange(), true, true)
+			lists[loop.IterVar()] = literalTexts(loop.IterRange())
+			walk(loop.LoopStep(), trigger, exception)
+			walk(loop.Result(), trigger, exception)
+		case ast.ListKind:
+			for _, item := range e.AsList().Elements() {
+				walk(item, true, true)
+			}
+		case ast.SelectKind:
+			walk(e.AsSelect().Operand(), true, true)
+		}
+	}
+	walk(c.ast.NativeRep().Expr(), true, false)
+	return p
+}
+
+// literalTexts are the texts of a literal, or of a list of them, and nil when
+// any is not one.
+func literalTexts(e ast.Expr) (texts []string) {
+	switch e.Kind() {
+	case ast.LiteralKind:
+		if text, ok := e.AsLiteral().Value().(string); ok {
+			return []string{text}
+		}
+	case ast.ListKind:
+		for _, item := range e.AsList().Elements() {
+			if item.Kind() != ast.LiteralKind {
+				return nil
+			}
+			texts = append(texts, literalTexts(item)...)
+		}
+	}
+	return texts
+}
+
+// unread reports that triggers and exceptions are both computed, so that a
+// pattern does not say which it is.
+func (p commandPatterns) unread() bool { return p.computedTrigger && p.computedException }
+
+// stops reports a pattern that may stop the rule.
+func (p commandPatterns) stops(pattern string) bool {
+	return slices.Contains(p.exceptions, pattern) || p.computedException && !slices.Contains(p.triggers, pattern)
+}
+
+// namesCalls reports a check that uses the history only to ask whether some
+// call exists that is something, not that is not something. More ways to name the
+// same calls change the answer of any other one, such as a count.
+func (c *Checked) namesCalls() bool {
+	if !ReadsHistory(c.Expr) {
+		return false
+	}
+	plain, reads, exists := true, 0, 0
+	ast.PreOrderVisit(c.ast.NativeRep().Expr(), ast.NewExprVisitor(func(e ast.Expr) {
+		if e.Kind() == ast.SelectKind && e.AsSelect().FieldName() == "history" {
+			reads++
+		}
+		if e.Kind() != ast.ComprehensionKind {
+			return
+		}
+		if from := e.AsComprehension().IterRange(); from.Kind() != ast.SelectKind || from.AsSelect().FieldName() != "history" {
+			return
+		}
+		if start := e.AsComprehension().AccuInit(); start.Kind() == ast.LiteralKind && start.AsLiteral().Value() == false {
+			exists++
+		}
+		ast.PreOrderVisit(e.AsComprehension().LoopStep(), ast.NewExprVisitor(func(e ast.Expr) {
+			if e.Kind() == ast.CallKind {
+				switch call := e.AsCall(); call.FunctionName() {
+				case operators.LogicalAnd, operators.LogicalOr, operators.In, operators.NotStrictlyFalse, "matches", "contains", "startsWith", "endsWith", "path_matches":
+				case operators.LogicalNot:
+					// The one that ends the loop of a nested exists.
+					arg := call.Args()[0]
+					plain = plain && arg.Kind() == ast.IdentKind && strings.HasPrefix(arg.AsIdent(), "@")
+				case operators.Equals:
+					plain = plain && slices.ContainsFunc(call.Args(), func(a ast.Expr) bool {
+						if a.Kind() != ast.LiteralKind {
+							return false
+						}
+						_, text := a.AsLiteral().Value().(string)
+						return text
+					})
+				default:
+					plain = false
+				}
+			}
+		}))
+	}))
+	return plain && reads == exists
+}
+
 // ReadsHistory reports whether an expression may read the session's earlier
 // calls. It can report one that does not, never miss one that does, and it
 // needs no compile, so a hook can ask it about every rule.

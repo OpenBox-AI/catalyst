@@ -6,38 +6,38 @@ use std::{fs::File, io::Read, path::Path};
 
 const LIMIT: usize = 64 * 1024;
 
+/// Why a project path didn't open. Only `present` tells a path that names no
+/// file from the rest; a read reports it like any other changed project.
+enum Fault {
+    Missing,
+    Refused(Reason),
+}
+
+impl From<Reason> for Fault {
+    fn from(reason: Reason) -> Self {
+        Self::Refused(reason)
+    }
+}
+
+impl From<Fault> for Reason {
+    fn from(fault: Fault) -> Self {
+        match fault {
+            Fault::Missing => Self::ProjectChanged,
+            Fault::Refused(reason) => reason,
+        }
+    }
+}
+
 pub(super) fn allowed(part: &str) -> bool {
-    // Apply the same portable path policy even on case-sensitive filesystems.
-    // Reject alternate data streams, Windows short aliases and device names.
-    if part.is_empty()
-        || part.starts_with('.')
-        || part.ends_with(['.', ' '])
-        || part.contains([':', '\\', '~', '*', '?', '"', '<', '>', '|'])
-        || part.chars().any(char::is_control)
-    {
+    if part.starts_with('.') || !portable(part) {
         return false;
     }
     let name = part.to_lowercase();
     let stem = name.split('.').next().unwrap_or_default().trim_end();
     !matches!(
         stem,
-        "aux"
-            | "con"
-            | "prn"
-            | "nul"
-            | "conin$"
-            | "conout$"
-            | "id_rsa"
-            | "id_ed25519"
-            | "id_dsa"
-            | "id_ecdsa"
-            | "netrc"
-            | "auth"
-    ) && !["com", "lpt"].iter().any(|prefix| {
-        stem.strip_prefix(*prefix).is_some_and(|suffix| {
-            suffix.chars().count() == 1 && suffix.chars().all(char::is_numeric)
-        })
-    }) && ![
+        "id_rsa" | "id_ed25519" | "id_dsa" | "id_ecdsa" | "netrc" | "auth"
+    ) && ![
         "credential",
         "secret",
         "password",
@@ -66,8 +66,28 @@ pub(super) fn allowed(part: &str) -> bool {
         })
 }
 
+fn portable(part: &str) -> bool {
+    // Apply the same portable path policy even on case-sensitive filesystems.
+    // Reject alternate data streams, Windows short aliases and device names.
+    if part.is_empty()
+        || part.ends_with(['.', ' '])
+        || part.contains([':', '\\', '~', '*', '?', '"', '<', '>', '|'])
+        || part.chars().any(char::is_control)
+    {
+        return false;
+    }
+    let name = part.to_lowercase();
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    !matches!(stem, "aux" | "con" | "prn" | "nul" | "conin$" | "conout$")
+        && !["com", "lpt"].iter().any(|prefix| {
+            stem.strip_prefix(*prefix).is_some_and(|suffix| {
+                suffix.chars().count() == 1 && suffix.chars().all(char::is_numeric)
+            })
+        })
+}
+
 #[cfg(unix)]
-fn open(root: &Path, path: &str) -> Result<(Handle, Handle), Reason> {
+fn open(root: &Path, path: &str) -> Result<(Handle, Handle), Fault> {
     use std::os::unix::{
         fs::{MetadataExt, OpenOptionsExt},
         io::{AsRawFd, FromRawFd},
@@ -95,15 +115,25 @@ fn open(root: &Path, path: &str) -> Result<(Handle, Handle), Reason> {
         // component, and openat does not create files or require a mode.
         let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
         if fd < 0 {
-            return Err(Reason::ProjectChanged);
+            // A link on the way reports ENOTDIR or ELOOP, never ENOENT.
+            return Err(match std::io::Error::last_os_error().raw_os_error() {
+                Some(libc::ENOENT | libc::ENAMETOOLONG) => Fault::Missing,
+                _ => Reason::ProjectChanged.into(),
+            });
         }
         // SAFETY: successful openat returned a new descriptor owned here.
         parent = unsafe { File::from_raw_fd(fd) };
         let meta = parent.metadata().map_err(|_| Reason::ProjectChanged)?;
-        if meta.dev() != device
-            || (parts.peek().is_none() && (!meta.is_file() || meta.nlink() != 1))
-        {
-            return Err(Reason::Invalid);
+        if meta.dev() != device {
+            return Err(Reason::Invalid.into());
+        }
+        if parts.peek().is_none() {
+            if meta.is_dir() {
+                return Err(Fault::Missing);
+            }
+            if !meta.is_file() || meta.nlink() != 1 {
+                return Err(Reason::Invalid.into());
+            }
         }
     }
     Ok((
@@ -113,7 +143,7 @@ fn open(root: &Path, path: &str) -> Result<(Handle, Handle), Reason> {
 }
 
 #[cfg(windows)]
-fn open(root: &Path, path: &str) -> Result<(Handle, Handle), Reason> {
+fn open(root: &Path, path: &str) -> Result<(Handle, Handle), Fault> {
     use std::os::windows::{
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
@@ -126,7 +156,7 @@ fn open(root: &Path, path: &str) -> Result<(Handle, Handle), Reason> {
     };
     if !matches!(root.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
     {
-        return Err(Reason::Invalid);
+        return Err(Reason::Invalid.into());
     }
     // Hold each directory without write/delete sharing while opening descendants.
     // OPEN_REPARSE_POINT applies only to the last component of each open.
@@ -154,19 +184,28 @@ fn open(root: &Path, path: &str) -> Result<(Handle, Handle), Reason> {
             .share_mode(FILE_SHARE_READ)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
             .open(&current)
-            .map_err(|_| Reason::ProjectChanged)?;
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound && root_handle.is_some() {
+                    Fault::Missing
+                } else {
+                    Reason::ProjectChanged.into()
+                }
+            })?;
         let meta = file.metadata().map_err(|_| Reason::ProjectChanged)?;
         if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 || (!leaf && !meta.is_dir()) {
-            return Err(Reason::Invalid);
+            return Err(Reason::Invalid.into());
         }
         if leaf {
+            if meta.is_dir() {
+                return Err(Fault::Missing);
+            }
             let mut info = BY_HANDLE_FILE_INFORMATION::default();
             // SAFETY: file owns a live handle and info is writable for this call.
             if !meta.is_file()
                 || unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
                 || info.nNumberOfLinks != 1
             {
-                return Err(Reason::Invalid);
+                return Err(Reason::Invalid.into());
             }
             return Ok((
                 root_handle.ok_or(Reason::ProjectChanged)?,
@@ -179,7 +218,50 @@ fn open(root: &Path, path: &str) -> Result<(Handle, Handle), Reason> {
             parents.push(file);
         }
     }
-    Err(Reason::Invalid)
+    Err(Reason::Invalid.into())
+}
+
+/// Whether a word written after `@` names a file in the project. Nothing is read
+/// and no link is followed. What can't be told counts as a file, so the developer
+/// still chooses; a folder has nothing to preview and counts as none.
+pub(super) fn present(root: &Path, path: &str) -> bool {
+    if path.contains('\0') {
+        return false;
+    }
+    let inside = match Path::new(path).strip_prefix(root) {
+        Ok(rest) => rest.to_str().unwrap_or(path),
+        // An absolute path elsewhere, or an import alias such as @/components.
+        Err(_) if path.starts_with('/') => return false,
+        Err(_) => path,
+    };
+    let parts: Vec<&str> = inside
+        .split('/')
+        .filter(|part| !matches!(*part, "" | "."))
+        .collect();
+    if parts.is_empty() {
+        return false;
+    }
+    if path.len() > 4096 || parts.len() > 64 || parts.contains(&"..") {
+        return true;
+    }
+    // Windows opens devices, streams and short names by spelling alone.
+    #[cfg(windows)]
+    {
+        if parts
+            .iter()
+            .any(|part| part.contains(['*', '?', '"', '<', '>', '|']))
+        {
+            return false;
+        }
+        if !parts.iter().all(|part| portable(part)) {
+            return true;
+        }
+    }
+    match open(root, &parts.join("/")) {
+        Ok(_) => true,
+        Err(Fault::Missing) => false,
+        Err(Fault::Refused(_)) => true,
+    }
 }
 
 pub(super) fn read(
@@ -358,6 +440,60 @@ mod tests {
         fs::write(&f, "file").unwrap();
         fs::hard_link(&f, root.join("alias")).unwrap();
         assert!(selected().is_err());
+    }
+
+    #[test]
+    fn only_a_word_that_names_a_project_file_is_present() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("data"), "sentinel").unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("src/media")).unwrap();
+        for file in ["README.md", ".env", "src/main.rs"] {
+            fs::write(root.join(file), "x").unwrap();
+        }
+        for word in [
+            "types/node",
+            "Injectable",
+            "Injectable()",
+            "media",
+            "tanstack/react-query",
+            "dana",
+            "/components/ui/button",
+            "/etc/passwd",
+            "secrets-team",
+            "src",
+            "src/media",
+            "src/other.rs",
+            ".github",
+            ".",
+        ] {
+            assert!(!present(&root, word), "{word}");
+        }
+        // A private file can't be previewed, but sending its name still takes a choice.
+        let absolute = root.join("README.md");
+        for file in [
+            "README.md",
+            "./README.md",
+            ".env",
+            "src/main.rs",
+            absolute.to_str().unwrap(),
+            "../README.md",
+        ] {
+            assert!(present(&root, file), "{file}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.path(), root.join("linked")).unwrap();
+            std::os::unix::fs::symlink(outside.path().join("data"), root.join("link")).unwrap();
+            // The answer is the same whether or not the file outside exists.
+            for path in ["linked/data", "linked/missing", "link"] {
+                assert!(present(&root, path), "{path}");
+            }
+        }
+        // A project that is gone can't show that a word names nothing.
+        drop(dir);
+        assert!(present(&root, "types/node"));
     }
 
     #[test]

@@ -196,6 +196,21 @@ func TestConfigSetChangesOnlyWhatItNames(t *testing.T) {
 	}
 }
 
+// Turning capture off can stop an organization's policies, so it says so.
+// A Personal install has no such policies.
+func TestConfigSetWarnsWhenCaptureOffBlindsPolicies(t *testing.T) {
+	const off = `{"provider":"claude-code","changes":{"content_capture":false}}`
+	runStandaloneInit(t, "claude-code")
+	if code, _, errb := configRun(t, off, "set", "--json"); code != exitOK || strings.Contains(errb, captureOffWarning) {
+		t.Errorf("personal: exit = %d; stderr=%s", code, errb)
+	}
+	isolateHomeOnly(t)
+	cloudInstall(t, "claude-code")
+	if code, _, errb := configRun(t, off, "set", "--json"); code != exitOK || !strings.Contains(errb, captureOffWarning) {
+		t.Errorf("organization: exit = %d; stderr=%s", code, errb)
+	}
+}
+
 func TestConfigSetMultiplayerForCodex(t *testing.T) {
 	runStandaloneInit(t, "codex")
 	t.Setenv(devconfig.EnvMultiplayer, "")

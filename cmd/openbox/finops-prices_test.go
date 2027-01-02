@@ -141,6 +141,42 @@ func TestPriceRefreshStoresListAndHonoursETag(t *testing.T) {
 	}
 }
 
+// A list an older parser read is downloaded and read again, though it did not change.
+func TestANewerParserReadsAnUnchangedListAgain(t *testing.T) {
+	home, store := pricesHome(t)
+	body, tagged := priceFixture(t), 0
+	srv := servePrices(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			tagged++
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		_, _ = w.Write(body)
+	})
+	now := time.Now().UTC()
+	refresh := func() {
+		t.Helper()
+		if _, err := refreshPrices(t.Context(), store, home, srv.URL, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh()
+	st := loadPricesState(home)
+	st.Parser--
+	if err := savePricesState(home, st); err != nil {
+		t.Fatal(err)
+	}
+	refresh()
+	if tagged != 0 {
+		t.Fatal("the older parser's tag was sent")
+	}
+	refresh()
+	if tagged != 1 {
+		t.Fatal("the tag was not used once the list had been read again")
+	}
+}
+
 func TestFetchFailureKeepsLastGoodSnapshot(t *testing.T) {
 	failures := map[string]func(w http.ResponseWriter, r *http.Request){
 		"server error": func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) },

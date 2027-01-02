@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
@@ -14,6 +14,7 @@ import { Icon } from "../../ui/icons";
 import { ToolLogo, toolName } from "../../ui/parts";
 import { useShell } from "../../ui/window";
 import Composer, { submission, type Draft } from "./Composer";
+import { filesIn, settle } from "./attachments";
 import { edit } from "./command-picker";
 import { AgentNotSupported, useAgentSupport } from "./support";
 import { takeStartRequest } from "./start-request";
@@ -72,6 +73,7 @@ function useStartSession({ rows, path, agent, started, lazy = false }: { rows: S
   const locked = useRef(false);
   const success = useRef(false);
   const alive = useRef(true);
+  const [held, setHeld] = useState<{ draft: Draft; text: string }>();
   useEffect(() => {
     alive.current = true;
     return () => { alive.current = false; };
@@ -96,6 +98,14 @@ function useStartSession({ rows, path, agent, started, lazy = false }: { rows: S
     return () => { stale = true; };
   }, [choice, provider, attempt, host, armed]);
 
+  // A preview holds the lines of a file in the project it was made for.
+  const previewed = useRef(choice?.path);
+  useEffect(() => {
+    if (previewed.current === choice?.path) return;
+    previewed.current = choice?.path;
+    setDraft(d => d.attachments?.some(a => a.name.startsWith("@")) ? { ...d, attachments: d.attachments.filter(a => !a.name.startsWith("@")) } : d);
+  }, [choice?.path]);
+
   async function pick() {
     if (locked.current) return;
     locked.current = true;
@@ -111,6 +121,13 @@ function useStartSession({ rows, path, agent, started, lazy = false }: { rows: S
     finally { locked.current = false; setBusy(false); }
   }
 
+  const project = checked?.folder.project;
+  const checkFiles = useMemo(() => project ? filesIn(host, project) : undefined, [host, project]);
+  const readContext = useMemo(() => project ? async (path: string, start?: number, end?: number) => {
+    const reply = await host({ id: crypto.randomUUID(), action: "previewFile", project, path, start, end });
+    if (reply.kind !== "context") throw new Error("Unavailable");
+    return reply.text;
+  } : undefined, [host, project]);
   const extra = checked && (checked.info.apiBilling || checked.info.signIn);
   const available = (option: WorkspaceMode) => option === "execute" ||
     (Array.isArray(checked?.info.modes) && checked.info.modes.includes(option));
@@ -120,6 +137,11 @@ function useStartSession({ rows, path, agent, started, lazy = false }: { rows: S
     locked.current = true;
     setBusy(true);
     try {
+      // Before the agent starts: a message that waits for a choice must not leave an idle agent behind.
+      const first = await settle(draft, checkFiles!);
+      if ("failed" in first) return setError(explanation(first.failed));
+      if ("hold" in first) return setHeld({ draft, text: first.hold });
+      if (!alive.current) return;
       const reply = await host({ id: crypto.randomUUID(), action: "start", ticket: checked.info.ticket, trust: true, consent,
         ...(mode !== "execute" && { mode }) });
       if (reply.kind === "unsupported" && reply.reason === "accountChanged") { workspace.dispose(); setDraft({ text: "" }); }
@@ -130,7 +152,7 @@ function useStartSession({ rows, path, agent, started, lazy = false }: { rows: S
         return;
       }
       success.current = true;
-      workspace.add(reply, checked.folder, provider, draft, { account: checked.info.account });
+      workspace.add(reply, checked.folder, provider, first.draft, { account: checked.info.account });
       started(reply.run);
     } catch { setError(`${toolName(provider)} didn’t start. Make sure it’s signed in, then try again.`); }
     finally { locked.current = false; setBusy(false); }
@@ -139,7 +161,7 @@ function useStartSession({ rows, path, agent, started, lazy = false }: { rows: S
   const shown = choices.slice(0, MAX_PROJECTS);
   if (choice && !shown.some(c => c.path === choice.path)) shown.push(choice);
   return { choices: shown, choice, select, pick, provider, choose, mode, setMode, available, draft, setDraft, consent, setConsent, extra, checked,
-    error, busy, retry: () => retry(attempt + 1), ready, start, success, armed, arm: () => arm(true) };
+    checkFiles, readContext, held: held?.draft === draft ? held.text : undefined, error, busy, retry: () => retry(attempt + 1), ready, start, success, armed, arm: () => arm(true) };
 }
 type Start = ReturnType<typeof useStartSession>;
 
@@ -234,7 +256,8 @@ export default function NewSession({ rows, path, close, started }: {
       <Disclosure s={s} close={close} support={support} />
       <div className={FIELD}>
         <span className={LABEL}>First message (optional)</span>
-        <Composer provider={s.provider} draft={s.draft} onChange={s.setDraft} onSend={() => void s.start()} initial disabled={s.busy} label="First message (optional)" placeholder="" />
+        <Composer provider={s.provider} draft={s.draft} onChange={s.setDraft} onSend={() => void s.start()} initial disabled={s.busy} readContext={s.readContext} checkFiles={s.checkFiles} label="First message (optional)" placeholder="" />
+        {s.held && <p role="alert">{s.held}</p>}
       </div>
       <DialogFooter>
         <Button variant="outline" disabled={s.busy} onClick={close}>Cancel</Button>
@@ -369,8 +392,9 @@ export function StartView({ rows, path, started, footer }: { rows: SessionListEn
       </Step>
       <Step n={3} title="Message" state={messageState}>
         <Composer provider={s.provider} draft={s.draft} onChange={s.setDraft} onSend={() => { if (canStart) void s.start(); }} initial sendButton sendDisabled={!canStart}
-          disabled={s.busy} label="Message" placeholder="Describe the task to get started."
+          disabled={s.busy} readContext={s.readContext} checkFiles={s.checkFiles} label="Message" placeholder="Describe the task to get started."
           extra={<ModeMenu s={s} />} />
+        {s.held && <p role="alert" className="text-sm">{s.held}</p>}
         {sendNote
           ? <p role="status" className="text-xs text-muted-foreground">{sendNote}</p>
           : <StartNote s={s} name={name} />}
@@ -462,7 +486,8 @@ export function NewChatView({ rows, path, agent, started }: { rows: SessionListE
   return <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center gap-3 px-5 py-10 sm:px-8">
     <h2 className="text-center font-heading text-xl font-semibold text-foreground">What would you like to work on?</h2>
     <Composer provider={s.provider} draft={s.draft} onChange={s.setDraft} onSend={() => { if (canStart) void s.start(); }} initial sendButton sendDisabled={!canStart}
-      disabled={s.busy} autoFocus label="Message" placeholder={`Ask ${name} to do something. Catalyst checks each action.`} extra={<ModeMenu s={s} />} />
+      disabled={s.busy} readContext={s.readContext} checkFiles={s.checkFiles} autoFocus label="Message" placeholder={`Ask ${name} to do something. Catalyst checks each action.`} extra={<ModeMenu s={s} />} />
+    {s.held && <p role="alert" className="text-sm">{s.held}</p>}
     <div className="flex flex-wrap items-center gap-1">
       <ProjectMenu s={s} />
       <AgentMenu s={s} support={support} />

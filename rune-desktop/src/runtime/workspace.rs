@@ -18,6 +18,7 @@ mod attachments;
 
 #[rustfmt::skip]
 #[path = "../../../desktop/src-tauri/src/workspace/context.rs"]
+#[expect(dead_code, reason="The shared file also answers the Tauri composer’s check of words after @")]
 mod context;
 
 /// Only construct from an explicit native selection, never a display path

@@ -146,15 +146,18 @@ their own [network and credential boundaries](data-and-privacy.md#team-presence)
 
 | Look here | What it contains |
 |---|---|
-| Catalyst home, normally `~/.openbox/` | Settings, plaintext credentials, session memory, safety findings, rule snapshots, [backups made before a deletion](operations.md#undo-a-deletion) and downloaded agent runtimes |
-| `store/openbox.db` under Catalyst home | Local history, search index and FinOps data |
+| Catalyst home, normally `~/.openbox/` | Settings, credentials (encrypted on macOS, plaintext elsewhere), session memory, safety findings, rule snapshots, [backups made before a deletion](operations.md#undo-a-deletion) and downloaded agent runtimes |
+| `store/openbox.db` under Catalyst home | Local history, search index and FinOps data (plaintext) |
 | `resources/`, `storage/`, `multiplayer/` | Workload and grant metadata, scratch trash, local peer records, the Agent Sync room (claims, and agent questions and replies kept 2 hours), and cached team presence |
 | OS runtime directory | Trace and delivery queue. Default roots are `~/Library/Application Support/openbox/` on macOS, `~/.config/openbox/` on Linux and `%AppData%\openbox\` on Windows. |
 | Git common directory | Private repository rules shared by linked worktrees |
 
-Catalyst does not encrypt its local history. A process running as you can read
-it. Inspect the effective directories with `openbox doctor` before moving or
-backing up files. [Machine footprint](footprint.md)
+Catalyst does not encrypt the local store.
+Records wait in plaintext files before they reach the store, for up to two
+days, and per-session findings and alignment history stay in plaintext files.
+A process running as you can read all plaintext files. Inspect the effective
+directories with `openbox doctor` before moving or backing up files.
+[Machine footprint](footprint.md)
 
 ## The local trace
 

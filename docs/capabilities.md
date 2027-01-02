@@ -162,7 +162,7 @@ what is saved and reported while local checks still inspect eligible content.
 |---|---|
 | **Claude Code** | A platform halt can stop the session. Its hooks can carry tool output. The optional macOS relay can record model request and reply content. |
 | **Codex** | An unresolved approval blocks the call. A prompt halt can stop the session, while a tool-call halt refuses one call. Tool output is absent from hook payloads. |
-| **Muse Code** | Approvals and halts appear as refusals. On macOS and Linux, hooks remain in user settings. A hook payload over 256 KiB can escape gating entirely. |
+| **Muse Code** | Approvals and halts appear as refusals. On macOS and Linux, hooks remain in user settings; on macOS they run the administrator-owned engine. A hook payload over 256 KiB can escape gating entirely. |
 
 Use the [provider coverage reference](coverage.md) for event-level differences
 and evidence gaps. Build coverage alone does not verify a native workflow.

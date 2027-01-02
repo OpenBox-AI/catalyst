@@ -63,7 +63,10 @@ func NewAuthenticator(apiKey, privateKey, cachePath, baseURL string, hc *http.Cl
 	if cachePath == "" {
 		cache = NewMemoryCache()
 	} else {
-		cache = &FileCache{Path: cachePath}
+		cache, err = NewFileCache(cachePath, privateKey)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &Authenticator{
 		apiKey:     apiKey,

@@ -326,6 +326,32 @@ fn reset(s: &mut Desktop) {
     s.history.notice = None;
     s.refresh()
 }
+fn first_page(s: &mut Desktop) {
+    s.filters.page = 1;
+    s.filters.as_of = None;
+    s.filters.history_snapshot = None;
+}
+/// Reads Decisions from the first page when the list a later page belongs to
+/// is gone, for example because old records were removed.
+pub(crate) fn start_over(s: &mut Desktop, error: &str) -> bool {
+    if s.nav.current() != Section::Decisions
+        || s.filters.page <= 1
+        || !matches!(error, "snapshot_expired" | "invalid_snapshot")
+    {
+        return false;
+    }
+    first_page(s);
+    s.refresh();
+    s.history.notice = Some("This list was updated, so it starts at the first page again.".into());
+    true
+}
+/// Try again after a failed read. A later page may be what failed.
+pub(crate) fn try_again(s: &mut Desktop) {
+    if s.nav.current() == Section::Decisions {
+        first_page(s)
+    }
+    s.refresh()
+}
 fn strip(n: u64, pages: u64) -> Vec<Option<u64>> {
     let mut shown = BTreeSet::from([1, pages]);
     shown.extend(n.saturating_sub(2).max(1)..=n.saturating_add(2).min(pages));
@@ -586,6 +612,13 @@ fn change_tab(s: &mut Desktop, next: &'static str) {
 }
 
 pub fn view(s: &Desktop, p: Palette, k: &Kit, width: f32) -> El {
+    page(s, p, k, width, None)
+}
+/// Decisions when it could not be read. Its tabs and agents stay usable.
+pub(crate) fn failed(s: &Desktop, p: Palette, k: &Kit, width: f32, error: El) -> El {
+    page(s, p, k, width, Some(error))
+}
+fn page(s: &Desktop, p: Palette, k: &Kit, width: f32, error: Option<El>) -> El {
     let gutter = crate::shell::page_gutter(s, width);
     let inset = if width < 900. { 6. } else { 9. };
     // Catalyst's 32-point action buttons retain the regular UI label.
@@ -662,7 +695,7 @@ pub fn view(s: &Desktop, p: Palette, k: &Kit, width: f32) -> El {
             .filter(|_| !s.filters.resolved)
             .map(String::as_str);
         header = header.child(agents(s, p, k, true));
-        if !ids.is_empty() {
+        if !ids.is_empty() && error.is_none() {
             let expanded = ids.iter().all(|id| s.history.open(id, first))
                 && groups.iter().all(|g| !s.history.closed.contains(&g.key));
             let all = ids.clone();
@@ -688,7 +721,10 @@ pub fn view(s: &Desktop, p: Palette, k: &Kit, width: f32) -> El {
                 .map_or_else(|| name.to_owned(), |n| format!("{name} · {n}"));
             tabs = tabs.child(tab(name, selected, p, inset, true, usize::from(resolved)));
         }
-        page = decisions::body(page, s, p, k, groups, first);
+        page = match error {
+            Some(error) => page.child(error.w_full()),
+            None => decisions::body(page, s, p, k, groups, first),
+        };
     } else {
         let active = s.filters.state.as_deref().unwrap_or("checks");
         for (index, title) in ["Goal checks", "Findings", "Rule activity"]

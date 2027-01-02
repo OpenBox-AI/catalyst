@@ -104,8 +104,9 @@ If the question appears in your coding agent’s chat, use its number, for examp
 for review and keeps the action blocked. A Claude Code background session
 can accept replies in its main chat. An agent that starts or messages a
 background session can answer ordinary holds there. Print and SDK runs
-cannot answer. Some hard blocks require system confirmation. Organization
-approvals may need a separate approver. [Who can release a hold](operations.md#agent-decisions-for-catalyst-denials)
+cannot answer. Some hard blocks require system confirmation, and so does any
+held action that sends a secret to another computer. Organization approvals may
+need a separate approver. [Who can release a hold](operations.md#agent-decisions-for-catalyst-denials)
 
 ### When the agent changes course
 
@@ -186,6 +187,9 @@ Open **Costs** and choose **Today**, **This week**, **This month** or **Custom�
 Group by **Project**, **Agent**, **Work type** or **Model**. In **Tasks**, choose
 **Details** for one task. Compare estimates with your provider’s bill. Some
 tokens may still be unassigned, and a subscription can cover the usage shown.
+A note says **Some usage is missing** if Catalyst couldn’t read all of a chat’s
+file. When you continue a chat in another folder, each call counts for the
+folder it was made in.
 
 ![Costs for This week grouped by project, with estimated cost, commits, tasks and unassigned usage](images/user-guide/finops.webp)
 
@@ -225,7 +229,8 @@ agents if prompted. [What a backup includes](local-data-and-privacy.md#move-or-r
 - **Agents** shows connection status. Choose **Set up** for a disconnected
   agent or **Settings** for a connected one. For errors, use **Open diagnostics**.
 - Choose **Run Security Check** to inspect agent settings, instructions and
-  connected tools. **Partly checked** means something in that area couldn’t
+  connected tools, also in the projects your agents worked in during the last
+  week. **Partly checked** means something in that area couldn’t
   be read. The full report also lists what the check does not cover.
   **Mark reviewed** records that you saw a finding. After
   fixing the cause, select **Retry Security Check**.

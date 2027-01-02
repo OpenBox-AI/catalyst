@@ -66,8 +66,9 @@ contract; they do not authorize changing its intent.
   conversation. Verify capture-off claims against both the platform request
   and the queued event, as in the
   [capture-off integration test](../cmd/openbox/catalystcaptureoff_test.go).
-- Credentials, workload keys, token caches, traces, and the local store are
-  plaintext under the developer's account boundary. File permissions and macOS
+- Traces are plaintext under the developer's account boundary. So are the
+  local store, credentials and workload keys, except in a macOS release
+  install. File permissions and macOS
   backup exclusions do not protect them from a process running as that user.
   Attestation establishes config origin, not resistance to that process.
 - Keep redaction before attaching content for egress or writing trace strings.
@@ -198,7 +199,8 @@ The owners are [`internal/transport`](../internal/transport),
   environment, which an elevated process can inherit from the developer. Do
   not add a user-level fallback; the one exception is a tool with no
   administrator-owned hooks location on a system (`MuseNoMacLane`), and only
-  that tool keeps the scanner's hook guard.
+  that tool keeps the scanner's hook guard. On macOS its user-level hooks must
+  still run the administrator-owned engine (`providers.AdminEngineOnly`).
 - A hook run by the administrator-owned engine takes its home, identity and
   state folders from the account, through `PinManagedEnvironment` in
   [`managedenvironment.go`](../internal/adapters/common/devconfig/managedenvironment.go).

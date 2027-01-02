@@ -48,8 +48,11 @@ type State struct {
 	Backups        []Backup       `json:"backups,omitempty"`
 }
 type Entry struct {
-	Restored   bool   `json:"restored,omitempty"`
+	Restored bool `json:"restored,omitempty"`
+	// Path is the real file. Link is the path the user knows it by, when a
+	// link of theirs leads there: recovery checks that it still does.
 	Path       string `json:"path"`
+	Link       string `json:"link,omitempty"`
 	Before     string `json:"before,omitempty"`
 	After      string `json:"after,omitempty"`
 	Existed    bool   `json:"existed"`
@@ -252,6 +255,10 @@ func Update(dir string, fn func(*State) error) error {
 	return save(dir, s)
 }
 func Record(dir, path string, data []byte, mode os.FileMode, removed bool) error {
+	return record(dir, "", path, data, mode, removed)
+}
+
+func record(dir, link, path string, data []byte, mode os.FileMode, removed bool) error {
 	if !filepath.IsAbs(path) {
 		var err error
 		path, err = filepath.Abs(path)
@@ -285,7 +292,7 @@ func Record(dir, path string, data []byte, mode os.FileMode, removed bool) error
 			return nil
 		}
 		n := len(s.Entries)
-		entry := Entry{Path: path, Existed: existed, Removed: removed, Mode: uint32(mode.Perm()), AfterMode: uint32(mode.Perm()), Dependency: executableFile(path, mode) || (existed && executableFile(path, info.Mode())) || strings.Contains(path, "LaunchAgents") || strings.Contains(path, "systemd/user")}
+		entry := Entry{Path: path, Link: link, Existed: existed, Removed: removed, Mode: uint32(mode.Perm()), AfterMode: uint32(mode.Perm()), Dependency: executableFile(path, mode) || (existed && executableFile(path, info.Mode())) || strings.Contains(path, "LaunchAgents") || strings.Contains(path, "systemd/user")}
 		for _, service := range s.Services {
 			if (service.Windows != nil || service.Registered != nil) && strings.EqualFold(path, service.Path) {
 				entry.Dependency = true
@@ -316,6 +323,91 @@ func BeforeWrite(path string, data []byte, mode os.FileMode) error {
 	}
 	return nil
 }
+
+// PrepareUserWrite is BeforeWrite for an agent's settings file, which the user
+// owns. It answers the real file to replace and the permissions to keep; a
+// file that does not exist yet is private to the user.
+func PrepareUserWrite(path string, data []byte) (target string, mode os.FileMode, err error) {
+	if path, err = filepath.Abs(path); err != nil {
+		return "", 0, err
+	}
+	if target, err = UserFile(path); err != nil {
+		return "", 0, err
+	}
+	mode = 0600
+	if info, err := os.Stat(target); err == nil {
+		mode = info.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return "", 0, err
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		return "", 0, err
+	}
+	dir := os.Getenv(Env)
+	if dir == "" {
+		return target, mode, nil
+	}
+	link := ""
+	if path != target {
+		link = path
+	}
+	return target, mode, record(dir, link, target, data, mode, false)
+}
+
+// UserFile is the real file behind path, a settings file the user owns. A
+// dotfiles manager often links the file or its folder, and replacing the link
+// would cut the file off from the user's own copy. A path without links comes
+// back as it is. A link that leads nowhere is an error naming it, since
+// nothing can be written there safely.
+//
+// Only the agents' settings files go through here. Catalyst's own state and
+// administrator-owned files keep refusing links.
+func UserFile(path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if info, err := os.Lstat(path); (err != nil || info.Mode()&os.ModeSymlink == 0) && checkParents(path) == nil {
+		return path, nil
+	}
+	return followLinks(path, path)
+}
+
+// LinkError is a settings file behind a link that leads nowhere.
+type LinkError struct{ Path string }
+
+func (e *LinkError) Error() string {
+	return DisplayPath(e.Path) + " is behind a link that leads nowhere. Fix or remove the link, then try again."
+}
+
+func followLinks(path, asked string) (string, error) {
+	real, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return real, nil
+	}
+	if _, lerr := os.Lstat(path); !os.IsNotExist(err) || !os.IsNotExist(lerr) {
+		return "", &LinkError{Path: asked}
+	}
+	// Not created yet: its folder may still be a link.
+	folder, err := followLinks(filepath.Dir(path), asked)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(folder, filepath.Base(path)), nil
+}
+
+// DisplayPath shortens the home folder to ~ for a message.
+func DisplayPath(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	if rel, err := filepath.Rel(home, path); err == nil && filepath.IsLocal(rel) && rel != "." {
+		return "~" + string(filepath.Separator) + rel
+	}
+	return path
+}
+
 func Remove(path string) error {
 	if dir := os.Getenv(Env); dir != "" {
 		if err := Record(dir, path, nil, 0600, true); err != nil {
@@ -466,6 +558,9 @@ func validateState(dir string, s State) error {
 	for _, e := range s.Entries {
 		if !filepath.IsAbs(e.Path) || e.Mode > 0777 || e.AfterMode > 0777 {
 			return errors.New("invalid recovery file metadata")
+		}
+		if e.Link != "" && !filepath.IsAbs(e.Link) {
+			return errors.New("invalid recovery link")
 		}
 		if e.Existed && !snapshotName.MatchString(e.Before) {
 			return errors.New("invalid recovery preimage")

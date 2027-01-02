@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import Finops from './Finops';
+import type { FinopsSummary } from '../cli/finops-types';
 import { createBridge } from '../cli/bridge';
 import { checkedBridge } from '../testing/allow-list';
 import { MenuHubContext, createMenuHub, type MenuStatePart } from '../ui/menu';
@@ -116,6 +117,20 @@ describe('Costs', () => {
   expect(note.getAttribute('data-slot')).toBe('note');
   expect(document.querySelector('[data-slot="alert"]')).toBeNull();
   expect(screen.queryByText(/only partly recorded/)).toBeNull();
+ });
+
+ it('says that usage is missing when a chat’s file could not be read', async () => {
+  const note = 'Some usage is missing: Catalyst couldn’t read all of a chat’s file.';
+  const withReasons = (reasons: Record<string, number>) => setup((kind, doc) => { if (kind === 'summary') Object.assign((doc.data as never as FinopsSummary).coverage, { reasons }); });
+  for (const reason of ['source_unreadable', 'source_line_too_long']) {
+   withReasons({ [reason]: 1 });
+   expect(await screen.findByText(note)).toBeTruthy();
+   cleanup();
+  }
+  // Other gaps, such as a chat without a file yet, say nothing here.
+  withReasons({ source_unavailable: 1 });
+  await screen.findByText('Invoice export');
+  expect(screen.queryByText(note)).toBeNull();
  });
 
  it('shows a gap instead of a whole: the priced part, and that some usage is not priced yet', async () => {

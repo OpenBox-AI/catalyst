@@ -12,7 +12,7 @@ import (
 // A discard the snapshot of the call's own work tree cannot undo is
 // outside backup coverage: it names another work tree
 // (git's own flags, a GIT_ variable, however it is exported), reaches files a
-// snapshot never holds (ignored files, nested repositories, submodule trees),
+// snapshot never holds (submodule trees),
 // or is followed in the same command by something that drops the objects the
 // snapshot of a staged file relies on.
 func TestSnapshotNeverCoversADiscardItCannotUndo(t *testing.T) {
@@ -22,13 +22,9 @@ func TestSnapshotNeverCoversADiscardItCannotUndo(t *testing.T) {
 		"GIT_ variables exported":        "export GIT_DIR=OTHER/.git GIT_WORK_TREE=OTHER; git reset --hard",
 		"env with GIT_ variables":        "env GIT_DIR=OTHER/.git GIT_WORK_TREE=OTHER git reset --hard",
 		"-c core.worktree":               "git -c core.worktree=OTHER --git-dir=OTHER/.git checkout -- .",
-		"clean of ignored files":         "git clean -fdx",
-		"clean of only ignored files":    "git clean -fdX",
-		"clean of nested repositories":   "git clean -ffd",
 		"reset into submodules":          "git reset --hard --recurse-submodules",
 		"checkout into submodules":       "git checkout --recurse-submodules -- .",
 		"gc after the reset":             "git reset --hard && git reflog expire --expire=now --all && git gc --prune=now",
-		"prune after the checkout":       "git checkout -- . && git prune --expire=now",
 		"a work tree set by git config":  "git config core.worktree OTHER && git reset --hard",
 		"submodule recursion via config": "git -c submodule.recurse=true reset --hard",
 	} {

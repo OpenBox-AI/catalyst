@@ -3,7 +3,23 @@ import { Textarea } from "@/components/ui/textarea";
 import { useApp } from "../../app-context";
 import { Icon } from "../../ui/icons";
 import { toolName } from "../../ui/parts";
+import { useMemo } from "react";
+import { filesIn, notFound } from "./attachments";
+import type { Draft } from "./command-picker";
 import type { Conversation } from "./store";
+import { keepAsText, useMentions } from "./useAttachments";
+
+/** A queued message that names a project file waits for the same choice as one being written. */
+function LinkedFile({ row, draft, keep }: { row: Conversation; draft: Draft; keep: (draft: Draft) => void }) {
+  const { platform: { workspaceSession } } = useApp();
+  const check = useMemo(() => filesIn(workspaceSession, row.folder.project), [workspaceSession, row.folder.project]);
+  const { found: [found], missing: [missing] } = useMentions(draft, check);
+  if (!found && !missing) return null;
+  return <div className="basis-full text-muted-foreground">
+    <span className="wrap-anywhere">{found ? found.path + " is a file in this project." : notFound(missing!)}</span>
+    <Button type="button" size="sm" variant="ghost" disabled={row.busy} onClick={() => keep(keepAsText(draft))}>Keep @ mentions as text</Button>
+  </div>;
+}
 
 export default function QueuedMessages({ row }: { row: Conversation }) {
   const { workspace } = useApp();
@@ -50,6 +66,7 @@ export default function QueuedMessages({ row }: { row: Conversation }) {
               <Icon name="close" />
             </Button>
           </>}
+          <LinkedFile row={row} draft={draft} keep={next => workspace.changeQueued(run, id, next)} />
         </li>)}
       </ol>
     </div>}

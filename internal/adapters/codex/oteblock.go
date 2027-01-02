@@ -561,19 +561,92 @@ func onlyOwnOtelChanged(before, after []byte, owned bool, extra map[string]any) 
 	return reflect.DeepEqual(was, now)
 }
 
-// commitTOMLFile writes content the way writeHooksFile does: 0600, one
-// trailing newline, atomic rename via hookflow's writer, so a partially
+// commitTOMLFile writes content the way writeHooksFile does: one trailing
+// newline, the permissions it had (0600 for a new file), atomic rename via hookflow's writer, so a partially
 // written config.toml is never a state a crash can leave behind.
 func commitTOMLFile(path string, content []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("codex install: config dir: %w", err)
-	}
 	return writeHooksFile(path, content, "codex install: commit "+path)
 }
 
-// MergePausedOtel restores only the exact previously owned region into a
+// MergeOtel undoes one recorded change to config.toml that the developer
+// edited since, in either direction: Pause took the OpenBox table out, setup
+// put one in or changed it. Only that table moves, so their comments and
+// layout stay. A table or exporter of their own is kept and reported as a
+// conflict; removable says that recovery can go on once it is gone. ok is
+// false when the change is not one of this table alone, or current does not
+// parse.
+func MergeOtel(before, after, current []byte) (out []byte, conflict, removable, ok bool) {
+	was, err := decodeTOMLDoc(before, "config.toml")
+	if err != nil {
+		return nil, false, false, false
+	}
+	wrote, err := decodeTOMLDoc(after, "config.toml")
+	if err != nil {
+		return nil, false, false, false
+	}
+	had, left := isOpenBoxOtel(was["otel"]), isOpenBoxOtel(wrote["otel"])
+	if had && !left {
+		out, conflict, ok = mergePausedOtel(before, after, current)
+		return out, conflict, true, ok
+	}
+	out, conflict, ok = mergeWrittenOtel(before, after, current, had, left)
+	return out, conflict, !had, ok
+}
+
+// mergeWrittenOtel undoes a change that left an OpenBox table in the file: it
+// goes, or holds again what it held before.
+func mergeWrittenOtel(before, after, current []byte, had, left bool) ([]byte, bool, bool) {
+	split := func(raw []byte, owned bool) (rest, block []byte, ok bool) {
+		if !owned {
+			return raw, nil, true
+		}
+		return splitOwnedBlock(raw)
+	}
+	beforeRest, want, beforeOK := split(before, had)
+	afterRest, wrote, afterOK := split(after, left)
+	if !beforeOK || !afterOK || !bytes.Equal(bytes.TrimRight(beforeRest, "\r\n"), bytes.TrimRight(afterRest, "\r\n")) {
+		return nil, false, false
+	}
+	doc, err := decodeTOMLDoc(current, "config.toml")
+	if err != nil {
+		return nil, false, false
+	}
+	_, exists := doc["otel"]
+	_, _, marked := ownedBlockSpan(current)
+	switch {
+	case !left:
+		return current, false, true
+	case !exists:
+		return current, had || marked, true
+	case !isOpenBoxOtel(doc["otel"]):
+		return current, true, true
+	}
+	// Values, not bytes: Codex drops the markers when it rewrites the file.
+	holds := func(block []byte) bool {
+		table, err := decodeTOMLDoc(block, "")
+		return err == nil && reflect.DeepEqual(table["otel"], doc["otel"])
+	}
+	out, _, ok := splitOwnedBlock(current)
+	switch {
+	case had && holds(want):
+		return current, false, true
+	case !ok || !holds(wrote):
+		return current, true, true
+	}
+	var extra map[string]any
+	if had {
+		extra = otherOtelSettings(doc["otel"])
+		out, ok = mergeOwnedBlock(current, want)
+	}
+	if !ok || !onlyOwnOtelChanged(current, out, had, extra) {
+		return nil, false, false
+	}
+	return out, false, true
+}
+
+// mergePausedOtel restores only the exact previously owned region into a
 // TOML document edited while paused. A foreign exporter stays untouched.
-func MergePausedOtel(before, after, current []byte) ([]byte, bool, bool) {
+func mergePausedOtel(before, after, current []byte) ([]byte, bool, bool) {
 	was, err := decodeTOMLDoc(before, "config.toml")
 	if err != nil || !isOpenBoxOtel(was["otel"]) {
 		return nil, false, false

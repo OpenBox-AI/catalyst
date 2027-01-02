@@ -16,6 +16,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/provider"
+	"github.com/openbox-ai/openbox-shift-left/internal/sealvfs"
 	"github.com/openbox-ai/openbox-shift-left/internal/sessionstate"
 )
 
@@ -192,7 +193,11 @@ func openReadOnly(ctx context.Context, home, what string, busyMS int) (*DB, erro
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("readindex: " + what + " is not a regular file")
 	}
-	src, err := sql.Open("sqlite", devconfig.SQLiteFileURI(path)+"?mode=ro&_pragma=busy_timeout("+strconv.Itoa(busyMS)+")&_pragma=query_only(ON)")
+	uri, err := sealvfs.FileURI(path)
+	if err != nil {
+		return nil, err
+	}
+	src, err := sql.Open("sqlite", uri+"mode=ro&_pragma=busy_timeout("+strconv.Itoa(busyMS)+")&_pragma=query_only(ON)")
 	if err != nil {
 		return nil, err
 	}

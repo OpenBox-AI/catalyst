@@ -69,6 +69,9 @@ func guards() []subtreeGuard {
 				// how Muse's own export paths reach the one OTLP handler.
 				"go.opentelemetry.io/collector/config/configmiddleware": true,
 				"go.opentelemetry.io/collector/config/configoptional":   true,
+				// confighttp types its TLS setting as configtls.ServerConfig, so the
+				// receiver cannot present its own certificate without naming it.
+				"go.opentelemetry.io/collector/config/configtls": true,
 				// The receiver config lost its own Validate in v0.165.0: its checks are
 				// generated per field and documented as reached through
 				// confmap.Validate, the same whole-tree pass the collector runs.

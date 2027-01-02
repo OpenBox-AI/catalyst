@@ -75,9 +75,7 @@ func loadPriorSettings(homeDir string) (priorSettings, error) {
 // -- the same posture as activation.json (activation.go:288-298). It uses
 // hookflow.AtomicWriteFile (adapter -> adapters/common is the correct import
 // direction; internal/cli/atomicfile would invert it, and this adapter must
-// not import internal/cli) rather than this package's own writeFileAtomic:
-// that one is the settings-document committer localhooks.go already owns,
-// and this is an unrelated small JSON record with its own file.
+// not import internal/cli).
 func savePriorSettings(homeDir string, rec priorSettings) error {
 	path := PriorSettingsPath(homeDir)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

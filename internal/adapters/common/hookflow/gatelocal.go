@@ -56,6 +56,7 @@ func (g EnforceGate) runLocal(ctx context.Context, logger *log.Logger, stdout io
 	}
 	dec.RedactedContent = local.RedactedContent
 	dec.RedactionCategories = local.RedactionCategories
+	dec.InFile = local.InFile
 
 	if g.catalyst != nil {
 		dec = g.validateProceed(ctx, dec, localRedaction, t.ToolInput())

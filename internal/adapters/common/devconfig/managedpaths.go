@@ -66,6 +66,14 @@ func SetManagedRootForTest(dir string) (restore func()) {
 	return func() { managedRoot = prev }
 }
 
+// SetAccountHomeForTest makes dir the account's home directory and returns the
+// function that puts the recorded one back.
+func SetAccountHomeForTest(dir string) (restore func()) {
+	prev := accountHome
+	accountHome = dir
+	return func() { accountHome = prev }
+}
+
 // ManagedHooksFileFor names the managed hooks file of provider on goos, with
 // Windows' known folders at their default locations. For this machine's own
 // file use ManagedHooksFileHere, which reads the folders (and Codex's

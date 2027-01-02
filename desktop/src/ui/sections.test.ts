@@ -64,7 +64,8 @@ describe("the words for states", () => {
   it("never names a governed agent Protected while a pause stands its hooks down", () => {
     for (const hooks_state of ["managed", "needs_migration", "user_level", undefined]) {
       expect(toolState({ governed: true, hooks_state }, "paused")).toEqual({ tone: "warn", label: "Paused" });
-      for (const changing of ["preparing", "pausing", "resuming"]) {
+      expect(toolState({ governed: true, hooks_state }, "resuming")).toEqual({ tone: "warn", label: "Not resumed yet" });
+      for (const changing of ["preparing", "pausing"]) {
         expect(toolState({ governed: true, hooks_state }, changing)).toEqual({ tone: "warn", label: "Changing…" });
       }
     }
@@ -91,6 +92,8 @@ describe("the words for states", () => {
     expect(hooksFact({ governed: true })).toBeNull();
     expect(hooksNote({ provider: "codex", governed: true, hooks_state: "managed" }, "Mac")).toBe("Catalyst’s checks are locked, so agents can’t turn them off.");
     expect(hooksNote({ provider: "codex", governed: true, hooks_state: "needs_migration" }, "Mac")).toBe(MOVE_HOOKS_NOTE);
+    // Muse's hooks stay in its own settings, so it is the program they run that has to change.
+    expect(hooksNote({ provider: "muse", governed: true, hooks_state: "needs_migration" }, "Mac")).toContain("a copy of Catalyst that an agent could change");
     expect(hooksNote({ provider: "muse", governed: true, hooks_state: "user_level" }, "Mac"))
       .toBe("Muse Code has no administrator-owned settings on this Mac, so its hooks are in your own settings.");
     expect(hooksNote({ provider: "codex", governed: false, hooks_state: "managed" }, "Mac")).toBeNull();

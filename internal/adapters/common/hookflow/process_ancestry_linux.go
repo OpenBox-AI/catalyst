@@ -43,14 +43,3 @@ func readExecutable(pid int) string {
 	}
 	return path
 }
-
-// osExecutableImage is a path that opens a process's executable:
-// /proc/<pid>/exe, which reaches the file even when it was renamed or
-// removed since, or "" when it cannot be read.
-var osExecutableImage = func(pid int) string {
-	path := "/proc/" + strconv.Itoa(pid) + "/exe"
-	if _, err := os.Stat(path); err != nil {
-		return ""
-	}
-	return path
-}

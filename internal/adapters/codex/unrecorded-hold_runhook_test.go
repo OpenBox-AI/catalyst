@@ -24,6 +24,7 @@ func TestHoldInAnUnrecordedSessionSaysThatNoAnswerIsPossible_Codex(t *testing.T)
 					autonomousOff(t)
 				}
 				settingstest.LockAtBlock(t, settingstest.PreviousDefaultBlocks...)
+				started := hardBlockConfirmer(t)
 				t.Setenv(devconfig.EnvGuidedRouting, guided)
 				call := func(agent, id, command string) string {
 					return s.payload(agent, "Bash", id, map[string]string{"command": command})
@@ -69,8 +70,11 @@ func TestHoldInAnUnrecordedSessionSaysThatNoAnswerIsPossible_Codex(t *testing.T)
 				if m == nil {
 					t.Fatalf("the new session does not ask: %s", reason)
 				}
-				if out := s.prompt("answer-turn", "", m[1]+": Allow once"); !strings.Contains(out, "recorded the developer's Allow once") {
+				if out := s.prompt("answer-turn", "", m[1]+": Allow once"); len(*started) != 1 {
 					t.Fatalf("the new session did not take the answer: %s", out)
+				}
+				if err := confirmInSystemPrompt(t, (*started)[0], false); err != nil {
+					t.Fatal(err)
 				}
 				s.admitted(call("", "call-released", sends), "call-released")
 			})

@@ -73,6 +73,9 @@ var keyStoreFn = platformKeyStore
 // errNoKey is a store with no key under the pinned account.
 var errNoKey = errors.New("no approval key has been set up; run openbox init")
 
+// errNoPin is a machine on which no approval key has been pinned.
+var errNoPin = errors.New("no approval key is pinned; run openbox init")
+
 // keyAccountPrefix starts every account OpenBox's items use.
 const keyAccountPrefix = "openbox-"
 
@@ -90,6 +93,8 @@ func keyAccount(pub ed25519.PublicKey) string {
 func installApprovalSigner() {
 	approvalsig.SetSigner(platformApprovalSigner())
 	installSealGenerations()
+	installCredentialKey()
+	installStoreKey()
 	approvalsig.SetObserver(traceApprovalEvent)
 	hookflow.StartConfirmation = startReplyConfirmation
 	hookflow.ConfirmPromptName = replyPromptName()

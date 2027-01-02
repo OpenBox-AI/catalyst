@@ -21,6 +21,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/usageanalytics"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/atomicfile"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/machine"
+	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints/celcheck"
 	"github.com/openbox-ai/openbox-shift-left/internal/lms"
 	"github.com/openbox-ai/openbox-shift-left/internal/localcore"
@@ -62,6 +63,21 @@ type compileRequest struct {
 type ruleScope struct {
 	Paths    []string              `json:"paths"`
 	Selector *rulefile.MCPSelector `json:"selector,omitempty"`
+}
+
+// checkBraces refuses a path with half a brace (*.{ts), which matches no file
+// the developer means. A rule that already holds one still loads and can still
+// be switched on and off.
+func (s *ruleScope) checkBraces(held ...string) error {
+	if s == nil {
+		return nil
+	}
+	for _, p := range s.Paths {
+		if !constraints.BalancedBraces(p) && !slices.Contains(held, p) {
+			return fmt.Errorf("the path %q has a brace without its other half; write a group as *.{ts,tsx}", p)
+		}
+	}
+	return nil
 }
 
 // compileView is what a compile prints: never a rule kind to choose, only
@@ -137,6 +153,9 @@ func (a *app) runRulesCompile(args []string) int {
 	}
 	var req compileRequest
 	if err := readJSONStdin(a.stdin, &req); err != nil {
+		return a.errorf("%v", err)
+	}
+	if err := req.Scope.checkBraces(); err != nil {
 		return a.errorf("%v", err)
 	}
 	if req.Rule != nil {
@@ -313,6 +332,19 @@ func (a *app) runRulesSet(args []string) int {
 	file, opts, err := ruleEditFile(root, home, *personal, !*dryRun)
 	if err != nil {
 		return a.errorf("%v", err)
+	}
+	if err := req.Scope.checkBraces(); err != nil {
+		var held []string
+		if rules, _, readErr := readOrConvert(file, opts, &rulelock.File{}); readErr == nil && req.ID != "" {
+			for _, r := range rules {
+				if r.ID == req.ID {
+					held = r.ScopePaths
+				}
+			}
+		}
+		if err := req.Scope.checkBraces(held...); err != nil {
+			return a.errorf("%v", err)
+		}
 	}
 	// Adding or tightening a rule asks nothing; taking protection away is the
 	// developer's alone, and confirmed out of band. Whether a save loosens

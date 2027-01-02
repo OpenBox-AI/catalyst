@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/sealvfs"
 	"github.com/openbox-ai/openbox-shift-left/internal/timeline"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
@@ -128,7 +128,11 @@ func (d *DB) timelineTransaction(ctx context.Context) (*sql.DB, *sql.Tx, error) 
 	if d == nil || d.sql == nil {
 		return nil, nil, timelineError("index_unavailable", nil)
 	}
-	s, err := sql.Open("sqlite", devconfig.SQLiteFileURI(d.path)+"?mode=ro&_pragma=busy_timeout(1500)&_pragma=query_only(ON)&"+storeMmapPragma+"&_txlock=deferred")
+	uri, err := sealvfs.FileURI(d.path)
+	if err != nil {
+		return nil, nil, timelineError("index_unavailable", err)
+	}
+	s, err := sql.Open("sqlite", uri+"mode=ro&_pragma=busy_timeout(1500)&_pragma=query_only(ON)&"+storeMmapPragma+"&_txlock=deferred")
 	if err != nil {
 		return nil, nil, timelineError("index_unavailable", err)
 	}

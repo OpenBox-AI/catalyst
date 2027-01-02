@@ -301,10 +301,166 @@ func callWrites(c Call) ([]check.FileChange, bool) {
 		// just those files; any other inline code could write anything.
 		return pythonWrites(c)
 	}
-	if baseInterpreter(c.Name) == "perl" && c.Flags["i"] {
-		return operandsFrom(c, 1, check.OpWrite)
+	edits, _ := inPlaceEdits(c)
+	if slices.ContainsFunc(edits, func(fc check.FileChange) bool { return fc.Coverage == check.CoverageUnavailable }) {
+		return nil, false
 	}
-	return nil, true
+	return edits, true
+}
+
+// inPlaceOptions is a call of Perl or Ruby under -i, read by its options. A
+// variable before them can be empty or hold more of them (perl $OPTS -i), and
+// the call is then read without it.
+func inPlaceOptions(c Call) (r Call, ok bool) {
+	table := map[string]*flagTable{"perl": perlTable, "ruby": rubyTable}[baseInterpreter(c.Name)]
+	if table == nil {
+		return c, false
+	}
+	// Each pass reads every word, so the last one takes all such words away.
+	for pass := 0; ; pass++ {
+		r = rereadOptions(c, table)
+		if r.Flags["i"] || len(r.opIdx) == 0 || !c.nonLit[r.opIdx[0]] || pass > maxOptionPasses {
+			return r, r.Flags["i"]
+		}
+		at := r.opIdx[0]
+		program := slices.ContainsFunc(c.Argv[at+1:], evalOption.MatchString)
+		kept := c
+		kept.Argv, kept.nonLit, kept.globs = slices.Clone(c.Argv[:at]), map[int]bool{}, map[int]string{}
+		for k := 1; k < at; k++ {
+			kept.keep(c, k, k)
+		}
+		dropping := true
+		for k := at; k < len(c.Argv); k++ {
+			if dropping && c.nonLit[k] && mayBeOptions(c.Argv[k], program) {
+				continue
+			}
+			if k == at {
+				return r, false
+			}
+			dropping = pass == maxOptionPasses
+			kept.Argv = append(kept.Argv, c.Argv[k])
+			kept.keep(c, k, len(kept.Argv)-1)
+		}
+		c = kept
+	}
+}
+
+const maxOptionPasses = 4
+
+// keep copies what is known of word from of c for word to.
+func (k *Call) keep(c Call, from, to int) {
+	if c.nonLit[from] {
+		k.nonLit[to] = true
+	}
+	if g, ok := c.globs[from]; ok {
+		k.globs[to] = g
+	}
+}
+
+// inPlaceEdits are the files Perl or Ruby rewrites under -i: each operand, or
+// each after the first when that is the program's file (no -e), and the copy
+// that a suffix (-i.bak) keeps of it. Perl puts the file for each * in the
+// suffix, which can name another folder (-i'old/*'). A file that is
+// only known when the shell runs is an unavailable change. ok is false for any
+// other call. What the program itself writes is not read here.
+func inPlaceEdits(c Call) (files []check.FileChange, ok bool) {
+	program := baseInterpreter(c.Name)
+	r, ok := inPlaceOptions(c)
+	if !ok {
+		return nil, false
+	}
+	// ruby -C changes the folder first.
+	for i, dir := range r.FlagArgs["C"] {
+		if program != "ruby" {
+			break
+		}
+		to, known := change(r, dir, check.OpWrite)
+		if r.Cwd = ""; known && r.FlagArgLiteral("C", i) {
+			r.Cwd = to.Path
+		}
+	}
+	from := 1
+	if r.Flags["e"] || r.Flags["E"] && program != "ruby" {
+		from = 0
+	}
+	suffix, suffixKnown := "", true
+	if n := len(r.FlagArgs["i"]); n > 0 {
+		suffix, suffixKnown = r.FlagArgs["i"][n-1], r.FlagArgLiteral("i", n-1)
+	}
+	unread := check.FileChange{Op: check.OpWrite, Coverage: check.CoverageUnavailable}
+	for i := from; i < len(r.Operands); i++ {
+		got, known := operandAt(r, i, check.OpWrite)
+		if !known || slices.ContainsFunc(c.placeholders, func(p string) bool { return p != "" && strings.Contains(r.Operands[i], p) }) {
+			files = append(files, unread)
+			continue
+		}
+		files = append(files, got...)
+		star := program != "ruby" && strings.Contains(suffix, "*")
+		_, glob := r.OperandGlob(i)
+		switch {
+		case suffix == "":
+			continue
+		case glob && !star && suffixKnown:
+			continue // beside the file, in the folder already reported
+		}
+		name := r.Operands[i] + suffix
+		if star {
+			name = strings.ReplaceAll(suffix, "*", r.Operands[i])
+		}
+		backup, known := change(r, name, check.OpWrite)
+		if !known || glob || !suffixKnown {
+			backup = unread
+		}
+		files = append(files, backup)
+	}
+	return files, true
+}
+
+// hexSeparator is Perl's -0xHHH, whose digits are not options.
+var hexSeparator = regexp.MustCompile(`^-0[xX][0-9a-fA-F]+`)
+
+// onlyExpansion is a word that is one variable or command substitution and no
+// other text.
+var onlyExpansion = regexp.MustCompile("^(?:\\$(?:[A-Za-z0-9_@*]+|\\{[^{}]*\\}|\\([^()]*\\))|`[^`]*`)$")
+
+// mayBeOptions reports that a word of a Perl or Ruby call, known only when it
+// runs, may hold options or nothing. In quotes it is one word, and the program's
+// file unless an option after it gives the program (-e).
+func mayBeOptions(word string, program bool) bool {
+	return onlyExpansion.MatchString(word) || program && onlyExpansion.MatchString(strings.Trim(word, `"`))
+}
+
+var evalOption = regexp.MustCompile(`^-[A-Za-z0-9]*[eE]$`)
+
+// rubyLevel is Ruby's -W0 or -Ku, which more options can follow in one word.
+var rubyLevel = regexp.MustCompile(`^(-[aclnpsSvw]*)(?:W[0-2]?|K[a-zA-Z])([^:]|$)`)
+
+// rereadOptions is reread where a word that is only partly known but spells an
+// option (-I"$LIB") is that option and not the operand. Its value stays
+// non-literal.
+func rereadOptions(c Call, t *flagTable) Call {
+	words := slices.Clone(c.Argv[1:])
+	lit := make([]bool, len(words))
+	for i, w := range words {
+		if c.nonLit[i+1] && (strings.HasPrefix(w, `"-`) || strings.HasPrefix(w, "'-")) {
+			w = w[1:] // "-I$LIB"
+		}
+		lit[i] = !c.nonLit[i+1] || len(w) > 1 && w[0] == '-' && !strings.ContainsRune("$`\"'", rune(w[1]))
+		words[i] = hexSeparator.ReplaceAllString(w, "-0")
+		if t == rubyTable {
+			words[i] = rubyLevel.ReplaceAllString(words[i], "${1}w${2}")
+		}
+	}
+	r := rereadWords(c, t, words, lit)
+	r.globs, r.nonLit = c.globs, c.nonLit
+	return r
+}
+
+// EditsInPlace reports a program that rewrites the files it names by a script:
+// sed -i, and Perl or Ruby with -i.
+func EditsInPlace(c Call) bool {
+	_, ok := inPlaceOptions(c)
+	return ok || c.Name == "sed"
 }
 
 // Tables for commands whose flags Parse keeps verbatim but whose writes
@@ -319,7 +475,12 @@ var (
 		"extract get=extract create list append update catenate diff file directory to-stdout files-from exclude-from exclude blocking-factor format use-compress-program newer tape-length label listed-incremental strip-components transform owner group mode mtime",
 		"file directory files-from exclude-from exclude blocking-factor format use-compress-program newer tape-length label listed-incremental strip-components transform owner group mode mtime").withAbbrev()
 	unzipTable = newTable("d=exdir l t p c v z Z o n q j x f u a b C L M X K V D U W", "", "exdir")
-	awkTable   = newTable("F=field-separator v=assign f=file i=include l=load E=exec e=source",
+	// Perl and Ruby read no option after their first operand, and -i, -F and
+	// the like take only the rest of their own word.
+	perlTable = newTable("e E M m I i F C D d x", "", "e E M m I").withAttached("i", "F", "C", "D", "d", "x").withOperandsLast()
+	rubyTable = newTable("e r I C X=C E i F K W x", "encoding external-encoding internal-encoding enable disable parser backtrace-limit", "e r I C E encoding external-encoding internal-encoding enable disable parser backtrace-limit").
+			withAttached("i", "F", "K", "W", "x").withOperandsLast()
+	awkTable = newTable("F=field-separator v=assign f=file i=include l=load E=exec e=source",
 		"field-separator assign file include load exec source", "field-separator assign file include load exec source").withAbbrev()
 )
 

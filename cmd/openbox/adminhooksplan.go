@@ -110,15 +110,13 @@ func (a *app) runAdminHooksPlan(args []string) int {
 }
 
 // hooksToInstall is the agents among tools whose administrator-owned hooks
-// are missing or out of date. An agent with no admin lane here (Muse on
-// macOS) keeps its hooks in the developer's own settings, which init writes.
+// are missing or out of date. Muse on macOS keeps its hooks in the
+// developer's own settings, which init writes, and needs the step for the
+// engine they run and the enrollment record.
 func hooksToInstall(tools []string) []string {
 	var out []string
 	for _, tool := range tools {
-		if !devconfig.ManagedHooksFileHere(tool).HasLane() {
-			continue
-		}
-		if managedUpToDate(tool) && !userHooksLeft(tool) {
+		if !needsAdminStep(tool) || hooksCurrent(tool) {
 			continue
 		}
 		out = append(out, tool)
@@ -150,5 +148,5 @@ func parseProviderList(list string) ([]string, error) {
 
 // Existing managed hooks also need the engine, even when their files are current.
 func usesManagedEngine(tools []string) bool {
-	return slices.ContainsFunc(tools, func(tool string) bool { return devconfig.ManagedHooksFileHere(tool).HasLane() })
+	return slices.ContainsFunc(tools, needsAdminStep)
 }

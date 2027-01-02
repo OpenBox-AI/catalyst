@@ -38,7 +38,22 @@ var priceListFloor = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 const anthropicMaker = "anthropic"
 
 // "gpt-6.1-sol-272k" is the price above 272k prompt tokens of "gpt-6.1-sol".
-var tierSuffix = regexp.MustCompile(`^(.+)-(\d+)k$`)
+var tierSuffix = regexp.MustCompile(`^(.+)-(\d{1,6})k$`)
+
+// promptTier splits a size row's id into its model and the prompt size its
+// price starts above.
+func promptTier(id string) (model string, above int64, ok bool) {
+	m := tierSuffix.FindStringSubmatch(id)
+	if m == nil {
+		return "", 0, false
+	}
+	n, err := strconv.ParseInt(m[2], 10, 64)
+	return m[1], n * 1000, err == nil
+}
+
+// PriceListParser changes whenever ParseLLMPrices reads more from the same
+// list, so a list that did not change is downloaded and read again.
+const PriceListParser = 2
 
 type priceListRow struct {
 	ID          string       `json:"id"`
@@ -52,9 +67,9 @@ type priceListRow struct {
 
 // ParseLLMPrices converts an llm-prices historical-v1.json body into rates
 // for every model maker it lists. A row that cannot be priced exactly (a
-// missing or sub-nano price, an id two spellings disagree on, a size-tier
-// row, an unusable maker name) is left out so its model stays unpriced; a row
-// that is malformed rejects the whole list, which keeps the last good one in
+// missing or sub-nano price, an id two spellings disagree on, an unusable
+// maker name) is left out so its model, or its prompt size, stays unpriced; a
+// row that is malformed rejects the whole list, which keeps the last good one in
 // use. digest covers only the converted rows.
 func ParseLLMPrices(body []byte, fetchedAt time.Time) ([]Rate, string, error) {
 	if len(body) > MaxPriceListBytes {
@@ -78,6 +93,9 @@ func ParseLLMPrices(body []byte, fetchedAt time.Time) ([]Rate, string, error) {
 	seen := map[rowKey]Rate{}
 	// ambiguous models have two different prices for one date; they stay unpriced.
 	ambiguous := map[modelKey]bool{}
+	// bounds are the sizes at which a model's price changes, also where the
+	// price for the larger size can't be used.
+	bounds := map[modelKey][]int64{}
 	for _, p := range *doc.Prices {
 		maker := strings.ToLower(strings.TrimSpace(p.Vendor))
 		if !validID(maker) {
@@ -86,6 +104,9 @@ func ParseLLMPrices(body []byte, fetchedAt time.Time) ([]Rate, string, error) {
 		r, keep, err := convertPriceRow(p, maker)
 		if err != nil {
 			return nil, "", err
+		}
+		if model, above, ok := promptTier(r.Model); ok {
+			bounds[modelKey{maker, model}] = append(bounds[modelKey{maker, model}], above)
 		}
 		if !keep {
 			continue
@@ -105,36 +126,21 @@ func ParseLLMPrices(body []byte, fetchedAt time.Time) ([]Rate, string, error) {
 		spellings[key][p.ID] = true
 		rows = append(rows, r)
 	}
-	// A tier row caps its base model's rate at the tier's size.
-	caps := map[modelKey]int64{}
-	for key := range spellings {
-		m := tierSuffix.FindStringSubmatch(key.model)
-		if m == nil {
-			continue
-		}
-		base := modelKey{key.tool, m[1]}
-		if _, ok := spellings[base]; ok {
-			n, _ := strconv.ParseInt(m[2], 10, 64)
-			// Several tiers: the smallest bound wins, so the result does not
-			// depend on map order and a prompt is never charged a cheaper tier.
-			if old, seen := caps[base]; !seen || n*1000 < old {
-				caps[base] = n * 1000
-			}
-		}
-	}
 	var rates []Rate
 	for _, r := range rows {
 		key := modelKey{r.Provider, r.Model}
 		if len(spellings[key]) > 1 || ambiguous[key] {
 			continue
 		}
-		if m := tierSuffix.FindStringSubmatch(r.Model); m != nil {
-			if _, tiered := caps[modelKey{r.Provider, m[1]}]; tiered {
-				continue
-			}
+		// A row's price ends where the model's next larger size begins.
+		model, above, tier := promptTier(r.Model)
+		if !tier {
+			model, above = r.Model, 0
 		}
-		if n, capped := caps[key]; capped {
-			r.MaxPromptTokens = Ptr(n)
+		for _, n := range bounds[modelKey{r.Provider, model}] {
+			if n > above && (r.MaxPromptTokens == nil || n < *r.MaxPromptTokens) {
+				r.MaxPromptTokens = Ptr(n)
+			}
 		}
 		rates = append(rates, r)
 	}

@@ -42,6 +42,9 @@ export interface PlatformStrings {
     enginePath: string;
     /** Muse Code's row once found: where its hooks go on this system. */
     museFound: string;
+    /** The agents with no administrator-owned settings on this system: setup writes their hooks into
+     *  the person's own settings. */
+    userHooks: readonly string[];
     cancelledTitle: string;
     cancelledBody: string;
     notAdmin: string;

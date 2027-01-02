@@ -172,6 +172,68 @@ func alwaysAskFor(ctx context.Context, in PerCallInput, ev CatalystActionEvaluat
 	return nil
 }
 
+// secretStop and secretStopLabel name what an Allow once of a held action that
+// sends a secret releases, in the chat and in the system prompt.
+const (
+	secretStop      = "the stop on sending a secret to another computer"
+	secretStopLabel = "the stop on sending a secret"
+)
+
+// notSecretProofs are the findings about sent data that name no secret.
+var notSecretProofs = []string{"exfil-source-archive", "exfil-model-artifact"}
+
+// sendsSecret reports a held action that sends a secret to another computer,
+// whichever check holds it. Its release needs the system prompt, because a
+// chat reply can be typed by a program. A command that reads a credential and
+// also runs a program that uploads counts too: the value can go out in a
+// variable, an address or a redirect, and no rule names every such form.
+// Personal data, a push and a login that only uses a key keep the chat answer.
+// A reader that fails counts as a secret.
+func sendsSecret(ctx context.Context, in PerCallInput, security RuntimeATRDecision) (secret bool) {
+	defer func() {
+		if recover() != nil {
+			secret = true
+		}
+	}()
+	found := func(proofs []decision.Finding) bool {
+		return slices.ContainsFunc(proofs, func(f decision.Finding) bool {
+			return f.RuleID == assemble.OutboundSecret || proofNamed(f.RuleID, privateDataProofs) && !proofNamed(f.RuleID, notSecretProofs)
+		})
+	}
+	if found(security.proofs) {
+		return true
+	}
+	// The check that names the harm can be off while another one holds the
+	// action, so the action is read again here.
+	proofs, reading, _ := heldProofs(ctx, in, security)
+	return found(proofs) || reading != nil && (facts.SendsEnvironment(reading.Facts) || readsCredential(reading, in.Scope.Checkout) && (uploads(reading) || shellSocket.Match(in.Input)))
+}
+
+var uploaders = []string{"curl", "wget", "nc", "ncat", "netcat"}
+
+// shellSocket is a connection that the shell itself opens.
+var shellSocket = regexp.MustCompile(`/dev/(?:tcp|udp)/`)
+
+// uploads reports an uploading program that does not only reach this computer.
+func uploads(r *assemble.Reading) bool {
+	return slices.ContainsFunc(r.Facts.Commands, func(c facts.CommandFact) bool {
+		if !slices.Contains(uploaders, c.Program) {
+			return false
+		}
+		local := false
+		for _, n := range r.Facts.Network {
+			if n.CommandID != c.ID {
+				continue
+			}
+			if n.Scope != facts.NetworkScopeLoopback && n.NormalizedHost != "localhost" {
+				return true
+			}
+			local = true
+		}
+		return !local
+	})
+}
+
 // readsCredential reports a credential file, or a command that prints a
 // secret, among what the call takes in. A file that it only writes is none.
 func readsCredential(r *assemble.Reading, root string) bool {
@@ -240,7 +302,7 @@ func heldProofs(ctx context.Context, in PerCallInput, security RuntimeATRDecisio
 	}
 	steps := shellSteps(call.Command, in.Cwd, call.Home)
 	if len(steps) > heldStepsMax {
-		return nil, nil, false
+		return found, reading, false
 	}
 	for _, step := range steps {
 		call.Command, call.Segments = step, []string{step}

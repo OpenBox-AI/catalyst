@@ -1,11 +1,14 @@
 package codex
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
@@ -16,7 +19,12 @@ import (
 // So we carry input_tokens / output_tokens / total_tokens directly and must
 // not add the cache/reasoning sub-counts (adding would double-count).
 
-const maxRolloutBytes = 64 << 20 // 64 MiB
+// maxRolloutLine bounds what is held in memory. A longer line is skipped; the
+// rollout itself may be any size.
+const maxRolloutLine = 64 << 20 // 64 MiB
+
+// errRolloutStop stops a line walk early without an error.
+var errRolloutStop = errors.New("stop")
 
 // rolloutTokenUsage is the numbers-only projection of a Codex `TokenUsage`
 // (codex-rs @ rust-v0.145.0).
@@ -99,68 +107,53 @@ type rolloutLine struct {
 // counts at all (a valid session that never recorded usage; the caller then
 // attaches nothing, same as finops-off).
 func readRolloutUsage(path string, pauses ...capturepause.Intervals) (*client.Tokens, string, error) {
-	if path == "" {
-		return nil, "", fmt.Errorf("no transcript_path")
-	}
-	f, err := os.Open(path)
+	r, err := openRollout(path)
 	if err != nil {
-		return nil, "", fmt.Errorf("open rollout: %w", err)
+		return nil, "", err
 	}
-	defer f.Close()
-	if fi, err := f.Stat(); err != nil {
-		return nil, "", fmt.Errorf("stat rollout: %w", err)
-	} else if !fi.Mode().IsRegular() {
-		return nil, "", fmt.Errorf("rollout is not a regular file")
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxRolloutBytes+1))
-	if err != nil {
-		return nil, "", fmt.Errorf("read rollout: %w", err)
-	}
-	if len(raw) > maxRolloutBytes {
-		return nil, "", fmt.Errorf("rollout exceeds %d-byte cap", maxRolloutBytes)
-	}
+	defer r.Close()
 	if len(pauses) > 0 && pauses[0].HasIntervals() {
-		window := readRolloutWindow(raw, 0, pauses[0])
-		if !window.HasUsage {
-			return nil, window.Model, nil
+		window, err := readRolloutWindow(r, r.size, 0, pauses[0])
+		if err != nil || !window.HasUsage {
+			return nil, window.Model, err
 		}
 		return window.tokens(), window.Model, nil
 	}
-	tokens, model := aggregateRolloutUsage(raw)
-	return tokens, model, nil
+	return aggregateRolloutUsage(r, r.size)
 }
 
 // aggregateRolloutUsage empty when the rollout names none, in which case the
 // pair is still emitted and the core-side extractor buckets it as unknown;
-// never substituted from anywhere else.
-func aggregateRolloutUsage(raw []byte) (*client.Tokens, string) {
+// never substituted from anywhere else. Both numbers it needs are the last of
+// their kind, so it reads from the end.
+func aggregateRolloutUsage(r io.ReaderAt, size int64) (*client.Tokens, string, error) {
 	var latest rolloutTokenUsage
 	var seen bool
 	var model string
 
-	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
-			continue
+	err := rolloutLinesBack(r, size, func(line []byte) error {
+		rl, ok := decodeRolloutLine(line)
+		if !ok {
+			return nil
 		}
-		var rl rolloutLine
-		if err := json.Unmarshal(line, &rl); err != nil {
-			continue
-		}
-		if rl.Payload == nil {
-			continue
-		}
-		if rl.Payload.Model != "" {
+		if model == "" {
 			model = rl.Payload.Model // last non-empty turn_context wins
 		}
-		if rl.Payload.Info != nil && rl.Payload.Info.TotalTokenUsage != nil {
+		if !seen && rl.Payload.Info != nil && rl.Payload.Info.TotalTokenUsage != nil {
 			latest = *rl.Payload.Info.TotalTokenUsage // last cumulative snapshot wins
 			seen = true
 		}
+		if seen && model != "" {
+			return errRolloutStop
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
 	}
 
 	if !seen {
-		return nil, model // valid, but nothing to report
+		return nil, model, nil // valid, but nothing to report
 	}
 
 	rawIn := nonNegRollout(latest.InputTokens)
@@ -181,7 +174,7 @@ func aggregateRolloutUsage(raw []byte) (*client.Tokens, string) {
 		CacheRead:          intPtrRollout(cacheRead),
 		Total:              intPtrRollout(total),
 	}
-	return tokens, model
+	return tokens, model, nil
 }
 
 func intPtrRollout(v int) *int { return &v }
@@ -196,9 +189,8 @@ func nonNegRollout(v int) int {
 // ---------------------------------------------------------------------------
 // Per-turn windowed reader.
 //
-// aggregateRolloutUsage above stays exactly as it was: the SessionEnd rollup
-// still depends on it byte-for-byte. This is a second reader beside it, not a
-// rewrite of it.
+// This is a second reader beside aggregateRolloutUsage, which the SessionEnd
+// rollup uses.
 //
 // Codex's rollout carries CUMULATIVE snapshots -- verified on a real 93-snapshot
 // rollout: total_token_usage is monotonically non-decreasing, and its delta
@@ -265,23 +257,27 @@ func normalizeRollout(u rolloutTokenUsage) (in, out, cacheRead, cacheWrite, tota
 	return
 }
 
-// readTurnUsage computes one turn's window in a single pass, tracking byte
-// position so the cursor's Offset selects the boundary.
+// readTurnUsage computes one turn's window, tracking byte position so the
+// cursor's Offset selects the boundary.
 //
 //   - prev = the last cumulative snapshot whose line ENDS at or before pos.Offset
 //   - cur  = the last cumulative snapshot overall
 //   - delta = normalize(cur) - normalize(prev), floored at 0
+//
+// It runs at the end of every turn, so it reads only the window and, backwards
+// from there, as far as the snapshot before it: a long chat costs no more.
 //
 // An Offset beyond the file re-anchors to 0 rather than emitting a negative or
 // giant delta: /compact and rotation can rewrite a rollout underneath us.
 func readTurnUsage(path string, pos hookflow.TurnPos, pauses ...capturepause.Intervals) (turnWindow, hookflow.TurnPos, error) {
 	next := pos
 
-	raw, err := readRolloutBytes(path)
+	r, err := openRollout(path)
 	if err != nil {
 		return turnWindow{}, next, err
 	}
-	if pos.Offset > int64(len(raw)) {
+	defer r.Close()
+	if pos.Offset < 0 || pos.Offset > r.size {
 		pos.Offset = 0 // rotated or truncated ⇒ re-anchor
 	}
 
@@ -289,35 +285,51 @@ func readTurnUsage(path string, pos hookflow.TurnPos, pauses ...capturepause.Int
 	if len(pauses) > 0 {
 		gaps = pauses[0]
 	}
-	next.Offset = int64(len(raw))
-	return readRolloutWindow(raw, pos.Offset, gaps), next, nil
+	window, err := readRolloutWindow(r, r.size, pos.Offset, gaps)
+	if err != nil {
+		return turnWindow{}, next, err
+	}
+	next.Offset = r.size
+	return window, next, nil
 }
 
-func readRolloutWindow(raw []byte, offset int64, gaps capturepause.Intervals) turnWindow {
+func readRolloutWindow(r io.ReaderAt, size, offset int64, gaps capturepause.Intervals) (turnWindow, error) {
 	var w turnWindow
 	var prev, cur rolloutTokenUsage
 	var sawPrev, sawCur bool
 	var thinking []string
 	thinkingBytes := 0
 
-	// start is where this line's bytes begin; contentEnd is where they END, NOT
-	// counting the newline that may or may not follow. That distinction is the
-	// whole correctness of the window: the cursor is stored as len(raw), so a
-	// rollout whose last line is not yet newline-terminated would, on the next
-	// read, recompute that line's end as cursor+1 and re-classify an
-	// already-counted line as in-window -- counting its tokens twice AND losing
-	// the `prev` baseline, which degrades the delta to the whole cumulative total.
-	var start int64
-	for _, line := range bytes.Split(raw, []byte{'\n'}) {
-		contentEnd := start + int64(len(line))
-		start = contentEnd + 1 // the separator bytes.Split consumed
-		trimmed := bytes.TrimSpace(line)
-		if len(trimmed) == 0 {
-			continue
+	// Walk back to the start of the line the offset is in, then on to the last
+	// snapshot before it.
+	first := int64(-1)
+	err := rolloutLinesBackAt(r, offset, func(line []byte, at int64) error {
+		if first < 0 {
+			first = at
+			return nil // read again below, whole
 		}
-		var rl rolloutLine
-		if json.Unmarshal(trimmed, &rl) != nil || rl.Payload == nil {
-			continue
+		if rl, ok := decodeRolloutLine(line); ok && rl.Payload.Info != nil && rl.Payload.Info.TotalTokenUsage != nil {
+			prev, sawPrev = *rl.Payload.Info.TotalTokenUsage, true
+			cur, sawCur = prev, true
+			return errRolloutStop
+		}
+		return nil
+	})
+	if err != nil {
+		return w, err
+	}
+
+	// contentEnd is where a line's bytes END, NOT counting the newline that may
+	// or may not follow. That distinction is the whole correctness of the
+	// window: the cursor is stored as the file's size, so a rollout whose last
+	// line is not yet newline-terminated would, on the next read, recompute that
+	// line's end as cursor+1 and re-classify an already-counted line as in-window
+	// -- counting its tokens twice AND losing the `prev` baseline, which degrades
+	// the delta to the whole cumulative total.
+	err = rolloutLines(r, max(first, 0), size, func(line []byte, contentEnd int64) {
+		rl, ok := decodeRolloutLine(line)
+		if !ok {
+			return
 		}
 		inWindow := contentEnd > offset
 		allowed := inWindow && gaps.AllowsTimestamp(rl.Timestamp)
@@ -343,6 +355,9 @@ func readRolloutWindow(raw []byte, offset int64, gaps capturepause.Intervals) tu
 				thinkingBytes += len(s.Text)
 			}
 		}
+	})
+	if err != nil {
+		return w, err
 	}
 
 	if sawCur && !gaps.HasIntervals() {
@@ -352,7 +367,7 @@ func readRolloutWindow(raw []byte, offset int64, gaps capturepause.Intervals) tu
 		w.addUsageDelta(cur, prev)
 	}
 	w.Thinking = strings.Join(thinking, "\n")
-	return w
+	return w, nil
 }
 
 func (w *turnWindow) addUsageDelta(cur, prev rolloutTokenUsage) {
@@ -366,27 +381,135 @@ func (w *turnWindow) addUsageDelta(cur, prev rolloutTokenUsage) {
 	w.HasUsage = w.Input+w.Output+w.CacheRead+w.CacheCreationInput+w.Total > 0
 }
 
-// readRolloutBytes is the shared bounded read both readers use.
-func readRolloutBytes(path string) ([]byte, error) {
+// decodeRolloutLine reads a line that can hold usage, a model or reasoning. The
+// rest, mostly tool output, is not decoded; quotes inside a string are escaped
+// there, so text cannot look like one of these names.
+func decodeRolloutLine(line []byte) (rolloutLine, bool) {
+	var rl rolloutLine
+	if !bytes.Contains(line, []byte(`"total_token_usage"`)) && !bytes.Contains(line, []byte(`"model"`)) && !bytes.Contains(line, []byte(`"`+rolloutReasoningType+`"`)) {
+		return rl, false
+	}
+	return rl, json.Unmarshal(line, &rl) == nil && rl.Payload != nil
+}
+
+// rolloutFile is an open rollout and its size at that moment.
+type rolloutFile struct {
+	*os.File
+	size int64
+}
+
+func openRollout(path string) (rolloutFile, error) {
 	if path == "" {
-		return nil, fmt.Errorf("no transcript_path")
+		return rolloutFile{}, fmt.Errorf("no transcript_path")
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("open rollout: %w", err)
+		return rolloutFile{}, fmt.Errorf("open rollout: %w", err)
 	}
-	defer f.Close()
-	if fi, sErr := f.Stat(); sErr != nil {
-		return nil, fmt.Errorf("stat rollout: %w", sErr)
-	} else if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("rollout is not a regular file")
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxRolloutBytes+1))
+	fi, err := f.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("read rollout: %w", err)
+		f.Close()
+		return rolloutFile{}, fmt.Errorf("stat rollout: %w", err)
 	}
-	if len(raw) > maxRolloutBytes {
-		return nil, fmt.Errorf("rollout exceeds %d-byte cap", maxRolloutBytes)
+	if !fi.Mode().IsRegular() {
+		f.Close()
+		return rolloutFile{}, fmt.Errorf("rollout is not a regular file")
 	}
-	return raw, nil
+	return rolloutFile{f, fi.Size()}, nil
+}
+
+// rolloutLines hands over each line from start, a line's first byte, to size,
+// with the offset its content ends at.
+func rolloutLines(r io.ReaderAt, start, size int64, yield func(line []byte, contentEnd int64)) error {
+	in := bufio.NewReaderSize(io.NewSectionReader(r, start, size-start), 1<<20)
+	var long []byte
+	skip := false
+	for at := start; ; {
+		part, err := in.ReadSlice('\n')
+		at += int64(len(part))
+		if err != nil && err != bufio.ErrBufferFull && err != io.EOF {
+			return fmt.Errorf("read rollout: %w", err)
+		}
+		more := err == bufio.ErrBufferFull
+		if more || len(long) > 0 {
+			if skip = skip || len(long)+len(part) > maxRolloutLine; skip {
+				long = long[:0]
+			} else {
+				long = append(long, part...)
+			}
+			part = long
+		}
+		if more {
+			continue
+		}
+		if !skip && len(part) > 0 {
+			line := bytes.TrimSuffix(part, []byte{'\n'})
+			yield(line, at-int64(len(part)-len(line)))
+		}
+		long, skip = long[:0], false
+		if err == io.EOF {
+			return nil
+		}
+	}
+}
+
+// rolloutLinesBack hands over each line of the first size bytes, last first,
+// until yield returns errRolloutStop.
+func rolloutLinesBack(r io.ReaderAt, size int64, yield func(line []byte) error) error {
+	return rolloutLinesBackAt(r, size, func(line []byte, _ int64) error { return yield(line) })
+}
+
+// rolloutLinesBackAt also says where each line starts. A line too long to hold
+// is handed over empty.
+func rolloutLinesBackAt(r io.ReaderAt, size int64, yield func(line []byte, at int64) error) error {
+	block := make([]byte, 64<<10)
+	var tail [][]byte // the end of a line that starts in an earlier block, last first
+	tailSize := 0
+	emit := func(head []byte, at int64) error {
+		line := head
+		if tailSize > 0 {
+			if line = nil; len(head)+tailSize <= maxRolloutLine {
+				line = append(make([]byte, 0, len(head)+tailSize), head...)
+				for _, part := range slices.Backward(tail) {
+					line = append(line, part...)
+				}
+			}
+		}
+		tail, tailSize = nil, 0
+		return yield(line, at)
+	}
+	for size > 0 {
+		if len(block) < 1<<20 && tailSize > 0 {
+			block = make([]byte, 1<<20)
+		}
+		n := min(size, int64(len(block)))
+		size -= n
+		if got, err := r.ReadAt(block[:n], size); int64(got) < n {
+			return fmt.Errorf("read rollout: %w", err)
+		}
+		rest := block[:n]
+		for {
+			i := bytes.LastIndexByte(rest, '\n')
+			if i < 0 {
+				break
+			}
+			if err := emit(rest[i+1:], size+int64(i)+1); err != nil {
+				return stopped(err)
+			}
+			rest = rest[:i]
+		}
+		if tailSize += len(rest); tailSize > maxRolloutLine {
+			tail = nil
+		} else {
+			tail = append(tail, bytes.Clone(rest))
+		}
+	}
+	return stopped(emit(nil, 0))
+}
+
+func stopped(err error) error {
+	if errors.Is(err, errRolloutStop) {
+		return nil
+	}
+	return err
 }

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useApp } from "../../app-context";
@@ -7,6 +7,7 @@ import { Icon } from "../../ui/icons";
 import { ToolLogo, toolName } from "../../ui/parts";
 import ChangeReview from "./ChangeReview";
 import PlanReview from "./PlanReview";
+import { filesIn } from "./attachments";
 import QueuedMessages from "./QueuedMessages";
 import AgentResponse from "./AgentResponse";
 import AttachmentList from "./AttachmentList";
@@ -111,6 +112,7 @@ export default function ConversationView({ row, decisions, waiting = false, onSt
     if (result.kind !== "context") throw new Error("Unavailable");
     return result.text;
   };
+  const checkFiles = useMemo(() => filesIn(platform.workspaceSession, row.folder.project), [platform, row.folder.project]);
   async function onFile(path: string) {
     const id = ++request.current;
     setPreview({ path, text: "Reading…" });
@@ -189,7 +191,7 @@ export default function ConversationView({ row, decisions, waiting = false, onSt
       {row.mode === "plan" && <PlanReview row={row} onStarted={onStarted} />}
       {!platform.workspaceSimulation && <ChangeReview row={row} />}
       <QueuedMessages row={row} />
-      <Composer onQueue={row.pending ? undefined : () => workspace.enqueue(run)} readContext={readContext} provider={provider} draft={row.draft} catalog={row.catalog} autoFocus disabled={paused}
+      <Composer onQueue={row.pending ? undefined : () => void workspace.enqueue(run)} readContext={readContext} checkFiles={checkFiles} provider={provider} draft={row.draft} catalog={row.catalog} autoFocus disabled={paused}
         onChange={draft => workspace.edit(run, draft)} onSend={() => workspace.send(run)}
         onStop={row.turn && !row.disconnected && !row.cancelling ? () => workspace.act(run, "cancel", { turn: row.turn!, generation: row.generation }) : undefined}
         placeholder={waiting ? "Write your next message…" : undefined}

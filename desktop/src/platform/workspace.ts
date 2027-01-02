@@ -34,6 +34,8 @@ interface Run {
 export type WorkspaceRequest = { id: string } & (
   | { action: "pickProject" }
   | { action: "selectProject"; sessionRef: string }
+  | { action: "checkFiles"; project: string; paths: string[] }
+  | { action: "previewFile"; project: string; path: string; start?: number; end?: number }
   | { action: "inspect"; provider: WorkspaceProvider; project: string; sessionRef?: string }
   | { action: "start" | "resume"; ticket: string; trust: boolean; consent: boolean; mode?: WorkspaceMode }
   | (Run & { action: "capabilities" | "close" })
@@ -109,6 +111,7 @@ export interface WorkspaceCommand {
 
 export type WorkspaceReply =
   | { kind: "context"; text: string }
+  | { kind: "files"; present: boolean[] }
   | { kind: "catalog"; provider: WorkspaceProvider; project: string; revision: string; entries: WorkspaceCommand[] }
   | { kind: "reloading" }
   | { kind: "unsupported"; reason: UnsupportedReason }

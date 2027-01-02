@@ -83,11 +83,14 @@ const GAP_LABELS = new Map([
   ["claude_managed_server_policy", "Claude Code server settings from your organization"],
   ["claude_managed_unsupported_os", "Claude Code settings for this {device}"],
   ["claude_non_command_hook", "Claude Code automatic actions"],
+  ["claude_unreadable_command_setting", "Claude Code setting that runs a command, in a form Catalyst can’t read"],
+  ["claude_unreadable_front_matter", "Hooks or connected tools of a Claude Code subagent or command that Catalyst can’t read"],
   ["claude_unsupported_mcp_identity", "Claude Code connected tool Catalyst can’t identify"],
   ["codex_additional_hooks", "Additional Codex automatic actions"],
   ["codex_additional_instructions", "Additional Codex instructions"],
   ["codex_nested_project_settings", "Codex settings in folders inside a project"],
   ["codex_non_command_hook", "Codex automatic actions"],
+  ["codex_unreadable_command_setting", "Codex setting that runs a command, in a form Catalyst can’t read"],
   ["codex_unsupported_mcp_identity", "Codex connected tool Catalyst can’t identify"],
   ["muse_instructions", "Your own Muse Code rules and memory"],
   ["muse_skills", "Skills from Muse Code plugins"],
@@ -152,6 +155,8 @@ function retryAdvice(result: ScanDoc): string[] {
 
 const checkedAgents = (result: ScanDoc) => result.providers.filter((p) => p.scanned > 0).map((p) => toolName(p.name)).join(", ");
 
+const NO_PROJECT = "No project folder was checked. Work in a project with a connected agent, then run the check again.";
+
 /** The coverage statement above the findings: clean for the scope, or incomplete with what was missed and a retry. */
 function CoverageNote({ result, scan }: { result: ScanDoc; scan: ScanController }) {
   const { summary, scope } = result;
@@ -164,17 +169,20 @@ function CoverageNote({ result, scan }: { result: ScanDoc; scan: ScanController 
     return (
       <Callout tone="warn" title="Check incomplete" label="Check coverage" action={retry}>
         <p>{plural(summary.scanned, "item")} checked · {gapSummary(result)}.</p>
+        {scope.known_roots === 0 && <p>{NO_PROJECT}</p>}
         <p>{summary.findings > 0 ? "The findings below cover only what was checked." : "Nothing found in what was checked, but some items couldn’t be checked."}</p>
         {retryAdvice(result).map((line) => <p key={line}>{line}</p>)}
       </Callout>
     );
   }
-  if (scope.coverage !== "complete" || summary.findings > 0) return null;
+  if (scope.coverage !== "complete") return null;
+  if (summary.findings > 0) return scope.known_roots === 0 ? <Callout tone="neutral" title="No project folder checked" label="Check coverage"><p>{NO_PROJECT}</p></Callout> : null;
   const agents = checkedAgents(result);
   const roots = scope.known_roots > 0 ? ` and ${plural(scope.known_roots, "project folder")}` : "";
   return (
     <Callout tone="neutral" icon="check" title="No issues flagged in the items checked" label="Check coverage">
       <p>{plural(summary.scanned, "item")} checked{agents ? ` for ${agents}` : ""}{roots} · <time dateTime={result.scanned_at}>{when(result.scanned_at)}</time></p>
+      {scope.known_roots === 0 && <p>{NO_PROJECT}</p>}
       <p>This covers the items in this check’s scope. It does not show that nothing else is wrong.</p>
     </Callout>
   );

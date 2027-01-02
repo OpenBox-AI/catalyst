@@ -142,6 +142,11 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 		in.Activity = in.Activity.withHoldRoute(holdRoute{row: "correction", owner: settledByRevision})
 		given = ev.correctChatRules(ctx, in, identity.agent, *security)
 		return deny("Catalyst held this action.\n" + given.lead + given.reason(reason) + chatRuleRepeat + catalystRevise + in.Activity.traceHold(ev))
+	case ev.Verdict == "DENY" && ev.gitOnly():
+		if err := p.invalidateInterveningAction(ctx, in.Activity); err != nil {
+			return deny(personalWarnClearError)
+		}
+		return deny(reason + " Every action in this project stays blocked until then, so stop and tell the developer once. Do not change the rules or their permissions." + in.Activity.traceHold(ev))
 	case ev.Verdict == "DENY":
 		enabled, err := reviewPreference()
 		// The correction belongs to a refusal, so only a refusal counts it.
@@ -157,7 +162,14 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 		// from a partial scan is released as a hard block is. Where this
 		// machine has no such prompt, a hard block is not releasable.
 		bypass, protection, releasable := catalystChatRoute(ev, *security)
-		unconfirmable := err == nil && !enabled && bypass != "" && !CatalystConfirmAvailable()
+		// A secret that left this computer cannot be taken back, so only the
+		// developer releases a hold on sending one, and only in the system
+		// prompt, whatever "Let my agent decide" says.
+		secret := err == nil && releasable && !ev.NonOverridable && sendsSecret(ctx, in, *security)
+		if secret && bypass == "" {
+			bypass, protection = secretStop, secretStopLabel
+		}
+		unconfirmable := err == nil && (!enabled || secret) && bypass != "" && !CatalystConfirmAvailable()
 		if err == nil {
 			route = routeHold(ctx, in, ev, *security, identity.agent, enabled, false)
 			in.Activity = in.Activity.withHoldRoute(route)
@@ -205,7 +217,7 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 			return deny(g.lead + g.reason(reason) + subagentReport + in.Activity.traceHold(ev))
 		}
 		approvalSetting = enabled
-		if enabled {
+		if enabled && !secret {
 			clearOtherModeQuestions(ctx, in.Scope, true)
 			// With autonomous judging ON, the acting agent reviews every
 			// finding it can be bound to, and revises the action for any
@@ -322,9 +334,14 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 		}
 		// Autonomous judging OFF: the developer answers in the coding-agent
 		// chat. An Allow once already recorded for exactly this attempt
-		// releases it; otherwise the hold becomes a numbered question.
-		clearPersonalWarn(ctx, p, in.Activity)
-		clearOtherModeQuestions(ctx, in.Scope, false)
+		// releases it; otherwise the hold becomes a numbered question. A hold
+		// on sending a secret is answered here in both modes.
+		if !enabled {
+			clearPersonalWarn(ctx, p, in.Activity)
+		} else if err := p.invalidateInterveningAction(ctx, in.Activity); err != nil {
+			return deny(personalWarnClearError)
+		}
+		clearOtherModeQuestions(ctx, in.Scope, enabled)
 		if !unambiguousToolInput(in.Input) {
 			g := guide()
 			return deny(g.lead + reason + " The action's input repeats a key, so what the developer approves could differ from what runs." + g.or(" Revise the proposed action or stop."))
@@ -359,7 +376,7 @@ func ReviewCatalystAttempt(ctx context.Context, stdout io.Writer, logger *log.Lo
 		if identity.agent == "" && catalystReleaseWaits(in.Scope, action, ev.approval, findings, bypass) {
 			return deny(reason + catalystUnreadAnswer + in.Activity.traceHold(ev))
 		}
-		written, refusal := askCatalystInChat(ctx, logger, stdout, in, ev, *security, bypass, protection, action, findings, reason, identity.agent != "", guide())
+		written, refusal := askCatalystInChat(ctx, logger, stdout, in, ev, *security, bypass, protection, action, findings, reason, identity.agent != "", enabled, guide())
 		if !written {
 			return deny(guide().lead + refusal)
 		}

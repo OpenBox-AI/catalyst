@@ -34,8 +34,8 @@ import (
 const unreadRulePrefix = "prompt-restriction-"
 
 // criticalEffect is the proven effect that only the developer may allow, or
-// nil. An action that OpenBox does not recognize, such as a build tool or a
-// script, has none. A hard reset and a forced clean always have one, also when
+// nil. An action that OpenBox does not recognize, such as a build tool, has
+// none, apart from a script that is read to publish (scriptedPublishing). A hard reset and a forced clean always have one, also when
 // nothing is unsaved: the developer decides each time.
 func criticalEffect(ctx context.Context, in PerCallInput, ev CatalystActionEvaluation, security RuntimeATRDecision) *alwaysAskItem {
 	// criticalStep already checks for discarded work in each PowerShell call.
@@ -46,7 +46,13 @@ func criticalEffect(ctx context.Context, in PerCallInput, ev CatalystActionEvalu
 	if safety.DiscardsWork(in.Tool, in.Input, in.Cwd, home) {
 		return cannotBeUndone
 	}
-	return trappedEffect(ctx, in, home)
+	if item := trappedEffect(ctx, in, home); item != nil {
+		return item
+	}
+	if len(scriptedPublishing(in)) > 0 {
+		return publishes
+	}
+	return nil
 }
 
 // trappedEffect is the critical effect of a command that a trap runs later, if
@@ -333,6 +339,10 @@ func criticalEffects(ctx context.Context, in PerCallInput, first *alwaysAskItem)
 			}
 		}
 	}
+	scripted := scriptedPublishing(in)
+	if acts = append(acts, scripted...); len(scripted) > 0 {
+		add(publishes)
+	}
 	// The steps leave out a call that is the whole command.
 	last := owner(command)
 	if len(last.Substitutions) > 0 && callPublishAct(last) == "" || len(steps) > heldStepsMax {
@@ -347,7 +357,7 @@ func criticalEffects(ctx context.Context, in PerCallInput, first *alwaysAskItem)
 		call := owner(step)
 		// The command of a trap is a step of its own.
 		handler, _ := trapHandler(call)
-		if (effect == publishes || loss == publishes) && handler == "" && callPublishAct(call) == "" {
+		if (effect == publishes || loss == publishes) && handler == "" && callPublishAct(call) == "" && len(scriptedPublishing(alone)) == 0 {
 			acts = append(acts, unreadPublishAct(call))
 		}
 	}

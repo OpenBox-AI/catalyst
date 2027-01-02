@@ -24,10 +24,10 @@ const (
 	caKeyFile  = "transport-ca.key"
 )
 
-// caLifetime is not shortened, and the CA carries no name constraint, on
-// purpose: either would replace a certificate the developer already trusts and
-// ask for that trust again. What limits the CA is who can read its key and the
-// relay's own host list.
+// caLifetime is for a CA that only a foreground `openbox transport` uses. It
+// is not shortened and has no name constraint, on purpose: no setup trusts it,
+// and either would replace a certificate a developer may have trusted by hand.
+// The macOS relay's own CA has both limits (NewProtectedRoot).
 const caLifetime = 2 * 365 * 24 * time.Hour
 
 // ErrCAPermissions is returned when the CA key is readable beyond its owner.
@@ -108,7 +108,7 @@ func createCA(dir, certPath, keyPath string) (*CA, error) {
 	if err != nil {
 		return nil, fmt.Errorf("transport: generate CA key: %w", err)
 	}
-	cert, err := newRoot(key)
+	cert, err := newRoot(key, caLifetime, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -147,11 +147,16 @@ func CANeedsReissue(ca *CA) bool {
 // CanIssueFor checks protected provider consent or legacy name constraints.
 func (c *CA) CanIssueFor(host string) bool {
 	if c != nil && c.policy != nil {
-		return c.policy.allows(host) && c.validAt(time.Now())
+		return c.policy.allows(host) && c.named(host) && c.validAt(time.Now())
 	}
 	if c == nil || c.cert == nil || len(c.cert.PermittedDNSDomains) == 0 {
 		return true
 	}
+	return c.named(host)
+}
+
+// named reports whether the CA's name constraint covers host.
+func (c *CA) named(host string) bool {
 	n := normalizeHost(host)
 	if n == "" {
 		return false
@@ -284,7 +289,9 @@ func (c *CA) mintLeaf(host string) (*tls.Certificate, error) {
 	}, nil
 }
 
-func newRoot(key crypto.Signer) (*x509.Certificate, error) {
+// newRoot signs a CA certificate for key. With hosts it is valid for those
+// names, and names under them, and for no IP address.
+func newRoot(key crypto.Signer, lifetime time.Duration, hosts []string) (*x509.Certificate, error) {
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
 		return nil, fmt.Errorf("transport: generate CA serial: %w", err)
@@ -298,14 +305,20 @@ func newRoot(key crypto.Signer) (*x509.Certificate, error) {
 			CommonName:   "OpenBox Transport CA (local)",
 		},
 		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(caLifetime - time.Hour),
+		NotAfter:              now.Add(lifetime - time.Hour),
 		IsCA:                  true,
 		BasicConstraintsValid: true,
 		MaxPathLen:            0,
 		MaxPathLenZero:        true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
-		// The relay enforces host restrictions. Possession of a legacy PEM
-		// key bypasses them. See CANeedsReissue for historical constraints.
+	}
+	if len(hosts) > 0 {
+		tmpl.PermittedDNSDomainsCritical = true
+		tmpl.PermittedDNSDomains = hosts
+		tmpl.ExcludedIPRanges = []*net.IPNet{
+			{IP: net.IPv4zero.To4(), Mask: net.CIDRMask(0, 32)},
+			{IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)},
+		}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
 	if err != nil {

@@ -207,6 +207,23 @@ impl Projects {
         Ok(text)
     }
 
+    /// Which of these words name a file in the project.
+    pub(super) fn check_files(
+        &self,
+        owner: &str,
+        token: &str,
+        paths: &[String],
+    ) -> Result<Vec<bool>, Reason> {
+        let changed = |()| Reason::ProjectChanged;
+        let root = self.resolve(owner, token).map_err(changed)?;
+        let present = paths
+            .iter()
+            .map(|path| super::context::present(&root, path))
+            .collect();
+        self.resolve(owner, token).map_err(changed)?;
+        Ok(present)
+    }
+
     pub(super) fn resolve(&self, owner: &str, token: &str) -> Result<PathBuf, ()> {
         let old = &self
             .0

@@ -16,7 +16,7 @@ func TestBuildConstructsAllThreeSignals(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 
-	built, err := r.build(context.Background())
+	built, err := r.build(context.Background(), r.cfg.Addr, nil)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}

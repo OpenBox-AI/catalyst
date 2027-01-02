@@ -28,6 +28,8 @@ const (
 	permissionDenied       lookupFailure = "permission_denied"
 	invalidRules           lookupFailure = "invalid_rules"
 	transientRead          lookupFailure = "transient_read"
+	gitOtherOwner          lookupFailure = "git_other_owner"
+	gitUnusable            lookupFailure = "git_unusable"
 	unavailableRules       lookupFailure = "rules_unavailable"
 )
 
@@ -35,6 +37,7 @@ func lookupCause(err error) lookupFailure {
 	var invalid *localcore.InvalidRuleError
 	var file *localcore.RuleFileError
 	var op *os.PathError
+	var git *localcore.GitProblem
 	switch {
 	case err == nil:
 		return ""
@@ -46,6 +49,10 @@ func lookupCause(err error) lookupFailure {
 		return unknownLocation
 	case errors.Is(err, errConflictingRoots):
 		return conflictingRoots
+	case errors.As(err, &git) && git.OtherOwner:
+		return gitOtherOwner
+	case errors.As(err, &git):
+		return gitUnusable
 	case errors.Is(err, os.ErrPermission):
 		return permissionDenied
 	case errors.As(err, &invalid):
@@ -66,6 +73,10 @@ func (f lookupFailure) reason() string {
 		return "The rule files could not be verified because Catalyst could not determine the action's working directory."
 	case conflictingRoots:
 		return "The rule files could not be verified because the action spans multiple rule scopes."
+	case gitOtherOwner:
+		return "Git refuses this project because its folder belongs to another user, and Catalyst could not read the project's rules without Git. Ask the developer to make the folder theirs, or, if they trust it, to run `git config --global --add safe.directory` with the folder's path in their own terminal."
+	case gitUnusable:
+		return "Git cannot open this project, and Catalyst could not read the project's rules without Git. Ask the developer to run `git status` in the project folder in their own terminal and repair what it reports."
 	case permissionDenied:
 		return "Catalyst was denied access while locating or reading the local rules."
 	case invalidRules:
@@ -100,9 +111,17 @@ func (b *ruleReadBudget) load(ctx context.Context, load func() (string, []orgcon
 // A correction can precede the ordinary hard-block route only when location
 // is the sole obstacle. Independent holds retain their normal precedence.
 func (e CatalystActionEvaluation) locationOnly() bool {
-	if e.lookup != unknownLocation && e.lookup != conflictingRoots {
-		return false
-	}
+	return (e.lookup == unknownLocation || e.lookup == conflictingRoots) && e.lookupOnly()
+}
+
+// gitOnly is a hold that lasts until Git can open the project: every action
+// there has the same one, so nobody is asked to release them one by one.
+func (e CatalystActionEvaluation) gitOnly() bool {
+	return (e.lookup == gitOtherOwner || e.lookup == gitUnusable) && e.lookupOnly()
+}
+
+// lookupOnly reports that no check but the failed rule lookup holds the action.
+func (e CatalystActionEvaluation) lookupOnly() bool {
 	for _, c := range e.Checks {
 		if c.Verdict == catalystDeny && c.lookup == "" {
 			return false

@@ -8,10 +8,14 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -30,7 +34,7 @@ func protectedFixture(t *testing.T, providers ...string) *CA {
 		t.Fatal(err)
 	}
 	signer := opaqueSigner{key}
-	root, err := NewProtectedRoot(signer)
+	root, err := NewProtectedRoot(signer, providers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,6 +228,65 @@ func TestProtectedConnectUsesRawAuthority(t *testing.T) {
 		act, _ := p.onConnect(req.URL.Host, &goproxy.ProxyCtx{Req: req})
 		if act.Action != tc.want {
 			t.Errorf("%s: got %v, want %v", tc.target, act.Action, tc.want)
+		}
+	}
+}
+
+// The relay's certificate is useless for any other site, even with its key.
+func TestProtectedRootIsLimited(t *testing.T) {
+	ca := protectedFixture(t, "codex")
+	root := ca.Certificate()
+	if life := root.NotAfter.Sub(root.NotBefore); life > 366*24*time.Hour {
+		t.Errorf("the certificate lasts %s", life)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(root)
+	sign := func(tmpl *x509.Certificate) *x509.Certificate {
+		t.Helper()
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmpl.SerialNumber, tmpl.NotBefore, tmpl.NotAfter = big.NewInt(1), time.Now().Add(-time.Minute), time.Now().Add(time.Minute)
+		tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, root, key.Public(), ca.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaf, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return leaf
+	}
+	for host, ok := range map[string]bool{"api.openai.com": true, "a.chatgpt.com": true, "github.com": false, "notchatgpt.com": false, "api.anthropic.com": false} {
+		_, err := sign(&x509.Certificate{DNSNames: []string{host}}).Verify(x509.VerifyOptions{Roots: pool, DNSName: host})
+		if (err == nil) != ok {
+			t.Errorf("a certificate for %s: %v, want accepted %v", host, err, ok)
+		}
+	}
+	for _, ip := range []string{"10.0.0.1", "2001:db8::1"} {
+		leaf := sign(&x509.Certificate{IPAddresses: []net.IP{net.ParseIP(ip)}})
+		if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool, DNSName: ip}); err == nil {
+			t.Errorf("a certificate for %s was accepted", ip)
+		}
+	}
+	if _, err := NewProtectedRoot(ca.key, nil); err == nil {
+		t.Error("made a certificate without a limit")
+	}
+	unlimited, err := newRoot(ca.key, protectedCALifetime, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: unlimited.Raw})
+	if _, err := NewProtectedCA(raw, ca.key, ApprovedRules([]string{"codex"}), []string{"codex"}); err == nil {
+		t.Error("the relay accepted a certificate without a limit")
+	}
+	if dir := os.Getenv("OPENBOX_TEST_DUMP_CERTS"); dir != "" { // For a check with another TLS library.
+		for name, der := range map[string][]byte{"root": root.Raw, "good": sign(&x509.Certificate{DNSNames: []string{"api.openai.com"}}).Raw, "bad": sign(&x509.Certificate{DNSNames: []string{"github.com"}}).Raw} {
+			if err := os.WriteFile(filepath.Join(dir, name+".pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }

@@ -269,7 +269,7 @@ func stageSignedUpdate(app, work, probe string, ap activation.AdminPlan) (string
 	engine := filepath.Join(staged, "Contents", "MacOS", "openbox")
 	ctx, cancel := context.WithTimeout(context.Background(), checkSignatureLimit)
 	defer cancel()
-	requirement, err := confirm.TeamRequirement()
+	requirement, err := confirm.DesktopRequirement()
 	if err != nil {
 		return "", err
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/gatewayservice"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/laneservice"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/providers"
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/telemetrytls"
 	"github.com/openbox-ai/openbox-shift-left/internal/provider"
 	"github.com/openbox-ai/openbox-shift-left/internal/transport"
 )
@@ -204,6 +205,10 @@ func (r laneReport) captureNotes() []string {
 				"Muse's own telemetry is REDIRECTED from Meta's destinations to that",
 				"receiver (model, token counts and response ids only; no content).",
 				"`openbox uninstall` puts the previous setting back.")
+		case lane == "telemetry" && sharedMacFn():
+			out = append(out,
+				"The tool EXPORTS its own telemetry to that receiver, without prompt and",
+				"tool content.")
 		case lane == "telemetry":
 			out = append(out,
 				"The tool EXPORTS its own telemetry to that receiver, prompt and tool",
@@ -245,6 +250,10 @@ func (a *app) setupLanes(req laneRequest) laneReport {
 			"the platform's own service manager.")
 		return report
 	}
+	if req.transport && runtime.GOOS == "darwin" && sharedMacFn() {
+		fmt.Fprintf(a.stderr, "warning: the relay was not set up. %s\n", sharedMacRelayProblem)
+		req.transport = false
+	}
 	home, code := a.gatewayHome()
 	if code != exitOK {
 		if req.telemetry {
@@ -278,6 +287,14 @@ func (a *app) setupLanes(req laneRequest) laneReport {
 
 	installTelemetry := func() {
 		if !req.telemetry {
+			return
+		}
+		if codex && sharedMacFn() {
+			if err := a.disconnectSharedCodex(); err != nil {
+				fmt.Fprintf(a.stderr, "warning: could not turn off Codex telemetry: %v\n", err)
+				report.failureDetails["telemetry"] = defaultRedact()(err.Error())
+				report.failed = append(report.failed, "telemetry")
+			}
 			return
 		}
 		setup := a.setupTelemetry
@@ -589,6 +606,9 @@ func (a *app) purgeLaneData(home string, uninstalling, keepRecord bool) {
 	paths := []string{
 		caCert, caKey,
 		filepath.Join(openboxHome, telemetryProofKeyFile),
+		filepath.Join(openboxHome, telemetrytls.AuthorityFile),
+		filepath.Join(openboxHome, telemetrytls.CertFile),
+		filepath.Join(openboxHome, telemetrytls.KeyFile),
 		laneservice.Telemetry("", "", false).LogPath(home),
 		laneservice.Transport("", "", false).LogPath(home),
 		gatewayservice.LogPath(home),

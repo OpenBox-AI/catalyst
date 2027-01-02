@@ -47,6 +47,16 @@ pub(super) enum Action {
     SelectProject {
         session_ref: String,
     },
+    CheckFiles {
+        project: String,
+        paths: Vec<String>,
+    },
+    PreviewFile {
+        project: String,
+        path: String,
+        start: Option<usize>,
+        end: Option<usize>,
+    },
     Inspect {
         provider: Provider,
         project: String,
@@ -180,6 +190,10 @@ pub enum Reply {
     Cancelled,
     Context {
         text: String,
+    },
+    /// One answer per word, in the order asked.
+    Files {
+        present: Vec<bool>,
     },
     Reloading,
     Project {

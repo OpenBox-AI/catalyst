@@ -4,13 +4,36 @@ import { Icon } from "../../ui/icons";
 import { Button } from "@/components/ui/button";
 import type { WorkspaceAttachment } from "../../platform/workspace";
 import type { Draft } from "./command-picker";
-import { attachmentError, excludeFile, prepareFile, reference } from "./attachments";
+import { attachmentError, excludeFile, notFound, prepareFile, undecided, unsettled, type CheckFiles, type Mention } from "./attachments";
 import AttachmentList from "./AttachmentList";
 import VideoFrames from "./VideoFrames";
 
 export type ReadContext = (path: string, start?: number, end?: number) => Promise<string>;
 
-export function useAttachments(draft: Draft, change: (next: Draft) => void, recipient: string, disabled?: boolean, read?: ReadContext) {
+/** What the developer has to decide about the @ words in a message, checked shortly after typing stops. */
+export function useMentions(draft: Draft, check?: CheckFiles) {
+  const [known, setKnown] = useState<{ check?: CheckFiles; present: Map<string, boolean | undefined> }>({ present: new Map() });
+  const open = unsettled(draft);
+  const words = open.map(m => m.path).join("\n");
+  useEffect(() => {
+    if (!words || !check) return;
+    let stale = false;
+    const timer = setTimeout(() => {
+      const paths = words.split("\n");
+      check(paths).then(reply => {
+        if (!stale && reply.kind === "files") setKnown({ check, present: new Map(paths.map((path, i) => [path, reply.present[i]])) });
+      }, () => {});
+    }, 250);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [words, check]);
+  return undecided(open, path => check && known.check === check ? known.present.get(path) : undefined);
+}
+
+export function keepAsText(draft: Draft): Draft {
+  return { ...draft, asText: [...draft.asText ?? [], ...unsettled(draft).map(m => m.raw)] };
+}
+
+export function useAttachments(draft: Draft, change: (next: Draft) => void, recipient: string, disabled?: boolean, read?: ReadContext, check?: CheckFiles) {
   const input = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
@@ -27,18 +50,18 @@ export function useAttachments(draft: Draft, change: (next: Draft) => void, reci
     if (latest.current.preparing) changeRef.current({ ...latest.current, preparing: false });
   }, []);
   const items = draft.attachments ?? [];
-  const match = !draft.literalReferences && reference.exec(draft.text);
-  function finish(add: WorkspaceAttachment[], removeReference = false) {
+  const { found: [match], missing: [absent] } = useMentions(draft, check);
+  function finish(add: WorkspaceAttachment[], reviewed?: Mention) {
     const current = latest.current;
     const attachments = [...(current.attachments ?? []), ...add];
     const problem = attachmentError(attachments, current.text);
-    const text = removeReference && match ? current.text.replace(reference, " ").trim() : current.text;
+    const text = reviewed ? (current.text.slice(0, reviewed.index) + current.text.slice(reviewed.index + reviewed.raw.length).replace(/^\s/, "")).trim() : current.text;
     change(problem ? { ...current, preparing: false } : { ...current, preparing: false, attachments, text });
     setError(problem ?? "");
     setVideo(undefined);
     setChoices(undefined);
   }
-  async function load(task: () => Promise<WorkspaceAttachment[]>, ref = false) {
+  async function load(task: () => Promise<WorkspaceAttachment[]>, ref?: Mention) {
     const op = ++pending.current;
     change({ ...draft, preparing: true });
     setError("");
@@ -90,6 +113,7 @@ export function useAttachments(draft: Draft, change: (next: Draft) => void, reci
       <Button type="button" size="icon-sm" variant="ghost" aria-label="Attach files" title="Attach files" disabled={inactive} onClick={() => input.current?.click()}><Icon name="clip" size={16} /></Button>
       <Button type="button" size="icon-sm" variant="ghost" aria-label="Select files from folder" title="Select files from folder" disabled={inactive} onClick={() => folder.current?.click()}><Icon name="folder" size={16} /></Button>
     </>,
+    undecided: !!(match || absent),
     preview: <div className="space-y-1 text-xs not-empty:p-2">
       {items.length > 0 && <>
         <p className="text-muted-foreground">Sharing with {recipient}. Images are sent as smaller previews.</p>
@@ -97,10 +121,11 @@ export function useAttachments(draft: Draft, change: (next: Draft) => void, reci
           setError(""); change({ ...draft, attachments: items.filter((_, index) => index !== i) });
         }} />
       </>}
-      {match && (read ? <Button type="button" variant="outline" size="sm" disabled={inactive} onClick={() => void load(async () => [{
-        name: match[0].trim(), mime: "text/plain", data: await read(match[1]!, match[2] ? Number(match[2]) : undefined, match[3] ? Number(match[3]) : undefined),
-      }], true)}>Preview {match[0].trim()}</Button> : <p>Start the chat to check linked files before sending.</p>)}
-      {match && <Button type="button" size="sm" variant="ghost" disabled={inactive} onClick={() => change({ ...draft, literalReferences: true })}>Keep @ mentions as text</Button>}
+      {match && read && <Button type="button" variant="outline" size="sm" disabled={inactive} onClick={() => void load(async () => [{
+        name: match.raw, mime: "text/plain", data: await read(match.path, match.start, match.end),
+      }], match)}>Preview {match.raw}</Button>}
+      {!match && absent && <p role="status">{notFound(absent)}</p>}
+      {(match || absent) && <Button type="button" size="sm" variant="ghost" disabled={inactive} onClick={() => change(keepAsText(draft))}>Keep @ mentions as text</Button>}
       {video && <VideoFrames file={video} onAdd={finish} onCancel={() => finish([])} />}
       {choices && <div className="max-h-44 overflow-auto">
         <p>{skipped} {skipped === 1 ? "file" : "files"} left out (hidden, private, empty, too large, or over the 100-file limit).</p>

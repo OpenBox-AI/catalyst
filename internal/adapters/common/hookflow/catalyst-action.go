@@ -548,13 +548,16 @@ func EvaluateCatalystAction(ctx context.Context, logger *log.Logger, in PerCallI
 				checked.Breaks, reason = false, "The action changes only files that an earlier command left breaking this rule."
 			} else if checked.Err != nil {
 				verdict, reason = catalystDeny, "The CEL check could not evaluate the action."
-				if errors.Is(checked.Err, celcheck.ErrHistoryGap) || errors.Is(checked.Err, celcheck.ErrHistoryRunning) {
+				if slices.ContainsFunc([]error{celcheck.ErrHistoryGap, celcheck.ErrHistoryRunning, celcheck.ErrCostLimit}, func(e error) bool { return errors.Is(checked.Err, e) }) {
 					reason = "The CEL check could not evaluate the action: " + checked.Err.Error() + "."
 				} else if slices.Contains(late.publishOnly, rule.UID) {
 					reason += " It can check the changed files, but only before they are committed or pushed. Commit or push in a second command."
 				}
 			} else if checked.Breaks {
 				verdict, reason = catalystDeny, "This action breaks the rule."
+				if checked.OnlyFailed {
+					reason = "An earlier action that this rule asks for failed, so it does not count. Repair it and run it again until it succeeds."
+				}
 			}
 			// A warn rule's match never holds the action: it proceeds with a
 			// visible warning that names the rule, as a judged warn rule's

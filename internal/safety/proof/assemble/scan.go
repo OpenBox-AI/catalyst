@@ -61,6 +61,7 @@ type Call struct {
 	Command, CWD, Home, Tier, Deployment string
 	Segments                             []string
 	Confirmable, Offline                 bool
+	Elsewhere                            bool // A command that an MCP server can run on another computer.
 	ReviewEffects                        bool // A complete, unambiguous native shell call.
 	// Packs are the optional packs in use. Each finding of a pack belongs to
 	// the check of the same name.
@@ -349,7 +350,8 @@ func scanDepth(ctx context.Context, c Call, depth int) ([]decision.Finding, erro
 			return nil, err
 		}
 		if set.owner[r.ID] != "" {
-			structural[r.ID] = packRules[r.ID](parsed)
+			structural[r.ID] = packRules[r.ID](parsed) ||
+				r.ID == homeFolderRule && opts.Dialect != effects.DialectPowerShell && !c.Elsewhere && deletesHome(c.Command, commandFolder(c), c.Home)
 			if r.ID == loginKeyRule && !structural[r.ID] {
 				// The facts leave ~ unread in a command with several steps.
 				if twin, ok := facts.SSHFolderTwin(c.Command, input.ActiveHome); ok {

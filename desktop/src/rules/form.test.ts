@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { NEW_RULE_ACTION, compileInput, flip, historyLines, inputKey, parseCompiled, ruleActionHint, ruleActionLabel, ruleActionOf, setInput, unsupported, type ReplayHistory } from "./form";
+import { NEW_RULE_ACTION, compileInput, flip, historyLines, inputKey, parseCompiled, pathsOf, ruleActionHint, ruleActionLabel, ruleActionOf, setInput, unsupported, type ReplayHistory } from "./form";
 
 /** A replay as `rules compile --json` carries it, with the fields a case changes. */
 const replay = (over: Partial<ReplayHistory> = {}): ReplayHistory => ({
@@ -71,6 +71,11 @@ describe("rule form", () => {
       text: "Validate input",
       scope: { paths: ["src/api/**", "src/rpc/**"] },
     });
+    // Braces keep their commas, also after an edit that changes nothing.
+    const braced = ["src/**/*.{ts,tsx}", "docs/**"];
+    expect(pathsOf({ text: "x", paths: braced.join(", ") })).toEqual(braced);
+    expect(pathsOf({ text: "x", paths: "a.{js,ts}\n,, b/**}, c" })).toEqual(["a.{js,ts}", "b/**}", "c"]);
+    expect(pathsOf({ text: "x", paths: "a/*.{ts, tsx}, b.{ js,\n jsx\n}\nmy docs/*.md" })).toEqual(["a/*.{ts,tsx}", "b.{js,jsx}", "my docs/*.md"]);
     expect(compileInput({ text: "x", paths: "" }, [{ action: "Edit a.ts", expect: "allow" }])).toEqual({
       text: "x",
       feedback: [{ example: "Edit a.ts", expected: "allow" }],

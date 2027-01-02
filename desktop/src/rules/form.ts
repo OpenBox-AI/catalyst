@@ -133,11 +133,21 @@ function candidateOf(v: unknown): RecompileCandidate | undefined {
   return typeof c.id === "string" && typeof c.expected_revision === "string" && typeof c.rule?.text === "string" && typeof c.compiled === "object" ? c : undefined;
 }
 
+// A comma or line break inside braces belongs to the pattern (*.{ts,tsx}).
 export function pathsOf(d: Draft): string[] {
-  return d.paths
-    .split(/[\n,]/)
-    .map((p) => p.trim())
-    .filter((p) => p !== "");
+  const paths = [""];
+  let depth = 0;
+  for (const c of d.paths) {
+    if (depth === 0 && (c === "," || c === "\n")) {
+      paths.push("");
+      continue;
+    }
+    if (c === "{") depth++;
+    else if (c === "}") depth = Math.max(0, depth - 1);
+    paths[paths.length - 1] += c;
+  }
+  // White space beside a comma or brace is none of the file name: {ts, tsx}.
+  return paths.map((p) => p.replace(/\{\s+/g, "{").replace(/\s+\}/g, "}").replace(/\s*[,\n]\s*/g, ",").trim()).filter((p) => p !== "");
 }
 
 function ruleOf(d: Draft): Record<string, unknown> {

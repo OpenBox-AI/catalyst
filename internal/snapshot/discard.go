@@ -68,7 +68,7 @@ func discardKind(c shellcmd.Call) (string, bool) {
 			return "dangerous_commands/git-reset-hard", true
 		}
 	case "clean":
-		if c.Flags["force"] {
+		if c.Flags["force"] && !c.Flags["dry-run"] {
 			return "dangerous_commands/git-clean-force", true
 		}
 	case "checkout":
@@ -133,6 +133,204 @@ type DiscardTarget struct {
 	// Dir is the directory the command runs in; the work tree is the one that
 	// contains it.
 	Dir string
+	// Ignored are the ignored files the command deletes too (git clean -x).
+	Ignored *IgnoredFiles
+}
+
+// Discards is what a shell command throws away, as far as a backup goes.
+type Discards struct {
+	Targets []DiscardTarget
+	// Exact reports that what the discards leave can be told before the command
+	// runs: nothing ahead of them can move HEAD, the index or the settings.
+	Exact bool
+	// Missed says why a discard, or a part of one, gets no backup.
+	Missed []string
+}
+
+// FindDiscards lists the work trees in which a shell command discards work, for
+// a backup before it runs. Whatever else the command does, a backup of the
+// files as they are is worth having, so it leaves out only a discard whose work
+// tree the command does not show and work that no backup of it holds. It
+// decides what is saved and never whether the command may run or can be undone:
+// that is DiscardTargets.
+func FindDiscards(in check.Input) (d Discards) {
+	if in.Kind != check.KindShell {
+		return d
+	}
+	cmd, found := shellcmd.FromToolInput(in.Input)
+	if !found {
+		return d
+	}
+	p := shellcmd.Parse(cmd, in.Cwd, in.Home)
+	miss := func(why string) {
+		if !slices.Contains(d.Missed, why) {
+			d.Missed = append(d.Missed, why)
+		}
+	}
+	d.Exact = p.Flat && len(p.Assigned) == 0 && len(p.Homes) == 0 && !p.HomeEdits && !p.UnreadAssign
+	settled := true // every call so far is a readable discard or inert
+	moved := ""     // why the work tree is not the one the folder says
+	if gitEnvAssigned.MatchString(cmd) {
+		moved = "git_variable_set"
+	}
+	popped := false
+	for i, c := range p.Calls {
+		kind, discards := "", false
+		if c.Name == "git" {
+			kind, discards = discardKind(c)
+		}
+		if !discards {
+			settled = settled && inertCall(c)
+			if moved == "" {
+				moved = movesGit(c)
+			}
+			popped = popped || c.Name == "git" && len(c.Operands) > 1 && c.Operands[0] == "stash" && (c.Operands[1] == "pop" || c.Operands[1] == "apply")
+			continue
+		}
+		switch {
+		case kind == "dangerous_commands/git-stash-drop":
+			miss("stash")
+			continue
+		case kind == "dangerous_commands/git-worktree-remove-force":
+			miss("other_work_tree")
+			continue
+		case c.Operands[0] == "checkout-index" && slices.ContainsFunc(c.Argv, func(a string) bool { return strings.HasPrefix(a, "--prefix") }):
+			continue // writes the files somewhere else and discards nothing here
+		case moved != "":
+			miss(moved)
+			continue
+		case redirectsGit(c):
+			miss("other_work_tree")
+			continue
+		case c.Cwd == "" || c.Reorders && slices.ContainsFunc(p.Calls[i+1:], changesFolder):
+			miss("folder_unknown")
+			continue
+		case c.Flags["recurse-submodules"]:
+			miss("submodule_recurse")
+			continue
+		}
+		if kind == "dangerous_commands/git-checkout-discard" && check.Scratch(c.Cwd, in.Cwd) {
+			if throwawayTree(in, c, p.Calls[:i]) {
+				continue
+			}
+			if !gitStaysInTree(c.Cwd, in.Cwd) {
+				miss("other_work_tree")
+				continue
+			}
+		}
+		if popped {
+			miss("stash") // what it brings back is not there yet
+		}
+		d.Exact = d.Exact && settled && quietCall(c, discardWrappers) && !snapshotCannotHoldTree(c)
+		t := DiscardTarget{Rule: kind, Dir: c.Cwd}
+		if kind == "dangerous_commands/git-clean-force" {
+			if c.Flags["x"] || c.Flags["X"] {
+				t.Ignored = &IgnoredFiles{Dir: c.Cwd, Paths: cleanPaths(c), FilesOnly: !c.Flags["d"] && len(c.Operands) == 1}
+				if c.Flags["x"] { // with -X the patterns add files
+					t.Ignored.Except = cleanKeeps(c)
+				}
+			}
+			if forceCount(c) >= 2 {
+				miss("nested_repositories")
+			}
+		}
+		d.Targets = append(d.Targets, t)
+	}
+	if reflogDropped(p.Calls) && len(d.Targets) > 0 {
+		// The command also drops the history that the backup reads files from.
+		d.Targets = nil
+		miss("history_removed")
+	}
+	return d
+}
+
+// changesFolder is a call that changes the folder of the calls after it.
+func changesFolder(c shellcmd.Call) bool {
+	return c.Name == "cd" || c.Name == "pushd" || c.Name == "popd"
+}
+
+// gitSettingsFile names a file that tells Git where a work tree is.
+var gitSettingsFile = regexp.MustCompile(`(?i)(?:^|[/\\])(?:\.git[/\\](?:config(?:\.worktree)?|commondir|gitdir)|\.git|\.gitconfig)$`)
+
+// treeSettings are the Git settings that change which files a command reaches.
+var treeSettings = regexp.MustCompile(`(?i)^(?:core\.(?:worktree|bare)|submodule\.recurse|include(?:if)?\.|alias\.)`)
+
+// movesGit says why a call ahead of a discard may have Git work in another tree
+// than the folder shows, or "".
+func movesGit(c shellcmd.Call) string {
+	const changed = "git_settings_changed"
+	if c.Name == "git" && len(c.Operands) > 0 && c.Operands[0] == "config" && !gitConfigReads(c) {
+		for _, a := range c.Argv[1:] {
+			if treeSettings.MatchString(a) {
+				return changed
+			}
+		}
+	}
+	for _, r := range c.Redirects {
+		if r.Output() && gitSettingsFile.MatchString(r.Target) {
+			return changed
+		}
+	}
+	for _, e := range shellcmd.CallEffect(c).Changes {
+		if gitSettingsFile.MatchString(e.Path) {
+			return changed
+		}
+	}
+	return ""
+}
+
+// redirectsGit reports a git call whose own options name another work tree or
+// repository, or a setting that does.
+func redirectsGit(c shellcmd.Call) bool {
+	for f := range c.Flags {
+		switch g, ok := strings.CutPrefix(f, "git:"); {
+		case !ok, g == "C", g == "no-pager", g == "p", g == "paginate", g == "no-optional-locks":
+		case g == "c":
+			for _, v := range c.FlagArgs[f] {
+				if treeSettings.MatchString(v) {
+					return true
+				}
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// cleanPaths are the pathspecs of a git clean, empty when it reaches its whole
+// folder or they cannot be read.
+func cleanPaths(c shellcmd.Call) []string {
+	for i, op := range c.Operands[1:] {
+		if !c.OperandLiteral(i+1) || strings.HasPrefix(op, "~") {
+			return nil
+		}
+	}
+	return c.Operands[1:]
+}
+
+// cleanKeeps are the patterns that a git clean keeps with -e; none when the
+// shell expands one, which can turn it into paths to delete, or xargs fills in.
+func cleanKeeps(c shellcmd.Call) (patterns []string) {
+	if slices.Contains(c.Wrappers, "xargs") {
+		return nil
+	}
+	for _, flag := range []string{"e", "exclude"} {
+		for i, value := range c.FlagArgs[flag] {
+			if _, glob := c.FlagArgGlob(flag, i); glob || !c.FlagArgLiteral(flag, i) {
+				return nil
+			}
+			patterns = append(patterns, value)
+		}
+	}
+	return patterns
+}
+
+// reflogDropped reports a command that removes the record of old commits.
+func reflogDropped(calls []shellcmd.Call) bool {
+	return slices.ContainsFunc(calls, func(c shellcmd.Call) bool {
+		return c.Name == "git" && len(c.Operands) > 1 && c.Operands[0] == "reflog" && (c.Operands[1] == "expire" || c.Operands[1] == "delete")
+	})
 }
 
 // DiscardTargets lists the work trees a shell call's git commands discard
@@ -200,8 +398,9 @@ var discardWrappers = []string{"time", "command", "timeout", "nice"}
 // inertPrograms are the programs that may share a command with a covered
 // discard. Each only prints (or, for cd, changes the directory the calls after
 // it run in, which the parse follows); none writes a file, sets a variable or
-// runs another program. The list is deliberately short: a program not on it
-// means the discard is asked about, as it was before snapshots, because the
+// runs another program. The list is deliberately short: with a program not on it
+// the work is still saved (FindDiscards), but the command does not count as one
+// that the snapshot undoes, because the
 // snapshot is taken before the command runs and anything that can change where
 // git looks or what it reads (a config file, HOME, XDG_CONFIG_HOME, a GIT_
 // variable, the directory by pushd or popd, a sourced file, set -a, an
@@ -332,6 +531,15 @@ var gitEnvAssigned = regexp.MustCompile(`(?:^|[\s;&|(])GIT_[A-Za-z0-9_]+\s*=`)
 // files), a doubled -f (nested repositories), and --recurse-submodules
 // (submodule trees), checkout-index --prefix (files written elsewhere).
 func snapshotCannotHold(c shellcmd.Call) bool {
+	if len(c.Operands) > 0 && c.Operands[0] == "clean" && (c.Flags["x"] || c.Flags["X"] || forceCount(c) >= 2) {
+		return true
+	}
+	return snapshotCannotHoldTree(c)
+}
+
+// snapshotCannotHoldTree is the part of snapshotCannotHold that is about the
+// work tree and not about the files in it.
+func snapshotCannotHoldTree(c shellcmd.Call) bool {
 	for flag := range c.Flags {
 		if strings.HasPrefix(flag, "git:") && flag != "git:C" {
 			return true
@@ -347,11 +555,6 @@ func snapshotCannotHold(c shellcmd.Call) bool {
 	}
 	if len(c.Operands) > 0 && c.Operands[0] == "checkout-index" && slices.ContainsFunc(c.Argv, func(a string) bool { return strings.HasPrefix(a, "--prefix") }) {
 		return true // writes the index's files under another directory
-	}
-	if len(c.Operands) > 0 && c.Operands[0] == "clean" {
-		if c.Flags["x"] || c.Flags["X"] || forceCount(c) >= 2 {
-			return true
-		}
 	}
 	return false
 }

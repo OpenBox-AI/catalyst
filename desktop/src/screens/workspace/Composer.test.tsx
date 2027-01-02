@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import Composer, { submission, type Draft } from "./Composer";
 import { edit, tokens, type Catalog } from "./command-picker";
@@ -139,15 +139,17 @@ it("accepts dropped text as a standalone attachment and refuses a command combin
 it("keeps a project reference local until the exact selected lines have been reviewed", async () => {
   const read = vi.fn().mockResolvedValue("selected");
   const send = vi.fn();
+  const check = vi.fn().mockResolvedValue({ kind: "files", present: [true] });
   function Harness() {
     const [draft, change] = useState<Draft>({ text: "Check @src/main.rs:3-5" });
-    return <Composer provider="muse" draft={draft} onChange={change} onSend={() => send(draft)} readContext={read} />;
+    return <Composer provider="muse" draft={draft} onChange={change} onSend={() => send(draft)} readContext={read} checkFiles={check} />;
   }
   render(<Harness />);
   const button = screen.getByRole("button", { name: "Send" });
+  const preview = await screen.findByRole("button", { name: /Preview @src/ });
   fireEvent.click(button);
   expect(send).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: /Preview @src/ }));
+  fireEvent.click(preview);
   fireEvent.click(await screen.findByRole("button", { name: "@src/main.rs:3-5" }));
   await screen.findByText("selected");
   expect(read).toHaveBeenCalledWith("src/main.rs", 3, 5);
@@ -155,6 +157,39 @@ it("keeps a project reference local until the exact selected lines have been rev
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: "Check", attachments: [
     { name: "@src/main.rs:3-5", mime: "text/plain", data: "selected" },
   ] }));
+});
+
+it("sends words that name no project file, and remembers a choice until the mention changes", async () => {
+  const send = vi.fn();
+  const check = vi.fn(async (paths: string[]) => ({ kind: "files" as const, present: paths.map(path => path === "README.md") }));
+  function Harness() {
+    const [draft, change] = useState<Draft>({ text: "" });
+    return <Composer provider="codex" draft={draft} onChange={change} onSend={() => send(draft)} readContext={vi.fn()} checkFiles={check} />;
+  }
+  render(<Harness />);
+  const area = screen.getByRole<HTMLTextAreaElement>("textbox");
+  const type = (value: string) => fireEvent.change(area, { target: { value } });
+  const keep = () => screen.queryByRole("button", { name: "Keep @ mentions as text" });
+  type("Update @types/node, then @Injectable().");
+  await waitFor(() => expect(check).toHaveBeenCalledWith(["types/node", "Injectable()"]));
+  await Promise.resolve();
+  expect(keep()).toBeNull();
+  fireEvent.keyDown(area, { key: "Enter" });
+  expect(send).toHaveBeenCalledOnce();
+
+  type("Check @README.md.");
+  fireEvent.click(await screen.findByRole("button", { name: "Keep @ mentions as text" }));
+  type("Please check @README.md. Then @types/node");
+  await waitFor(() => expect(check).toHaveBeenLastCalledWith(["types/node"]));
+  expect(keep()).toBeNull();
+  type("Please check @README.md:1-2");
+  await screen.findByRole("button", { name: "Preview @README.md:1-2" });
+  type("Please check @READ.md:1-2");
+  await screen.findByText(/READ.md wasn’t found in this project/);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(true);
+  fireEvent.click(keep()!);
+  fireEvent.keyDown(area, { key: "Enter" });
+  expect(send).toHaveBeenCalledTimes(2);
 });
 
 it("starts a command from the / commands button in an empty message", () => {

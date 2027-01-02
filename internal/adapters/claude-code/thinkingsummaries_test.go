@@ -143,7 +143,7 @@ func TestWriteThinkingSummariesIsByteIdempotent(t *testing.T) {
 	}
 
 	// Force the mtime backwards so a real second write (even one producing
-	// identical bytes) is detectable: writeFileAtomic renames unconditionally,
+	// identical bytes) is detectable: the writer renames unconditionally,
 	// which would otherwise move mtime forward and hide a real second write.
 	older := firstInfo.ModTime().Add(-time.Hour)
 	if err := os.Chtimes(settingsPath, older, older); err != nil {

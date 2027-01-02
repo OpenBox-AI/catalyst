@@ -154,6 +154,23 @@ func (i Installer) Install(ref CredentialRef) error {
 	return nil
 }
 
+// PointUserHooks makes OpenBox's handlers in Muse's own settings file run
+// engine. It adds the ones that are missing and leaves all else in the file.
+func PointUserHooks(engine string) error {
+	i := Installer{EngineBinary: engine}
+	plan, err := i.prepareSettings()
+	if err != nil {
+		return err
+	}
+	return i.commitSettings(plan)
+}
+
+// UserHooksAt reports whether doc, Muse's own settings, holds every OpenBox
+// handler and each runs engine.
+func UserHooksAt(doc []byte, engine string) bool {
+	return verifyHooksDoc(doc, engine, BakedHome(), false) == nil
+}
+
 // museManagedLane reports whether Muse has an admin-owned hooks lane on this
 // system; a seam so a test on macOS can take the Windows path.
 var museManagedLane = func() bool { return devconfig.ManagedHooksFileHere(string(providerspi.Muse)).HasLane() }
@@ -217,20 +234,14 @@ type settingsPlan struct {
 
 func (i Installer) prepareSettings() (*settingsPlan, error) {
 	path := i.settingsPath()
-	// A dotfiles manager often makes settings.json a symlink; renaming over the
-	// link would replace it with a regular file, so write through it.
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved
 	}
 
 	before, err := os.ReadFile(path)
 	existed := err == nil
-	perm := os.FileMode(0o600)
 	switch {
 	case err == nil:
-		if info, statErr := os.Stat(path); statErr == nil {
-			perm = info.Mode().Perm()
-		}
 		if _, vErr := ValidateSettings(before); vErr != nil {
 			return nil, fmt.Errorf("muse install: refusing to modify %s: %w; Muse drops every hook in a file it cannot read, so fix or remove it and run init again. Nothing was written", path, vErr)
 		}
@@ -248,18 +259,15 @@ func (i Installer) prepareSettings() (*settingsPlan, error) {
 	if err := i.verify(out, home); err != nil {
 		return nil, fmt.Errorf("muse install: refusing to write %s: %w", path, err)
 	}
-	return &settingsPlan{path: path, before: before, out: out, existed: existed, perm: perm, home: home}, nil
+	return &settingsPlan{path: path, before: before, out: out, existed: existed, home: home}, nil
 }
 
 func (i Installer) commitSettings(p *settingsPlan) error {
-	path, before, out, existed, perm, home := p.path, p.before, p.out, p.existed, p.perm, p.home
+	path, before, out, existed, home := p.path, p.before, p.out, p.existed, p.home
 	if existed && bytes.Equal(out, before) {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("muse install: settings dir: %w", err)
-	}
-	if err := hookflow.AtomicWriteFile(path, out, perm); err != nil {
+	if err := hookflow.WriteUserFile(i.settingsPath(), out); err != nil {
 		return fmt.Errorf("muse install: commit %s: %w", path, err)
 	}
 	// Re-read what landed on disk under the same rules: a short or altered write
@@ -269,19 +277,10 @@ func (i Installer) commitSettings(p *settingsPlan) error {
 		rerr = i.verify(written, home)
 	}
 	if rerr != nil {
-		i.restore(path, before, existed, perm)
+		restoreSettingsFile(i.settingsPath(), before, existed)
 		return fmt.Errorf("muse install: %s did not read back as a valid install (%w); the previous file was restored", path, rerr)
 	}
 	return nil
-}
-
-// restore puts the previous settings back, or removes the file this run made.
-func (i Installer) restore(path string, before []byte, existed bool, perm os.FileMode) {
-	if !existed {
-		_ = os.Remove(path)
-		return
-	}
-	_ = hookflow.AtomicWriteFile(path, before, perm)
 }
 
 // verify is the post-merge check: the document reads under Muse's rules, and

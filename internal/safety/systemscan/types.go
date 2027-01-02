@@ -59,7 +59,12 @@ type ArtifactDescriptor struct {
 	Path, Scope, Label string
 	Kind               ArtifactKind
 	SkillRoot          bool
-	Evidence           bool
+	// Folder makes Path a folder: every file in it and its folders with this extension is read.
+	Folder string
+	// Text marks a document that Parse also reads settings from: it is read like an instruction
+	// file, with its size limit and without following a link.
+	Text     bool
+	Evidence bool
 	// Shared marks another agent's own location, which this one reads as well: it
 	// says nothing about whether this agent is installed, and is read only when it is.
 	Shared   bool

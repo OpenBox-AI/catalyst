@@ -2,6 +2,7 @@ package setuptransaction
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -302,7 +303,7 @@ func TestRollbackRetainsProviderLocatorAndLaneUntilRoutingCanBeRestored(t *testi
 func TestHookArrayRemovedEntryWithAmbiguousReplacementIsNotDuplicated(t *testing.T) {
 	before := []any{map[string]any{"command": "old-hook"}}
 	current := []any{map[string]any{"command": "edited-hook"}}
-	got, conflict := restoreArray(before, []any{}, current)
+	got, _, _, conflict := restoreArray(before, []any{}, current)
 	if !conflict || len(got) != 1 {
 		t.Fatal("ambiguous edit was restored twice", got, conflict)
 	}
@@ -471,5 +472,140 @@ func TestStagedFileCleanupCanRaceWithWatchdog(t *testing.T) {
 	write(t, filepath.Join(path, "unrelated"), "keep")
 	if err := removeStagedFile(path); err == nil {
 		t.Fatal("cleanup hid a real removal error")
+	}
+}
+
+func TestRollbackFollowsTheUsersLinkOnlyToTheSameFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need a privilege on Windows")
+	}
+	home, dir := attempt(t)
+	t.Setenv(Env, dir)
+	// A temporary folder can itself be behind a link (macOS).
+	home, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, mine, other := filepath.Join(home, "settings.json"), filepath.Join(home, "dotfiles", "a.json"), filepath.Join(home, "other.json")
+	write(t, mine, "before")
+	write(t, other, "after")
+	if err := os.Symlink(mine, link); err != nil {
+		t.Fatal(err)
+	}
+	target, mode, err := PrepareUserWrite(link, []byte("after"))
+	if err != nil || target != mine || mode != 0600 {
+		t.Fatalf("target %q mode %v, %v", target, mode, err)
+	}
+	write(t, mine, "after")
+	point := func(to string) {
+		t.Helper()
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(to, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, to := range []string{other, filepath.Join(home, "missing")} {
+		point(to)
+		var refused *RecoveryError
+		if err := Rollback(dir); !errors.As(err, &refused) || refused.Path != link || refused.Reason != Moved {
+			t.Fatalf("a link to %s: %v", to, err)
+		}
+		if read(t, other) != "after" || read(t, mine) != "after" {
+			t.Fatal("recovery wrote through a link that had moved")
+		}
+	}
+	point(mine)
+	if err := Rollback(dir); err != nil || read(t, mine) != "before" {
+		t.Fatalf("the link is back: %v", err)
+	}
+	if got, err := os.Readlink(link); err != nil || got != mine {
+		t.Fatal("recovery replaced the link", err)
+	}
+}
+
+func TestRecordStillRefusesLinksForCatalystsOwnFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need a privilege on Windows")
+	}
+	home, dir := attempt(t)
+	link := filepath.Join(home, "state.json")
+	write(t, filepath.Join(home, "elsewhere.json"), "x")
+	if err := os.Symlink(filepath.Join(home, "elsewhere.json"), link); err != nil {
+		t.Fatal(err)
+	}
+	if err := Record(dir, link, []byte("y"), 0600, false); err == nil {
+		t.Fatal("recorded a write through a link")
+	}
+}
+
+func TestMergeSettingsKeepsTheUsersText(t *testing.T) {
+	for _, tc := range []struct{ name, before, after, current, want string }{
+		{"restores a value in place", `{"z":1,"env":{"A":"x"},"a":2}`, `{"z":1,"env":{"A":"y"},"a":2}`,
+			"{\n\t\"z\": 1.50,\n\t\"env\": { \"A\" : \"y\", \"B\": 1e2 },\n\t\"a\": \"<b> && c\"\n}", "{\n\t\"z\": 1.50,\n\t\"env\": { \"A\" : \"x\", \"B\": 1e2 },\n\t\"a\": \"<b> && c\"\n}"},
+		{"adds a line like its neighbours", `{"a":1,"k":{"x":1}}`, `{"a":1}`, "{\n    \"a\": 2\n}\n", "{\n    \"a\": 2,\n    \"k\": {\"x\":1}\n}\n"},
+		{"goes back where it was", `{"a":1,"k":1,"b":2}`, `{"a":1,"b":2}`, "{\n  \"a\": 1,\n  \"b\": 3\n}", "{\n  \"a\": 1,\n  \"k\": 1,\n  \"b\": 3\n}"},
+		{"goes back first", `{"k":1,"b":2}`, `{"b":2}`, "{\n  \"b\": 3\n}", "{\n  \"k\": 1,\n  \"b\": 3\n}"},
+		{"fills an empty object", `{"k":1}`, `{}`, "{ }\n", "{\"k\": 1}\n"},
+		{"fills a missing file", `{"k":1}`, `{"b":1}`, "", "{\"k\": 1}\n"},
+		{"takes the first member out", `{}`, `{"k":[1,2]}`, "{\n  \"k\": [1,2],\n  \"b\": 3\n}", "{\n  \"b\": 3\n}"},
+		{"takes the last member out", `{}`, `{"k":1}`, "{\n  \"b\": 3,\n  \"k\": 1\n}", "{\n  \"b\": 3\n}"},
+		{"takes the only member out", `{}`, `{"k":1}`, `{"k": 1 }`, `{}`},
+		{"keys with path characters", `{"a.b*?|#@\\c":{"é\"":1}}`, `{"a.b*?|#@\\c":{"é\"":2}}`, `{"a":{"b":9}, "a.b*?|#@\\c" : {"é\"":2}, "n":1}`, `{"a":{"b":9}, "a.b*?|#@\\c" : {"é\"":1}, "n":1}`},
+		{"elements of a list", `{"l":[{"old":1},"both"]}`, `{"l":["both",{"ours":1},{"ours":2}]}`,
+			`{"l":["both", {"ours":1}, {"ours":2}, "new"]}`, `{"l":["both", "new", {"old":1}]}`},
+		// The agents read the last one.
+		{"a setting named twice", `{"k":1}`, `{"k":2}`, `{"k":9,"k":2}`, `{"k":9,"k":1}`},
+		{"a block named twice", `{"env":{"A":1}}`, `{"env":{"A":2}}`, `{"env":{"A":2},"env":{"B":3,"A":2}}`, `{"env":{"A":2},"env":{"B":3,"A":1}}`},
+		{"takes both out", `{}`, `{"k":2}`, `{"k":9,"b":1,"k":2}`, `{"b":1}`},
+		{"a large number", `{"n":12345678901234567891,"m":1}`, `{"m":1}`, `{"m":98765432109876543210}`, `{"n": 12345678901234567891, "m":98765432109876543210}`},
+	} {
+		got, conflicts, ok := MergeSettings([]byte(tc.before), []byte(tc.after), []byte(tc.current), nil)
+		if !ok || len(conflicts) != 0 || string(got) != tc.want {
+			t.Errorf("%s: %q (%v %v), want %q", tc.name, got, conflicts, ok, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		before, after, current string
+		want                   Conflict
+	}{
+		{`{"env":{"A":1}}`, `{}`, `{"env":{"A":2}}`, Conflict{"env.A", true}},
+		{`{"env":{"A":1}}`, `{"env":{"A":0}}`, `{"env":{"A":2}}`, Conflict{"env.A", false}},
+		{`{}`, `{"k":1}`, `{"k":2}`, Conflict{"k", true}},
+	} {
+		got, conflicts, ok := MergeSettings([]byte(tc.before), []byte(tc.after), []byte(tc.current), nil)
+		if !ok || len(conflicts) != 1 || conflicts[0] != tc.want || string(got) != tc.current {
+			t.Errorf("%s: %s %v %v", tc.current, got, conflicts, ok)
+		}
+	}
+}
+
+func TestRollbackKeepsPermissionsTheUserTightened(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no such permissions")
+	}
+	for name, changed := range map[string]string{"edited": `{"a":2,"b":1}`, "put back": `{"a":1}`} {
+		t.Run(name, func(t *testing.T) {
+			home, dir := attempt(t)
+			p := filepath.Join(home, "settings.json")
+			write(t, p, `{"a":1}`)
+			if err := os.Chmod(p, 0644); err != nil {
+				t.Fatal(err)
+			}
+			if err := Record(dir, p, []byte(`{"a":2}`), 0644, false); err != nil {
+				t.Fatal(err)
+			}
+			write(t, p, changed)
+			if err := os.Chmod(p, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := Rollback(dir); err != nil {
+				t.Fatal(err)
+			}
+			if info, err := os.Stat(p); err != nil || info.Mode().Perm() != 0600 {
+				t.Fatalf("mode %v, %v", info.Mode(), err)
+			}
+		})
 	}
 }

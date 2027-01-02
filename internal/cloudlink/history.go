@@ -20,7 +20,7 @@ const maxBacklog = 7 * 24 * time.Hour
 // crash between the two can repeat that batch but never loses it.
 func (s Store) history(ctx context.Context, traceDir string, capture bool, r HistoryRequest) (int64, error) {
 	if !idPattern.MatchString(r.Machine) || !filePattern.MatchString(r.File) || r.Offset < 0 ||
-		(r.Repo != "" && !repoPattern.MatchString(r.Repo)) || (r.Data != "" && !strings.HasSuffix(r.Data, "\n")) {
+		(r.Repo != "" && !validRepo(r.Repo)) || (r.Data != "" && !strings.HasSuffix(r.Data, "\n")) {
 		return 0, errInvalid
 	}
 	key := r.Machine + "/" + r.File

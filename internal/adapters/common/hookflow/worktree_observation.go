@@ -32,7 +32,6 @@ import (
 
 const (
 	worktreeDigestVersion = 2 // Version one normalized whitespace before hashing.
-	observationDeadline   = 750 * time.Millisecond
 	observationTTL        = time.Hour
 	observationClose      = 50 * time.Millisecond
 	maxObservedPaths      = 16_000
@@ -43,6 +42,15 @@ const (
 	maxWorktreeRegistry   = 12 << 20
 	maxWorktreeCalls      = 64
 )
+
+var observationDeadline = 750 * time.Millisecond
+
+// UseObservationDeadlineForTest keeps a slow machine from deciding a test.
+func UseObservationDeadlineForTest(d time.Duration) (restore func()) {
+	old := observationDeadline
+	observationDeadline = d
+	return func() { observationDeadline = old }
+}
 
 // WorktreeTool identifies a native invocation. Capture permits retained,
 // redacted text; pairing and path evidence need no captured tool bodies.
@@ -930,6 +938,8 @@ type WorktreeEffect struct {
 	independentJudgement bool
 	evaluated            bool
 	sets                 []windowRuleSet
+	root                 string                      // The checkout, also without a window.
+	owed                 []constraints.LateRuleCheck // As they were before this result.
 	Window               *WindowEffect
 	Additional           []WorktreeEffect
 	Changes              []constraints.FileChange
@@ -1024,6 +1034,7 @@ func FinishWorktreeObservation(ctx context.Context, t WorktreeTool, refused bool
 			effect = WorktreeEffect{Outcome: "unavailable", Reason: "missing_baseline"}
 		}
 		if effect.Outcome != "" {
+			effect.root = root
 			// Keep the structural receipt before processing another checkout or
 			// evaluating rules for a window that expired alongside this one.
 			emitWorktreeMembers(TraceActivityFrom(ctx), effect)

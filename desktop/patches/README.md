@@ -2,7 +2,8 @@
 
 The three plugin releases pinned by [Desktop](../src-tauri/Cargo.toml) require
 `zbus` 5. [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html)
-requires 6.9.0 or later. Cargo resolves target-specific dependencies into the
+requires 6.9.0 or later. Since RUSTSEC-2026-0752, the minimum is 6.12.0, which
+the Desktop lock holds. Cargo resolves target-specific dependencies into the
 shared lockfile even on macOS and Windows. These local patches move the Linux
 and BSD callers to the async API and keep one patched version across the
 plugins and `notify-rust`. Desktop's capabilities and plugin registration stay

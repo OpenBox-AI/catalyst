@@ -1,6 +1,7 @@
 package celcheck
 
 import (
+	"strings"
 	"sync"
 	"testing"
 
@@ -72,6 +73,54 @@ func BenchmarkWarmEval(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		if r := chk.Eval(c); r.Err != nil {
 			b.Fatal(r.Err)
+		}
+	}
+}
+
+// A long command line after a long history of chained commands.
+func BenchmarkCommandLineAndHistory(b *testing.B) {
+	root := b.TempDir()
+	var h []checkinput.Call
+	for range checkinput.MaxHistory {
+		h = append(h, checkinput.Call{Tool: "Bash", Kind: "command", Target: `cd app && NODE_ENV=test npm --prefix web run build 2>&1 | tail -n 20 && git add -A`})
+	}
+	c := call(b, root, "Bash", strings.Repeat("cd app && npm test; ", 20)+"git commit -m x", nil, checkinput.Session{History: h})
+	chk := mustCompile(b, `command_matches("^git commit") && !session.history.exists(h, h.kind == "command" && h.target.startsWith("go test"))`)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if r := chk.Eval(c); r.Err != nil || !r.Breaks {
+			b.Fatal(r)
+		}
+	}
+}
+
+// As much history as is read, in one evaluation of a hook.
+func BenchmarkLongestHistory(b *testing.B) {
+	var h []checkinput.Call
+	for range checkinput.MaxHistory {
+		h = append(h, checkinput.Call{Tool: "Bash", Kind: "command", Target: strings.Repeat("npm --prefix a test && ", 27) + "ls"})
+	}
+	c := call(b, b.TempDir(), "Bash", "git commit -m x", nil, checkinput.Session{History: h})
+	chk := mustCompile(b, `command_matches("^git commit") && !session.history.exists(h, h.kind == "command" && h.target.matches("^go test"))`)
+	for i := 0; i < b.N; i++ {
+		chk.Eval(c)
+	}
+}
+
+// A line whose every command is judged against a long history stops at a limit.
+func BenchmarkManyCommandsOverHistory(b *testing.B) {
+	root := b.TempDir()
+	var h []checkinput.Call
+	for range checkinput.MaxHistory {
+		h = append(h, checkinput.Call{Tool: "Bash", Kind: "command", Target: `cd app && npm --prefix web run build && git add -A`})
+	}
+	line := strings.Repeat("go vet ./...; ", 5000) + strings.Repeat("f() { git commit -m x; }; ", 50)
+	c := call(b, root, "Bash", line, nil, checkinput.Session{History: h})
+	chk := mustCompile(b, `command_matches("^git commit") && session.history.exists(h, h.kind == "command" && h.target.startsWith("go test"))`)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if r := chk.Eval(c); r.Breaks || r.Err != nil {
+			b.Fatal("an earlier call was found that is not there")
 		}
 	}
 }

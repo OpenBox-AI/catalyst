@@ -160,6 +160,31 @@ func activateSettings(homeDir, settingsPath string, lane Lane, desired map[strin
 	return applied, nil
 }
 
+// StopTelemetryContent turns off the content keys that an earlier setup of the
+// telemetry lane wrote, and leaves its other keys as they are. It reports
+// whether it changed anything.
+func StopTelemetryContent(homeDir, settingsPath string) (bool, error) {
+	record, err := loadRecord(homeDir)
+	if err != nil {
+		return false, err
+	}
+	entry := record.Lanes[LaneTelemetry]
+	if entry == nil || len(entry.Managed) == 0 {
+		return false, nil
+	}
+	desired, sends := copyOf(entry.Managed), false
+	current := CurrentEnv(settingsPath)
+	for _, key := range TelemetryContentKeys {
+		sends = sends || current[key] == "1"
+		desired[key] = "0"
+	}
+	if !sends {
+		return false, nil
+	}
+	_, err = Activate(homeDir, settingsPath, LaneTelemetry, desired)
+	return err == nil, err
+}
+
 // Deactivate puts lane's keys back and forgets the lane. It exists because
 // without it a machine whose managed value drifted could never complete a
 // removal at all; and removal must not require the thing being removed to
@@ -451,10 +476,7 @@ func indentIfNew(raw, before []byte) []byte {
 }
 
 func writeSettings(path string, raw []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("activation: creating %s: %w", filepath.Dir(path), err)
-	}
-	if err := atomicfile.Write(path, raw, 0o644); err != nil {
+	if err := atomicfile.WriteUserFile(path, raw); err != nil {
 		return fmt.Errorf("activation: writing %s: %w", path, err)
 	}
 	return nil

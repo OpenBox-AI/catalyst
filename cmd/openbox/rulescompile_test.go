@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -307,6 +308,42 @@ func TestRulesCompileRefusesBadInput(t *testing.T) {
 		if _, code, _ := runRulesJSON(t, in, "compile", "--json"); code == exitOK {
 			t.Errorf("compile accepted %q", in)
 		}
+	}
+}
+
+// Half a brace matches no file the developer means, so neither verb takes it.
+func TestRulesRefuseHalfABrace(t *testing.T) {
+	root, _ := rulesFixture(t)
+	for _, path := range []string{"src/**/*.{ts", "tsx}"} {
+		in := `{"text": "Don't change example-backend", "scope": {"paths": ["docs/**", "` + path + `"]}}`
+		for _, args := range [][]string{{"set", "--json"}, {"set", "--json", "--dry-run"}, {"compile", "--json"}} {
+			if _, code, errs := runRulesJSON(t, in, args...); code == exitOK || !strings.Contains(errs, path) {
+				t.Errorf("%v %q = %d %s", args, path, code, errs)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, ".openbox", "constraints.yaml")); !os.IsNotExist(err) {
+		t.Error("a refused rule was written")
+	}
+	v, code, errs := runRulesJSON(t, `{"text": "Don't change example-backend", "scope": {"paths": ["src/**/*.{ts,tsx}"]}}`, "set", "--json", "--dry-run")
+	if code != exitOK || !strings.Contains(v["rule_file"].(string), "src/**/*.{ts,tsx}") {
+		t.Errorf("a whole group = %v %d %s", v, code, errs)
+	}
+	// A rule that an earlier version split at the comma can still be switched off.
+	file := filepath.Join(root, ".openbox", "constraints.yaml")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("version: 2\nrules:\n  - id: a\n    text: Don't change example-backend\n    scope:\n      paths: [\"src/*.{ts\", \"tsx}\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for paths, want := range map[string]int{`"src/*.{ts", "tsx}"`: exitOK, `"src/*.{js", "tsx}"`: exitError} {
+		if _, code, errs := runRulesJSON(t, `{"id": "a", "text": "Don't change example-backend", "status": "disabled", "scope": {"paths": [`+paths+`]}}`, "set", "--json", "--dry-run"); code != want {
+			t.Errorf("switching off a rule on %s = %d %s", paths, code, errs)
+		}
+	}
+	if got := constraints.ExpandBraces("*.{ts, tsx}"); !slices.Equal(got, []string{"*.ts", "*.tsx"}) {
+		t.Errorf("a space in a group = %q", got)
 	}
 }
 

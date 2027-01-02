@@ -237,7 +237,7 @@ func TestTimelineMigrationRefusesUnknownVersionsKeepingRows(t *testing.T) {
 				d.Close()
 				t.Fatal("an unknown older store was opened")
 			}
-			raw, err := sql.Open("sqlite", "file:"+Path(home)+"?mode=ro")
+			raw, err := sql.Open("sqlite", storeURI(t, Path(home))+"mode=ro")
 			if err != nil {
 				t.Fatal(err)
 			}

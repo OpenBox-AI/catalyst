@@ -3,6 +3,7 @@ package hookflow
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,44 +12,25 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
 
-// A discard is covered by a snapshot of the call's own work tree only when the
-// rest of the command cannot change where git looks, or what it reads, after
-// the snapshot is taken. Each of these was a discard that ran with no question
-// and either no snapshot or one of the wrong tree, while another repository
-// (OTHER) held uncommitted work: the command moves to it, points git at it, or
-// turns a setting on that makes the discard reach into it.
+// A backup is of the work tree that the command discards work in. Each of these
+// gets none: the command does not show which tree that is, points git at
+// another one (OTHER) or changes the settings that say so, or discards
+// something that is in no work tree.
 func TestSnapshotNeverCoversADiscardTheRestOfTheCommandRedirects(t *testing.T) {
 	for name, cmd := range map[string]string{
-		"pushd to the other repository":         "pushd OTHER && git reset --hard",
-		"pushd then popd":                       "pushd OTHER; popd; git reset --hard",
-		"core.worktree appended to the config":  "printf '[core]\\n\\tworktree = OTHER\\n' >> .git/config && git reset --hard",
-		"submodule.recurse appended":            "printf '[submodule]\\n\\trecurse = true\\n' >> .git/config && git reset --hard",
-		"HOME with a config of its own":         "HOME=OTHER git reset --hard",
-		"HOME exported":                         "export HOME=OTHER; git reset --hard",
-		"XDG_CONFIG_HOME":                       "XDG_CONFIG_HOME=OTHER git reset --hard",
-		"environment read from a file":          "export $(cat x.env) && git reset --hard",
-		"set -a and a sourced file":             "set -a; . ./x.env; set +a; git reset --hard",
-		"git config include.path":               "git config include.path OTHER/.gitconfig && git reset --hard",
-		"git config --global include.path":      "git config --global include.path OTHER/.gitconfig; git reset --hard",
-		"a copied config":                       "cp OTHER/.gitconfig .git/config && git reset --hard",
-		"a config written by a command":         "git config --add submodule.recurse true && git reset --hard",
-		"clean after a config write":            "git config core.worktree OTHER && git clean -f",
-		"a branch switch before the discard":    "git checkout other-branch && git reset --hard",
-		"a program nobody listed":               "make reset && git reset --hard",
-		"a discard inside a subshell":           "(cd OTHER && git reset --hard)",
-		"a stash drop after the discard":        "git reset --hard && git stash drop",
-		"a worktree removal after the discard":  "git reset --hard && git worktree remove --force ../wt",
-		"the stash cleared after the discard":   "git reset --hard && git stash clear",
-		"git -c on a call that precedes it":     "git -c core.worktree=OTHER status && git reset --hard",
-		"the config of a neighbour call":        "git --git-dir=OTHER/.git status && git reset --hard",
-		"an upper-case git with a work tree":    "GIT --work-tree=OTHER --git-dir=OTHER/.git reset --hard",
-		"a Windows path with a work tree":       `"C:\Program Files\Git\bin\git.exe" --work-tree=OTHER reset --hard`,
-		"a push in the same command":            "GIT reset --hard && GIT push --force origin main",
-		"git.exe push alone":                    "git.exe push --force origin main",
-		"a stash drop alone":                    "git stash drop",
-		"a forced worktree removal alone":       "git worktree remove --force ../wt",
-		"a forced clean of ignored files":       "git clean -fx",
-		"a forced clean of nested repositories": "git clean -ff",
+		"pushd then popd":                      "pushd OTHER; popd; git reset --hard",
+		"core.worktree appended to the config": "printf '[core]\\n\\tworktree = OTHER\\n' >> .git/config && git reset --hard",
+		"submodule.recurse appended":           "printf '[submodule]\\n\\trecurse = true\\n' >> .git/config && git reset --hard",
+		"git config include.path":              "git config include.path OTHER/.gitconfig && git reset --hard",
+		"git config --global include.path":     "git config --global include.path OTHER/.gitconfig; git reset --hard",
+		"a copied config":                      "cp OTHER/.gitconfig .git/config && git reset --hard",
+		"a config written by a command":        "git config --add submodule.recurse true && git reset --hard",
+		"clean after a config write":           "git config core.worktree OTHER && git clean -f",
+		"an upper-case git with a work tree":   "GIT --work-tree=OTHER --git-dir=OTHER/.git reset --hard",
+		"a Windows path with a work tree":      `"C:\Program Files\Git\bin\git.exe" --work-tree=OTHER reset --hard`,
+		"git.exe push alone":                   "git.exe push --force origin main",
+		"a stash drop alone":                   "git stash drop",
+		"a forced worktree removal alone":      "git worktree remove --force ../wt",
 	} {
 		t.Run(name, func(t *testing.T) {
 			home, dir, repo := safetyHome(t, devconfig.ModeCloud)
@@ -62,6 +44,114 @@ func TestSnapshotNeverCoversADiscardTheRestOfTheCommandRedirects(t *testing.T) {
 				t.Fatalf("a snapshot was taken for a call it cannot stand behind: %+v", snaps)
 			}
 		})
+	}
+}
+
+// A discard is saved whatever else is on the line, in the tree it works in. The
+// other commands run either way, so leaving the backup out only loses the work.
+func TestSnapshotSavesADiscardBesideAnyOtherCommand(t *testing.T) {
+	inOther := []string{"pushd to the other repository", "a discard inside a subshell", "another repository's folder"}
+	for name, cmd := range map[string]string{
+		"pushd to the other repository":         "pushd OTHER && git reset --hard",
+		"HOME with a config of its own":         "HOME=OTHER git reset --hard",
+		"HOME exported":                         "export HOME=OTHER; git reset --hard",
+		"XDG_CONFIG_HOME":                       "XDG_CONFIG_HOME=OTHER git reset --hard",
+		"environment read from a file":          "export $(cat x.env) && git reset --hard",
+		"set -a and a sourced file":             "set -a; . ./x.env; set +a; git reset --hard",
+		"a branch switch before the discard":    "git checkout other-branch && git reset --hard",
+		"a program nobody listed":               "make reset && git reset --hard",
+		"a discard inside a subshell":           "(cd OTHER && git reset --hard)",
+		"a stash drop after the discard":        "git reset --hard && git stash drop",
+		"a worktree removal after the discard":  "git reset --hard && git worktree remove --force ../wt",
+		"the stash cleared after the discard":   "git reset --hard && git stash clear",
+		"git -c on a call that precedes it":     "git -c core.worktree=OTHER status && git reset --hard",
+		"the config of a neighbour call":        "git --git-dir=OTHER/.git status && git reset --hard",
+		"a push in the same command":            "GIT reset --hard && GIT push --force origin main",
+		"a forced clean of ignored files":       "git clean -fx",
+		"a forced clean of nested repositories": "git clean -ff",
+		"another repository's folder":           "cd OTHER && npm ci && git checkout . && npm test",
+		"tests after the reset":                 "git reset --hard && npm test",
+		"an install after the checkout":         "git checkout . && npm install",
+		"a build after one file":                "git checkout -- a.txt && go build ./...",
+		"an install after the clean":            "git clean -fd && npm ci",
+		"make after the restore":                "git restore . ; make",
+		"an install after the switch":           "git switch -f main && npm i",
+		"a fetch before the reset":              "git fetch origin && git reset --hard origin/main",
+		"a push after the reset":                "git reset --hard HEAD~1 && git push",
+		"a clean of all ignored files":          "git clean -fdX",
+		"a deletion beside the clean":           "rm -rf sub && git clean -fdx && npm ci",
+		"inside an if":                          "if true; then git reset --hard; fi",
+		"under sudo":                            "sudo git reset --hard",
+		"a git prune after the checkout":        "git checkout -- . && git prune --expire=now",
+		"a commit identity on the call":         "git -c user.name=x reset --hard",
+		"a name set first":                      "git config user.name x && git reset --hard",
+		"a folder that later calls leave":       "cd sub && make; cd .. && git clean -fd",
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, _, repo := safetyHome(t, devconfig.ModeCloud)
+			gitRepoWithEdit(t, repo)
+			if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeFileT(filepath.Join(repo, "sub", "new.txt"), "new\n"); err != nil {
+				t.Fatal(err)
+			}
+			other := t.TempDir()
+			gitRepoWithEdit(t, other)
+			runSafety(t, toolCall(repo, "Bash", bashInput(strings.ReplaceAll(cmd, "OTHER", filepath.ToSlash(other)))))
+			snaps, _ := snapshot.List(home)
+			if len(snaps) != 1 {
+				t.Fatalf("%d snapshots, want 1", len(snaps))
+			}
+			want := repo
+			if slices.Contains(inOther, name) {
+				want = other
+			}
+			if a, b := evalPath(t, snaps[0].Repo), evalPath(t, want); a != b {
+				t.Fatalf("the snapshot is of %s, want %s", a, b)
+			}
+		})
+	}
+}
+
+// A discard, or a part of one, that gets no backup says why on the timeline.
+func TestSnapshotRecordsWhyADiscardIsNotSaved(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"git --work-tree=/srv/other reset --hard && npm test": "other_work_tree",
+		"git worktree remove --force ../wt":                   "other_work_tree",
+		"GIT_DIR=/srv/other/.git git reset --hard":            "git_variable_set",
+		"git config core.worktree /srv/o && git reset --hard": "git_settings_changed",
+		"echo x >> .git/config; git reset --hard":             "git_settings_changed",
+		`cd "$D" && git reset --hard`:                         "folder_unknown",
+		"f() { git reset --hard; }; cd /srv/other; f":         "folder_unknown",
+		"git reset --hard && git stash drop":                  "stash",
+		"git stash pop && git reset --hard":                   "stash",
+		"git clean -ffdx":                                     "nested_repositories",
+		"git reset --hard --recurse-submodules":               "submodule_recurse",
+		"git reset --hard X && git reflog expire --all":       "history_removed",
+		"git clean -nfdx":                                     "",
+		"git clean -n && npm test":                            "",
+		"git reset --hard && npm test":                        "",
+	} {
+		_, _, repo := safetyHome(t, devconfig.ModeCloud)
+		gitRepoWithEdit(t, repo)
+		traceDir := t.TempDir()
+		restore := trace.SetDefault(&trace.Writer{Dir: traceDir, Proc: "hook"})
+		runSafety(t, toolCall(repo, "Bash", bashInput(cmd)))
+		restore()
+		records, _, err := trace.Read(traceDir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		for _, rec := range records {
+			if rec.Stage == trace.StageSnapshot && rec.Outcome == "skipped" {
+				got, _ = rec.Detail["reason"].(string)
+			}
+		}
+		if got != want {
+			t.Errorf("%s: reason %q, want %q", cmd, got, want)
+		}
 	}
 }
 

@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -129,9 +130,170 @@ func inWorkTree(p string) (root, rel string, ok bool) {
 // protects nothing.
 var remade = regexp.MustCompile(`(?:^|/)(?:node_modules|__pycache__|\.venv|venv|\.cache|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.next|\.turbo|\.gradle|\.terraform)/`)
 
-// private are ignored files that hold secrets. A backup would keep a copy of a
+// private are ignored files that hold secrets, by name or by folder. A backup would keep a copy of a
 // secret that the developer wanted gone.
-var private = regexp.MustCompile(`(?i)(?:^|/)(?:\.env(?:\.[^/]*)?|\.netrc|\.npmrc|\.pypirc|\.pgpass|id_[a-z0-9]+|[^/]*credentials?[^/]*|[^/]*secrets?[^/]*|[^/]*\.(?:pem|key|p12|pfx|jks|keystore))$`)
+var private = regexp.MustCompile(`(?i)(?:^|/)(?:\.(?:ssh|aws|gnupg|kube)/.*|[^/]*(?:credential|secret)[^/]*(?:/.*)?|\.env(?:\.[^/]*)?|\.envrc|[^/]*\.env|[^/]*\.tfvars(?:\.json)?|kubeconfig|\.netrc|\.npmrc|\.pypirc|\.pgpass|id_[a-z0-9]+|[^/]*\.(?:pem|key|p12|pfx|jks|keystore|kubeconfig))$`)
+
+// IgnoredFiles are the ignored files that a command deletes, which Git cannot
+// bring back.
+type IgnoredFiles struct {
+	// Dir is the folder that Paths are in.
+	Dir string
+	// Paths are pathspecs; none means the whole of Dir.
+	Paths []string
+	// Literal takes Paths as plain names.
+	Literal bool
+	// FilesOnly leaves ignored folders alone: git clean without -d and paths.
+	FilesOnly bool
+	// Except are the patterns of files that the command keeps (git clean -e).
+	Except []string
+}
+
+// list names files under the paths, relative to the top of the work tree.
+func (i IgnoredFiles) list(ctx context.Context, args ...string) ([]string, error) {
+	entries, err := i.entries(ctx, args...)
+	return slices.DeleteFunc(entries, func(f string) bool { return strings.HasSuffix(f, "/") }), err
+}
+
+// entries is list with the folders that Git reports, which end in a slash.
+func (i IgnoredFiles) entries(ctx context.Context, args ...string) ([]string, error) {
+	var env []string
+	if i.Literal {
+		env = []string{"GIT_LITERAL_PATHSPECS=1"}
+	}
+	out, err := runGit(ctx, i.Dir, env, append(append(append([]string{"ls-files", "--full-name", "-z"}, args...), "--"), i.Paths...)...)
+	if err != nil {
+		return nil, err
+	}
+	var found []string
+	for _, f := range bytes.Split(out, []byte{0}) {
+		if len(f) > 0 {
+			found = append(found, string(f))
+		}
+	}
+	return found, nil
+}
+
+// units are the ignored files that the command deletes, in the groups that are
+// saved whole or not at all: the files that a removal names, or for a clean each
+// folder that an ignore rule covers and each other file.
+func (i IgnoredFiles) units(ctx context.Context) (map[string][]string, error) {
+	files, err := i.list(ctx, "--others", "--ignored", "--exclude-standard")
+	if err != nil || len(files) == 0 {
+		return nil, err
+	}
+	if i.Literal {
+		return map[string][]string{"": files}, nil
+	}
+	// Git can't group the files when the command runs deep inside an ignored
+	// folder; each file is then a unit of its own.
+	folders, ungrouped := i.entries(ctx, "--others", "--ignored", "--exclude-standard", "--directory")
+	if ungrouped != nil && ctx.Err() != nil {
+		return nil, ungrouped
+	}
+	kept := map[string]bool{}
+	if len(i.Except) > 0 {
+		args := []string{"--others", "--ignored"}
+		for _, pattern := range i.Except {
+			args = append(args, "--exclude="+pattern)
+		}
+		keeps, err := i.list(ctx, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range keeps {
+			kept[f] = true
+		}
+	}
+	here := "" // the command's folder, which it cleans even inside an ignored one
+	if i.FilesOnly {
+		out, err := runGit(ctx, i.Dir, nil, "rev-parse", "--show-prefix")
+		if err != nil {
+			return nil, err
+		}
+		here = strings.TrimRight(string(out), "\r\n")
+	}
+	isFolder := map[string]bool{}
+	for _, f := range folders {
+		isFolder[f] = strings.HasSuffix(f, "/")
+	}
+	out := map[string][]string{}
+	for _, f := range files {
+		if kept[f] {
+			continue
+		}
+		unit := f
+		for at := strings.LastIndexByte(f, '/'); at >= 0; at = strings.LastIndexByte(f[:at], '/') {
+			if isFolder[f[:at+1]] {
+				unit = f[:at+1]
+				break
+			}
+		}
+		if i.FilesOnly && (unit != f || ungrouped != nil) && (ungrouped == nil && !strings.HasPrefix(here, unit) || strings.Contains(f[len(here):], "/")) {
+			continue
+		}
+		out[unit] = append(out[unit], f)
+	}
+	return out, nil
+}
+
+// worthSaving lists the ignored files to save: not the ones that hold secrets
+// and not the ones that a tool makes again. What a removal names comes first.
+// After that the smallest units come first, so a large build folder does not
+// cost the developer a small file beside it. missed says why files were left out.
+func worthSaving(ctx context.Context, top string, sets []IgnoredFiles) (files []string, missed string, err error) {
+	type unit struct {
+		name  string
+		files []string
+		size  int64
+	}
+	saved, left := map[string]bool{}, map[string]bool{}
+	var total int64
+	for _, literal := range []bool{true, false} {
+		for _, set := range sets {
+			if set.Literal != literal {
+				continue
+			}
+			found, err := set.units(ctx)
+			if err != nil {
+				return files, missed, err
+			}
+			var units []unit
+			for name, listed := range found {
+				u := unit{name: name}
+				for _, f := range listed {
+					if saved[f] || remade.MatchString(f) || private.MatchString(f) {
+						continue
+					}
+					u.files = append(u.files, f)
+					if fi, err := os.Lstat(filepath.Join(top, filepath.FromSlash(f))); err == nil {
+						u.size += fi.Size()
+					}
+				}
+				units = append(units, u)
+			}
+			slices.SortFunc(units, func(a, b unit) int { return cmp.Or(cmp.Compare(a.size, b.size), cmp.Compare(a.name, b.name)) })
+			for _, u := range units {
+				fits := len(files)+len(u.files) <= maxRemovalFiles && total+u.size <= maxRemovalBytes
+				if fits {
+					files, total = append(files, u.files...), total+u.size
+				}
+				for _, f := range u.files {
+					if saved[f] = fits; fits {
+						delete(left, f)
+					} else {
+						left[f] = true
+					}
+				}
+			}
+		}
+	}
+	if len(left) > 0 {
+		missed = "ignored_too_large"
+	}
+	slices.Sort(files)
+	return files, missed, nil
+}
 
 // TakeRemoval snapshots the work tree before a removal. It also saves the
 // ignored files that the removal names, which Git cannot bring back, except
@@ -139,40 +301,18 @@ var private = regexp.MustCompile(`(?i)(?:^|/)(?:\.env(?:\.[^/]*)?|\.netrc|\.npmr
 func TakeRemoval(ctx context.Context, o Options, r Removal) (Snapshot, error) {
 	ictx, cancel := context.WithTimeout(ctx, hardTime)
 	defer cancel()
-	list := func(args ...string) ([]string, error) {
-		out, err := runGit(ictx, r.Root, []string{"GIT_LITERAL_PATHSPECS=1"}, append(append([]string{"ls-files", "-z"}, args...), append([]string{"--"}, r.Paths...)...)...)
-		if err != nil {
-			return nil, err
-		}
-		var files []string
-		for _, f := range bytes.Split(out, []byte{0}) {
-			if len(f) > 0 && !bytes.HasSuffix(f, []byte{'/'}) {
-				files = append(files, string(f))
-			}
-		}
-		return files, nil
-	}
-	tracked, err := list()
+	set := IgnoredFiles{Dir: r.Root, Paths: r.Paths, Literal: true}
+	tracked, err := set.list(ictx)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	untracked, err := list("--others", "--exclude-standard")
+	untracked, err := set.list(ictx, "--others", "--exclude-standard")
 	if err != nil {
 		return Snapshot{}, err
 	}
-	ignored, err := list("--others", "--ignored", "--exclude-standard")
+	ignored, missed, err := worthSaving(ictx, r.Root, []IgnoredFiles{set})
 	if err != nil {
 		return Snapshot{}, err
-	}
-	ignored = slices.DeleteFunc(ignored, func(f string) bool { return remade.MatchString(f) || private.MatchString(f) })
-	var size int64
-	for _, f := range ignored[:min(len(ignored), maxRemovalFiles)] {
-		if fi, err := os.Lstat(filepath.Join(r.Root, filepath.FromSlash(f))); err == nil {
-			size += fi.Size()
-		}
-	}
-	if len(ignored) > maxRemovalFiles || size > maxRemovalBytes {
-		ignored = nil
 	}
 	if len(tracked)+len(untracked)+len(ignored) == 0 {
 		return Snapshot{}, ErrNothingToSave
@@ -183,5 +323,7 @@ func TakeRemoval(ctx context.Context, o Options, r Removal) (Snapshot, error) {
 	} else {
 		o.Discards = [][]string{append([]string{"git", "rm", "-f", "--"}, r.Paths...)}
 	}
-	return take(ctx, o, r.Root, ignored)
+	snap, err := take(ctx, o, r.Root, ignored)
+	snap.Missed = missed
+	return snap, err
 }

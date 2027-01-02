@@ -101,6 +101,10 @@ type Options struct {
 	// work tree (Snapshot.Outcome). Left empty, or when the command is not one
 	// whose result is known, nothing is recorded.
 	Discards [][]string
+	// Ignored are ignored files that the command deletes too. They are saved
+	// with the work tree, within the limits of a removal; when they cannot be
+	// listed in time, the rest is saved without them.
+	Ignored []IgnoredFiles
 	// Now is the clock (tests).
 	Now func() time.Time
 }
@@ -134,6 +138,9 @@ type Snapshot struct {
 	HeadTree  string `json:"head_tree,omitempty"`
 	IndexTree string `json:"index_tree,omitempty"`
 	Tree      string `json:"tree"`
+	// Missed is why ignored files that the command deletes are not in the
+	// snapshot; empty when none was left out. Only Take and TakeRemoval set it.
+	Missed string `json:"-"`
 	// Outcome is what the discarding command was expected to leave in the work
 	// tree, resolved when the snapshot was taken. It is absent when that is not
 	// known (see Outcome).
@@ -305,7 +312,38 @@ func ensurePrivate(ctx context.Context, home string, r repoInfo) (string, error)
 // written and no object is added to it; git may refresh the modification time
 // of an existing object it finds through the alternate (see the package doc).
 func Take(ctx context.Context, o Options, dir string) (Snapshot, error) {
-	return take(ctx, o, dir, nil)
+	ignored, missed := ignoredIn(ctx, dir, o.Ignored)
+	snap, err := take(ctx, o, dir, ignored)
+	snap.Missed = missed
+	return snap, err
+}
+
+// ignoredIn lists the ignored files of a discard, in a part of the time that a
+// snapshot has. missed says why some are not in the list.
+func ignoredIn(ctx context.Context, dir string, sets []IgnoredFiles) (files []string, missed string) {
+	if len(sets) == 0 {
+		return nil, ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, hardTime/3)
+	defer cancel()
+	out, err := runGit(ctx, dir, nil, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, "ignored_unlisted"
+	}
+	top := strings.TrimRight(string(out), "\r\n")
+	files, missed, err = worthSaving(ctx, top, sets)
+	if err != nil && ctx.Err() == nil {
+		// A path that Git does not take: the whole folders hold more, not less.
+		whole := make([]IgnoredFiles, 0, len(sets))
+		for _, s := range sets {
+			whole = append(whole, IgnoredFiles{Dir: s.Dir, FilesOnly: s.FilesOnly, Except: s.Except})
+		}
+		files, missed, err = worthSaving(ctx, top, whole)
+	}
+	if err != nil {
+		missed = "ignored_unlisted"
+	}
+	return files, missed
 }
 
 // hardTime is HardTime; a test lowers it.

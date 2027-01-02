@@ -46,6 +46,11 @@ func toolHookState(tool string) (state, path, detail string) {
 				detail += ". They let an action run if Catalyst is missing or killed. Run `openbox init --provider " + tool +
 					"` to stop it instead, with one administrator prompt"
 			}
+			if _, enrolled := devconfig.EnrollmentToRecord(tool); enrolled && !devconfig.EnrollmentRecordCurrent(tool) {
+				detail += ". No administrator has recorded that your organization governs " + tool + " here, so a program that moves " +
+					"~/.openbox could end your organization's checks. Run `openbox init --provider " + tool +
+					"` to record it, with one administrator prompt"
+			}
 			return hookStateManaged, mf.Path, detail
 		}
 		if userHooksLeft(tool) {
@@ -56,8 +61,15 @@ func toolHookState(tool string) (state, path, detail string) {
 		return hookStateMissing, mf.Path, "not installed; `openbox init --provider " + tool + "` installs them in " + mf.Path
 	}
 	if userHooksLeft(tool) {
-		return hookStateUserLevel, userPath, "in your own " + userPath + ": " + tool +
-			" has no administrator-owned hooks location on this system (" + mf.NoLaneReason + ")"
+		where := "in your own " + userPath + ": " + tool + " has no administrator-owned hooks location on this system (" + mf.NoLaneReason + ")"
+		switch {
+		case !providers.AdminEngineOnly(tool):
+			return hookStateUserLevel, userPath, where
+		case hooksCurrent(tool):
+			return hookStateUserLevel, userPath, where + ". They run the administrator-owned engine, and the scanner puts them back if they are removed"
+		}
+		return hookStateNeedsMigration, userPath, where + ". They do not all run the administrator-owned engine with your current enrollment, " +
+			"so the agent could change what they run. Run `openbox init --provider " + tool + "` (or open the OpenBox app) to fix it with one administrator prompt"
 	}
 	return hookStateMissing, userPath, "not installed; `openbox init --provider " + tool + "` installs them"
 }

@@ -164,6 +164,34 @@ impl Host {
         .await
         .map_err(|_| Reason::Unavailable)?
     }
+    /// Answers about the chosen folder alone. No agent is asked or started, so a
+    /// first message can be checked before its chat begins.
+    async fn files(&self, a: Action) -> Result<Reply, Reason> {
+        if self.closed.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(Reason::Closed);
+        }
+        let projects = self.projects.clone();
+        tokio::task::spawn_blocking(move || {
+            let projects = projects.lock().map_err(|_| Reason::Closed)?;
+            let owner = crate::tray::MAIN_WINDOW;
+            match a {
+                Action::CheckFiles { project, paths } if paths.len() <= 64 => Ok(Reply::Files {
+                    present: projects.check_files(owner, &project, &paths)?,
+                }),
+                Action::PreviewFile {
+                    project,
+                    path,
+                    start,
+                    end,
+                } => Ok(Reply::Context {
+                    text: projects.read_context(owner, &project, &path, start, end)?,
+                }),
+                _ => Err(Reason::Invalid),
+            }
+        })
+        .await
+        .map_err(|_| Reason::Unavailable)?
+    }
     async fn check(&self, r: &impl Resolver, t: &Ticket) -> Result<(), Reason> {
         let path = self.root(&t.project).await?;
         if path != t.path {
@@ -478,9 +506,11 @@ impl Host {
     ) -> Result<Reply, Reason> {
         let resume = matches!(a, Action::Resume { .. });
         match a {
-            Action::PickProject {} | Action::SelectProject { .. } | Action::ReadContext { .. } => {
-                Err(Reason::Invalid)
-            }
+            Action::PickProject {}
+            | Action::SelectProject { .. }
+            | Action::CheckFiles { .. }
+            | Action::PreviewFile { .. }
+            | Action::ReadContext { .. } => Err(Reason::Invalid),
             Action::Inspect {
                 provider,
                 project,
@@ -727,6 +757,9 @@ async fn handle(window: tauri::WebviewWindow, request: Value) -> Result<Reply, R
             .insert(window.label(), selection)
             .map_err(|_| Reason::ProjectChanged)?;
         return Ok(Reply::Project { project, path });
+    }
+    if matches!(a, Action::CheckFiles { .. } | Action::PreviewFile { .. }) {
+        return host.files(a).await;
     }
     host.request(window.app_handle(), id, a).await
 }

@@ -1,9 +1,62 @@
-import type { WorkspaceAttachment } from "../../platform/workspace";
+import type { WorkspaceAttachment, WorkspaceReply, WorkspaceSession } from "../../platform/workspace";
+import type { Draft } from "./command-picker";
 
 const bytes = (value: string) => new TextEncoder().encode(value).length;
-export const reference = /(?:^|\s)@([^\s@:]+)(?::(\d+)(?:-(\d+))?)?(?=\s|$)/u;
-export const hasReference = (text: string) => reference.test(text);
 
+export interface Mention { raw: string; path: string; start?: number; end?: number; index: number }
+
+/** The words that start with @, without the punctuation that ends a sentence or closes a bracket. */
+export function mentions(text: string): Mention[] {
+  return Array.from(text.matchAll(/(?<=^|\s)@([^\s@:]+)(:(\d+)(?:-(\d+))?)?(?=[.,;!?)\]]*(?:\s|$))/gu), ({ index, 1: word = "", 2: range = "", 3: start, 4: end }) => {
+    let path = range ? word : word.replace(/[.,;!?]+$/, "");
+    if (!range && /[)\]]$/.test(path) && !/[([]/.test(path)) path = path.replace(/[.,;!?)\]]+$/, "");
+    return { raw: "@" + path + range, path, index, ...(start && { start: Number(start) }), ...(end && { end: Number(end) }) };
+  }).filter(m => m.path);
+}
+
+/** The mentions that may still name a project file. */
+export function unsettled({ text, asText }: Draft) {
+  const seen = new Set(asText);
+  return mentions(text).filter(({ raw }) => !seen.has(raw) && seen.add(raw));
+}
+
+export type CheckFiles = (paths: string[]) => Promise<Extract<WorkspaceReply, { kind: "files" | "unsupported" }>>;
+
+/** Asks the project which of these words name one of its files. */
+export const filesIn = (host: WorkspaceSession, project: string): CheckFiles => async all => {
+  const present: boolean[] = [];
+  for (let at = 0; at < all.length; at += 64) {
+    const paths = all.slice(at, at + 64);
+    const reply = await host({ id: crypto.randomUUID(), action: "checkFiles", project, paths });
+    if (reply.kind === "unsupported") return reply;
+    if (reply.kind !== "files" || reply.present.length !== paths.length) return { kind: "unsupported", reason: "protocol" };
+    present.push(...reply.present);
+  }
+  return { kind: "files", present };
+};
+
+/** Mentions the developer has to decide about: project files, and line ranges of files that don't exist. */
+export function undecided(open: Mention[], present: (path: string) => boolean | undefined) {
+  return {
+    found: open.filter(m => present(m.path)),
+    missing: open.filter(m => m.start !== undefined && present(m.path) === false),
+  };
+}
+
+export const notFound = ({ path }: Mention) => path + " wasn’t found in this project. Check the path, or keep it as text.";
+
+/** The draft with every @ word settled, or what the developer has to decide first. */
+export async function settle(draft: Draft, check: CheckFiles): Promise<{ draft: Draft } | { hold: string } | { failed: WorkspaceReply }> {
+  const open = unsettled(draft);
+  if (!open.length) return { draft };
+  const reply = await check(open.map(m => m.path)).catch(() => ({ kind: "unsupported", reason: "unavailable" }) as const);
+  if (reply.kind !== "files") return { failed: reply };
+  const answers = new Map(open.map((m, i) => [m.path, reply.present[i]]));
+  const { found, missing } = undecided(open, path => answers.get(path));
+  if (found[0]) return { hold: found[0].path + " is a file in this project. Preview it, or keep it as text, before sending." };
+  if (missing[0]) return { hold: notFound(missing[0]) };
+  return { draft: { ...draft, asText: [...draft.asText ?? [], ...open.map(m => m.raw)] } };
+}
 
 export function attachmentError(items: WorkspaceAttachment[], text: string) {
   if (items.length > 8) return "Attach up to eight items at a time.";

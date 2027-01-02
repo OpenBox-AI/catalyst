@@ -9,14 +9,18 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/finops"
+	"github.com/openbox-ai/openbox-shift-left/internal/sealvfs"
 )
 
 // CheckTransferStore validates a staged archive against trusted SQLite DDL
 // before the ordinary writable store opener can run any schema objects.
 func CheckTransferStore(ctx context.Context, path string) error {
-	db, err := sql.Open("sqlite", devconfig.SQLiteFileURI(path)+"?mode=ro&_pragma=trusted_schema(OFF)&_pragma=query_only(ON)")
+	uri, err := sealvfs.FileURI(path)
+	if err != nil {
+		return err
+	}
+	db, err := sql.Open("sqlite", uri+"mode=ro&_pragma=trusted_schema(OFF)&_pragma=query_only(ON)")
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -112,6 +113,61 @@ func TestFinopsCollectionContinuesAfterUnresolvableLegacyCheckout(t *testing.T) 
 	remaining, err := store.PendingCollections(status.Epoch, 128)
 	if err != nil || len(remaining) != 1 || remaining[0].ID != "legacy" {
 		t.Fatalf("remaining=%+v err=%v", remaining, err)
+	}
+}
+
+// A chat's folders share one position in its file, so an event that failed in
+// one folder holds back the other for a while. Other chats go on.
+func TestFinopsFailedEventHoldsBackTheChatsOtherFolder(t *testing.T) {
+	home := isolateHome(t)
+	store, err := finops.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	status, err := store.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := t.TempDir(), t.TempDir()
+	run := func(checkout string, at time.Time) []string {
+		request := func(id, session, ref, checkout string) finops.CollectionRequest {
+			return finops.CollectionRequest{ID: id, Epoch: status.Epoch, Kind: "source", Provider: "codex", SessionID: session, SessionRef: "sref1_" + strings.Repeat(ref, 64), Checkout: checkout, Size: -1, ObservedAt: at}
+		}
+		var done []string
+		requests := []finops.CollectionRequest{request("a", "chat", "a", checkout), request("b", "chat", "b", b), request("other", "other", "c", b)}
+		for _, req := range requests {
+			if err := store.EnqueueCollection(req); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := processFinopsCollections(context.Background(), store, status.Epoch, requests, func(_ context.Context, req finops.CollectionRequest) error {
+			if req.ID == "a" {
+				return errors.New("busy")
+			}
+			done = append(done, req.ID)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return done
+	}
+	now := time.Now()
+	for _, tc := range []struct {
+		name, checkout string
+		at             time.Time
+		want           string
+	}{
+		{"just now", a, now, "other"},
+		{"long ago", a, now.Add(-finopsFolderWait), "b other"},
+		{"folder removed", filepath.Join(a, "gone"), now, "b other"},
+	} {
+		if got := strings.Join(run(tc.checkout, tc.at), " "); got != tc.want {
+			t.Errorf("%s: ran %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

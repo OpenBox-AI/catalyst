@@ -109,11 +109,7 @@ func RemoveHooks(settingsPath string) (removed []string, err error) {
 	if _, vErr := ValidateSettings(out); vErr != nil {
 		return nil, fmt.Errorf("muse uninstall: removal would leave %s unreadable (%w); nothing was changed", path, vErr)
 	}
-	perm := os.FileMode(0o600)
-	if info, statErr := os.Stat(path); statErr == nil {
-		perm = info.Mode().Perm()
-	}
-	if err := hookflow.AtomicWriteFile(path, out, perm); err != nil {
+	if err := hookflow.WriteUserFile(settingsPath, out); err != nil {
 		return removed, fmt.Errorf("muse uninstall: commit %s: %w", path, err)
 	}
 	return removed, nil

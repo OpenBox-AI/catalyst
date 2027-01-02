@@ -8,6 +8,3 @@ var osProcess func(pid int) (parent int, command string, ok bool)
 
 // osExecutable is unavailable here too.
 var osExecutable func(pid int) string
-
-// osExecutableImage is unavailable here too.
-var osExecutableImage func(pid int) string

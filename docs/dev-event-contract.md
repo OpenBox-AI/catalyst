@@ -57,6 +57,11 @@ counts, and (for a model call) bodies — the client reads it into
 An adapter author populates `span`; nothing downstream expects a literal span
 on the wire.
 
+A gated tool call sent without its command, arguments or file text carries
+`activity_input.content_withheld: true`. This happens when content capture is
+off, or when the safety check found a secret or personal data. A policy that
+reads content must treat the mark as "cannot evaluate", not as "no match".
+
 ## Model-call gate (1.10; request body added in 1.11)
 
 Use `model_call_gate` when a provider can check a pending model request. Both halves share the request-and-attempt ID in the `:llmgate:` namespace. The start may include a bounded redacted request under content capture. The finish carries status and other structural metadata only. Neither half carries tokens, cost or a turn index. A denied or interrupted call may have no finish.

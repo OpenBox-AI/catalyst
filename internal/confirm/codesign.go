@@ -93,13 +93,23 @@ func EngineRequirement(devCDHash string) (string, error) {
 	return "", ErrEngineNotPinned
 }
 
-// TeamRequirement is the requirement of any code OpenBox's team signed. A
-// build with no team has none.
-func TeamRequirement() (string, error) {
+// DesktopIdentifier is the bundle identifier of the desktop app.
+const DesktopIdentifier = "ai.openbox.desktop"
+
+// developerIDClause requires a Developer ID Application certificate issued by
+// Apple's Developer ID authority: the kind a released app carries. A
+// development or App Store certificate of the same team does not satisfy it.
+const developerIDClause = `certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`
+
+// DesktopRequirement is the requirement of the desktop app as OpenBox's team
+// released it: another program of the same team is not an update of it, and
+// neither is a copy signed with one of the team's development certificates.
+// A build with no team has none.
+func DesktopRequirement() (string, error) {
 	if !TeamIDLinked() {
 		return "", ErrEngineNotPinned
 	}
-	return `anchor apple generic and certificate leaf[subject.OU] = "` + TeamID + `"`, nil
+	return teamRequirement(DesktopIdentifier, TeamID) + " and " + developerIDClause, nil
 }
 
 // VerifyRequirement requires path to carry a valid code signature, checked

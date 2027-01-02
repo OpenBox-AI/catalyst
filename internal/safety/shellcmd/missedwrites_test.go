@@ -2,7 +2,9 @@ package shellcmd
 
 import (
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 const unknownWrite = "unavailable"
@@ -319,4 +321,84 @@ func TestPythonArgvStartsAfterTheProgram(t *testing.T) {
 		`python3 -c "import sys; open(sys.argv[2], 'w')" -x notes.txt`:            {cwd + "notes.txt"},
 		"python3 - -x notes.txt <<'EOF'\nimport sys\nopen(sys.argv[2], 'w')\nEOF": {cwd + "notes.txt"},
 	})
+}
+
+// Perl and Ruby rewrite every file they are given under -i. With the program
+// in the command (-e) each operand is such a file, and without it the first
+// operand is the program. What the program itself does stays unknown.
+func TestInPlaceEditsByPerlAndRuby(t *testing.T) {
+	const a, b = "write:" + testCwd + "/a.txt", "write:" + testCwd + "/b.txt"
+	for cmd, want := range map[string][]string{
+		`perl -pi -e 's/a/b/' a.txt b.txt`:          {a, b},
+		`perl -i -pe 's/a/b/' a.txt`:                {a},
+		`perl -i.bak -pe 's/a/b/' a.txt`:            {a, a + ".bak"},
+		`perl -I"$LIB" -i fix.pl a.txt`:             {a},
+		`perl -I"$LIB" -pi -e 1 a.txt`:              {a},
+		`perl -i"$B" -pe 1 a.txt`:                   {a, unknownWrite},
+		`perl -0xFFpi -e 1 a.txt`:                   {a},
+		`perl -i'old/*' -pe 1 a.txt`:                {a, "write:" + testCwd + "/old/a.txt"},
+		`perl -i'*.orig' -pe 1 a.txt`:               {a, a + ".orig"},
+		`perl -i.bak -pe 1 sub/*.txt`:               {"write:" + testCwd + "/sub"},
+		`perl -i'old/*' -pe 1 sub/*.txt`:            {"write:" + testCwd + "/sub", unknownWrite},
+		`perl -0pi -e 's/a/b/' a.txt`:               {a},
+		`perl -0777 -i -ne print a.txt`:             {a},
+		`perl -pi -E 'say 1' -- a.txt`:              {a},
+		`perl -Mstrict -pi -e 1 -e 2 a.txt`:         {a},
+		`/usr/bin/perl -pi -e 1 a.txt`:              {a},
+		`sudo perl -pi -e 1 a.txt`:                  {a},
+		`ruby --parser prism -pi -e 'x' a.txt`:      {a},
+		`ruby --backtrace-limit 3 -pi -e 'x' a.txt`: {a},
+		`ruby -W0pi -e 'x' a.txt`:                   {a},
+		`ruby -Wpi -e 'x' a.txt`:                    {a},
+		`ruby -W:no-deprecated -e 'x' a.txt`:        nil,
+		`perl "-I$LIB" -pi -e 1 a.txt`:              {a},
+		`ruby "-I$LIB" -pi -e 1 a.txt`:              {a},
+		`perl "$SCRIPT" -i in.txt a.txt`:            nil,
+		`perl $(echo -w) -i fix.pl a.txt`:           {a},
+		`perl "$FLAG" -pi -e 's/a/b/' a.txt`:        {a},
+		`ls | xargs -I{} perl -pi -e 1 {}`:          {unknownWrite, unknownWrite},
+		`ls | xargs -I% ruby -pi -e 1 %`:            {unknownWrite, unknownWrite},
+		`ruby -wKupi -e 'x' a.txt`:                  {a},
+		`perl $OPTS -i fix.pl a.txt`:                {a},
+		`perl $A $B -pi -e s/a/b/ a.txt`:            {a},
+		`ruby "$DIR/gen.rb" -i in.txt a.txt`:        nil,
+		`ruby3.2 -pi -e 'x' a.txt`:                  {a},
+		`ruby -pi -e 'x' a.txt`:                     {a},
+		`ruby -i.bak -pe 'x' a.txt`:                 {a, a + ".bak"},
+		`ruby -C sub -pi -e x ../a.txt`:             {a},
+		`ruby -i fix.rb a.txt`:                      {a},
+		`perl -i fix.pl a.txt`:                      {a},
+		`perl -pi -e 1 a.txt "$F"`:                  {a, unknownWrite},
+		`cat list | xargs perl -pi -e 1`:            {unknownWrite},
+		`perl -pi -e 1 'sub dir/../a.txt' b.txt`:    {a, b},
+		`perl -pi -e 1`:                             nil,
+		`perl -pe 1 a.txt`:                          nil,
+		`perl -ne 1 a.txt`:                          nil,
+		`perl fix.pl -i a.txt`:                      nil,
+		`ruby -pe x a.txt`:                          nil,
+	} {
+		e := effectOf(cmd)
+		if got := renderChanges(e); !slices.Equal(got, want) {
+			t.Errorf("%q:\n got %q (%s)\nwant %q", cmd, got, e.Reason, want)
+		}
+		if e.Kind != EffectUnknown {
+			t.Errorf("%q: the program's own writes read as known", cmd)
+		}
+	}
+}
+
+// Many variables before the options are read in a few passes.
+func TestInPlaceEditAfterManyVariables(t *testing.T) {
+	start := time.Now()
+	for _, words := range []string{"$A ", "-w $A ", "$A -w "} {
+		c := Parse("perl "+strings.Repeat(words, 20000)+"-pi -e 1 a.txt", "/repo", "/home/u").Calls[0]
+		Writes(Parsed{Calls: []Call{c}})
+		EditsInPlace(c)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("took %v", took)
+	}
+	if !EditsInPlace(Parse("perl "+strings.Repeat("$A ", 20000)+"-pi -e 1 a.txt", "/repo", "/home/u").Calls[0]) {
+		t.Error("the edit was not read")
+	}
 }

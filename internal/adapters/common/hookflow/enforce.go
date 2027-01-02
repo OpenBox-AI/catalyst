@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -281,7 +282,7 @@ func LogEnforceDecision(logger *log.Logger, toolName string, dec decision.Decisi
 //     capture).
 //   - The Decision carries a non-empty RedactedContent.FileText.
 //   - The rewrite replaces only the values check.Act rewrites: proven ones
-//     (provenRedaction). An inferred value stays as the agent wrote it, so a
+//     (provenRedaction) that the changed file does not hold yet. An inferred value stays as the agent wrote it, so a
 //     body with nothing proven in it is not rewritten at all.
 //   - Reconstructing the original tool_input with only the content field
 //     replaced produces a valid object that differs from the original.
@@ -324,7 +325,7 @@ func provenRedaction(dec decision.Decision, before string) decision.Decision {
 			partial = true // it and everything after it stay replaced
 			return true
 		}
-		if check.Act(check.ActRewrite, check.Grade(s.Grade), "", false) == check.ActRewrite {
+		if rewritesSpan(s) && !inFile(dec, s) {
 			kept[s.Category] = true
 			return true
 		}
@@ -344,6 +345,35 @@ func provenRedaction(dec decision.Decision, before string) decision.Decision {
 	out.RedactedContent = &client.Content{FileText: text}
 	out.RedactionCategories = cats
 	return out
+}
+
+func rewritesSpan(s decision.Span) bool {
+	return !s.Located || check.Act(check.ActRewrite, check.Grade(s.Grade), "", false) == check.ActRewrite
+}
+
+// inFile reports a value that the file already holds. Replacing it would
+// protect nothing and could destroy the developer's only copy.
+func inFile(dec decision.Decision, s decision.Span) bool {
+	if dec.InFile == nil {
+		return false
+	}
+	held, _ := dec.InFile(s)
+	return held
+}
+
+// mayLoseSecret reports a rewrite that could replace a value the file already
+// holds, because the file could not be compared with the change.
+func mayLoseSecret(dec decision.Decision, before string) bool {
+	if before == "" || dec.InFile == nil || dec.RedactedContent == nil || dec.RedactedContent.FileText == "" {
+		return false
+	}
+	return slices.ContainsFunc(decision.Spans(before, dec.RedactedContent.FileText, dec.RedactionCategories), func(s decision.Span) bool {
+		if !rewritesSpan(s) {
+			return false
+		}
+		_, known := dec.InFile(s)
+		return !known
+	})
 }
 
 // RedactToolInput rebuilds a tool_input object with only the recognized

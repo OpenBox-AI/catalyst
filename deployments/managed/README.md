@@ -46,6 +46,25 @@ For CI, supply `OPENBOX_API_KEY`, `OPENBOX_WORKLOAD_PRIVATE_KEY` and
 `OPENBOX_AGENT_ID` together. Only a complete environment identity selects
 deployment addresses from the environment. Managed locks still apply.
 
+## Enrollment records
+
+The administrator step that installs an enrolled tool's hooks also records the
+enrollment, for that account and tool, in the administrator-owned `enrollment`
+folder beside the engine's folder. The record holds the enrolled server address
+and no secret. Hooks that run the administrator-owned engine then stay in cloud
+mode and deny gated actions if `~/.openbox` is moved or removed, or names another
+server or another agent. `openbox init` updates the record. Personal setup and uninstall remove
+it. Each needs the administrator step.
+
+An install from an earlier release has no record until `openbox init` runs
+again. `openbox doctor` names each enrolled tool without one. On macOS, Muse's
+hooks stay in the developer's Muse settings but run the administrator-owned
+engine, and its enrollment is recorded. Muse on Linux has no administrator-owned
+hooks, so nothing is recorded for it. The
+[managed policy template](openbox/dev.json) locks `mode` to `cloud`, which gives
+the same protection to every account on the machine without a record. Remove
+that lock only where personal installs are allowed.
+
 ## Environment overrides
 
 A project's settings can set variables for the hooks it runs. On an account
@@ -65,8 +84,8 @@ read or answer it. `openbox doctor` reports both.
 
 An account counts as enrolled when any tool is enrolled in that folder. A
 saved login alone does not count. An account has a personal install when any
-tool there is set up in standalone mode. A managed hook that finds no identity on such an account, or under
-a policy that locks `mode` to `cloud`, denies gated actions. An account with
+tool there is set up in standalone mode. A managed hook that finds no identity on such an account, on
+one with an [enrollment record](#enrollment-records), or under a policy that locks `mode` to `cloud`, denies gated actions. An account with
 neither keeps only the local safety check.
 
 For CI runners that keep an enrollment but bring a job identity, add this to the
@@ -87,7 +106,7 @@ Limits:
   either, so a project can move its hooks. Run `openbox init` without
   `OPENBOX_HOME`. If the account's own folder also has an install, hooks use
   that one.
-- Muse on macOS and Linux, and any hook left from an earlier release, runs the
+- Muse on Linux, and any hook left from an earlier release, runs the
   developer's own copy of the engine. A released copy ignores these variables
   too, but the agent runs as the same user and can replace the copy. Copies
   older than 0.3.3 and development builds follow the environment. Update

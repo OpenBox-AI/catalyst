@@ -1269,9 +1269,10 @@ func (n normaliser) programWrites(c shellcmd.Call, writes []check.FileChange, re
 		return n.copyWrites(c, writes[0].Path)
 	}
 	var out []FileChange
+	inPlace := shellcmd.EditsInPlace(c)
 	for _, w := range writes {
 		op := w.Op
-		if c.Name == "sed" || (c.Name == "tee" && c.Flags["a"]) {
+		if inPlace || (c.Name == "tee" && c.Flags["a"]) {
 			op = OpEdit
 		}
 		if w.Coverage == check.CoverageUnavailable {
@@ -1298,8 +1299,8 @@ func (n normaliser) programWrites(c shellcmd.Call, writes []check.FileChange, re
 		case c.Name == "tee":
 			body, known := callInput(c)
 			n.content(&fc, body, known, op == OpEdit, "tee of input that is not known")
-		case c.Name == "sed":
-			pathOnly(&fc, "sed -i edits by script; its content is not computed")
+		case inPlace:
+			pathOnly(&fc, c.Name+" -i edits by script; its content is not computed")
 		case c.Name == "touch":
 		default:
 			pathOnly(&fc, "the content "+c.Name+" writes is not computed")

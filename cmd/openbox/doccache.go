@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,6 +71,12 @@ var allActivityArgs = []string{"session", "list", "--workspace-view", "all", "--
 // sessionListRefresh is how often the session lists are rebuilt when nothing
 // they read changed: each counts the last 24 hours' blocks back from now.
 const sessionListRefresh = time.Minute
+
+// sessionListLag is how long a stored session list may trail the recorded
+// one in nothing but when its sessions were last active. A working agent
+// moves that time with every action, and a list names every session, so
+// without this each pass would write all the lists to disk again.
+var sessionListLag = 10 * time.Second
 
 // rebuildDocCache brings the desktop's documents up to date after an ingest
 // that wrote the heartbeat. A document is rebuilt only when what it is built
@@ -146,20 +154,44 @@ func (r *docCacheRun) sessionEntries(view string) ([]sessionListEntry, error) {
 	return entries, nil
 }
 
-func (r *docCacheRun) planSessionLists(map[string]readindex.StoredDoc) ([]readindex.DocPlan, error) {
+// sessionListInputs are a session list's inputs. Content is what the list
+// says, apart from the times its sessions were last active.
+type sessionListInputs struct {
+	CLI     string    `json:"cli"`
+	History string    `json:"history"`
+	Window  time.Time `json:"window"`
+	Content string    `json:"content"`
+}
+
+func (r *docCacheRun) planSessionLists(stored map[string]readindex.StoredDoc) ([]readindex.DocPlan, error) {
 	mark, err := r.db.HistoryMark()
 	if err != nil {
 		return nil, err
 	}
-	inputs := docInputs(struct {
-		CLI     string    `json:"cli"`
-		History string    `json:"history"`
-		Window  time.Time `json:"window"`
-	}{version, mark, r.now.UTC().Truncate(sessionListRefresh)})
+	now := sessionListInputs{CLI: version, History: mark, Window: r.now.UTC().Truncate(sessionListRefresh)}
 	req := pageReq{Number: 1, AsOf: r.now.Truncate(time.Second).UTC()}
+	contents := map[string]string{}
 	var plans []readindex.DocPlan
 	for _, d := range sessionListDocs {
-		plans = append(plans, readindex.DocPlan{Key: docKey(d.args...), Version: machine.SchemaVersion, Inputs: inputs, Build: func() ([]byte, error) {
+		key := docKey(d.args...)
+		var was sessionListInputs
+		prev, exists := stored[key]
+		exists = exists && json.Unmarshal([]byte(prev.Inputs), &was) == nil
+		inputs := now
+		if inputs.Content = was.Content; !exists || inputs != was {
+			content, read := contents[d.view]
+			if !read {
+				if content, err = r.sessionListContent(d.view); err != nil {
+					return nil, err
+				}
+				contents[d.view] = content
+			}
+			inputs.Content = content
+		}
+		plans = append(plans, readindex.DocPlan{Key: key, Version: machine.SchemaVersion, Inputs: docInputs(inputs), Verify: func() bool {
+			age := r.now.Sub(prev.BuiltAt)
+			return was.CLI == now.CLI && was.Content == inputs.Content && age >= 0 && age < sessionListLag
+		}, Build: func() ([]byte, error) {
 			entries, err := r.sessionEntries(d.view)
 			if err != nil {
 				return nil, err
@@ -173,6 +205,29 @@ func (r *docCacheRun) planSessionLists(map[string]readindex.StoredDoc) ([]readin
 		}})
 	}
 	return plans, nil
+}
+
+// sessionListContent is a digest of a view's sessions that stays the same
+// while they only become active again, in whatever order.
+func (r *docCacheRun) sessionListContent(view string) (string, error) {
+	entries, err := r.sessionEntries(view)
+	if err != nil {
+		return "", err
+	}
+	if view != "" {
+		r.pageRefs, r.refsSet = firstChats(entries), true
+	}
+	entries = slices.Clone(entries)
+	slices.SortFunc(entries, func(a, b sessionListEntry) int { return strings.Compare(a.SessionRef, b.SessionRef) })
+	sum := sha256.New()
+	enc := json.NewEncoder(sum)
+	for _, e := range entries {
+		e.UpdatedAt = time.Time{}
+		if err := enc.Encode(e); err != nil {
+			return "", err
+		}
+	}
+	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
 // firstChats are the sessions the desktop opens a timeline from: the first page

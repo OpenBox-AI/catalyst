@@ -91,7 +91,7 @@ func (r toolReservation) settle(logger *log.Logger, phase constraints.AttemptPha
 // adapter. An unmatched event cannot release a reservation.
 func ObserveGoalToolResult(logger *log.Logger, scope constraints.Scope, activity TraceActivity, thread, agent, cwd, tool, toolUseID string,
 	input json.RawMessage, refused bool, paths []string, complete bool) {
-	observeGoalToolResult(logger, scope, activity, thread, agent, cwd, tool, toolUseID, input, refused, paths, complete, nil, nil)
+	observeGoalToolResult(logger, scope, activity, thread, agent, cwd, tool, toolUseID, input, refused, false, paths, complete, nil, nil)
 }
 
 func stagedShellID(ctx context.Context, scope constraints.Scope, toolUseID string) string {
@@ -131,12 +131,12 @@ func ObserveWorktreeToolResult(effect WorktreeEffect, logger *log.Logger, activi
 	}
 	// A measured window cannot identify which process wrote a path. Leave
 	// the preflight reservation unresolved unless native evidence settled it.
-	observeGoalToolResult(logger, ruleScope, activity, t.Thread, t.Agent, t.Cwd, t.Tool, t.ID, t.Input, refused, paths, complete, &effect, rules)
+	observeGoalToolResult(logger, ruleScope, activity, t.Thread, t.Agent, t.Cwd, t.Tool, t.ID, t.Input, refused, t.Failed, paths, complete, &effect, rules)
 	return effect
 }
 
 func observeGoalToolResult(logger *log.Logger, scope constraints.Scope, activity TraceActivity, thread, agent, cwd, tool, toolUseID string,
-	input json.RawMessage, refused bool, paths []string, complete bool, effect *WorktreeEffect, rules []orgconstraints.Rule) {
+	input json.RawMessage, refused, failed bool, paths []string, complete bool, effect *WorktreeEffect, rules []orgconstraints.Rule) {
 	if !localConstraintsOn() || scope.SessionID == "" || len(input) == 0 {
 		return
 	}
@@ -150,7 +150,7 @@ func observeGoalToolResult(logger *log.Logger, scope constraints.Scope, activity
 	fp := constraints.NewAttempt(tool, input, cwd, toolUseID).Fingerprint
 	var phase constraints.AttemptPhase
 	if _, err := constraints.Update(scope, func(s *constraints.State) error {
-		constraints.FinishCall(s, toolUseID, refused)
+		constraints.FinishCall(s, toolUseID, refused, failed)
 		if refused {
 			constraints.DropRuleChecks(s, toolUseID)
 		}

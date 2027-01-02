@@ -548,18 +548,18 @@ func catalystDeveloperRoute(label string) string {
 // writes the refusal that asks the developer. The same attempt held again
 // before an answer gets the same question.
 func askCatalystInChat(ctx context.Context, logger *log.Logger, stdout io.Writer, in PerCallInput, ev CatalystActionEvaluation,
-	security RuntimeATRDecision, bypass, protection, action, findings, reason string, subagent bool, g guidance) (written bool, deny string) {
+	security RuntimeATRDecision, bypass, protection, action, findings, reason string, subagent, autonomous bool, g guidance) (written bool, deny string) {
 	thread := correlationID(in.Activity.Correlation.ThreadID)
 	origin := correlationID(in.Activity.Correlation.ToolCallID)
 	if state, err := constraints.Load(in.Scope); err == nil {
-		if open, ok := constraints.OpenCatalystQuestionFor(state, action, ev.approval, findings, false); ok && open.Origin != "" &&
+		if open, ok := constraints.OpenCatalystQuestionFor(state, action, ev.approval, findings, autonomous); ok && open.Origin != "" &&
 			open.BypassDigest == constraints.CatalystBypassDigest(bypass) {
 			origin = open.Origin
 		}
 	}
 	refs := in.Activity.catalystChatFindings(ev, bypass != "", origin)
 	q := constraints.CatalystQuestion{Action: action, Basis: ev.approval, Findings: findings, Bypass: bypass,
-		Tool: structuralLabel(in.Tool), Summary: catalystChatSummary(in, ev), Reason: ev.questionReason, Held: catalystHeldChecks(ev), Refs: refs, Thread: thread, Origin: origin, Same: ev.same, Act: catalystActText(in, ev)}
+		Tool: structuralLabel(in.Tool), Summary: catalystChatSummary(in, ev), Reason: ev.questionReason, Held: catalystHeldChecks(ev), Refs: refs, Thread: thread, Origin: origin, Autonomous: autonomous, Same: ev.same, Act: catalystActText(in, ev)}
 	if bypass != "" {
 		q.Subject, q.Protection = catalystChatSubject(in, ev, security), protection
 	}
@@ -607,7 +607,7 @@ func askCatalystInChat(ctx context.Context, logger *log.Logger, stdout io.Writer
 // that bypassed a protection.
 func catalystChatAuthorized(a TraceActivity, r constraints.CatalystReceipt) {
 	for _, ref := range r.Refs {
-		detail := map[string]any{"finding_ref": ref, "decided_by": "developer", "channel": "chat"}
+		detail := map[string]any{"finding_ref": ref, "decided_by": "developer", "channel": "chat", "confirmation": catalystConfirmation(r)}
 		if r.Bypass != "" {
 			detail["protection_bypass"] = true
 		}
@@ -617,6 +617,16 @@ func catalystChatAuthorized(a TraceActivity, r constraints.CatalystReceipt) {
 		a.Emit(trace.Record{Stage: trace.StageDecisionRetry, Outcome: "protection_bypass",
 			Detail: map[string]any{"decided_by": "developer", "channel": "chat", "action_label": "Action " + strconv.FormatUint(r.Sequence, 10)}})
 	}
+}
+
+// catalystConfirmation is how an answer's origin was established, for the
+// audit trail: "system_prompt" when the developer confirmed it outside the
+// chat, "unverified_chat" when it is only a reply that reached the prompt hook.
+func catalystConfirmation(r constraints.CatalystReceipt) string {
+	if r.Sig != "" {
+		return "system_prompt"
+	}
+	return "unverified_chat"
 }
 
 // clearOtherModeQuestions drops the other review mode's open chat questions

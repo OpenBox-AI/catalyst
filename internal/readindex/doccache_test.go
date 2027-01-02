@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
-	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 )
 
 // docSource is a test builder: one document per key, rebuilt from inputs.
@@ -50,7 +49,7 @@ func heartbeat(t *testing.T, db *DB, at time.Time) {
 // readOnly opens the store as the desktop does: read-only, query_only.
 func readOnly(t *testing.T, home string) *sql.DB {
 	t.Helper()
-	s, err := sql.Open("sqlite", devconfig.SQLiteFileURI(Path(home))+"?mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(50)")
+	s, err := sql.Open("sqlite", storeURI(t, Path(home))+"mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(50)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +346,7 @@ func TestUpgradeFromTwelveBacksUpAndKeepsEveryRow(t *testing.T) {
 	if len(backups) != 1 {
 		t.Fatalf("backups = %v", backups)
 	}
-	bak, err := sql.Open("sqlite", "file:"+backups[0]+"?mode=ro")
+	bak, err := sql.Open("sqlite", storeURI(t, backups[0])+"mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}

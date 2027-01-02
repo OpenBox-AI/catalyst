@@ -862,6 +862,9 @@ export function toolName(provider: string): string {
   return TOOL_NAMES[provider] ?? provider;
 }
 
+/** "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Muse Code". */
+export const listNames = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
 /** The mode's name as the developer reads it; the CLI's mode id stays in arguments. */
 export function modeName(mode: string | undefined): string {
   if (mode === "standalone") return "Personal";

@@ -70,12 +70,37 @@ func (w *walker) callExpr(ce *syntax.CallExpr, redirs []*syntax.Redirect, st *st
 			}
 		}
 	}
+	if len(ce.Args) == 0 && len(ce.Assigns) > 0 {
+		w.declare(ce, st)
+	}
+	var launched []string
+	// xr is set once an xargs wrapper was stripped: what follows it runs with
+	// the arguments (or, with -I, the script text) xargs reads from its input.
+	var xr *xargsRun
+	if text := st.source(ce, redirs); len(ce.Args) > 0 && text != "" {
+		// A command that is only what its script runs is declared.
+		at, start := len(w.declarations), len(w.calls)
+		shell := Declaration{At: start, Ran: w.ran(st), Chain: w.chain(st), Pipes: st.pipes, Reorders: st.reorders(), Shell: true}
+		defer func() {
+			if !slices.ContainsFunc(w.calls[start:], func(c *Call) bool { return c.Source == text }) {
+				shell.Until = len(w.calls)
+				if xr != nil {
+					shell.Ran, shell.Chain = false, nil
+				}
+				shell.Spellings = append([]string{text}, launched...)
+				w.declarations = slices.Insert(w.declarations, at, shell)
+			}
+		}()
+	}
 	ws := &words{}
 	// nameWords is how many words the first argument made: a command name
 	// that came out of a brace expansion has no span of its own.
 	nameWords := 0
+	// starts are where the words begin in the script.
+	var starts []syntax.Pos
 	for n, arg := range ce.Args {
 		v, lit, subs, globs := w.argWords(arg, st)
+		starts = append(starts, slices.Repeat([]syntax.Pos{arg.Pos()}, len(v))...)
 		ws.val, ws.lit, ws.subs, ws.glob = append(ws.val, v...), append(ws.lit, lit...), append(ws.subs, subs...), append(ws.glob, globs...)
 		source := ""
 		if st.readsCarried(arg) {
@@ -113,12 +138,17 @@ func (w *walker) callExpr(ce *syntax.CallExpr, redirs []*syntax.Redirect, st *st
 	// names (-u NAME).
 	clearsEnv := false
 	var unsets []string
-	// xr is set once an xargs wrapper was stripped: what follows it runs with
-	// the arguments (or, with -I, the script text) xargs reads from its input.
-	var xr *xargsRun
+	ends := false
+	defer func() { w.unsure = w.unsure || ends }()
 strip:
 	for i < ws.len() && ws.lit[i] {
 		name := NormalName(ws.val[i])
+		ends = ends || slices.Contains(endings, name) || mayStop(name, ws, i+1)
+		if len(launched) < 8 {
+			words := normalWords(ws.val[i:], func(k int) bool { return ws.lit[i+k] })
+			words[0] = name
+			launched = append(launched, strings.Join(words, " "))
+		}
 		next := -1
 		switch name {
 		case "env":
@@ -207,6 +237,26 @@ strip:
 			}
 		case "sudo":
 			next = skipSudo(ws, i+1)
+			for ; next > i && next < ws.len(); next++ {
+				name, value, is := strings.Cut(ws.val[next], "=")
+				if !is || !envVarName.MatchString(name) {
+					// Its options may also follow an assignment.
+					after := skipSudo(ws, next)
+					if after == next {
+						break
+					}
+					next = after - 1
+					if after < 0 {
+						break
+					}
+					continue
+				}
+				own = append(own, VarAssign{Name: name, Value: value, Literal: ws.lit[next]})
+				w.assign(name)
+				if slices.Contains(HomeVars, name) {
+					homes = append(homes, HomeAssign{Name: name, Value: value, Literal: ws.lit[next] && value != "", Exported: true})
+				}
+			}
 			w.homeEdits = true // sudo resets HOME and most of the environment
 		case "doas":
 			next = skipFlags(ws, i+1, "u C", "", 0)
@@ -216,6 +266,10 @@ strip:
 			next, repl = skipXargs(ws, i+1)
 			if xr == nil {
 				xr = &xargsRun{}
+				// It may run nothing.
+				plain := st.plain
+				defer func() { st.plain = plain }()
+				st.plain = false
 			}
 			xr.repl = append(xr.repl, repl...)
 			if next > i && next < ws.len() {
@@ -257,6 +311,10 @@ strip:
 	}
 
 	c := w.newCall(ws, i, wrappers, cwd, cwdKnown, xargs)
+	ends = ends || !c.NameLiteral()
+	if xr != nil {
+		c.placeholders = xr.repl
+	}
 	c.InputScript = xr.feedsCommand(c)
 	c.loaderSet = st.localsOpaque
 	c.Homes = homes
@@ -265,7 +323,14 @@ strip:
 	// A nested script's output is its shell's: where that goes, its own
 	// calls' words do not say.
 	c.Captured = st.captured || st.depth > 0
-	c.Repeats = st.repeats
+	c.Repeats, c.Reorders, c.Ran, c.Chain, c.Pipes = st.repeats, st.reorders(), w.ran(st), w.chain(st), st.pipes
+	if shows, may := c.onlyShows(); shows || may {
+		c.Ran, c.Chain, c.Shows = false, nil, shows
+	}
+	c.Source, c.launched = st.source(ce, redirs), launched
+	if i < len(starts) {
+		c.launched = append(c.launched, st.text(starts[i], ce.End()))
+	}
 	if st.depth == 0 && i == 0 && nameWords == 1 && len(wrappers) == 0 && c.NameLiteral() {
 		c.DirectNameStart = int(ce.Args[0].Pos().Offset())
 		c.DirectNameEnd = int(ce.Args[0].End().Offset())
@@ -304,6 +369,191 @@ strip:
 		w.script(c.Heredoc, sub, st.depth+1)
 	}
 	return c
+}
+
+// source is the text of a simple command and its redirects, up to the word
+// that names a here-document: what follows on that line is another command.
+func (s *state) source(ce *syntax.CallExpr, redirs []*syntax.Redirect) string {
+	from, to := ce.Pos().Offset(), ce.End().Offset()
+	for _, r := range redirs {
+		if r.Word != nil {
+			from, to = min(from, r.Pos().Offset()), max(to, r.Word.End().Offset())
+		}
+	}
+	if from > to || to > uint(len(s.src)) {
+		return ""
+	}
+	return s.src[from:to]
+}
+
+// subcommands are the programs whose first operand is a subcommand that options
+// may come before (npm --prefix app install), with the options that take the next
+// word as their value there. git's are read by parseGit.
+var subcommands = map[string]string{
+	"npm":       "-C --prefix -w --workspace --registry --cache --userconfig --globalconfig --loglevel --script-shell --tag --before --omit --include --package --depth --otp --proxy --https-proxy --noproxy --cafile --scope --node-options --location",
+	"pnpm":      "-C --dir -F --filter --reporter --loglevel --registry --store-dir --virtual-store-dir --config-dir",
+	"yarn":      "--cwd --cache-folder --registry --modules-folder --network-timeout --mutex --use-yarnrc --preferred-cache-folder",
+	"bun":       "--cwd -c --config --env-file --registry --cache-dir",
+	"pip":       "--python --proxy --log --cache-dir --retries --timeout --trusted-host --cert --client-cert --exists-action --use-feature --use-deprecated --index-url --extra-index-url --keyring-provider",
+	"uv":        "--color --directory --project --config-file --cache-dir --python-preference --allow-insecure-host",
+	"go":        "-C",
+	"cargo":     "-C -Z --config --color",
+	"make":      "-C --directory -f --file --makefile -I -o -W",
+	"docker":    "-H --host -c --context -l --log-level --config --tlscacert --tlscert --tlskey",
+	"kubectl":   "-n --namespace --context --cluster --user --kubeconfig -s --server --token --as --as-group --as-uid --cache-dir --certificate-authority --client-certificate --client-key --log-flush-frequency --password --profile --profile-output --request-timeout --tls-server-name --username -v --kuberc",
+	"gh":        "-R --repo --hostname",
+	"terraform": "",
+}
+
+// noValue are options that take no value in any of them.
+var noValue = strings.Fields("-s --silent -q --quiet -g --global --verbose -D --debug --offline --frozen-lockfile -y --yes --json -B -k -i -r -n --frozen --locked --tls --tlsverify --isolated -A -d -P --if-present --workspaces --include-workspace-root")
+
+// runSubcommands are subcommands that take the name of something to run, which may be
+// that of another subcommand (npm run install).
+var runSubcommands = strings.Fields("run run-script exec test x dlx start get view list ls logs describe info show config help")
+
+// maxSubcommands bounds the words that may be the subcommand.
+const maxSubcommands = 8
+
+// subcommandAt is where the subcommand may be in Argv when options come before
+// it. After an option that is not known it is either of the next two words.
+func (c Call) subcommandAt() (at []int) {
+	if c.Name == "git" {
+		for _, i := range c.opIdx[:min(len(c.opIdx), maxSubcommands)] {
+			if at = append(at, i); !c.nonLit[i] {
+				break
+			}
+		}
+		return at
+	}
+	program := c.Name
+	if strings.HasPrefix(program, "pip3") {
+		program = "pip"
+	}
+	values, ok := subcommands[program]
+	if !ok {
+		return nil
+	}
+	valued, unknown := strings.Fields(values), false
+	for i := 1; i < len(c.Argv); i++ {
+		word := strings.TrimLeft(c.Argv[i], `"'`)
+		switch {
+		case program == "make" && makeDryRun(word):
+			return nil
+		case len(word) > 1 && word[0] == '-':
+			unknown = false
+			if len(word) > 2 && word[1] != '-' {
+				continue // -j8, -nprod
+			}
+			if slices.Contains(valued, word) {
+				i++
+			} else if !strings.Contains(word, "=") && !slices.Contains(noValue, word) && !strings.HasPrefix(word, "--no-") {
+				unknown = true
+			}
+		case program == "cargo" && strings.HasPrefix(word, "+"):
+			// The toolchain.
+		default:
+			at = append(at, i)
+			unread := c.nonLit[i] // $FLAGS
+			if !unknown && !unread || len(at) == maxSubcommands || slices.Contains(runSubcommands, word) {
+				return at
+			}
+			unknown = unread
+		}
+	}
+	return at
+}
+
+// makeDryRun reports an option of make that has it run nothing. make has none
+// that takes it back.
+func makeDryRun(word string) bool {
+	if strings.HasPrefix(word, "--") {
+		return slices.Contains([]string{"--dry-run", "--just-print", "--recon", "--question", "--help", "--version"}, word)
+	}
+	if !strings.HasPrefix(word, "-") {
+		return false
+	}
+	flags := word[1:]
+	if i := strings.IndexAny(flags, "CfIoWEjlO"); i >= 0 {
+		flags = flags[:i] // the rest may be a value
+	}
+	return strings.ContainsAny(flags, "nqhv")
+}
+
+// onlyShows reports a command whose options before the subcommand have it run
+// nothing (shows), or a variable there that may (may). A later option can take
+// that back, so a rule still holds for it.
+func (c Call) onlyShows() (shows, may bool) {
+	at := c.subcommandAt()
+	if c.Name == "make" || len(at) == 0 {
+		return false, false
+	}
+	return slices.ContainsFunc(c.Argv[1:at[0]], func(word string) bool {
+		return slices.Contains([]string{"--dry-run", "--help", "-help", "-h", "--version", "-version", "-V"}, word) ||
+			word == "-v" && slices.Contains([]string{"npm", "pnpm", "yarn", "bun", "docker"}, c.Name)
+	}), len(at) > 1 && c.nonLit[at[0]]
+}
+
+// normalWords are words with one that holds a blank in double quotes.
+func normalWords(words []string, literal func(int) bool) []string {
+	words = slices.Clone(words)
+	for i, w := range words {
+		if literal(i) && (w == "" || strings.ContainsAny(w, " \t\r\n\"'")) {
+			words[i] = `"` + w + `"`
+		}
+	}
+	return words
+}
+
+// Spellings are the ways to write this one command, for a pattern over command
+// text: as its script spells it, and with its words in a normal form (one blank
+// between them, the program in lower case without its folder, a word that holds a blank in
+// double quotes) without what runs it (sudo, env, NAME=value, sh -c), which is
+// the first, with each part of that, and without the options before a
+// subcommand. Nil for a call with no program.
+func (c Call) Spellings() []string {
+	if len(c.Argv) == 0 {
+		return nil
+	}
+	words := normalWords(c.Argv, func(i int) bool { return !c.nonLit[i] })
+	if c.NameLiteral() {
+		words[0] = c.Name
+	}
+	all := strings.Join(words, " ")
+	out := append([]string{c.Source}, c.launched...)
+	var before []string
+	wrappers := c.Wrappers
+	for i, w := range wrappers {
+		if w == "eval" || strings.HasSuffix(w, " -c") || strings.HasSuffix(w, " <<") {
+			// What runs the script is a command of its own.
+			wrappers = c.Wrappers[i+1:]
+		}
+	}
+	if len(wrappers) == len(c.Wrappers) {
+		for _, v := range c.Vars {
+			before = append(before, v.Name+"="+v.Value)
+		}
+	}
+	for _, w := range wrappers {
+		if !strings.HasSuffix(w, "=") {
+			before = append(before, w)
+		}
+	}
+	forms := []string{all}
+	for _, at := range c.subcommandAt() {
+		if at > 1 {
+			forms = append(forms, words[0]+" "+strings.Join(words[at:], " "))
+		}
+	}
+	for i := range before[:min(len(before), 8)] {
+		// Also without the first of them: python3 -m pytest in CI=1 python3 -m pytest.
+		for _, form := range forms {
+			out = append(out, strings.Join(before[i:], " ")+" "+form)
+		}
+	}
+	out = append(out, forms[1:]...)
+	slices.Sort(out)
+	return append([]string{all}, slices.DeleteFunc(slices.Compact(out), func(s string) bool { return s == "" || s == all })...)
 }
 
 // withVars is the state a script a wrapper runs is walked in when the
@@ -830,6 +1080,9 @@ func skipSudo(ws *words, j int) int {
 	return j
 }
 
+// bashLongOptions are Bash's long options, which it also takes with one dash.
+var bashLongOptions = strings.Fields("debug debugger dump-po-strings dump-strings help init-file login noediting noprofile norc posix pretty-print rcfile restricted verbose version")
+
 // shellScript handles sh|bash|zsh with -c: the script is parsed as the calls
 // it runs. It reports false when the shell has no -c, so the shell is a call.
 func (w *walker) shellScript(ws *words, i int, wrappers []string, redirs []*syntax.Redirect, st *state, cwd string, cwdKnown bool, xr *xargsRun) (*Call, bool) {
@@ -838,6 +1091,14 @@ func (w *walker) shellScript(ws *words, i int, wrappers []string, redirs []*synt
 	j := i + 1
 	for j < ws.len() && ws.lit[j] && (strings.HasPrefix(ws.val[j], "-") || strings.HasPrefix(ws.val[j], "+")) && ws.val[j] != "-" && ws.val[j] != "--" {
 		v := ws.val[j]
+		if name != "zsh" && slices.Contains(bashLongOptions, strings.TrimLeft(v, "-")) {
+			w.homeEdits = true
+			if strings.HasSuffix(v, "-rcfile") || strings.HasSuffix(v, "-init-file") {
+				j++ // --rcfile and --init-file take a value
+			}
+			j++
+			continue
+		}
 		if !strings.HasPrefix(v, "--") && strings.ContainsRune(v[1:], 'c') {
 			hasC = true
 		}
@@ -846,8 +1107,12 @@ func (w *walker) shellScript(ws *words, i int, wrappers []string, redirs []*synt
 		if strings.HasPrefix(v, "--") || (strings.HasPrefix(v, "-") && strings.ContainsAny(v[1:], "li")) {
 			w.homeEdits = true
 		}
-		if v == "-o" || v == "-O" || v == "+o" || v == "+O" {
-			j++
+		if !strings.HasPrefix(v, "--") {
+			if name != "zsh" {
+				j += strings.Count(strings.ToLower(v), "o") // -o pipefail, -euo pipefail
+			} else if strings.HasSuffix(strings.ToLower(v), "o") {
+				j++ // in zsh the rest of the word is the name: -oerrexit
+			}
 		}
 		j++
 	}
@@ -857,8 +1122,12 @@ func (w *walker) shellScript(ws *words, i int, wrappers []string, redirs []*synt
 	if name == "zsh" {
 		w.homeEdits = true // zsh reads $ZDOTDIR/.zshenv for every shell, -c included
 	}
+	if j < ws.len() && ws.lit[j] && (ws.val[j] == "--" || ws.val[j] == "-") {
+		j++ // the end of the options
+	}
 	if j >= ws.len() || !ws.lit[j] {
 		c := w.newCall(ws, i, wrappers, cwd, cwdKnown, false)
+		c.Repeats, c.Reorders, c.Ran, c.Chain, c.Pipes = st.repeats, st.reorders(), w.ran(st), w.chain(st), st.pipes
 		// With xargs and no script of its own, the shell's script is the
 		// input's first word.
 		c.InputScript = xr != nil && j >= ws.len()
@@ -912,6 +1181,7 @@ func (w *walker) scriptCommand(ws *words, i int, wrappers []string, redirs []*sy
 		}
 		if at >= ws.len() || !ws.lit[at] {
 			c := w.newCall(ws, i, wrappers, cwd, cwdKnown, false)
+			c.Repeats, c.Reorders, c.Ran, c.Chain, c.Pipes = st.repeats, st.reorders(), w.ran(st), w.chain(st), st.pipes
 			w.redirects(c, redirs, st)
 			w.calls = append(w.calls, c)
 			w.fail(ReasonNonLiteralSh)
@@ -1023,6 +1293,7 @@ func (w *walker) eval(ws *words, i int, wrappers []string, redirs []*syntax.Redi
 	}
 	if !allLit || i+1 >= ws.len() {
 		c := w.newCall(ws, i, wrappers, cwd, cwdKnown, false)
+		c.Repeats, c.Reorders, c.Ran, c.Chain, c.Pipes = st.repeats, st.reorders(), w.ran(st), w.chain(st), st.pipes
 		c.InputScript = fromInput
 		w.redirects(c, redirs, st)
 		w.calls = append(w.calls, c)

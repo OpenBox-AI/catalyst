@@ -14,7 +14,7 @@ import type { SetupRequest, SetupState } from "../platform/types";
 import { Button } from "../ui/controls";
 import { Note, SettingRow } from "../ui/layout";
 import { useMenuCommand } from "../ui/menu";
-import { Card, ErrorNote, Modal, Spinner, StepList, ToolLogo, toolName } from "../ui/parts";
+import { Card, ErrorNote, Modal, Spinner, StepList, ToolLogo, listNames, toolName } from "../ui/parts";
 import type { Section } from "../ui/sections";
 import { useRecheckOnFocus } from "./AgentSignIn";
 import { AgentStatus, AgentTitle, BundledAccountRow, modelChoice, useBundledModelCheck } from "./BundledAgent";
@@ -22,7 +22,7 @@ import { choiceOf, modelItems } from "./DefaultModel";
 import type { LiveMonitorSummary } from "./Scan";
 import { BrowserWait } from "./SignIn";
 import { useSetupPrerequisites } from "./setup-prerequisites";
-import { AdminStepFailure, WhatChanges, adminFailureKind, adminStepDetailOf } from "./AdminStep";
+import { AdminStepFailure, WhatChanges, adminFailureKind, adminStepDetailOf, hookOwners } from "./AdminStep";
 import { SetupRollbackNote } from "./SetupRollback";
 import { requestStart } from "./workspace/start-request";
 import { ANALYTICS_NOTICE } from "./Analytics";
@@ -63,6 +63,8 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
   // Setup asks nothing about an organization: a reconnect in organization mode keeps that mode.
   const [mode] = useState<Start>(initialMode);
   const [picked, setPicked] = useState<string[] | null>(null);
+  // The agents of the setup that this page started. One that began before the window was reopened does not say.
+  const [settingUp, setSettingUp] = useState<readonly string[]>([]);
   const [choice, setChoice] = useState<string | null>(null);
   // On unless turned off: being told when an agent waits on you is most of what OpenBox is for.
   const [notifications] = useState(true);
@@ -230,6 +232,7 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
       ...(mode === "org" ? { organization: { backend_url: selfHosted ? backend.trim() : "https://api.openbox.ai", core_url: selfHosted ? core.trim() : "https://core.openbox.ai", organization: selfHosted ? "" : organization.trim() } } : {}),
     };
     try {
+      setSettingUp(request.providers);
       const result = await platform.finishOnboarding(request);
       if (mounted.current) setState(result);
     } catch (e) {
@@ -455,7 +458,7 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
         </p>
         {requiresModelCheck && !modelConfirmed && <Card>{modelCheck.row}</Card>}
         <ErrorNote title="Setup couldn’t start" message={error} />
-        <p className="text-sm"><Explain question={`What changes on this ${platform.strings.device}?`}><WhatChanges agents={agentNames} /></Explain></p>
+        <p className="text-sm"><Explain question={`What changes on this ${platform.strings.device}?`}><WhatChanges providers={chosen.map((t) => t.provider)} /></Explain></p>
         {analytics && <Note className="text-xs">{ANALYTICS_NOTICE}</Note>}
         {uninstall}
       </SetupPage>
@@ -531,7 +534,7 @@ export default function Onboarding({ discovery, onFinish, onUninstall, onOpenSet
           {state.browser && state.phase === "awaiting_browser" && <BrowserWait prompt={state.browser} />}
           {!rollingBack && <Callout tone="neutral" icon="lock">{connecting ? "Stay here while Catalyst finishes." : "Catalyst will tell you before it asks for your password."}</Callout>}
           <ErrorNote title="Setup couldn’t finish" message={error} details={errorDetail} />
-          {state.awaiting_admin && platform.answerAdminAccess && <AdminAccessDialog phase={state.awaiting_admin}
+          {state.awaiting_admin && platform.answerAdminAccess && <AdminAccessDialog phase={state.awaiting_admin} providers={settingUp}
             onAnswer={(allow) => void platform.answerAdminAccess!(allow).catch((e: unknown) => setError(messageOf(e)))} />}
         </SetupPage>
       );
@@ -577,8 +580,10 @@ const asWorkspaceProvider = (provider: string) => (["claude-code", "codex", "mus
  * prompt never appears unannounced. Continue brings the prompt up; Not now ends setup with nothing
  * changed, as declining the prompt would. Why? explains what the access is for.
  */
-function AdminAccessDialog({ phase, onAnswer }: { phase: "hooks" | "enrollment"; onAnswer: (allow: boolean) => void }) {
-  const { device, adminStep } = useApp().platform.strings;
+function AdminAccessDialog({ phase, providers, onAnswer }: { phase: "hooks" | "enrollment"; providers: readonly string[]; onAnswer: (allow: boolean) => void }) {
+  const { strings } = useApp().platform;
+  const { device, adminStep } = strings;
+  const { locked, own } = hookOwners(providers, strings);
   const system = device === "Mac" ? "macOS" : "Windows";
   const [answered, setAnswered] = useState(false);
   const answer = (allow: boolean) => { setAnswered(true); onAnswer(allow); };
@@ -595,8 +600,11 @@ function AdminAccessDialog({ phase, onAnswer }: { phase: "hooks" | "enrollment";
           {system} asks for your password when you choose Continue.</p>
         {adminStep.laterUpdates && <p>{adminStep.laterUpdates}</p>}
         <p><Explain question="Why does Catalyst need administrator access?" wide>
-          <p>Catalyst’s checks are installed where only an administrator can change them, so an agent can’t switch them off or edit them while it works.</p>
-          <WhatChanges />
+          <p>{own.length > 0 && locked.length === 0
+            ? "Catalyst’s background helper is installed where only an administrator can change it, so an agent can’t edit it while it works."
+            : "Catalyst’s checks are installed where only an administrator can change them, so an agent can’t switch them off or edit them while it works."}
+            {own.length > 0 && ` The setting in ${listNames(own)} is in your own settings, where other programs can change it.`}</p>
+          <WhatChanges providers={providers} />
           <p>{system} asks for the password once. Catalyst never sees or keeps it.</p>
         </Explain></p>
       </div>
@@ -619,8 +627,6 @@ const megabytes = (bytes: number, round: "floor" | "ceil") => Math[round](bytes 
 /** "About 15s left", "About 3 min left". */
 const timeLeft = (seconds: number) => seconds < 60 ? `About ${Math.max(1, Math.ceil(seconds))}s left` : `About ${Math.ceil(seconds / 60)} min left`;
 
-/** "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Muse Code". */
-const listNames = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 /** Catalyst is on: the first chat to try, and what runs now. Nothing starts or moves on from here by
  *  itself: no Security Check, no tour. */

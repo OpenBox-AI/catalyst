@@ -312,6 +312,13 @@ impl StoreReader {
     fn read_document(&self, read: &CachedRead, started: Instant) -> Result<Document, Fallback> {
         let path = self.path.as_deref().ok_or(Fallback::NoHome)?;
         let mut open = self.open.lock().unwrap_or_else(|p| p.into_inner());
+        // The CLI encrypts a plain store once nothing else holds it open, and
+        // leaves this marker while something does. Letting go here lets the
+        // CLI run this read and encrypt the store on its way.
+        if seal_pending(path).exists() {
+            *open = None;
+            return Err(Fallback::OpenFailed);
+        }
         let current = match identity(path) {
             Ok(id) => id,
             Err(e) => {
@@ -387,6 +394,14 @@ fn classify(error: &rusqlite::Error, otherwise: Fallback) -> Fallback {
         Some(ErrorCode::OperationInterrupted) => Fallback::Slow,
         _ => otherwise,
     }
+}
+
+/// `<store>.seal-pending`, which the CLI writes beside a plain store it
+/// could not encrypt because another program held it open.
+fn seal_pending(store: &Path) -> PathBuf {
+    let mut name = store.as_os_str().to_owned();
+    name.push(".seal-pending");
+    PathBuf::from(name)
 }
 
 pub(crate) fn open_read_only(path: &Path) -> Result<Connection, Fallback> {
@@ -947,6 +962,45 @@ mod tests {
             .expect("an open connection");
         assert_eq!(attempts, [true; 4]);
         assert_eq!(std::fs::read(&copy.db).expect("store bytes"), before);
+    }
+
+    /// An encrypted store is not a database this app can read: every read
+    /// goes to the CLI, which holds the key.
+    #[test]
+    fn an_encrypted_store_falls_back_to_the_cli() {
+        let copy = fixture_copy();
+        let sealed: Vec<u8> = (0..8192u32).map(|i| (i * 31 + 7) as u8).collect();
+        std::fs::write(&copy.db, &sealed).expect("write store");
+        let reader = StoreReader::new(Some(copy.db.clone()));
+        assert!(matches!(
+            reader.read(&strings(SESSION_LIST), None, SystemTime::now()),
+            StoreRead::Fallback { .. }
+        ));
+        assert_eq!(std::fs::read(&copy.db).expect("store bytes"), sealed);
+    }
+
+    /// While the CLI waits to encrypt the store, this app holds no connection.
+    #[test]
+    fn a_store_waiting_to_be_encrypted_is_let_go() {
+        let copy = fixture_copy();
+        let reader = StoreReader::new(Some(copy.db.clone()));
+        assert!(matches!(
+            reader.read(&strings(SESSION_LIST), None, SystemTime::now()),
+            StoreRead::Document { .. }
+        ));
+        std::fs::write(seal_pending(&copy.db), b"").expect("marker");
+        assert!(matches!(
+            reader.read(&strings(SESSION_LIST), None, SystemTime::now()),
+            StoreRead::Fallback {
+                reason: Fallback::OpenFailed
+            }
+        ));
+        assert!(reader.with_connection(|_| ()).is_none());
+        std::fs::remove_file(seal_pending(&copy.db)).expect("remove marker");
+        assert!(matches!(
+            reader.read(&strings(SESSION_LIST), None, SystemTime::now()),
+            StoreRead::Document { .. }
+        ));
     }
 
     #[test]

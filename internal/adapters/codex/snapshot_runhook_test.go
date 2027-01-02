@@ -49,7 +49,7 @@ func gitWorkTreeWithEdit(t *testing.T) string {
 
 // TestCodexLocalDiscardRunsOnASnapshot: through Codex's own PreToolUse hook, a
 // git discard in a real work tree is let through with a snapshot taken, and
-// a discard chained to a push is outside backup coverage.
+// so is a discard chained to a push.
 func TestCodexLocalDiscardRunsOnASnapshot(t *testing.T) {
 	home := standaloneHookEnv(t)
 	t.Setenv("OPENBOX_SAFETY_PRESET", "lockdown")
@@ -66,7 +66,7 @@ func TestCodexLocalDiscardRunsOnASnapshot(t *testing.T) {
 	}
 
 	runHook(t, "PreToolUse", safetyBash(sid, repo, "git reset --hard && git push origin main", "call_push"))
-	if snaps, _ := snapshot.List(home); len(snaps) != 1 {
-		t.Fatalf("a snapshot was taken for an unsupported compound call: %d", len(snaps))
+	if snaps, _ := snapshot.List(home); len(snaps) != 2 {
+		t.Fatalf("no snapshot was taken for a discard chained to a push: %d", len(snaps))
 	}
 }

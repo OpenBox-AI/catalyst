@@ -69,7 +69,8 @@ func TypedPrompt(prompt string) string {
 // handed to the out-of-band confirmation (replyconfirm.go), and the line
 // tells the developer to confirm it and then ask the agent to retry. A
 // one-time answer is signed as typed, and is as forgeable as the hook's
-// stdin. It reports handled when it wrote the prompt's answer; the caller then
+// stdin. A reply from a session no person may be attending records nothing
+// (untrustedReplyReason). It reports handled when it wrote the prompt's answer; the caller then
 // returns without spooling or calling Core. A prompt it does not consume
 // still notes the ticket key it names, which the org gate's lineage needs.
 func RouteReply(stdout io.Writer, logger *log.Logger, in ReplyInput) (handled bool) {
@@ -80,6 +81,18 @@ func RouteReply(stdout io.Writer, logger *log.Logger, in ReplyInput) (handled bo
 	// Drift confirmations continue through prompt gates, then reach the agent.
 	_, _, _, driftProblem := constraints.ParseDriftReply(in.Prompt)
 	driftReply := driftProblem == "" || driftProblem == constraints.DriftTooLong
+	if !driftReply && IsLegacyApprovalReply(in.Prompt) {
+		// An answer needs a session a person may be attending, as an answer
+		// to a held action does. A drift answer is checked where it is read.
+		if why := untrustedReplyReason(in.Scope.Provider); why != "" {
+			logger.Printf("replies: the prompt cannot answer OpenBox: %s", why)
+			ctx := withPromptDistrust(context.Background(), why)
+			if consumeReply(stdout, logger, in, "OpenBox: nothing was recorded."+unattendedReplyNote(ctx)) {
+				return true
+			}
+			return false
+		}
+	}
 	if !driftReply && localAckEvent(stdout, logger, in.Contract, in.Scope, in.Prompt, in.EventID, in.Activity.ForEvaluation(in.Scope)) {
 		return true
 	}
@@ -122,6 +135,12 @@ func safetyReply(stdout io.Writer, logger *log.Logger, in ReplyInput) bool {
 	} else {
 		return false
 	}
+	return consumeReply(stdout, logger, in, text)
+}
+
+// consumeReply answers the prompt with text, so the agent never gets it, and
+// reports whether it did.
+func consumeReply(stdout io.Writer, logger *log.Logger, in ReplyInput, text string) bool {
 	application := ApplyResult{Refused: true, WriteState: "aborted"}
 	defer func() { in.Activity.ForEvaluation(in.Scope).AppliedGovernance("consumed", "safety_reply", application) }()
 	line, applied := in.Contract.Render(promptDecisionBlock, text, nil)

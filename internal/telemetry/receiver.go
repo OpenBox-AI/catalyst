@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/collector/config/configgrpc"
 	"go.opentelemetry.io/collector/config/confighttp"
 	"go.opentelemetry.io/collector/config/configoptional"
+	"go.opentelemetry.io/collector/config/configtls"
 	"go.opentelemetry.io/collector/confmap"
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/receiver"
@@ -39,6 +40,7 @@ type Receiver struct {
 
 	mu        sync.Mutex
 	started   bool
+	tlsErr    error
 	receivers []component.Component
 }
 
@@ -103,32 +105,58 @@ func (r *Receiver) Start(ctx context.Context, host component.Host) error {
 		return fmt.Errorf("telemetry: receiver already started")
 	}
 
-	built, err := r.build(ctx)
+	built, err := r.startSet(ctx, host, r.cfg.Addr, nil)
 	if err != nil {
 		return err
 	}
-	host = aliasHost{Host: host, alias: pathAlias{
-		addr: r.cfg.Addr, warn: r.warn, launchContext: r.launchContext, proof: r.proof,
-	}}
+	r.receivers = built
+	r.started = true
 
+	// The certified listener is an addition. Without it the first one still
+	// records, and a tool that was told to check the certificate sends nothing.
+	r.tlsErr = nil
+	if r.cfg.TLS != nil {
+		secure, err := r.startSet(ctx, host, r.cfg.TLS.Addr, r.cfg.TLS)
+		if err != nil {
+			r.tlsErr = err
+			r.warn("openbox telemetry: the certified listener on %s did not start: %v", r.cfg.TLS.Addr, err)
+		}
+		r.receivers = append(r.receivers, secure...)
+	}
+	return nil
+}
+
+// TLSErr is why the certified listener is not serving, or nil.
+func (r *Receiver) TLSErr() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.tlsErr
+}
+
+// startSet builds and starts the three signal receivers of one listener.
+func (r *Receiver) startSet(ctx context.Context, host component.Host, addr string, secure *TLSConfig) ([]component.Component, error) {
+	built, err := r.build(ctx, addr, secure)
+	if err != nil {
+		return nil, err
+	}
+	host = aliasHost{Host: host, alias: pathAlias{
+		addr: addr, warn: r.warn, launchContext: r.launchContext, proof: r.proof,
+	}}
 	for i, c := range built {
 		if err := c.Start(ctx, host); err != nil {
 			for _, s := range built[:i] {
 				_ = s.Shutdown(context.Background())
 			}
-			return fmt.Errorf("telemetry: start receiver: %w", err)
+			return nil, fmt.Errorf("telemetry: start receiver: %w", err)
 		}
 	}
-
-	r.receivers = built
-	r.started = true
-	return nil
+	return built, nil
 }
 
 // build because it lived inside Start, the only way to reach it was a test
 // that could bind, and on a host that cannot bind the whole thing was
 // unreachable and looked fine.
-func (r *Receiver) build(ctx context.Context) ([]component.Component, error) {
+func (r *Receiver) build(ctx context.Context, addr string, secure *TLSConfig) ([]component.Component, error) {
 	factory := otlpreceiver.NewFactory()
 	cfg, ok := factory.CreateDefaultConfig().(*otlpreceiver.Config)
 	if !ok {
@@ -138,7 +166,13 @@ func (r *Receiver) build(ctx context.Context) ([]component.Component, error) {
 	cfg.Protocols.GRPC = configoptional.None[configgrpc.ServerConfig]()
 
 	httpCfg := confighttp.NewDefaultServerConfig()
-	httpCfg.NetAddr.Endpoint = r.cfg.Addr
+	httpCfg.NetAddr.Endpoint = addr
+	if secure != nil {
+		tlsCfg := configtls.NewDefaultServerConfig()
+		tlsCfg.CertFile, tlsCfg.KeyFile = secure.CertFile, secure.KeyFile
+		tlsCfg.MinVersion = "1.2"
+		httpCfg.TLS = configoptional.Some(tlsCfg)
+	}
 	httpCfg.MaxRequestBodySize = MaxRequestBodyBytes
 	httpCfg.ReadHeaderTimeout = 10 * time.Second
 	httpCfg.Middlewares = aliasMiddleware

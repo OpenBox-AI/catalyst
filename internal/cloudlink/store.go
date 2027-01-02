@@ -102,6 +102,20 @@ var (
 	filePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.jsonl$`)
 )
 
+// validRepo reports whether name is a repository such as github.com/acme/shop.
+// Its parts become folders, so none may be "." or "..".
+func validRepo(name string) bool {
+	if !repoPattern.MatchString(name) {
+		return false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
 func (s Store) now() time.Time {
 	if s.Now != nil {
 		return s.Now().UTC()
@@ -168,7 +182,7 @@ func (s Store) NewKey(ctx context.Context) (string, error) {
 
 // ConnectRepo lets cloud threads of repo read the private rules of checkout.
 func (s Store) ConnectRepo(ctx context.Context, repo, checkout string) error {
-	if !repoPattern.MatchString(repo) || !filepath.IsAbs(checkout) {
+	if !validRepo(repo) || !filepath.IsAbs(checkout) {
 		return errInvalid
 	}
 	return s.update(ctx, func(d *document) error {
@@ -243,7 +257,12 @@ func (s Store) scope(session, repo string) (constraints.Scope, error) {
 	if repo == "" {
 		repo = "other"
 	}
-	dir := filepath.Join(s.dir(), "threads", filepath.FromSlash(repo))
+	name := filepath.FromSlash(repo)
+	// A name recorded by an earlier version may still lead elsewhere.
+	if !filepath.IsLocal(name) || filepath.Clean(name) != name {
+		return constraints.Scope{}, errInvalid
+	}
+	dir := filepath.Join(s.dir(), "threads", name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return constraints.Scope{}, err
 	}
@@ -351,7 +370,7 @@ func readBounded(path string) (string, error) {
 // ask records a question once and returns it as it stands. An expired one is
 // asked again as a new question.
 func (s Store) ask(ctx context.Context, r AskRequest) (Ask, error) {
-	if !idPattern.MatchString(r.Session) || !idPattern.MatchString(r.Question) || (r.Repo != "" && !repoPattern.MatchString(r.Repo)) ||
+	if !idPattern.MatchString(r.Session) || !idPattern.MatchString(r.Question) || (r.Repo != "" && !validRepo(r.Repo)) ||
 		len(r.Refs) > maxRefs || slices.ContainsFunc(r.Refs, func(ref string) bool { return !idPattern.MatchString(ref) }) {
 		return Ask{}, errInvalid
 	}

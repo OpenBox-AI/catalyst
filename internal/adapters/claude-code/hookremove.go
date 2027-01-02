@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 	"github.com/tidwall/gjson"
 )
 
@@ -44,7 +45,7 @@ func RemoveLocalHooks(settingsPath string) (removed []string, err error) {
 		// developer's own repository for no change at all.
 		return removed, nil
 	}
-	if err := writeFileAtomic(settingsPath, out, 0o644); err != nil {
+	if err := hookflow.WriteUserFile(settingsPath, out); err != nil {
 		return removed, fmt.Errorf("local-hooks: write %s: %w", settingsPath, err)
 	}
 	return removed, nil

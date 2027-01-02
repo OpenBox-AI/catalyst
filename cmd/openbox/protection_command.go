@@ -275,6 +275,9 @@ func (a *app) advancePause(home, userHome string, s *protectionRecord, quitting 
 			return nil
 		}
 		if err := a.detachProtectionFiles(userHome, home, s); err != nil {
+			if link := (*setuptransaction.LinkError)(nil); errors.As(err, &link) {
+				return link
+			}
 			return errors.New("could not detach OpenBox hooks or provider routing")
 		}
 		s.FilesDetached = true
@@ -508,7 +511,7 @@ func (a *app) resumeProtection(home, userHome string, s *protectionRecord) int {
 		return a.errorf("%v", err)
 	}
 	if err := s.restore(home); err != nil {
-		return a.errorf("OpenBox kept settings that changed during Pause. Resolve the conflict and retry Resume.")
+		return a.errorf("%s", resumeAdvice(err))
 	}
 	if s.Relay != nil {
 		plan, err := a.resumeProtectionRelay(home, userHome, s.Relay)

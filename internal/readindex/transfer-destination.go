@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/sealvfs"
 )
 
 // TransferHasData reports whether a destination has committed history worth
@@ -21,7 +21,11 @@ func TransferHasData(ctx context.Context, home string) (bool, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return false, errors.New("invalid destination database")
 	}
-	db, err := sql.Open("sqlite", devconfig.SQLiteFileURI(path)+"?mode=ro&_pragma=trusted_schema(OFF)&_pragma=query_only(ON)")
+	uri, err := sealvfs.FileURI(path)
+	if err != nil {
+		return false, err
+	}
+	db, err := sql.Open("sqlite", uri+"mode=ro&_pragma=trusted_schema(OFF)&_pragma=query_only(ON)")
 	if err != nil {
 		return false, err
 	}

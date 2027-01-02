@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, expect, it, vi } from "vitest";
 import type { WorkspaceReply, WorkspaceSession } from "../../platform/workspace";
 import { fakeCli, fakePlatform, renderWith } from "../../testing/harness";
+import { toolName } from "../../ui/parts";
 import NewSession, { MODE_TEXT, StartView, SUGGESTIONS } from "./NewSession";
 import { requestStart, takeStartRequest } from "./start-request";
 
@@ -82,6 +83,59 @@ it("never downgrades an unconfirmed plan request into an execution message", asy
   await screen.findByText(/didn’t switch to Plan only, so your message wasn’t sent/);
   expect(host.mock.calls.map(([request]) => request.action)).toEqual(["pickProject", "inspect", "start", "close"]);
   expect(started).not.toHaveBeenCalled();
+});
+
+it.each(["claude-code", "codex", "muse"] as const)("checks @ words before %s starts", async provider => {
+  const host = vi.fn<WorkspaceSession>().mockImplementation(async request => {
+    switch (request.action) {
+      case "pickProject": return selected;
+      case "inspect": return { ...info, provider: request.provider };
+      case "checkFiles": return { kind: "files", present: request.paths.map(path => path === "README.md") };
+      case "previewFile": return { kind: "context", text: "Read me" };
+      case "start": return { kind: "started", run: "live", generation: 1 };
+      case "send": return { kind: "accepted", turn: request.id };
+      default: return { kind: "closed" };
+    }
+  });
+  const sent = (action: string) => host.mock.calls.map(([request]) => request).filter(request => request.action === action);
+  const started = await openModes(host);
+  fireEvent.click(screen.getByRole("radio", { name: toolName(provider) }));
+  const message = screen.getByLabelText<HTMLTextAreaElement>("First message (optional)");
+  const start = screen.getByRole<HTMLButtonElement>("button", { name: "Start chat" });
+  await waitFor(() => expect(start.disabled).toBe(false));
+  fireEvent.change(message, { target: { value: "Check @README.md" } });
+  // Pressed before the check behind the editor ran.
+  fireEvent.click(start);
+  await screen.findByText(/README.md is a file in this project/);
+  expect(sent("start")).toHaveLength(0);
+  fireEvent.click(await screen.findByRole("button", { name: "Preview @README.md" }));
+  await screen.findByRole("button", { name: "@README.md" });
+  expect(message.value).toBe("Check");
+  fireEvent.change(message, { target: { value: "Update @types/node" } });
+  fireEvent.click(start);
+  await waitFor(() => expect(started).toHaveBeenCalledWith("live"));
+  expect(sent("send")).toEqual([expect.objectContaining({ text: "Update @types/node", attachments: [expect.objectContaining({ name: "@README.md", data: "Read me" })] })]);
+});
+
+it("drops a previewed file when another project is chosen", async () => {
+  const other = { ...selected, project: "other", path: "/other" };
+  let picks = 0;
+  const host = vi.fn<WorkspaceSession>().mockImplementation(async request => {
+    switch (request.action) {
+      case "pickProject": return picks++ ? other : selected;
+      case "inspect": return { ...info, path: request.project === "other" ? "/other" : info.path };
+      case "checkFiles": return { kind: "files", present: request.paths.map(() => true) };
+      case "previewFile": return { kind: "context", text: "Read me" };
+      default: return { kind: "closed" };
+    }
+  });
+  await openModes(host);
+  fireEvent.change(screen.getByLabelText("First message (optional)"), { target: { value: "Check @README.md" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Preview @README.md" }));
+  await screen.findByRole("button", { name: "@README.md" });
+  fireEvent.click(screen.getByRole("button", { name: /Choose (another )?folder|Other folder/i }));
+  await screen.findByRole("radio", { name: "other" });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "@README.md" })).toBeNull());
 });
 
 it("lays out the dialog as Project, Coding agent, Mode and an optional first message", async () => {

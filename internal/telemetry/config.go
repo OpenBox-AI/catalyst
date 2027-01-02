@@ -21,10 +21,25 @@ const resolveTimeout = 2 * time.Second
 // MaxRequestBodyBytes bounds one OTLP request.
 const MaxRequestBodyBytes = 8 * 1024 * 1024
 
+// DefaultTLSAddr is the loopback endpoint that proves itself with a
+// certificate, for a tool that checks one before it sends.
+const DefaultTLSAddr = "127.0.0.1:8791"
+
 // Config is the receiver's listen configuration.
 type Config struct {
 	// Addr is the loopback host:port the OTLP endpoints are served on.
 	Addr string
+	// TLS, when set, serves the same endpoints a second time over TLS.
+	TLS *TLSConfig
+}
+
+// TLSConfig is the second, certified listener. Its port is fixed like the
+// first one's, so another account can take it. That account has no key for
+// the certificate, so a tool that checks the certificate sends it nothing.
+type TLSConfig struct {
+	Addr     string
+	CertFile string
+	KeyFile  string
 }
 
 // Validate fills defaults and rejects a configuration that would break the one
@@ -40,6 +55,19 @@ func (c *Config) Validate() error {
 	}
 	if port == "" {
 		return fmt.Errorf("telemetry: listen address %q names no port", c.Addr)
+	}
+	if err := requireLoopback(host); err != nil {
+		return err
+	}
+	if c.TLS == nil {
+		return nil
+	}
+	if c.TLS.CertFile == "" || c.TLS.KeyFile == "" {
+		return fmt.Errorf("telemetry: the TLS listener needs a certificate and its key")
+	}
+	host, port, err = net.SplitHostPort(c.TLS.Addr)
+	if err != nil || port == "" {
+		return fmt.Errorf("telemetry: TLS listen address %q is not host:port", c.TLS.Addr)
 	}
 	return requireLoopback(host)
 }

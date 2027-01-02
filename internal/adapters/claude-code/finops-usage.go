@@ -51,17 +51,22 @@ func parseFinopsSessionTranscript(sidechain bool, session string) hookflow.Finop
 	return func(raw []byte, cursor hookflow.FinopsSourceCursor) ([]finops.Observation, hookflow.FinopsSourceCursor) {
 		var observations []finops.Observation
 		next := cursor
-		for offset := cursor.Offset; offset < int64(len(raw)); {
-			end := bytes.IndexByte(raw[offset:], '\n')
+		for offset := cursor.Offset; offset < cursor.Base+int64(len(raw)); {
+			rest := raw[offset-cursor.Base:]
+			end := bytes.IndexByte(rest, '\n')
 			if end < 0 {
 				break
 			}
 			lineEnd := offset + int64(end) + 1
-			var line finopsTranscriptLine
-			err := json.Unmarshal(raw[offset:lineEnd], &line)
 			offset = lineEnd
 			next.Offset = lineEnd
-			if err != nil || line.IsSidechain != sidechain || line.Message == nil || line.Message.Usage == nil || cursor.Anchor || session != "" && line.SessionID != "" && line.SessionID != session {
+			// Most of a long chat is tool output; only usage needs decoding.
+			if cursor.Anchor || !bytes.Contains(rest[:end], []byte(`"usage"`)) {
+				continue
+			}
+			var line finopsTranscriptLine
+			err := json.Unmarshal(rest[:end], &line)
+			if err != nil || line.IsSidechain != sidechain || line.Message == nil || line.Message.Usage == nil || session != "" && line.SessionID != "" && line.SessionID != session {
 				continue
 			}
 			m := line.Message
@@ -212,22 +217,7 @@ func (t *FinopsTranscripts) index() {
 // the collector's file guards and with the collector's own parser, so a call
 // read back carries exactly what collection would have recorded.
 func ReadFinopsTranscriptCalls(path string, sidechain bool) ([]finops.Observation, error) {
-	raw, _, err := hookflow.ReadFinopsSource(path)
-	if err != nil {
-		return nil, err
-	}
-	raw = raw[:bytes.LastIndexByte(raw, '\n')+1]
-	parse := parseFinopsTranscript(sidechain)
-	var calls []finops.Observation
-	for cursor := (hookflow.FinopsSourceCursor{}); cursor.Offset < int64(len(raw)); {
-		batch, next := parse(raw, cursor)
-		calls = append(calls, batch...)
-		if next.Offset <= cursor.Offset {
-			break
-		}
-		cursor = next
-	}
-	return calls, nil
+	return hookflow.ReadFinopsSourceCalls(path, parseFinopsTranscript(sidechain))
 }
 
 // ProcessFinopsCollection parses queued native metadata outside the hook.

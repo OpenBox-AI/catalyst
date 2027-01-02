@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/sealvfs"
 )
 
 // The ledger's compacted state, its settings, rates and project labels, and
@@ -67,12 +67,16 @@ var openStoreSQL = sql.Open
 // created with incremental auto-vacuum, as the read index creates it; on an
 // existing file that pragma would take the write lock on every open, so it is
 // set only when this connection creates the file.
-func storeDSN(path string, creating bool) string {
-	dsn := devconfig.SQLiteFileURI(path) + "?_pragma=busy_timeout(" + strconv.FormatInt(storeBusyTimeout.Milliseconds(), 10) + ")"
+func storeDSN(path string, creating bool) (string, error) {
+	uri, err := sealvfs.FileURI(path)
+	if err != nil {
+		return "", err
+	}
+	dsn := uri + "_pragma=busy_timeout(" + strconv.FormatInt(storeBusyTimeout.Milliseconds(), 10) + ")"
 	if creating {
 		dsn += "&_pragma=auto_vacuum(INCREMENTAL)"
 	}
-	return dsn + "&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_txlock=immediate"
+	return dsn + "&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_txlock=immediate", nil
 }
 
 // isBusy reports SQLITE_BUSY, or one of its extended codes.
@@ -131,7 +135,11 @@ func (s *Store) openDB(create bool) (*sql.DB, error) {
 		return nil, err
 	}
 	_, statErr := os.Lstat(s.storePath)
-	db, err := openStoreSQL("sqlite", storeDSN(s.storePath, os.IsNotExist(statErr)))
+	dsn, err := storeDSN(s.storePath, os.IsNotExist(statErr))
+	if err != nil {
+		return nil, err
+	}
+	db, err := openStoreSQL("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}

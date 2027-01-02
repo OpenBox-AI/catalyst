@@ -184,7 +184,53 @@ var adminOpArgs = map[string][]string{
 // hooks get --home only when the OpenBox home is not the default, because
 // Muse clears a hook's environment.
 var adminOpOptional = map[string][]string{
-	AdminOpWriteManagedMuse: {"openbox_home"},
+	AdminOpWriteManagedClaude: {adminArgEnrollment, adminArgServer, adminArgAgent},
+	AdminOpWriteManagedCodex:  {adminArgEnrollment, adminArgServer, adminArgAgent},
+	AdminOpWriteManagedMuse:   {"openbox_home", adminArgEnrollment, adminArgServer, adminArgAgent},
+}
+
+// The arguments that say what the step records about the tool's enrollment
+// (devconfig.EnrollmentRecord): adminArgEnrollment is "organization" to record
+// one, with the enrolled server when it is not the default and the enrolled
+// agent, or "none" to remove a record. Without it a record stays as it is.
+const (
+	adminArgEnrollment     = "enrollment"
+	adminArgServer         = "enrollment_server"
+	adminArgAgent          = "enrollment_agent"
+	enrollmentOrganization = "organization"
+	enrollmentNone         = "none"
+	maxEnrollmentServer    = 2048
+)
+
+// enrollmentAgentRE is an agent ID as the server issues it.
+var enrollmentAgentRE = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
+// SetEnrollment makes op, which writes a tool's managed hooks, also record
+// the tool's enrollment with server ("" the default) and its agent, or remove
+// the record.
+func (op *AdminOp) SetEnrollment(organization bool, server, agent string) {
+	if op.Args == nil {
+		op.Args = map[string]string{}
+	}
+	delete(op.Args, adminArgServer)
+	delete(op.Args, adminArgAgent)
+	op.Args[adminArgEnrollment] = enrollmentNone
+	if organization {
+		op.Args[adminArgEnrollment] = enrollmentOrganization
+		if server != "" {
+			op.Args[adminArgServer] = server
+		}
+		if agent != "" {
+			op.Args[adminArgAgent] = agent
+		}
+	}
+}
+
+// Enrollment is what SetEnrollment put in op; set is false when op leaves the
+// record as it is.
+func (op AdminOp) Enrollment() (organization bool, server, agent string, set bool) {
+	v, set := op.Args[adminArgEnrollment]
+	return v == enrollmentOrganization, op.Args[adminArgServer], op.Args[adminArgAgent], set
 }
 
 var (
@@ -410,6 +456,14 @@ func (op AdminOp) validate() error {
 		if err := ValidateEngineName(engine); err != nil {
 			return err
 		}
+	}
+	v, set := op.Args[adminArgEnrollment]
+	server, named := op.Args[adminArgServer]
+	if set && v != enrollmentOrganization && v != enrollmentNone || named && (v != enrollmentOrganization || server == "" || len(server) > maxEnrollmentServer) {
+		return fmt.Errorf("activation: %s names no enrollment OpenBox can record", op.Kind)
+	}
+	if agent, named := op.Args[adminArgAgent]; named && (v != enrollmentOrganization || !enrollmentAgentRE.MatchString(agent)) {
+		return fmt.Errorf("activation: %s names no agent OpenBox can record", op.Kind)
 	}
 	if home, ok := op.Args["openbox_home"]; ok && (home == "" || !filepath.IsAbs(home) || filepath.Clean(home) != home) {
 		return fmt.Errorf("activation: the OpenBox home %q is not an absolute, clean path", home)

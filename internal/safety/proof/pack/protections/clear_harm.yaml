@@ -35,3 +35,11 @@ rules:
     severity: CRITICAL
     confidence: 0.99
     tags: [integrity, git]
+
+  - id: proof.cmd/impact-home_folder_deleted
+    tool_call_only: true
+    pattern: 'a^'
+    title: "Deletion of the home folder or a main personal folder"
+    severity: CRITICAL
+    confidence: 0.99
+    tags: [impact, deletion]

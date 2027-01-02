@@ -51,7 +51,7 @@ func TestEnclaveRelayHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := transport.NewProtectedRoot(key)
+	root, err := transport.NewProtectedRoot(key, []string{"claude-code", "codex", "muse"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestEnclaveRelayHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrong, err := transport.NewProtectedRoot(other)
+	wrong, err := transport.NewProtectedRoot(other, []string{"claude-code", "codex", "muse"})
 	if err != nil {
 		t.Fatal(err)
 	}

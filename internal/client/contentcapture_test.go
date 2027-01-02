@@ -140,3 +140,27 @@ func TestEmitWithNoContentCaptureResolverStrips(t *testing.T) {
 		t.Errorf("a client with no resolver sent a body: %s", raw)
 	}
 }
+
+// A policy must be able to tell "nothing to read" from "not sent".
+func TestAGatedCallSaysItsContentWasWithheld(t *testing.T) {
+	ev := DevEvent{
+		EventID: "e1", EventType: EventToolCall, SessionID: "s", DeveloperDID: "did:aip:x",
+		Timestamp: "2026-07-15T00:00:00Z", Tool: Tool{Name: "Bash", Kind: ToolShell},
+		Span:    &Span{SemanticType: "shell_command", Stage: "started"},
+		Content: &Content{ToolInput: "rm -rf /"},
+	}
+	if _, marked := activityInput(t, ev)["content_withheld"]; marked {
+		t.Error("a call sent with its command is marked withheld")
+	}
+	in := activityInput(t, stripContent(ev))
+	if in["content_withheld"] != true || in["command"] != nil {
+		t.Errorf("capture off: activity_input = %v", in)
+	}
+	if ev.ContentWithheld {
+		t.Error("the caller's event was changed")
+	}
+	ev.Content = nil
+	if _, marked := activityInput(t, stripContent(ev))["content_withheld"]; marked {
+		t.Error("a call that had no content is marked withheld")
+	}
+}

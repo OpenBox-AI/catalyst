@@ -2,7 +2,10 @@ package hookflow
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
+	"log"
 	"path/filepath"
 	"slices"
 
@@ -30,19 +33,48 @@ func sessionCalls(s constraints.State, root, toolUseID string) (ran, running []c
 	}
 	read := func(out []checkinput.Call, calls []constraints.PastCall) []checkinput.Call {
 		for _, c := range calls {
-			if c.Withheld {
-				out = append(out, checkinput.UnknownTarget(c.Tool, c.Kind))
-				continue
-			}
 			call := checkinput.Call{Tool: c.Tool, Kind: c.Kind, Target: c.Target}
-			if c.Kind == checkinput.KindChange || c.Kind == checkinput.KindRead {
+			if c.Withheld {
+				call = checkinput.UnknownTarget(c.Tool, c.Kind)
+			} else if c.Kind == checkinput.KindChange || c.Kind == checkinput.KindRead {
 				call.Target = repoTarget(roots, c.Target)
+			}
+			if c.Failed {
+				call = call.AsFailed()
 			}
 			out = append(out, call)
 		}
 		return out
 	}
 	return read(ran, s.Calls.Finished()), read(nil, s.Calls.Unfinished(toolUseID))
+}
+
+// errNoFailedCall leaves the session as it is.
+var errNoFailedCall = errors.New("no failed call to mark")
+
+// MarkFailedCalls marks the session's earlier calls that failed, for an agent
+// that tells its hook nothing about the outcome. read finds their identifiers
+// and runs only in a session that keeps calls for a rule.
+func MarkFailedCalls(ctx context.Context, logger *log.Logger, scope constraints.Scope, read func() []string) {
+	if !localConstraintsOn() || scope.SessionID == "" {
+		return
+	}
+	state, err := constraints.Load(scope)
+	if err != nil || len(state.Calls.Ran) == 0 {
+		return
+	}
+	failed := read()
+	if !constraints.MarkFailedCalls(&state, failed) {
+		return
+	}
+	if _, err := constraints.UpdateCtx(ctx, scope, func(s *constraints.State) error {
+		if !constraints.MarkFailedCalls(s, failed) {
+			return errNoFailedCall
+		}
+		return nil
+	}); err != nil && !errors.Is(err, errNoFailedCall) {
+		logger.Printf("record failed calls: %v", err)
+	}
 }
 
 func repoTarget(roots []string, path string) string {

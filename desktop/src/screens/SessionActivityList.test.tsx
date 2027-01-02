@@ -5,7 +5,7 @@ import { timelineStatuses, type TimelineEntry, type TimelineListDoc, type Timeli
 import type { TimelineFilters } from "../cli/types";
 import { action, activityId, check, listDoc, markerGroup, markerItem, turn } from "../testing/timeline-documents";
 import SessionActivityList, { countsOf, heldAction } from "./SessionActivityList";
-import { agentOf, deciderOf, summarise as summariseActions, targetOf, toolLabel } from "./timeline-actions";
+import { agentOf, deciderOf, patchFiles, summarise as summariseActions, targetOf, toolLabel } from "./timeline-actions";
 
 const summarise = (tools: string[]) => summariseActions(tools.map((tool) => ({ tool, execution: "succeeded" })));
 const t = (minute: number) => `2026-11-18T16:${String(minute).padStart(2, "0")}:00Z`;
@@ -429,6 +429,60 @@ describe("the log's helpers", () => {
     const items = [action(1, t(1), "Edit", '{"file_path":"/repo/a.ts"}', "ok"), action(2, t(2), "Edit", '{"file_path":"/repo/a.ts"}', "ok"), action(3, t(3), "Write", '{"file_path":"/repo/b.ts"}', "blocked"), action(4, t(4), "Bash", '{"command":"go test"}', "failed")];
     const counts = countsOf(oneTurn(items, { summary: { actions: 4, blocked: 1, failed: 1 }, entries: [stop(20, 5)] }), agentOf("claude-code"), "/repo");
     expect(counts).toEqual({ all: 4, attention: 3, blocked: 1, failed: 1, changes: 2 });
+  });
+
+  const patch = (files: string[]) => JSON.stringify({ command: ["*** Begin Patch", ...files.flatMap((file) => [`*** ${file}`, "@@", "-secretLine", "+newLine"]), "*** End Patch"].join("\n") });
+  const changed = (items: ReturnType<typeof action>[], provider: string) => countsOf(oneTurn(items), agentOf(provider), "/repo").changes;
+
+  it("counts and names every file a Codex patch changes", () => {
+    const items = [
+      action(1, t(1), "apply_patch", patch(["Add File: /repo/src/a.ts", "Update File: src/b.ts", "Delete File: src/c.ts"]), "ok"),
+      action(2, t(2), "apply_patch", patch(["Update File: src/b.ts"]), "blocked"),
+      action(3, t(3), "Bash", '{"command":"ls"}', "ok"),
+    ];
+    expect(changed(items, "codex")).toBe(3);
+    show(oneTurn(items), { provider: "codex", filter: "changes" });
+    expect(rowAt(1).textContent).toContain("Edited");
+    expect(rowAt(1).textContent).toContain("src/a.ts and 2 more");
+    expect(rowAt(2).textContent).toContain("src/b.ts");
+    expect(rowAt(3)).toBeUndefined();
+    expect(rowAt(1).textContent).not.toMatch(/Begin Patch|secretLine/);
+  });
+
+  it("names every file of a patch longer than its preview, from the list the CLI sends", () => {
+    const long = patch(["Add File: src/a.ts", "Update File: src/b.ts"]).slice(0, 80);
+    const cut = [action(1, t(1), "apply_patch", long, "ok", { preview_truncated: true, changed_files: ["src/a.ts", "/repo/src/b.ts", "src/c.ts"] })];
+    expect(changed(cut, "codex")).toBe(3);
+    const { unmount } = show(oneTurn(cut), { provider: "codex" });
+    expect(rowAt(1).textContent).toContain("src/a.ts and 2 more");
+    unmount();
+    // An older CLI sends no list: say that it may not be all.
+    show(oneTurn([action(1, t(1), "apply_patch", long, "ok", { preview_truncated: true })]), { provider: "codex" });
+    expect(rowAt(1).textContent).toContain("src/a.ts and possibly more");
+  });
+
+  it("lists a moved file by its new name", () => {
+    expect(patchFiles(patch(["Update File: old.ts", "Move to: new.ts"]))).toEqual(["new.ts"]);
+  });
+
+  it("reads a patch that was cut off, and never takes half a name for a file", () => {
+    const raw = patch(["Update File: src/one.ts", "Update File: src/two.ts"]);
+    expect(patchFiles(raw.slice(0, raw.indexOf("two") + 2))).toEqual(["src/one.ts"]);
+    for (let end = 0; end < raw.length; end++) for (const file of patchFiles(raw.slice(0, end))) expect(["src/one.ts", "src/two.ts"]).toContain(file);
+    const nameless = [action(1, t(1), "apply_patch", raw.slice(0, 30), "ok")];
+    expect(changed(nameless, "codex")).toBe(1);
+    show(oneTurn(nameless), { provider: "codex", filter: "changes" });
+    expect(rowAt(1).textContent).toContain("Edited");
+    expect(rowAt(1).textContent).not.toContain("Begin Patch");
+  });
+
+  it("counts the files Muse changed, and not the ones it read or searched", () => {
+    const edits = ["write_file", "create_file", "edit_file", "multi_edit", "patch_file"].map((tool, i) => action(i + 1, t(i + 1), tool, `{"file_path":"/repo/${tool}.ts"}`, "ok"));
+    const reads = [action(6, t(6), "read_file", '{"file_path":"/repo/r.ts"}', "ok"), action(7, t(7), "grep", '{"pattern":"x"}', "ok")];
+    expect(changed([...edits, ...reads], "muse")).toBe(5);
+    show(oneTurn([...edits, ...reads]), { provider: "muse", filter: "changes" });
+    expect(rowAt(1).textContent).toContain("write_file.ts");
+    expect(rowAt(6)).toBeUndefined();
   });
 });
 

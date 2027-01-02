@@ -170,3 +170,37 @@ func TestEntryJSONRoundTrip(t *testing.T) {
 		t.Fatalf("round-trip mismatch: %+v vs %+v", got, e)
 	}
 }
+
+func TestFileCacheEncryptsTheToken(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token.json")
+	sealed, err := NewFileCache(path, "synthetic-workload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sealed.Store(Entry{Binding: "b", AccessToken: "synthetic-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "synthetic-token") {
+		t.Fatalf("the cache shows the token: %s", raw)
+	}
+	if e, ok := sealed.Load(); !ok || e.AccessToken != "synthetic-token" {
+		t.Errorf("read back %q, %v", e.AccessToken, ok)
+	}
+	// An earlier version sees no token, and another key opens nothing.
+	if e, _ := (&FileCache{Path: path}).Load(); e.AccessToken != "" {
+		t.Error("a version without the key was handed a token")
+	}
+	other, err := NewFileCache(path, "another")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := other.Load(); ok {
+		t.Error("another key read the cache")
+	}
+	if err := (&FileCache{Path: path}).Store(Entry{Binding: "b", AccessToken: "synthetic-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := sealed.Load(); e.AccessToken != "" {
+		t.Error("a plaintext token was used")
+	}
+}

@@ -57,6 +57,7 @@ func TestLLMPricesMatching(t *testing.T) {
 		{"anthropic", "claude-sonnet-5-5", 2000, 10000, 200, -1},
 		{"anthropic", "claude-haiku-5-5", 100, 500, 10, 100000},
 		{"openai", "gpt-6-1-sol", 2000, 10000, 100, 272000},
+		{"anthropic", "claude-haiku-5-5-100k", 500, 2500, 50, -1},
 		{"google", "gemini-fixture", 1000, 5000, 100, -1},
 	}
 	for _, c := range cases {
@@ -72,7 +73,7 @@ func TestLLMPricesMatching(t *testing.T) {
 			t.Fatalf("%s/%s: open-ended row got dates %v %v", c.provider, c.model, r.EffectiveAt, r.Until)
 		}
 	}
-	for _, gone := range []string{"claude-haiku-5-5-100k", "gpt-6-1-sol-272k", "gpt-fixture-fractional"} {
+	for _, gone := range []string{"gpt-fixture-fractional"} {
 		for _, r := range rates {
 			if r.Model == gone {
 				t.Fatalf("%s should not be a rate: %+v", gone, r)
@@ -179,7 +180,7 @@ func TestLLMPricesDigestFollowsEveryPricedRow(t *testing.T) {
 	}
 }
 
-func TestLLMPricesSeveralTiersPickTheSmallestBound(t *testing.T) {
+func TestLLMPricesSeveralTiersEndWhereTheNextBegins(t *testing.T) {
 	body := []byte(`{"prices":[
 		{"id":"gpt-tiered","vendor":"openai","input":1,"output":2,"input_cached":null,"from_date":null,"to_date":null},
 		{"id":"gpt-tiered-272k","vendor":"openai","input":2,"output":4,"input_cached":null,"from_date":null,"to_date":null},
@@ -190,7 +191,7 @@ func TestLLMPricesSeveralTiersPickTheSmallestBound(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(rates) != 1 || deref(rates[0].MaxPromptTokens) != 128000 {
+		if len(rates) != 3 || deref(rates[0].MaxPromptTokens) != 128000 || deref(rates[1].MaxPromptTokens) != 272000 || rates[2].MaxPromptTokens != nil {
 			t.Fatalf("tiered model: %+v", rates)
 		}
 		if first == "" {

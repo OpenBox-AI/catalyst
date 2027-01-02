@@ -13,6 +13,7 @@ import { Toolbar, Window, useShell } from "../ui/window";
 import { BundledAccountRow, modelChoice, useBundledModelCheck } from "./BundledAgent";
 import { useRecheckOnFocus } from "./AgentSignIn";
 import { choiceOf, modelItems } from "./DefaultModel";
+import { pausedOrUnfinished } from "./ProtectionLifecycle";
 import { ProviderSession } from "./ProviderSession";
 import { useSetupPrerequisites } from "./setup-prerequisites";
 import Health from "./Health";
@@ -31,6 +32,9 @@ export interface ProtectionIndicator {
 
 export function protectionIndicatorOf(status: StatusDoc | null): ProtectionIndicator | null {
   if (status?.protection_lifecycle === "paused") return { tone: "warn", label: "Catalyst is paused. Resume it in Settings.", reason: "Catalyst is paused. Resume it in Settings." };
+  // The document can't tell a Resume that is running from one that stopped; the callout on the page can.
+  if (status?.protection_lifecycle === "resuming") return { tone: "warn", label: "Catalyst hasn’t resumed yet. Check it in Settings.", reason: "Catalyst hasn’t resumed yet. Some agents may still run without checks." };
+  if (status?.protection_lifecycle === "recovery_required") return { tone: "warn", label: "Catalyst needs your attention in Settings", reason: "Catalyst needs recovery. Some agents may run without checks." };
   if (status?.protection_lifecycle) return { tone: "warn", label: "Catalyst needs your attention in Settings", reason: "Catalyst is updating. Open Settings › General to check progress." };
   const reasons = status?.health_reasons ?? [];
   const danger = reasons.find((reason) => reason.severity === "danger");
@@ -41,8 +45,8 @@ export function protectionIndicatorOf(status: StatusDoc | null): ProtectionIndic
 
 const PROVIDERS = new Set(["claude-code", "codex", "muse"]);
 
-/** An agent's badge: Checks on, Paused (or Changing… while a pause or resume is under way), Needs attention
- *  while its hooks have to move, or Off. */
+/** An agent's badge: Checks on, Paused (Changing… while a pause is under way, Not resumed yet until a resume
+ *  finishes), Needs attention while its hooks have to move, or Off. */
 function stateOf(tool: StatusTool, lifecycle: string | undefined): { tone: Tone; label: string } {
   if (!tool.installed && !tool.governed) return { tone: "gray", label: "Off" };
   const state = toolState(tool, lifecycle);
@@ -59,8 +63,7 @@ function subOf(tool: StatusTool): string {
 /** Its hooks are still in the developer's own settings, from an older install. */
 const needsMove = (tool: StatusTool) => hooksStateOf(tool) === "needs_migration";
 
-/** What an agent last did, in one line: when it was seen, its goal checks, what it cannot report. Unknowns
- *  are left out. */
+/** What an agent last did, in one line: when it was seen, its goal checks. Unknowns are left out. */
 function factsOf(tool: StatusTool): string {
   const coverage = coverageOf(tool.coverage);
   const mode = coverage?.goal.mode;
@@ -68,8 +71,13 @@ function factsOf(tool: StatusTool): string {
     hooksFact(tool),
     coverage?.hooks.observed_at && `Last seen ${when(coverage.hooks.observed_at)}`,
     coverage?.goal.state === "observed" && mode && mode !== "inactive" && `Goal checks: ${mode === "notify" ? "Warn" : mode === "block" ? "Block" : "Off"}`,
-    coverage?.outcomes.state === "unreported" && "Catalyst can’t see what this agent’s actions returned",
   ].filter(Boolean).join(" · ");
+}
+
+/** What Catalyst cannot check for a connected agent. It has a line of its own that wraps, so it is never cut off. */
+function AgentLimit({ tool }: { tool: StatusTool }) {
+  if (!tool.governed || coverageOf(tool.coverage)?.outcomes.state !== "unreported") return null;
+  return <span className="block"><span className="sr-only">{toolName(tool.provider)}: </span>Catalyst can’t see what this agent’s actions returned</span>;
 }
 
 /** Protecting an agent runs init, which may need an administrator or a browser sign-in. */
@@ -163,6 +171,7 @@ function Agents({ status, standalone, onTabChange }: { status: StatusDoc; standa
         description={
           <>
             <span className="block truncate" title={sub}>{sub}</span>
+            <AgentLimit tool={t} />
             {note && <span className="block">{note}</span>}
           </>
         }
@@ -200,7 +209,7 @@ function Agents({ status, standalone, onTabChange }: { status: StatusDoc; standa
             return <BundledAccountRow key={t.provider} tool={t} onSignedIn={reload} onDownloaded={reload}
               meta={<Badge tone={state.tone}>{state.label}</Badge>}
               extra={<div className="mt-2 flex flex-wrap gap-2">
-                {t.governed && <Note className="basis-full">{subOf(t)}</Note>}
+                {t.governed && <Note className="basis-full">{subOf(t)}<AgentLimit tool={t} /></Note>}
                 {hooksLine(t) && <Note className="basis-full">{hooksLine(t)}</Note>}
                 {!t.governed && t.sign_in === "signed_in" && protectButton(t)}
                 {canVerify(t) && <Button size="sm" variant="secondary" onClick={(e) => {
@@ -301,7 +310,7 @@ export default function Protection({ status, tab, onTabChange, standalone }: {
       </Toolbar>
     }>
       <Page gap="lg">
-        {status.protection_lifecycle && status.protection_lifecycle !== "paused" && (
+        {status.protection_lifecycle && !pausedOrUnfinished(status.protection_lifecycle) && (
           <Card title="Catalyst is updating">
             <SettingRow title="Wait for it to finish, or open Settings › General to check progress." />
           </Card>

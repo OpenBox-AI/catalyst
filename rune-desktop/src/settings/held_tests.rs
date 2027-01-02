@@ -338,3 +338,54 @@ fn personal_use_blocks_clear_harms_and_only_warns_about_the_rest() {
     s.docs.get_mut("status").unwrap()["mode"] = json!("cloud");
     assert!(!held::only_warns(&s, "safety.checks.threat_in_prompt"));
 }
+
+/// Changes the preset, asks for another tab and saves from the question.
+fn saved_on_the_way_to(tab: &str, read_back: &str) -> Desktop {
+    let mut s = page("safety");
+    held::put(&mut s, held::PRESET, json!("relaxed"));
+    request_tab(&mut s, tab);
+    assert_eq!(s.settings.pending.as_deref(), Some(tab));
+    save(&mut s);
+    s.answer(Ok(ok()));
+    let before = s.generation;
+    reads(&mut s, &[(held::PRESET, json!(read_back))]);
+    assert_eq!(s.settings_tab, tab);
+    assert_eq!(s.generation, before + 1, "the page is read again, once");
+    s
+}
+
+#[test]
+fn saving_on_the_way_to_another_tab_reads_the_page_again() {
+    for tab in ["", "privacy", "codex", "muse"] {
+        let s = saved_on_the_way_to(tab, "relaxed");
+        assert!(!s.settings.dirty() && s.settings.held.unconfirmed.is_empty());
+        let s = saved_on_the_way_to(tab, "recommended");
+        assert_eq!(
+            s.settings.held.unconfirmed,
+            ["Safety preset reads recommended after saving."]
+        );
+    }
+}
+
+#[test]
+fn a_setting_that_did_not_take_effect_holds_the_way_out() {
+    let mut s = page("codex");
+    held::put(&mut s, "telemetry", json!(false));
+    s.go(Section::Activity);
+    save(&mut s);
+    s.answer(Ok(ok()));
+    reads(&mut s, &[("telemetry", json!(true))]);
+    assert_eq!(s.nav.current(), Section::Settings);
+    assert_eq!(s.nav.pending(), None);
+    assert_eq!(s.settings.held.unconfirmed.len(), 1);
+    s.go(Section::Activity);
+    assert_eq!(s.nav.current(), Section::Activity, "leaves the next time");
+
+    let mut s = page("codex");
+    held::put(&mut s, "telemetry", json!(false));
+    s.close_held = true;
+    save(&mut s);
+    s.answer(Ok(ok()));
+    reads(&mut s, &[("telemetry", json!(true))]);
+    assert!(!s.close_held, "the window stays open");
+}

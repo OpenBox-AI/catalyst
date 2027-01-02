@@ -441,7 +441,7 @@ func TestFailedPostureWriteLeavesNoHooksBehind(t *testing.T) {
 }
 
 func TestRestoreKeepsTheOriginalMode(t *testing.T) {
-	i, path := newTestInstaller(t)
+	_, path := newTestInstaller(t)
 	writeFile(t, path, "original")
 	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
@@ -449,7 +449,7 @@ func TestRestoreKeepsTheOriginalMode(t *testing.T) {
 	if err := os.WriteFile(path, []byte("clobbered"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	i.restore(path, []byte("original"), true, 0o644)
+	restoreSettingsFile(path, []byte("original"), true)
 	if info, _ := os.Stat(path); info.Mode().Perm() != 0o644 || readFile(t, path) != "original" {
 		t.Errorf("mode %v content %q", info.Mode().Perm(), readFile(t, path))
 	}

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/provider"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/store"
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/systemscan"
+	"github.com/openbox-ai/openbox-shift-left/internal/sessionstate"
 )
 
 func init() { RegisterVerb("scan", runScan) }
@@ -43,7 +46,30 @@ func defaultScanSources() (systemscan.Sources, error) {
 	if err != nil {
 		return systemscan.Sources{}, err
 	}
-	return buildScanSources(home, store.Dir(openboxHome), os.Getenv, runtime.GOOS), nil
+	src := buildScanSources(home, store.Dir(openboxHome), os.Getenv, runtime.GOOS)
+	src.RecentRoots = recentScanRoots(home, time.Now())
+	return src, nil
+}
+
+// recentScanRoots is the projects the agents worked in during the last week, from the
+// session states the hooks keep. The home folder is where agents start outside any project.
+func recentScanRoots(home string, now time.Time) []string {
+	var roots []string
+	for _, name := range provider.Supported() {
+		states, err := sessionstate.StoreFor(name)
+		if err != nil {
+			continue
+		}
+		checkouts, err := states.RecentCheckouts(now)
+		if err != nil {
+			continue
+		}
+		roots = append(roots, checkouts...)
+	}
+	resolved, err := filepath.EvalSymlinks(home)
+	return slices.DeleteFunc(roots, func(root string) bool {
+		return root == filepath.Clean(home) || (err == nil && root == resolved) || filepath.Dir(root) == root
+	})
 }
 
 func buildScanSources(home, safetyDir string, getenv func(string) string, goos string) systemscan.Sources {
@@ -172,6 +198,9 @@ func scanHumanSummary(result systemscan.Result) string {
 		fmt.Fprintln(&out, "No supported providers detected.")
 	default:
 		fmt.Fprintln(&out, "No supported artifacts were scanned.")
+	}
+	if eligible > 0 && result.Scope.KnownRoots == 0 {
+		fmt.Fprintln(&out, "No project folder was checked: none had a session in the last week.")
 	}
 	if result.Outcome == "partial" {
 		fmt.Fprintf(&out, "Coverage is partial (skipped: %d, truncated: %d, unavailable: %d).\n",

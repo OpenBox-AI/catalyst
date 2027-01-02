@@ -13,7 +13,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -80,6 +82,10 @@ func CheckoutRepo(osUser, checkout string) string {
 			if root, ok := strings.CutPrefix(first, "worktree "); ok && root != "" {
 				checkout = filepath.FromSlash(root)
 			}
+		} else if _, err := gitCommonDir(ctx, checkout); err != nil {
+			if common, err := commonDirFromFiles(checkout); err == nil && filepath.Base(common) == ".git" {
+				checkout = filepath.Dir(common)
+			}
 		}
 	}
 	return LocalRepo(osUser, checkout)
@@ -135,7 +141,11 @@ func repoRulePath(checkout string, mode repoStoreMode) (string, error) {
 	defer cancel()
 	commonDir, err := gitCommonDir(ctx, checkout)
 	if err != nil {
-		return legacy, &RuleFileError{Path: legacy, Err: err}
+		file, readErr := rulePathWithoutGit(checkout, legacy, mode)
+		if readErr != nil {
+			return file, &RuleFileError{Path: file, Err: gitProblem(err, readErr)}
+		}
+		return file, nil
 	}
 	// Git forbids staging a .git path component. A custom common dir
 	// can itself lie within a worktree under an otherwise stageable name.
@@ -150,11 +160,159 @@ func repoRulePath(checkout string, mode repoStoreMode) (string, error) {
 	if err := checkStoreDirectory(store); err != nil {
 		return file, &RuleFileError{Path: file, Err: err}
 	}
-	resolved, err := resolveRepoStore(ctx, checkout, store, file, mode)
+	roots, err := RegisteredWorktrees(ctx, checkout)
+	if err != nil {
+		return file, &RuleFileError{Path: file, Err: err}
+	}
+	resolved, err := resolveRepoStore(ctx, roots, store, file, mode)
 	if err != nil {
 		return file, &RuleFileError{Path: file, Err: err}
 	}
 	return resolved, nil
+}
+
+// GitProblem is a Git that cannot open a project whose rules could not be read
+// without it either.
+type GitProblem struct {
+	// OtherOwner is Git's refusal of a folder that another user owns.
+	OtherOwner bool
+	Err        error
+}
+
+func (e *GitProblem) Error() string { return e.Err.Error() }
+func (e *GitProblem) Unwrap() error { return e.Err }
+
+func gitProblem(git, read error) *GitProblem {
+	var exit *exec.ExitError
+	return &GitProblem{OtherOwner: errors.As(git, &exit) && bytes.Contains(exit.Stderr, []byte("dubious ownership")), Err: errors.Join(git, read)}
+}
+
+var errGitNeeded = errors.New("saving a repository rule needs Git")
+
+// rulePathWithoutGit finds the rules of a checkout that Git refuses to open
+// (another owner, a damaged .git, no working Git) from Git's own files. It
+// writes nothing. A linked worktree whose main repository is gone has only the
+// rules in its own folder.
+func rulePathWithoutGit(checkout, legacy string, mode repoStoreMode) (string, error) {
+	if mode == createRepoStore {
+		return legacy, errGitNeeded
+	}
+	common, err := commonDirFromFiles(checkout)
+	if errors.Is(err, os.ErrNotExist) {
+		return legacy, nil
+	}
+	if err != nil {
+		return legacy, err
+	}
+	private := common
+	if filepath.Base(common) != ".git" {
+		private = filepath.Join(common, ".git")
+		if err := checkStoreDirectory(private); err != nil {
+			return legacy, err
+		}
+	}
+	store := filepath.Join(private, rulefile.PrivateRepoStoreDir)
+	file := filepath.Join(store, "active", filepath.Base(legacy))
+	if err := checkStoreDirectory(store); err != nil {
+		return file, err
+	}
+	roots, err := worktreesFromFiles(checkout, common)
+	if err != nil {
+		return file, err
+	}
+	return resolveRepoStore(context.Background(), roots, store, file, previewRepoStore)
+}
+
+// commonDirFromFiles is gitCommonDir read from .git, its "gitdir:" line and
+// commondir. The error is os.ErrNotExist when the folder they name is gone.
+func commonDirFromFiles(checkout string) (string, error) {
+	dir := filepath.Join(checkout, ".git")
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", err
+	}
+	follow := func(file, prefix string) error {
+		raw, err := readLegacyFile(file, 64<<10)
+		if err != nil {
+			return err
+		}
+		to, ok := strings.CutPrefix(strings.TrimRight(string(raw), "\r\n"), prefix)
+		to = filepath.FromSlash(strings.TrimSpace(to))
+		if !ok || to == "" {
+			return fmt.Errorf("%q names no Git folder", file)
+		}
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(filepath.Dir(file), to)
+		}
+		dir = to
+		info, err := os.Stat(dir)
+		if err == nil && !info.IsDir() {
+			err = fmt.Errorf("%q is not a folder", dir)
+		}
+		return err
+	}
+	if !info.IsDir() {
+		file, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return "", err
+		}
+		if err := follow(file, "gitdir:"); errors.Is(err, os.ErrNotExist) && filepath.Base(filepath.Dir(dir)) == "worktrees" {
+			// Git dropped its record of this worktree. The repository can still be there.
+			return filepath.EvalSymlinks(filepath.Dir(filepath.Dir(dir)))
+		} else if err != nil {
+			return "", err
+		}
+	}
+	shared := filepath.Join(dir, "commondir")
+	if _, err := os.Lstat(shared); err == nil {
+		if err := follow(shared, ""); err != nil {
+			return "", err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	return filepath.EvalSymlinks(dir)
+}
+
+// worktreesFromFiles are the checkout, the main checkout and each linked one
+// that still belongs to the common directory.
+func worktreesFromFiles(checkout, common string) ([]string, error) {
+	roots := []string{checkout}
+	candidates := []string{}
+	if filepath.Base(common) == ".git" {
+		candidates = append(candidates, filepath.Dir(common))
+	}
+	links := filepath.Join(common, "worktrees")
+	entries, err := os.ReadDir(links)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		raw, err := readLegacyFile(filepath.Join(links, entry.Name(), "gitdir"), 64<<10)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if raw != nil {
+			to := filepath.FromSlash(strings.TrimRight(string(raw), "\r\n"))
+			if !filepath.IsAbs(to) {
+				to = filepath.Join(links, entry.Name(), to)
+			}
+			candidates = append(candidates, filepath.Dir(to))
+		}
+	}
+	for _, root := range candidates {
+		own, err := commonDirFromFiles(root)
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return nil, err
+		}
+		if err == nil && own == common && !slices.Contains(roots, root) {
+			roots = append(roots, root)
+		}
+	}
+	return roots, nil
 }
 
 // A pre-existing symlink must not redirect the private store into a worktree.
@@ -192,11 +350,7 @@ func gitRuleQuery(ctx context.Context, checkout string, args ...string) ([]byte,
 	return out, nil
 }
 
-func resolveRepoStore(ctx context.Context, checkout, store, file string, mode repoStoreMode) (string, error) {
-	roots, err := RegisteredWorktrees(ctx, checkout)
-	if err != nil {
-		return file, err
-	}
+func resolveRepoStore(ctx context.Context, roots []string, store, file string, mode repoStoreMode) (string, error) {
 	snapshotPath := filepath.Join(filepath.Dir(file), legacySnapshotName)
 	baseline, initialized, err := readLegacySnapshot(snapshotPath)
 	if err != nil {

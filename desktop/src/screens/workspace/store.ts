@@ -1,5 +1,5 @@
 import type { RevisionInput, WorkspaceMode, WorkspaceAttachment, WorkspaceEvent, WorkspaceProvider, WorkspaceReply, WorkspaceSession } from "../../platform/workspace";
-import { hasReference, attachmentError } from "./attachments";
+import { attachmentError, filesIn, settle, unsettled } from "./attachments";
 import { toolName } from "../../ui/parts";
 import { edit, submission, type Catalog, type Draft } from "./command-picker";
 
@@ -36,6 +36,8 @@ export interface Conversation {
   gap?: boolean;
   refreshingFailed?: boolean;
   error?: string;
+  /** The error that asks for a choice about a linked file, until the choice is made. */
+  hold?: string;
   scroll: { top?: number };
 }
 
@@ -79,15 +81,17 @@ export function explanation(reply: WorkspaceReply) {
   }[reply.reason];
 }
 
+interface Operation { current: () => boolean; finish: (next?: Queued) => Promise<void> }
 const target = ({ run, generation }: Conversation) => ({ run, generation, id: crypto.randomUUID() });
 
 function validate(row: Conversation, draft: Draft) {
   if (!draft.text.trim() && !draft.attachments?.length) return { error: "Enter a message or attach a file." };
-  if (!draft.literalReferences && hasReference(draft.text)) return { error: "Check the linked file before sending." };
   if (draft.selection && row.mode && row.mode !== "execute") return { error: "Commands and skills need Make changes mode." };
   const problem = attachmentError(draft.attachments ?? [], draft.text);
   return problem ? { error: problem } : submission(draft, row.catalog, row.provider);
 }
+
+const awaitsRelease = (row: Conversation) => !!row.turn && !!row.queue?.length && !row.queuePaused && !row.busy && !row.disconnected;
 
 // Native text coalescing can skip numbers. A replay gap returns the entire retained window.
 function validWindow(row: Conversation, reply: Extract<WorkspaceReply, { kind: "snapshot" }>) {
@@ -105,6 +109,9 @@ export class WorkspaceStore {
   private listeners = new Set<() => void>();
   private requests = new Map<string, string>();
   private verifyAfterWrite = new Set<string>();
+  private reading?: ReturnType<typeof setInterval>;
+  private readingNow = false;
+  private verifying = new Set<string>();
   constructor(private host: WorkspaceSession) {}
   snapshot = () => this.rows;
   subscribe = (listener: () => void) => {
@@ -113,7 +120,47 @@ export class WorkspaceStore {
   };
   private publish(rows: Conversation[]) {
     this.rows = rows;
+    // A queued message goes out when the agent finishes, also while another
+    // page or conversation is open. Only such conversations are read here.
+    if (!rows.some(awaitsRelease)) {
+      clearInterval(this.reading);
+      this.reading = undefined;
+    } else this.reading ??= setInterval(() => void this.readWaiting(), 1800);
     this.listeners.forEach(fn => fn());
+  }
+  // One conversation after another: the host takes one request at a time.
+  private async readWaiting() {
+    if (this.readingNow) return;
+    this.readingNow = true;
+    try {
+      for (const { run } of this.rows.filter(awaitsRelease)) await this.refresh(run);
+    } finally { this.readingNow = false; }
+  }
+  // The host refuses a request as busy before it does anything with it, while it
+  // serves another one. What nobody clicked comes back a little later, and the
+  // conversation stays free for a click until then.
+  private async verify(run: string) {
+    if (this.verifying.has(run)) return;
+    this.verifying.add(run);
+    try {
+      for (let tries = 1; this.get(run); tries++) {
+        if (this.get(run)?.busy) return void this.verifyAfterWrite.add(run);
+        if (!await this.refresh(run, "verify", tries < 40)) return;
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+    } finally {
+      this.verifying.delete(run);
+      // Asked for again while this one ran. A busy conversation does it when it finishes.
+      if (!this.get(run)?.busy && this.verifyAfterWrite.delete(run)) void this.verify(run);
+    }
+  }
+  private releaseLater(run: string, tries: number) {
+    setTimeout(() => {
+      const row = this.get(run);
+      if (!row?.queue?.length || row.queuePaused || row.turn) return;
+      if (row.busy) this.releaseLater(run, tries);
+      else void this.deliver(run, row.queue[0], tries);
+    }, 500);
   }
   private get(run: string) { return this.rows.find(row => row.run === run); }
   private update(run: string, change: Partial<Conversation>) {
@@ -134,7 +181,7 @@ export class WorkspaceStore {
     this.publish([{ run, generation, mode, provider, folder, account: options?.account, draft, sequence: 0, events: [],
       messages: execution ? [{ ...execution, skill: false }] : [], turn: execution?.turn, scroll: {} }, ...this.rows]);
     if (execution) return;
-    if ((draft.text.trim() || draft.attachments?.length) && (draft.literalReferences || !hasReference(draft.text))) void this.send(run);
+    if (draft.text.trim() || draft.attachments?.length) void this.send(run);
   }
   bind(run: string, generation: number, providerSessionId: string, sessionRef: string) {
     const row = this.get(run);
@@ -142,7 +189,11 @@ export class WorkspaceStore {
       this.update(run, { sessionRef });
     }
   }
-  edit(run: string, draft: Draft) { this.update(run, { draft }); }
+  edit(run: string, draft: Draft) {
+    const row = this.get(run);
+    const decided = row?.hold && row.hold === row.error && !(draft.text === row.draft.text && draft.asText === row.draft.asText);
+    this.update(run, { draft, ...(decided && { error: undefined, hold: undefined }) });
+  }
 
   async executePlan(run: string, turn: string, text: string) {
     const row = this.get(run);
@@ -184,13 +235,33 @@ export class WorkspaceStore {
     if (queue.length >= 8) return this.update(run, { error: `Too many messages waiting. Remove one, or wait for ${toolName(row.provider)} to finish.` });
     const input = validate(row, row.draft);
     if ("error" in input) return this.update(run, { error: input.error });
-    this.update(run, {
+    const add = (draft: Draft) => this.update(run, {
       draft: { text: "" }, error: undefined, queuePaused: !!queue.length && row.queuePaused,
-      queue: [...queue, { id: crypto.randomUUID(), draft: structuredClone(row.draft) }],
+      queue: [...queue, { id: crypto.randomUUID(), draft: structuredClone(draft) }],
+    });
+    if (!unsettled(row.draft).length) return add(row.draft);
+    // Checked now, while the developer is still here to decide.
+    return this.whileBusy(row, async op => {
+      const draft = await this.settled(row, op, row.draft);
+      if (draft) add(draft);
     });
   }
 
-  changeQueued(run: string, id: string, action: "up" | "down" | "remove" | { text: string }) {
+  private async whileBusy(row: Conversation, task: (op: Operation) => Promise<Queued | void>) {
+    const op = this.begin(row, true);
+    let next: Queued | void = undefined;
+    try { next = await task(op); } finally { await op.finish(next ?? undefined); }
+  }
+
+  /** The draft once no @ word in it waits for a decision. Otherwise the chat says what to decide. */
+  private async settled(row: Conversation, op: Operation, draft: Draft): Promise<Draft | undefined> {
+    const result = await settle(draft, filesIn(this.host, row.folder.project));
+    if (!op.current()) return;
+    if ("draft" in result) return result.draft;
+    this.update(row.run, "hold" in result ? { error: result.hold, hold: result.hold } : { error: explanation(result.failed) });
+  }
+
+  changeQueued(run: string, id: string, action: "up" | "down" | "remove" | Pick<Draft, "text" | "asText">) {
     const row = this.get(run);
     if (!row?.queue || row.busy) return;
     const queue = [...row.queue];
@@ -199,7 +270,7 @@ export class WorkspaceStore {
     if (!item) return;
     if (typeof action === "object") {
       if (action.text.length > 65536) return;
-      queue[index] = { id, draft: edit(item.draft, action.text) };
+      queue[index] = { id, draft: edit(action.asText ? { ...item.draft, asText: action.asText } : item.draft, action.text) };
     } else if (action === "remove") queue.splice(index, 1);
     else {
       const next = index + (action === "up" ? -1 : 1);
@@ -221,6 +292,17 @@ export class WorkspaceStore {
     if (!row || !first || !row.queuePaused || row.busy || row.pending || row.uncertainTurn || row.cancelling || row.disconnected || row.refreshingFailed) return;
     const result = validate(row, first.draft);
     if ("error" in result) return this.update(run, { error: result.error });
+    const queue = row.queue!;
+    if (queue.some(item => unsettled(item.draft).length)) return this.whileBusy(row, async op => {
+      const checked: Queued[] = [];
+      for (const item of queue) {
+        const draft = await this.settled(row, op, item.draft);
+        if (!draft) return;
+        checked.push({ ...item, draft });
+      }
+      this.update(run, { queue: checked, queuePaused: false, error: undefined });
+      if (!row.turn) return checked[0];
+    });
     this.update(run, { queuePaused: false, error: undefined });
     if (!row.turn) await this.deliver(run, first);
   }
@@ -240,36 +322,44 @@ export class WorkspaceStore {
         this.dispose();
         return false;
       },
-      finish: () => {
+      finish: async (next?: Queued) => {
         if (!current()) return;
         this.requests.delete(row.run);
         if (busy && this.get(row.run)) this.update(row.run, { busy: false });
-        if (this.verifyAfterWrite.delete(row.run)) void this.reconnect(row.run);
+        // The message first: a check that waits runs once it is delivered.
+        const delivery = next && this.deliver(row.run, next);
+        if (!this.requests.has(row.run) && !this.verifying.has(row.run) && this.verifyAfterWrite.delete(row.run)) void this.verify(row.run);
+        await delivery;
       },
     };
   }
 
-  reconnect(run: string) { return this.refresh(run, true); }
+  reconnect(run: string) { return this.refresh(run, "reconnect"); }
 
-  // A foreground check never resends input or starts a replacement process.
+  // A foreground check never resends input or starts a replacement process. It
+  // leaves the queue as it was unless it finds something wrong.
   async verifyAccounts() {
     for (const row of this.rows) {
       const current = this.get(row.run);
       if (!current) continue;
       if (current.busy) this.verifyAfterWrite.add(row.run);
-      else await this.reconnect(row.run);
+      else await this.verify(row.run);
     }
   }
 
-  async refresh(run: string, reconnect = false) {
+  async refresh(run: string, check?: "reconnect" | "verify", mayWait = false): Promise<boolean | void> {
+    const reconnect = !!check;
     const row = this.get(run);
     // Reconnect revalidates the account. A memory-only poll must never suppress it.
     if (!row || row.busy || (!reconnect && (row.disconnected || this.requests.has(run)))) return;
-    if (reconnect) this.pauseQueue(run);
+    if (check === "reconnect") this.pauseQueue(run);
+    let release: Queued | undefined;
     const op = this.begin(row, reconnect);
     try {
       const reply = await this.host({ ...op.request, action: reconnect ? "reconnect" : "poll", after: row.sequence });
       if (!op.valid(reply)) return;
+      // A poll comes back by itself.
+      if ((!check || mayWait) && reply.kind === "unsupported" && reply.reason === "busy") return true;
       if (reply.kind !== "snapshot") {
         const closed = reply.kind === "unsupported" && reply.reason === "closed";
         this.update(run, { error: explanation(reply), refreshingFailed: !closed, disconnected: row.disconnected || closed });
@@ -286,7 +376,7 @@ export class WorkspaceStore {
       // completion must never release an unsent follow-up.
       const completed = !!row.turn && !reply.turn && fresh.at(-1)?.type === "completed" &&
         fresh.at(-1)?.turn === row.turn && fresh.filter(e => e.type === "completed").length === 1;
-      const interrupted = reconnect || reply.disconnected || reply.gap || row.cancelling || row.pending || reply.pendingActionId ||
+      const interrupted = check === "reconnect" || reply.disconnected || reply.gap || row.cancelling || row.pending || reply.pendingActionId ||
         row.uncertainTurn || row.refreshingFailed || (!completed && row.turn !== reply.turn) ||
         (row.providerSessionId && !reply.providerSessionId) ||
         (row.catalog && reply.catalogRevision && row.catalog.revision !== reply.catalogRevision) ||
@@ -313,7 +403,8 @@ export class WorkspaceStore {
       }
       if (!reply.disconnected && (!row.catalog || (reply.catalogRevision && reply.catalogRevision !== row.catalog.revision) || fresh.some(e => e.type === "capabilities"))) {
         const catalog = await this.host({ ...target(row), action: "catalog" });
-        if (op.valid(catalog)) {
+        // Without a list, or with an old one, the next read asks again.
+        if (op.valid(catalog) && !(catalog.kind === "unsupported" && catalog.reason === "busy")) {
           const next = catalog.kind === "catalog" && catalog.project === row.folder.project && catalog.provider === row.provider ? catalog : undefined;
           if (!next || (row.catalog && next.revision !== row.catalog.revision)) this.pauseQueue(run);
           this.update(run, { catalog: next });
@@ -321,11 +412,11 @@ export class WorkspaceStore {
       }
       const current = this.get(run);
       if (op.current() && completed && !interrupted && current?.queue?.length && !current.queuePaused) {
-        await this.deliver(run, current.queue[0]);
+        release = current.queue[0];
       }
     } catch {
       if (op.current()) this.update(run, { refreshingFailed: true });
-    } finally { op.finish(); }
+    } finally { await op.finish(release); }
   }
 
   async requestRevision(run: string, input: RevisionInput): Promise<boolean> {
@@ -355,7 +446,7 @@ export class WorkspaceStore {
 
   send(run: string) { return this.deliver(run); }
 
-  private async deliver(run: string, queued?: Queued) {
+  private async deliver(run: string, queued?: Queued, tries = 0): Promise<void> {
     const row = this.get(run);
     if (!row || row.busy || row.turn || row.pending || row.cancelling || row.disconnected || row.refreshingFailed || row.uncertainTurn) return;
     if (queued && (row.queuePaused || row.queue?.[0] !== queued)) return;
@@ -373,10 +464,12 @@ export class WorkspaceStore {
     if (queued) this.update(run, { queueSending: queued.id });
     const { request } = op;
     try {
+      if (unsettled(draft).length && !await this.settled(row, op, draft)) return;
       const result = await this.host(input.entry && input.revision
         ? { ...request, action: "invoke", entry: input.entry, revision: input.revision, text: input.text }
         : { ...request, action: "send", text: input.text, ...(attachments?.length && { attachments }) });
       if (!op.valid(result)) return;
+      if (queued && tries < 40 && result.kind === "unsupported" && result.reason === "busy") return this.releaseLater(run, tries + 1);
       if ((result.kind === "unsupported" && result.reason === "ambiguous") ||
         (queued && (result.kind !== "unsupported" && (result.kind !== "accepted" || result.turn !== request.id)))) {
         throw new Error("Delivery uncertain");

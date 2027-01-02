@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/openbox-ai/openbox-shift-left/internal/safety"
 	"github.com/openbox-ai/openbox-shift-left/internal/snapshot"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
@@ -26,33 +26,21 @@ func snapshotsEnabled() bool {
 	return true
 }
 
-// snapshotLocalDiscard saves a backup for an ATR-allowed worktree discard.
-// Discard recognition limits what is backed up, without changing security
-// or organization policy. The command must not be able to redirect Git or
-// change what it reads between the snapshot and execution.
+// snapshotLocalDiscard saves a backup before an allowed command discards work
+// or deletes files in a Git work tree, whatever else the command does. The
+// command runs either way, so a backup that cannot be taken is only recorded.
 func (r *safetyRun) snapshotLocalDiscard(ctx context.Context) {
 	if r.in.Tool == "" || !snapshotsEnabled() {
 		return
 	}
-	targets, ok := snapshot.DiscardTargets(r.checkInput())
-	if !ok || len(targets) == 0 {
-		r.snapshotRemovals(ctx)
-		return
+	in := r.checkInput()
+	found := snapshot.FindDiscards(in)
+	removals := snapshot.Removals(in)
+	for _, why := range found.Missed {
+		r.snapshotTrace("skipped", map[string]any{"reason": why})
 	}
-	if reason, bad := safety.Irreversibility(r.in.Tool, r.in.Input, r.in.Cwd, r.userHome); bad {
-		r.snapshotTrace("skipped", map[string]any{"reason": "irreversible", "why": reason})
-		r.snapshotRemovals(ctx)
+	if len(found.Targets) == 0 && len(removals) == 0 {
 		return
-	}
-	rules := make([]string, 0, len(targets))
-	seen := map[string]bool{}
-	var dirs []string
-	for _, t := range targets {
-		rules = append(rules, t.Rule)
-		if !seen[t.Dir] {
-			seen[t.Dir] = true
-			dirs = append(dirs, t.Dir)
-		}
 	}
 	// The snapshot runs git without the variables that point it elsewhere
 	// (GIT_DIR, GIT_WORK_TREE, GIT_CONFIG_COUNT and the rest), but the command
@@ -62,39 +50,63 @@ func (r *safetyRun) snapshotLocalDiscard(ctx context.Context) {
 		r.snapshotTrace("skipped", map[string]any{"reason": "env_redirects_git", "var": name})
 		return
 	}
-	discards := r.discardCommands()
-	for _, dir := range dirs {
-		if snapshot.RecursesSubmodules(ctx, dir) {
+	saved := r.snapshotDiscards(ctx, found, removals)
+	r.snapshotRemovals(ctx, slices.DeleteFunc(removals, func(rm snapshot.Removal) bool { return slices.Contains(saved, rm.Root) }))
+}
+
+// snapshotDiscards saves each work tree that the command discards work in,
+// with the files that it deletes there, and returns the folders of those trees.
+func (r *safetyRun) snapshotDiscards(ctx context.Context, found snapshot.Discards, removals []snapshot.Removal) (saved []string) {
+	type work struct {
+		dir, tree string
+		options   snapshot.Options
+	}
+	var trees []work
+	commands := map[string][][]string{}
+	if found.Exact {
+		commands = r.discardCommands()
+	}
+	for _, t := range found.Targets {
+		tree := workTreeOf(t.Dir)
+		i := slices.IndexFunc(trees, func(w work) bool { return w.tree == tree && tree != "" || w.dir == t.Dir })
+		if i < 0 {
+			i = len(trees)
+			w := work{dir: t.Dir, tree: tree, options: snapshot.Options{Home: r.home, Session: r.in.SessionRef, ToolUseID: r.in.ToolUseID, Discards: commands[t.Dir]}}
+			for _, rm := range removals {
+				if rm.Root == tree {
+					w.options.Ignored = append(w.options.Ignored, snapshot.IgnoredFiles{Dir: rm.Root, Paths: rm.Paths, Literal: true})
+					w.options.Discards = nil // two changes: what is left is not known
+				}
+			}
+			trees = append(trees, w)
+		} else if trees[i].dir != t.Dir {
+			trees[i].options.Discards = nil // paths of two folders of one tree
+		}
+		o := &trees[i].options
+		if !slices.Contains(o.Trigger, t.Rule) {
+			o.Trigger = append(o.Trigger, t.Rule)
+		}
+		if t.Ignored != nil {
+			o.Ignored = append(o.Ignored, *t.Ignored)
+		}
+	}
+	for _, w := range trees {
+		if snapshot.RecursesSubmodules(ctx, w.dir) {
 			r.snapshotTrace("skipped", map[string]any{"reason": "submodule_recurse"})
-			return
+			continue
+		}
+		s, err := takeSnapshot(ctx, w.options, w.dir)
+		if r.snapshotTaken(s, err) {
+			saved = append(saved, w.tree)
 		}
 	}
-	for _, dir := range dirs {
-		s, err := takeSnapshot(ctx, snapshot.Options{Home: r.home, Session: r.in.SessionRef,
-			ToolUseID: r.in.ToolUseID, Trigger: rules, Discards: discards[dir]}, dir)
-		if err != nil {
-			r.logger.Printf("safety: snapshot unavailable: %v", err)
-			r.snapshotTrace("failed", map[string]any{"reason": snapshotFailure(err)})
-			return
-		}
-		// Pruning old snapshots takes a gc: it runs in a process of its own, at
-		// most once an hour, never inside this hook's budget.
-		SpawnDetached(r.logger, "snapshot prune", snapshot.PruneLockPath(r.home), time.Hour, "safety", "snapshots-prune")
-		slow := s.Millis > snapshot.SoftTime.Milliseconds()
-		r.snapshotTrace("ok", map[string]any{"id": s.ID, "files": s.Files, "new_bytes": s.NewBytes, "millis": s.Millis,
-			"over_time_cap": slow, "rules": rules, "tool_use_id": r.in.ToolUseID})
-	}
+	return saved
 }
 
 // snapshotRemovals saves a backup before an allowed command deletes files in a
 // Git work tree. A deletion that a backup does not cover runs all the same.
-func (r *safetyRun) snapshotRemovals(ctx context.Context) {
-	removals := snapshot.Removals(r.checkInput())
+func (r *safetyRun) snapshotRemovals(ctx context.Context, removals []snapshot.Removal) {
 	if len(removals) == 0 {
-		return
-	}
-	if name, bad := snapshot.EnvRedirectsGit(); bad {
-		r.snapshotTrace("skipped", map[string]any{"reason": "env_redirects_git", "var": name})
 		return
 	}
 	// A command that also discards work leaves more than the deletion shows.
@@ -107,15 +119,26 @@ func (r *safetyRun) snapshotRemovals(ctx context.Context) {
 		if errors.Is(err, snapshot.ErrNothingToSave) || errors.Is(err, snapshot.ErrNotGit) {
 			continue
 		}
-		if err != nil {
-			r.logger.Printf("safety: snapshot unavailable: %v", err)
-			r.snapshotTrace("failed", map[string]any{"reason": snapshotFailure(err)})
-			return
-		}
-		SpawnDetached(r.logger, "snapshot prune", snapshot.PruneLockPath(r.home), time.Hour, "safety", "snapshots-prune")
-		r.snapshotTrace("ok", map[string]any{"id": s.ID, "files": s.Files, "new_bytes": s.NewBytes, "millis": s.Millis,
-			"over_time_cap": s.Millis > snapshot.SoftTime.Milliseconds(), "rules": s.Trigger, "tool_use_id": r.in.ToolUseID})
+		r.snapshotTaken(s, err)
 	}
+}
+
+// snapshotTaken records the result of one snapshot.
+func (r *safetyRun) snapshotTaken(s snapshot.Snapshot, err error) bool {
+	if err != nil {
+		r.logger.Printf("safety: snapshot unavailable: %v", err)
+		r.snapshotTrace("failed", map[string]any{"reason": snapshotFailure(err)})
+		return false
+	}
+	// Pruning old snapshots takes a gc: it runs in a process of its own, at
+	// most once an hour, never inside this hook's budget.
+	SpawnDetached(r.logger, "snapshot prune", snapshot.PruneLockPath(r.home), time.Hour, "safety", "snapshots-prune")
+	r.snapshotTrace("ok", map[string]any{"id": s.ID, "files": s.Files, "new_bytes": s.NewBytes, "millis": s.Millis,
+		"over_time_cap": s.Millis > snapshot.SoftTime.Milliseconds(), "rules": s.Trigger})
+	if s.Missed != "" {
+		r.snapshotTrace("skipped", map[string]any{"reason": s.Missed})
+	}
+	return true
 }
 
 func snapshotFailure(err error) string {

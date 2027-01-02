@@ -103,7 +103,7 @@ func readApprovalPin() (string, error) {
 	}
 	fi, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", errors.New("no approval key is pinned; run openbox init")
+		return "", errNoPin
 	}
 	if err != nil {
 		return "", err

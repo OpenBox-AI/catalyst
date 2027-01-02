@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,6 +19,8 @@ import (
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/laneservice"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/protectionpause"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/providers"
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/setuptransaction"
+	"github.com/tidwall/sjson"
 )
 
 type countedHookInput int
@@ -72,6 +75,281 @@ func TestProtectionLifecycleReversesOwnedSettings(t *testing.T) {
 	}
 	if !strings.Contains(strings.ReplaceAll(string(raw), " ", ""), `"other":2`) {
 		t.Fatalf("resume lost unrelated edit: %s", raw)
+	}
+}
+
+// pausedAgent is one agent's settings as Catalyst leaves them, with the
+// developer's own text around it.
+type pausedAgent struct {
+	tool, file string
+	mine       string // the developer's text
+	edit       [2]string
+}
+
+func pausedAgents(home string) []pausedAgent {
+	hook := func(tool, event string) string {
+		return `{"hooks":[{"type":"command","command":"\"/opt/openbox\" hook ` + tool + ` ` + event + `"}]}`
+	}
+	return []pausedAgent{
+		{"claude-code", claudeSettingsPath(home), `{
+  "zebra": "a && b <c>",
+  "apple": 12345678901234567890,
+  "naïve.key": "việt",
+  "hooks": {
+    "PreToolUse": [
+      ` + hook("claude-code", "PreToolUse") + `,
+      {"hooks": [{"type": "command", "command": "mine && true"}]}
+    ]
+  },
+  "model": "opus"
+}
+`, [2]string{`"model": "opus"`, `"model": "sonnet"`}},
+		{"codex", providers.CodexHooksPath(), `{
+  "zebra":   "a && b",
+  "hooks": {"PreToolUse": [` + hook("codex", "PreToolUse") + `]},
+  "note": "one"
+}
+`, [2]string{`"note": "one"`, `"note": "two"`}},
+		{"codex", providers.CodexConfigTOMLPath(), "# account settings\nmodel = \"first\" # mine\n",
+			[2]string{`"first"`, `"second"`}},
+		{"muse", providers.MuseSettingsPath(), `{
+  "schema_version": 1,
+  "theme": "a && b",
+  "hooks": {"PreToolUse": [` + hook("muse", "PreToolUse") + `]},
+  "model": "one"
+}
+`, [2]string{`"model": "one"`, `"model": "two"`}},
+	}
+}
+
+func installPausedAgent(t *testing.T, home string, agent pausedAgent) string {
+	t.Helper()
+	doctorWrite(t, agent.file, agent.mine)
+	var err error
+	switch {
+	case agent.tool == "claude-code":
+		_, err = activation.Activate(home, agent.file, activation.LaneGateway, map[string]string{"ANTHROPIC_BASE_URL": "http://127.0.0.1:8788"})
+	case agent.tool == "muse":
+		_, err = providers.WriteMuseTelemetry(agent.file, home, "http://127.0.0.1:4318")
+	case filepath.Ext(agent.file) == ".toml":
+		err = providers.WriteCodexOtel(agent.file, "http://127.0.0.1:4318")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(mustRead(t, agent.file))
+}
+
+func TestProtectionLifecycleKeepsLinkedSettingsAndTheirText(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need a privilege on Windows")
+	}
+	for i := range pausedAgents("") {
+		for _, linked := range []string{"no", "file", "folder"} {
+			t.Run(fmt.Sprintf("%d %s", i, linked), func(t *testing.T) {
+				h := newLaneHarness(t)
+				t.Setenv("HOME", h.home)
+				t.Setenv("USERPROFILE", h.home)
+				t.Setenv("CODEX_HOME", filepath.Join(h.home, ".codex"))
+				agent := pausedAgents(h.home)[i]
+				target := filepath.Join(h.home, "dotfiles", agent.tool, filepath.Base(agent.file))
+				link, leads := agent.file, target
+				if linked == "folder" {
+					link, leads = filepath.Dir(agent.file), filepath.Dir(target)
+				}
+				if linked == "no" {
+					target = agent.file
+				} else {
+					doctorWrite(t, target, "")
+					if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(leads, link); err != nil {
+						t.Fatal(err)
+					}
+				}
+				installed := installPausedAgent(t, h.home, agent)
+				if err := os.Chmod(target, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				home, err := devconfig.Home()
+				if err != nil {
+					t.Fatal(err)
+				}
+				app, _, _ := testApp(map[string]string{"HOME": h.home})
+				s, err := beginProtection(home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := app.detachProtectionFiles(h.home, home, s); err != nil {
+					t.Fatal(err)
+				}
+				paused := string(mustRead(t, target))
+				if paused == installed || carriesHookRegistration(agent.tool, agent.file) {
+					t.Fatalf("pause left Catalyst in the file: %s", paused)
+				}
+				edited := strings.Replace(paused, agent.edit[0], agent.edit[1], 1)
+				if edited == paused {
+					t.Fatal("the edit did not apply")
+				}
+				doctorWrite(t, target, edited)
+				if err := os.Chmod(target, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.restore(home); err != nil {
+					t.Fatal(err)
+				}
+				if linked != "no" {
+					if got, err := os.Readlink(link); err != nil || got != leads {
+						t.Fatalf("the link is gone: %q %v", got, err)
+					}
+				}
+				if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0o600 {
+					t.Fatalf("mode: %v %v", info, err)
+				}
+				got := string(mustRead(t, target))
+				if filepath.Ext(agent.file) == ".toml" {
+					if want := strings.Replace(installed, agent.edit[0], agent.edit[1], 1); got != want {
+						t.Fatalf("got %s\nwant %s", got, want)
+					}
+					return
+				}
+				var have, want any
+				if json.Unmarshal([]byte(got), &have) != nil || json.Unmarshal([]byte(strings.Replace(installed, agent.edit[0], agent.edit[1], 1)), &want) != nil {
+					t.Fatalf("not JSON: %s", got)
+				}
+				// The developer's own hook may now come before Catalyst's.
+				if a, b := fmt.Sprint(sortedHooks(have)), fmt.Sprint(sortedHooks(want)); a != b {
+					t.Fatalf("got %s\nwant %s", a, b)
+				}
+				// Every line the developer wrote is still there, in order.
+				at := 0
+				for _, line := range strings.Split(edited, "\n") {
+					line = strings.TrimRight(strings.TrimSpace(line), ",")
+					if strings.Contains(line, `"hooks": {"PreToolUse": []`) {
+						continue // Catalyst's own group goes back in here
+					}
+					next := strings.Index(got[at:], line)
+					if next < 0 {
+						t.Fatalf("%q moved or changed in:\n%s", line, got)
+					}
+					at += next + len(line)
+				}
+			})
+		}
+	}
+}
+
+func sortedHooks(doc any) any {
+	hooks, _ := doc.(map[string]any)["hooks"].(map[string]any)
+	for _, groups := range hooks {
+		slices.SortFunc(groups.([]any), func(a, b any) int { return strings.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
+	}
+	return doc
+}
+
+func TestProtectionLifecycleResumeNamesTheFileInTheWay(t *testing.T) {
+	type obstacle struct {
+		agent  int
+		name   string
+		break_ func(string) string
+		fix    func(paused, kept string) string
+		want   string
+	}
+	same := func(paused, _ string) string { return paused }
+	add := func(text string) func(string) string {
+		return func(paused string) string { return strings.Replace(paused, "{", "{"+text+",", 1) }
+	}
+	remove := func(text string) func(string, string) string {
+		return func(_, kept string) string {
+			out, err := sjson.Delete(kept, text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+	}
+	const route, export = `"env":{"ANTHROPIC_BASE_URL":"https://user:s3cret@example.invalid"}`, `"telemetry":{"endpoint":"s3cret"}`
+	for _, o := range []obstacle{
+		{0, "edited", add(route), remove("env.ANTHROPIC_BASE_URL"),
+			"env.ANTHROPIC_BASE_URL in %s changed during Pause, so Catalyst kept your value. Remove it, or change it back, then resume again."},
+		{0, "unreadable", func(string) string { return `{"a":` }, same, "Catalyst can't read %s. Fix the file, then resume again."},
+		{1, "unreadable", func(string) string { return `{"a":` }, same, "Catalyst can't read %s. Fix the file, then resume again."},
+		{2, "edited", func(p string) string { return p + "[otel]\nenvironment = \"s3cret\"\n" }, same,
+			"otel in %s changed during Pause, so Catalyst kept your value. Remove it, or change it back, then resume again."},
+		{2, "unreadable", func(p string) string { return p + "= broken" }, same, "Catalyst can't read %s. Fix the file, then resume again."},
+		{3, "edited", add(export), remove("telemetry.endpoint"),
+			"telemetry.endpoint in %s changed during Pause, so Catalyst kept your value. Remove it, or change it back, then resume again."},
+		{3, "unreadable", func(string) string { return `{"a":` }, same, "Catalyst can't read %s. Fix the file, then resume again."},
+	} {
+		t.Run(fmt.Sprintf("%d %s", o.agent, o.name), func(t *testing.T) {
+			h := newLaneHarness(t)
+			t.Setenv("HOME", h.home)
+			t.Setenv("USERPROFILE", h.home)
+			t.Setenv("CODEX_HOME", filepath.Join(h.home, ".codex"))
+			agent := pausedAgents(h.home)[o.agent]
+			installed := installPausedAgent(t, h.home, agent)
+			home, err := devconfig.Home()
+			if err != nil {
+				t.Fatal(err)
+			}
+			app, _, _ := testApp(map[string]string{"HOME": h.home})
+			s, err := beginProtection(home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := app.detachProtectionFiles(h.home, home, s); err != nil {
+				t.Fatal(err)
+			}
+			paused := string(mustRead(t, agent.file))
+			broken := o.break_(paused)
+			doctorWrite(t, agent.file, broken)
+			err = s.restore(home)
+			if err == nil {
+				t.Fatal("resume did not report the file")
+			}
+			if got, want := resumeAdvice(err), fmt.Sprintf(o.want, setuptransaction.DisplayPath(agent.file)); got != want {
+				t.Fatalf("got  %s\nwant %s", got, want)
+			}
+			if strings.Contains(resumeAdvice(err)+err.Error(), "s3cret") {
+				t.Fatal("the message shows a value")
+			}
+			kept := string(mustRead(t, agent.file))
+			if o.name == "unreadable" && kept != broken || o.name == "edited" && !strings.Contains(kept, "s3cret") {
+				t.Fatalf("the developer's edit is gone: %s", kept)
+			}
+			doctorWrite(t, agent.file, o.fix(paused, kept))
+			if err := s.restore(home); err != nil {
+				t.Fatalf("resume after following the advice: %v", err)
+			}
+			if got := string(mustRead(t, agent.file)); got != installed {
+				var a, b any
+				if json.Unmarshal([]byte(got), &a) != nil || json.Unmarshal([]byte(installed), &b) != nil || fmt.Sprint(sortedHooks(a)) != fmt.Sprint(sortedHooks(b)) {
+					t.Fatalf("got %s\nwant %s", got, installed)
+				}
+			}
+		})
+	}
+}
+
+func TestResumeAdviceListsEveryFileOnce(t *testing.T) {
+	file := func(path string, reason setuptransaction.RecoveryReason, names ...string) error {
+		e := &setuptransaction.RecoveryError{Path: path, Reason: reason}
+		for _, n := range names {
+			e.Changed = append(e.Changed, setuptransaction.Conflict{Name: n})
+		}
+		return e
+	}
+	got := resumeAdvice(errors.Join(
+		file("/b.json", setuptransaction.Edited, "env.B"),
+		file("/c.json", setuptransaction.Moved),
+		errors.Join(file("/b.json", setuptransaction.Edited, "env.A", "env.B"), file("/a.json", setuptransaction.Unwritable)),
+	))
+	want := "Catalyst can't change /a.json. Check the file's permissions, then resume again. " +
+		"env.A and env.B in /b.json changed during Pause, so Catalyst kept your values. Change them back, then resume again. " +
+		"/c.json no longer leads to the same file. Put the file or link back, then resume again."
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }
 

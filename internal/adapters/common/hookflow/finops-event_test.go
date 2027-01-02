@@ -151,13 +151,12 @@ func TestFinopsSourceRejectsSymlinkAndNonregular(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{link, root} {
-		if _, _, err := readFinopsSource(path); err == nil {
+		if _, err := FinopsSourceIdentity(path); err == nil {
 			t.Fatal("unsafe source accepted")
 		}
 	}
-	raw, id, err := readFinopsSource(file)
-	if err != nil || string(raw) != "{}\n" || id == "" {
-		t.Fatalf("source: %s %s %v", raw, id, err)
+	if id, err := FinopsSourceIdentity(file); err != nil || id == "" {
+		t.Fatalf("source: %s %v", id, err)
 	}
 }
 

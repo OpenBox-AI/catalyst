@@ -15,7 +15,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/sealvfs"
 	_ "modernc.org/sqlite" // pure-Go driver: the CLI compiles with CGO_ENABLED=0
 )
 
@@ -49,8 +49,12 @@ func Path(home string) string { return devconfig.StorePath(home) }
 // setting auto_vacuum does (it rewrites a header field even when the mode is
 // unchanged), so it is set once, on an empty file, by ensureIncrementalVacuum,
 // and a read verb opening the store never queues behind the ingester.
-func storeDSN(path string) string {
-	return devconfig.SQLiteFileURI(path) + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&" + storeMmapPragma + "&_txlock=immediate"
+func storeDSN(path string) (string, error) {
+	uri, err := sealvfs.FileURI(path)
+	if err != nil {
+		return "", err
+	}
+	return uri + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&" + storeMmapPragma + "&_txlock=immediate", nil
 }
 
 // storeMmapBytes is how much of the store a connection reads through a
@@ -86,6 +90,9 @@ func Open(home string) (*DB, error) {
 	// SQLite's exclusive lock; two processes switching at once fail at once
 	// (SQLite's deadlock check skips the busy wait), so that open runs under
 	// the migration lock. Every later open finds a WAL file and takes none.
+	if err := sealStore(dir, path); err != nil {
+		return nil, err
+	}
 	locked := !walStore(path)
 	if locked {
 		release, err := lockMigration(dir, path)
@@ -94,7 +101,11 @@ func Open(home string) (*DB, error) {
 		}
 		defer release()
 	}
-	s, err := sql.Open("sqlite", storeDSN(path))
+	dsn, err := storeDSN(path)
+	if err != nil {
+		return nil, fmt.Errorf("readindex: open: %w", err)
+	}
+	s, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("readindex: open: %w", err)
 	}
@@ -117,16 +128,8 @@ func Open(home string) (*DB, error) {
 // walStore reports whether path is already a SQLite database in WAL mode,
 // from its header alone: the magic string, and read and write versions 2.
 func walStore(path string) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	var h [20]byte
-	if _, err := io.ReadFull(f, h[:]); err != nil {
-		return false
-	}
-	return string(h[:16]) == "SQLite format 3\x00" && h[18] == 2 && h[19] == 2
+	h, err := storeHeader(path)
+	return err == nil && string(h[:16]) == "SQLite format 3\x00" && h[18] == 2 && h[19] == 2
 }
 
 // lockMigration takes the cross-process lock every schema change runs under,

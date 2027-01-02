@@ -14,7 +14,7 @@ Select a [release tag](https://github.com/OpenBox-AI/catalyst/tags) for the sour
 
 ## Download and get started
 
-**Personal mode** works without an OpenBox organization account. You still sign in to your chosen coding tool. The **Recommended** safety preset warns about risks and blocks four [clear harms](docs/operations.md#clear-harms), such as running a downloaded script unread. The four optional production packs start off. The other personal safety checks offer **Off** and **Warn**. Separate rules, protected files and administrator policies can still stop actions. [Check modes](docs/operations.md#security-check-modes) · [Provider limits](docs/coverage.md) · [What setup changes](docs/footprint.md)
+**Personal mode** works without an OpenBox organization account. You still sign in to your chosen coding tool. The **Recommended** safety preset warns about risks and blocks five [clear harms](docs/operations.md#clear-harms), such as running a downloaded script unread. The four optional production packs start off. The other personal safety checks offer **Off** and **Warn**. Separate rules, protected files and administrator policies can still stop actions. [Check modes](docs/operations.md#security-check-modes) · [Provider limits](docs/coverage.md) · [What setup changes](docs/footprint.md)
 
 1. Choose the [desktop download for your OS and processor](docs/getting-started.md#desktop-setup) from [GitHub Releases](https://github.com/OpenBox-AI/catalyst/releases). On Windows, [verify the publisher](docs/getting-started.md#windows-install-for-all-users) before granting administrator access. A CLI archive installs only the CLI. To build from source on macOS, follow [contributor setup](docs/contributing.md#desktop-development-macos).
 2. On **Choose your agents**, tick one agent and sign in. Choose the model under
@@ -68,8 +68,8 @@ See [Contributing](CONTRIBUTING.md) for desktop setup and tests.
 
 ## Privacy and security
 
-- Content capture is on by default. Organization mode can report eligible content after redaction, which can miss secrets. Either mode can send context to your configured model provider. [Review privacy settings](docs/data-and-privacy.md).
-- Local history and saved CLI credentials are plaintext. [Vault](docs/credentials-and-secrets.md) has separate storage and approval rules.
+- Content capture is on by default. Organization mode can report eligible content after redaction, which can miss secrets. One exception: a shell command or connected-tool call sent for a policy decision reaches your organization as written, unless Catalyst recognizes a secret or personal data in it. Either mode can send context to your configured model provider. [Review privacy settings](docs/data-and-privacy.md).
+- Local history and saved CLI credentials are plaintext on Windows and Linux. A macOS release install encrypts the history database and the credentials; the files that wait to be added to the database are plaintext for up to two days. [Vault](docs/credentials-and-secrets.md) has separate storage and approval rules.
 - Hook behavior varies by coding tool. Organization-wide mandates need [device management](deployments/managed/). [Compare provider coverage](docs/coverage.md).
 
 ## Benchmark results

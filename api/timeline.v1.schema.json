@@ -1485,6 +1485,16 @@
         "preview_truncated": {
           "type": "boolean"
         },
+        "changed_files": {
+          "type": "array",
+          "description": "The files an apply_patch names, each once, a moved file by its new name.",
+          "maxItems": 500,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
         "thread_id": {
           "type": "string",
           "minLength": 1,

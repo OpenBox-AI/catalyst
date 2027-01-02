@@ -39,7 +39,9 @@ func (t enforceTarget) DevEvent(redacted *client.Content) (client.DevEvent, bool
 	if t.private {
 		m := t.mapper
 		m.CaptureContent = false
-		return m.Map(HookPreToolUse, t.ev)
+		ev, ok := m.Map(HookPreToolUse, t.ev)
+		ev.ContentWithheld = true
+		return ev, ok
 	}
 	override := t.overrideContent(redacted)
 

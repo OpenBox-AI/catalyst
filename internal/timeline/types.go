@@ -21,13 +21,17 @@ type HoldOutcome struct {
 
 // HoldDecision is the answer to a hold: the coding agent's review, or the
 // developer's answer typed in the chat. ProtectionBypass marks a developer's
-// Allow once that released a protection hard block.
+// Allow once that released a protection hard block. Confirmation says how the
+// developer's answer was established: "system_prompt" when they confirmed it
+// outside the chat, "unverified_chat" when a chat reply is all there is, and
+// empty for a record from before it was kept.
 type HoldDecision struct {
 	Actor              string `json:"actor"`
 	Outcome            string `json:"outcome"`
 	Reason             string `json:"reason,omitempty"`
 	ReasonAvailability string `json:"reason_availability,omitempty"`
 	ProtectionBypass   bool   `json:"protection_bypass,omitempty"`
+	Confirmation       string `json:"confirmation,omitempty"`
 }
 
 type Item struct {
@@ -50,6 +54,8 @@ type Item struct {
 	Conflicts           []string                             `json:"conflicts,omitempty"`
 	// Tool is the raw tool name an action ran.
 	Tool string `json:"tool,omitempty"`
+	// ChangedFiles are the files an apply_patch names, at most 500.
+	ChangedFiles []string `json:"changed_files,omitempty"`
 	// Status is the one mark the list shows (see status); empty means none.
 	CheckReason string       `json:"check_reason,omitempty"`
 	Status      string       `json:"status,omitempty"`

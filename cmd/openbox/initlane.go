@@ -339,7 +339,15 @@ func (a *app) setupTelemetry(homeDir, addr string, verbose bool) (int, error) {
 		envNotSet: "the telemetry env keys were NOT written, so the tool exports nothing and this lane " +
 			"records nothing; everything else on this machine is unaffected",
 		activate: func() (activated, error) {
-			keys := activation.TelemetryKeys(addr)
+			shared := sharedMacFn()
+			if shared {
+				a.row("telemetry", "without prompts and tool content: this Mac has more than one login account, and another one could receive them")
+			}
+			certified := a.certifiedReceiver(addr, settings)
+			if certified != nil {
+				a.row("telemetry", "Claude Code checks the receiver's certificate before it sends")
+			}
+			keys := activation.TelemetryKeys(addr, !shared, certified)
 			res, err := activation.Activate(homeDir, settings, activation.LaneTelemetry, keys)
 			if err != nil {
 				return activated{}, err

@@ -8,7 +8,7 @@ import { Callout } from "../ui/callout";
 import type { IconName } from "../ui/icons";
 import { Button } from "../ui/controls";
 import { CardBody, Note, SettingRow } from "../ui/layout";
-import { Badge, Card, IconTile, Spinner, ToolLogo, toolName } from "../ui/parts";
+import { Badge, Card, IconTile, Spinner, ToolLogo, listNames, toolName } from "../ui/parts";
 
 /** Why the administrator step did not finish, as the page words it. */
 export type AdminFailureKind = NonNullable<AdminStepOutcome["kind"]>;
@@ -112,25 +112,47 @@ export function AdminStepFailure({ kind, detail, changed, action }: { kind: Admi
   );
 }
 
-/** What the administrator step puts on this computer, shown before the administrator prompt. `agents`
- *  names the agents being set up ("Claude Code and Codex"). */
-const installs = (enginePath: string, agents = "your agents"): [IconName, string, string][] => [
-  ["shield", "A background helper", `Runs Catalyst’s checks. Details: ${enginePath}`],
-  ["lock", `A setting in ${agents} so Catalyst sees each action`, "Only an administrator can change it."],
-  ["check", "An approval prompt", "Asks you before a held action goes ahead."],
-];
+/** The chosen agents whose hooks an administrator owns on this system, and those set up in the person's own settings. */
+export function hookOwners(providers: readonly string[], strings: PlatformStrings): { locked: string[]; own: string[] } {
+  const isOwn = (provider: string) => strings.adminStep.userHooks.includes(provider);
+  return { locked: providers.filter((p) => !isOwn(p)).map(toolName), own: providers.filter(isOwn).map(toolName) };
+}
+
+/** What the administrator step puts on this computer, shown before the administrator prompt, for the
+ *  agents being set up (none yet chosen: "your agents"). */
+function installs(strings: PlatformStrings, providers: readonly string[]): [IconName, string, string][] {
+  const { locked, own } = hookOwners(providers, strings);
+  const rows: [IconName, string, string][] = [["shield", "A background helper", `Runs Catalyst’s checks. Details: ${strings.adminStep.enginePath}`]];
+  if (providers.length === 0) {
+    const others = listNames(strings.adminStep.userHooks.map(toolName));
+    rows.push(["lock", "A setting in your agents so Catalyst sees each action",
+      others ? `Only an administrator can change it, except in ${others}, where it is in your own settings.` : "Only an administrator can change it."]);
+  }
+  if (locked.length > 0) {
+    rows.push(["lock", `A setting in ${listNames(locked)} so Catalyst sees each action`, "Only an administrator can change it."]);
+  }
+  if (own.length > 0) {
+    const names = listNames(own);
+    rows.push(["gear", `A setting in ${names} so Catalyst sees each action`,
+      withDevice(`Added to your own settings. ${names} has no administrator-owned settings on this {device}.`, strings.device)]);
+  }
+  return [...rows, ["check", "An approval prompt", "Asks you before a held action goes ahead."]];
+}
 
 /** What turning on changes on this computer, shown before the password prompt so the person knows
  *  what they are approving. Its dialog's title is the one heading. Existing agent settings are kept;
  *  Remove Catalyst undoes all of it. */
-export function WhatChanges({ agents }: { agents?: string }) {
+export function WhatChanges({ providers }: { providers: readonly string[] }) {
   const { strings } = useApp().platform;
+  const addsToOwn = (providers.length === 0 ? strings.adminStep.userHooks : hookOwners(providers, strings).own).length > 0;
   return (
     <Card label="What turning on changes">
-      {installs(strings.adminStep.enginePath, agents || undefined).map(([icon, title, description]) => (
+      {installs(strings, providers).map(([icon, title, description]) => (
         <SettingRow key={title} className="items-center" icon={<IconTile icon={icon} />} title={title} description={description} />
       ))}
-      <SettingRow title="Your agents’ own settings" description="Kept as they are. Catalyst adds its checks beside them." />
+      <SettingRow title="Your agents’ own settings" description={addsToOwn
+        ? "What you set stays as it is. Catalyst adds its checks beside it."
+        : "Kept as they are. Catalyst adds its checks beside them."} />
       <CardBody><Note>You can remove it from Settings › General.</Note></CardBody>
     </Card>
   );
@@ -184,7 +206,7 @@ export function AdminStepBody({ tools, selected, onSelect, busy, onRecheck, chec
         ))}
       </Card>
       <Card>
-        {installs(strings.adminStep.enginePath).map(([icon, title, description]) => (
+        {installs(strings, selected).map(([icon, title, description]) => (
           <SettingRow key={title} className="items-center" icon={<IconTile icon={icon} />} title={title} description={description} />
         ))}
       </Card>

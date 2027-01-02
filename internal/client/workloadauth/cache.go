@@ -1,6 +1,10 @@
 package workloadauth
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -45,6 +49,7 @@ const negativeCacheTTL = 60 * time.Second
 type Entry struct {
 	Binding           string    `json:"binding,omitempty"`
 	AccessToken       string    `json:"access_token,omitempty"`
+	SealedToken       []byte    `json:"sealed_token,omitempty"`
 	ExpiresAt         time.Time `json:"expires_at,omitempty"`
 	ClientID          string    `json:"client_id,omitempty"`
 	Kid               string    `json:"kid,omitempty"`
@@ -95,6 +100,11 @@ type Cache interface {
 type FileCache struct {
 	Path string
 
+	// Key, when set, encrypts the token in the file. A token in plain text is
+	// then a miss, and so is an encrypted one for a version that does not know
+	// the field.
+	Key []byte
+
 	// rename defaults to os.Rename. A test overrides it to observe the
 	// directory listing between CreateTemp and Rename -- the one window a
 	// residual .workload-token-*.tmp file would be visible in.
@@ -113,7 +123,40 @@ func (c *FileCache) Load() (Entry, bool) {
 	if err := json.Unmarshal(data, &e); err != nil {
 		return Entry{}, false
 	}
+	if len(c.Key) > 0 {
+		e.AccessToken = ""
+		if e.SealedToken != nil {
+			aead, err := c.aead()
+			if err != nil {
+				return Entry{}, false
+			}
+			token, err := aead.Open(nil, nil, e.SealedToken, []byte(e.Binding))
+			if err != nil {
+				return Entry{}, false
+			}
+			e.AccessToken, e.SealedToken = string(token), nil
+		}
+	}
 	return e, true
+}
+
+func (c *FileCache) aead() (cipher.AEAD, error) {
+	block, err := aes.NewCipher(c.Key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
+// NewFileCache is the cache at path for the workload with privateKey. Its key
+// is derived from that key: whoever can decrypt the token could already ask
+// for one.
+func NewFileCache(path, privateKey string) (*FileCache, error) {
+	key, err := hkdf.Key(sha256.New, []byte(privateKey), nil, "openbox-workload-token-cache/1", 32)
+	if err != nil {
+		return nil, fmt.Errorf("workloadauth: deriving the cache key: %w", err)
+	}
+	return &FileCache{Path: path, Key: key}, nil
 }
 
 // Store writes e atomically: CreateTemp beside the target, Chmod 0600, write,
@@ -130,6 +173,13 @@ func (c *FileCache) Store(e Entry) error {
 		return fmt.Errorf("create %s: %w", dir, err)
 	}
 
+	if len(c.Key) > 0 && e.AccessToken != "" {
+		aead, err := c.aead()
+		if err != nil {
+			return fmt.Errorf("encrypt cache entry: %w", err)
+		}
+		e.SealedToken, e.AccessToken = aead.Seal(nil, nil, []byte(e.AccessToken), []byte(e.Binding)), ""
+	}
 	data, err := json.Marshal(e)
 	if err != nil {
 		return fmt.Errorf("encode cache entry: %w", err)

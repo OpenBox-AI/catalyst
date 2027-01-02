@@ -133,7 +133,16 @@ func (e *EffectResult) program(c Call) {
 		return
 	}
 	got, ok := callWrites(c)
+	edits, inPlace := inPlaceEdits(c)
 	switch {
+	case inPlace:
+		for _, fc := range edits {
+			if fc.Coverage == check.CoverageUnavailable {
+				e.unreadable(ReasonDestination)
+			} else {
+				e.write(fc)
+			}
+		}
 	case ok:
 		for _, fc := range got {
 			if !ignoredDevice(fc.Path) { // curl -o /dev/null discards, as a redirect there does

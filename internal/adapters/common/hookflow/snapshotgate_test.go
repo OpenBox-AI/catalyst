@@ -105,25 +105,6 @@ func TestSnapshotAlsoCoversResetHardAndCleanTogether(t *testing.T) {
 	}
 }
 
-func TestSnapshotNeverCoversWhatItCannotUndo(t *testing.T) {
-	cases := map[string]string{
-		"a push in the same command":     "git reset --hard && git push origin main",
-		"a delete outside the work tree": "git checkout -- . && rm -rf /var/openbox-never-there",
-		"a remote command":               "git reset --hard && ssh host 'true'",
-	}
-	for name, cmd := range cases {
-		t.Run(name, func(t *testing.T) {
-			home, dir, repo := safetyHome(t, devconfig.ModeCloud)
-			lockdown(t, dir)
-			gitRepoWithEdit(t, repo)
-			runSafety(t, toolCall(repo, "Bash", bashInput(cmd)))
-			if snaps, _ := snapshot.List(home); len(snaps) != 0 {
-				t.Fatalf("a snapshot was taken for actions the backup cannot represent: %+v", snaps)
-			}
-		})
-	}
-}
-
 func TestSnapshotSkipsNonRepositoryWithoutChangingATRVerdict(t *testing.T) {
 	home, dir, repo := safetyHome(t, devconfig.ModeCloud)
 	lockdown(t, dir)

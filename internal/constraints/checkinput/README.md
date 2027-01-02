@@ -25,10 +25,46 @@ evaluated locally on the developer's computer.
 | `session.goal` | string | the session goal (its latest statement, from a prompt or set by the developer), or `""` |
 | `repo.root` | string | the canonical checkout root |
 
+## Commands
+
+`command_matches(regex)` tests the whole command line and then each command in it. The rule breaks when either
+does.
+
+- **What a command is.** One that is chained (`&&`, `;`, a pipe), in a subshell, a loop or a `$(…)`, started by
+  `sudo`, `env`, `xargs`, `find -exec` or an assignment, or inside `sh -c`. So `^npm install` also matches
+  `cd app && npm install`. Text that only mentions a command, as in `echo "npm install"`, is not one.
+- **How it is spelled.** As written, and in a normal form: one blank between words, the program in lower case
+  without its folder, with and without what starts it, and without the options before a subcommand (`git -C app push` is also
+  `git push`).
+- **One command at a time.** The whole expression is judged for each command that starts with what a
+  `command_matches` without a negation matches.
+- **Exceptions.** One such as `!command_matches("node_modules")` holds for the command that meets it. Another
+  command under the rule does not lend it: `rm -rf node_modules && rm -rf src` breaks. Any other part of the line
+  that meets it excuses the line, as in `cd web && npm install`, and also in `rm -rf src; echo node_modules`.
+- **Here-documents.** The text of a command's own here-document (`psql <<EOF`) counts as part of that command, for
+  rules and for exceptions. `^` never matches at its start, one pattern cannot span the command and the text, and
+  an expansion in it is not read. One that comes through a pipe (`cat <<EOF | psql`), or from a group, a shell or a
+  program around the command (`ssh host psql <<EOF`), is text of the line only. So an exception
+  in it does not excuse its command when another command under the rule meets the same exception.
+- **Only in the whole line.** A check that computes both the patterns it is about and those of its exceptions
+  (`"^" + p`), two patterns that must match different commands (`^curl` and `^sh`), and a check
+  whose patterns are all negated (`!command_matches("^(ls|cat)\\b")`), which `ls && rm x` passes.
+- **Write patterns with `^`.** One without it also matches text that only mentions the command, because the whole
+  line is tested too, against the calls of earlier lines only.
+- **Not read.** A line with a syntax error and the PowerShell tool's commands are tested as a whole, and so is a
+  script that is only known when it runs (`bash -c "cd $DIR && npm install"`, `bash deploy.sh`), a here-string
+  or a `trap`.
+  `action.command` is always the whole line, cut at 8 KiB. Commands are read up to 128 KiB.
+- **Limits.** At most 1,000 commands of a line are judged on their own (50 for a check of earlier calls), and
+  256 KiB of earlier lines is read. Where more could change the answer, the check is an error.
+
 ## Earlier calls
 
-- **What counts.** A call counts once the agent reports that it ran, also when it failed. A refused call
-  never counts. The history does not say whether a command succeeded.
+- **What counts.** A call counts once the agent reports that it ran. A refused call never counts.
+- **Failed calls.** An expression cannot read whether a call failed. A check is evaluated with the failed calls
+  and without them, and it breaks when either answer does: a failed call never satisfies a rule and still counts
+  against one. A failed command does satisfy a rule about a file change. For Codex the outcome comes
+  from its session log; without that log a failure counts as a success.
 - **From when.** The session keeps its calls from the first allowed call that a rule reading the history was
   active for. A call before that is not in the list.
 - **Gaps.** A check that needs a missing call is an error, never an answer. `exists` with a match in the
@@ -38,6 +74,17 @@ evaluated locally on the developer's computer.
   text with a secret, a target over 8 KiB, or a call made with content capture off.
 - **No result yet.** A call that was allowed and has not reported a result is not in the list. If it would
   change the answer, the check is an error.
+- **Command lines.** For a check that uses the history only in `history_has` and in `session.history.exists(…)`
+  without a negation, a command line also counts as each command in it: `cd app && go test ./...` is a run of
+  `go test ./...`. The commands before one in its own line count as earlier too, whether or not they succeed.
+- **Doubt never holds an action.** A command surely ran in a sequence of `&&`, `;`, pipes and groups, before
+  anything that could keep it from running: `exit`, `set`, `eval` and the like, `||`, a branch, a loop, a
+  function, `&`, a script (`sh -c`) or `xargs`. After `&&` it did when the left side only prepares it, such as
+  `cd app`, or for a later command of the same chain (`npm ci && go test ./... && git commit`). Any other command
+  may have run, and a check breaks only where it breaks both with and without it: after
+  `test -d app && go test ./...`, a rule that asks for a test run is met, and a rule against one is not broken.
+- **Counts.** Any other use of the history sees one entry for a line, and one for each command before another in its
+  own line.
 - `history_has(kind, glob)` matches the target as a path: `*` stops at `/`. Match a command with
   `session.history.exists(h, h.kind == "command" && h.target.matches("^go test\\b"))`.
 

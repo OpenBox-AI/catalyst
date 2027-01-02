@@ -131,6 +131,9 @@ func scannerLaneMain(ctx context.Context, args []string, stdout, stderr io.Write
 	defer stop()
 	logger.Info("scanner: listening", "socket", *socket)
 	go watchHookSettings(sigCtx, dir, logger)
+	if home, err := devconfig.Home(); err == nil && dir == store.Dir(home) {
+		go watchCredentials(sigCtx, home, logger)
+	}
 	if taskHome != "" && dir == store.Dir(taskHome) {
 		stopStorage := startStorageHousekeeping(sigCtx, taskHome, logger)
 		defer stopStorage()

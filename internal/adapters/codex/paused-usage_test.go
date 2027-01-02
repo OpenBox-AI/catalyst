@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +29,10 @@ func TestRolloutWindowSkipsPausedUsageAndReasoning(t *testing.T) {
 {"timestamp":"2026-11-27T00:00:02Z","payload":{"info":{"total_token_usage":{"output_tokens":10}}}}
 {"timestamp":"2026-11-27T00:00:02Z","payload":{"type":"reasoning","summary":[{"text":"resumed reasoning"}]}}
 `)
-	window := readRolloutWindow(raw, 0, capturepause.Read(home))
+	window, err := readRolloutWindow(bytes.NewReader(raw), int64(len(raw)), 0, capturepause.Read(home))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if window.Output != 3 || !strings.Contains(window.Thinking, "resumed reasoning") || strings.Contains(window.Thinking, "paused reasoning") {
 		t.Fatalf("window did not preserve only active activity: %+v", window)
 	}

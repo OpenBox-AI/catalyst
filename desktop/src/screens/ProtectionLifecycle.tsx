@@ -3,7 +3,7 @@ import { useApp } from "../app-context";
 import type { ProtectionLifecycleBridge, ProtectionLifecycleState } from "../platform/types";
 import { Button } from "../ui/controls";
 import { Callout } from "../ui/callout";
-import { ErrorNote } from "../ui/parts";
+import { ErrorNote, Spinner } from "../ui/parts";
 import { SettingsItem } from "./settings-rows";
 
 export function useProtectionLifecycleStatus(bridge?: ProtectionLifecycleBridge) {
@@ -91,27 +91,63 @@ export function ProtectionLifecycle({ bridge }: { bridge: ProtectionLifecycleBri
     </SettingsItem>;
 }
 
-/** The banner every page shows while Catalyst is paused, with Resume. Nothing shows otherwise, and
- *  nothing on a page that shows its own paused callout (`hidden`: Overview). */
-export function PausedBanner({ bridge, hidden = false }: { bridge?: ProtectionLifecycleBridge; hidden?: boolean }) {
-  const { state, setState } = useProtectionLifecycleStatus(bridge);
+/** A Resume that stopped part way, or a pause whose record needs recovery. */
+const unfinished = (phase: string | undefined) => phase === "resuming" || phase === "recovery_required";
+
+/** Whether the status document's phase is one the paused callout speaks for. */
+export const pausedOrUnfinished = (phase: string | undefined) => phase === "paused" || unfinished(phase);
+
+/**
+ * Catalyst is paused, or a Resume didn't finish: what that means for the agents, why Resume stopped, and the
+ * way back. The host answers a failed Resume with a normal status that carries a `message`, and keeps the
+ * phase, so this stays until protection is back, also after the app restarts. `phase` is what the status
+ * document says, for the moment before the host answers and for a build with no pause control: it can't
+ * tell a Resume that stopped from one that is running. The host also answers `recovery_required` when it
+ * could not read the state at all, so that is a failed Resume only after one was tried here.
+ */
+export function PausedCallout({ bridge, phase: known, onResumed, onOpenSettings }: {
+  bridge?: ProtectionLifecycleBridge; phase?: string; onResumed?: () => void; onOpenSettings?: () => void;
+}) {
+  const { platform } = useApp();
+  const { state, setState, statusError } = useProtectionLifecycleStatus(bridge);
+  const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (hidden || !bridge || state?.phase !== "paused") return null;
+  const phase = state && state.phase !== "checking" ? state.phase : known;
+  if (!pausedOrUnfinished(phase)) return null;
+  const running = busy || Boolean(state?.busy);
+  const asking = Boolean(bridge) && !state && !statusError;
+  const failed = unfinished(phase) && !running && !asking;
+  const unknown = phase === "recovery_required" && !tried;
+  const title = phase === "paused" ? "Catalyst is paused"
+    : running ? "Resuming Catalyst…"
+    : asking || !bridge || state?.pending_admin ? "Catalyst hasn’t resumed yet"
+    : unknown ? "Catalyst needs your attention" : "Catalyst couldn’t resume";
+  const reason = error ?? (running ? null : state?.message || (failed && state?.pending_admin ? platform.strings.proxyApproval : null));
   const resume = async () => {
+    if (!bridge) { onOpenSettings?.(); return; }
     setBusy(true);
+    setTried(true);
     setError(null);
     try {
-      setState(await bridge.change("resume"));
+      const next = await bridge.change("resume");
+      setState(next);
+      if (next.phase === "active") onResumed?.();
     } catch (error) {
       setError(String(error));
     } finally {
       setBusy(false);
     }
   };
-  return <Callout tone="warn" label="Catalyst is paused" title="Catalyst is paused"
-    action={<Button variant="primary" size="sm" disabled={busy || state.busy} onClick={() => void resume()}>Resume</Button>}>
-    Agents aren’t being checked. Actions run without Catalyst until you resume.
-    {error && <ErrorNote message={error} />}
+  return <Callout tone="warn" label={title} title={title}
+    action={<Button variant="primary" size="sm" disabled={running || (asking && unfinished(phase))} onClick={() => void resume()}>{running && <Spinner />}{failed ? "Try resuming again" : "Resume"}</Button>}>
+    {unfinished(phase) ? (unknown && failed ? "Catalyst couldn’t confirm that your agents are being checked." : "Some agents may still run without checks.") : "Agents aren’t being checked. Actions run without Catalyst until you resume."}
+    {reason && <ErrorNote message={reason} />}
   </Callout>;
+}
+
+/** The paused callout on every page. Nothing shows without a pause control, or on a page that shows its
+ *  own (`hidden`: Overview). */
+export function PausedBanner({ bridge, hidden = false }: { bridge?: ProtectionLifecycleBridge; hidden?: boolean }) {
+  return hidden || !bridge ? null : <PausedCallout bridge={bridge} />;
 }

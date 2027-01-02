@@ -68,6 +68,9 @@ describe("Protection", () => {
   it("warns while Catalyst is paused, and while protection is changing", () => {
     expect(protectionIndicatorOf({ ...STATUS, protection_lifecycle: "paused", health: "paused" })).toEqual({ tone: "warn", label: "Catalyst is paused. Resume it in Settings.", reason: "Catalyst is paused. Resume it in Settings." });
     expect(protectionIndicatorOf({ ...STATUS, protection_lifecycle: "pausing" })).toEqual(expect.objectContaining({ tone: "warn", label: "Catalyst needs your attention in Settings" }));
+    // The document can't tell a Resume that failed from one still running, so it says neither.
+    expect(protectionIndicatorOf({ ...STATUS, protection_lifecycle: "resuming" })).toEqual({ tone: "warn", label: "Catalyst hasn’t resumed yet. Check it in Settings.", reason: "Catalyst hasn’t resumed yet. Some agents may still run without checks." });
+    expect(protectionIndicatorOf({ ...STATUS, protection_lifecycle: "recovery_required" })?.reason).toBe("Catalyst needs recovery. Some agents may run without checks.");
   });
 
   it("is one page: Manage agents in the toolbar, then Agents, Security Check and Diagnostics, with no tabs or subtitle", async () => {
@@ -166,16 +169,22 @@ describe("Protection", () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
-  it("says what each protected agent last did, dropping what is unknown", () => {
-    const status: StatusDoc = { ...STATUS, tools: [{ provider: "codex", installed: true, selected: true, governed: true, hooks_state: "managed", coverage: {
+  it.each([["claude-code", "Claude Code"], ["codex", "Codex"], ["muse", "Muse Code"]])("says what %s last did, dropping what is unknown", (provider, name) => {
+    const status: StatusDoc = { ...STATUS, tools: [{ provider, installed: true, selected: true, governed: true, hooks_state: "managed", coverage: {
       schema_version: 1, provider_version: null, capabilities: [{ key: "tool_gate", supported: true }],
       hooks: { state: "observed", source: "local_trace", observed_at: "2026-11-15T17:00:00Z" },
       goal: { state: "observed", mode: "notify", source: "user", observed_at: "2026-11-15T17:00:00Z", session_id: "test-session" },
       outcomes: { state: "unreported", source: "provider_capability_profile" }, sandbox: { state: "unknown", source: "not_recorded" },
     } }] };
     renderWith(<Host status={status} />, fakeCli({}));
-    const facts = row(card("Agents"), "Codex").textContent ?? "";
-    expect(facts).toMatch(/Codex\s*Locked · Last seen .+ · Goal checks: Warn · Catalyst can’t see what this agent’s actions returned/);
+    const agent = row(card("Agents"), name);
+    const facts = agent.textContent ?? "";
+    expect(facts).toMatch(new RegExp(`${name}\\s*Locked · Last seen .+ · Goal checks: Warn`));
+    // The limit is a line of its own that wraps, and a screen reader hears whose it is.
+    const limit = within(agent).getByText(/^Catalyst can’t see what this agent’s actions returned$/);
+    expect(limit.className).not.toMatch(/truncate/);
+    expect(limit.textContent).toBe(`${name}: Catalyst can’t see what this agent’s actions returned`);
+    expect(within(agent).getByText(/^Locked · Last seen/).textContent).not.toContain("can’t see");
     expect(facts).not.toContain("Administrator-owned");
     expect(facts).not.toMatch(/Unknown|test-session|Sandbox/);
   });

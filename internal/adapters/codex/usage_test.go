@@ -1,15 +1,19 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/capturepause"
 	"github.com/openbox-ai/openbox-shift-left/internal/client"
 	"github.com/openbox-ai/openbox-shift-left/internal/client/fakecore"
 )
@@ -78,7 +82,7 @@ func TestAggregateRolloutUsage_BindsModelFromTurnContextOnly(t *testing.T) {
 		`"developer_instructions":"SENTINEL_INSTRUCTIONS body"}}}}`
 	body := turnContext + "\n" + tokenLine(100, 30, 130) + "\n"
 
-	tokens, model := aggregateRolloutUsage([]byte(body))
+	tokens, model := rollupOf(t, []byte(body))
 	if tokens == nil {
 		t.Fatal("tokens nil")
 	}
@@ -90,7 +94,7 @@ func TestAggregateRolloutUsage_BindsModelFromTurnContextOnly(t *testing.T) {
 	}
 
 	switched := body + strings.Replace(turnContext, `"model":"gpt-5.6-sol"`, `"model":"gpt-5.5"`, 1) + "\n"
-	if _, m2 := aggregateRolloutUsage([]byte(switched)); m2 != "gpt-5.5" {
+	if _, m2 := rollupOf(t, []byte(switched)); m2 != "gpt-5.5" {
 		t.Errorf("model = %q after a switch, want gpt-5.5 (last non-empty wins)", m2)
 	}
 }
@@ -102,8 +106,8 @@ func TestMapUsageRollup_EmitsOnePinnedPair(t *testing.T) {
 	m := NewMapper(Identity{DeveloperDID: testDID})
 	m.NewID = nil // exercise the real deterministic derivation
 	m.Now = func() time.Time { return time.Unix(1785000000, 0).UTC() }
-	tokens, model := aggregateRolloutUsage([]byte(
-		`{"type":"turn_context","payload":{"model":"gpt-5.6-sol"}}` + "\n" + tokenLine(100, 30, 130) + "\n"))
+	tokens, model := rollupOf(t, []byte(
+		`{"type":"turn_context","payload":{"model":"gpt-5.6-sol"}}`+"\n"+tokenLine(100, 30, 130)+"\n"))
 	m.Finops = &FinopsUsage{Tokens: tokens, Model: model}
 
 	started, completed, ok := m.MapUsageRollup(&HookEvent{SessionID: "th-rollup"})
@@ -230,7 +234,7 @@ func TestFinops_AttachesOnlyOnSessionEnd(t *testing.T) {
 // a sum.
 func TestAggregateRolloutUsage_LastWinsNotSum(t *testing.T) {
 	body := tokenLine(50, 20, 70) + "\n" + tokenLine(120, 45, 165) + "\n" + tokenLine(200, 60, 260) + "\n"
-	tokens, _ := aggregateRolloutUsage([]byte(body))
+	tokens, _ := rollupOf(t, []byte(body))
 	if *tokens.Input != 200 || *tokens.Output != 60 || *tokens.Total != 260 {
 		t.Fatalf("want the last cumulative snapshot 200/60/260, got %d/%d/%d",
 			*tokens.Input, *tokens.Output, *tokens.Total)
@@ -244,7 +248,7 @@ func TestAggregateRolloutUsage_MalformedFinalLineSkipped(t *testing.T) {
 	body := "not json at all\n" +
 		tokenLine(100, 30, 130) + "\n" +
 		`{"type":"event_msg","payload":{"info":{"total_token_usage":` // truncated final line
-	tokens, _ := aggregateRolloutUsage([]byte(body))
+	tokens, _ := rollupOf(t, []byte(body))
 	if tokens == nil || *tokens.Input != 100 || *tokens.Output != 30 || *tokens.Total != 130 {
 		t.Fatalf("want 100/30/130 from the last GOOD line, got %+v", tokens)
 	}
@@ -256,7 +260,7 @@ func TestAggregateRolloutUsage_MalformedFinalLineSkipped(t *testing.T) {
 func TestAggregateRolloutUsage_EmptyNoError(t *testing.T) {
 	body := `{"type":"session_meta","payload":{"id":"x","cwd":"/r"}}` + "\n" +
 		`{"type":"event_msg","payload":{"type":"agent_message","message":"hi"}}` + "\n"
-	tokens, model := aggregateRolloutUsage([]byte(body))
+	tokens, model := rollupOf(t, []byte(body))
 	if tokens != nil {
 		t.Fatalf("no-token rollout must yield nil rollup, got tokens=%v", tokens)
 	}
@@ -268,7 +272,7 @@ func TestAggregateRolloutUsage_EmptyNoError(t *testing.T) {
 // TestCodexUsage_CostIsNeverCarried cost is not merely nil for Codex; the
 // reader has no cost return at all, and no event it feeds carries one.
 func TestCodexUsage_CostIsNeverCarried(t *testing.T) {
-	tokens, _ := aggregateRolloutUsage([]byte(tokenLine(5, 2, 7) + "\n"))
+	tokens, _ := rollupOf(t, []byte(tokenLine(5, 2, 7)+"\n"))
 	if tokens == nil {
 		t.Fatal("tokens nil")
 	}
@@ -292,7 +296,7 @@ func TestCodexUsage_CostIsNeverCarried(t *testing.T) {
 // TestAggregateRolloutUsage_NegativeClamped: a malformed/negative source value
 // must not produce a number violating the dev-event schema's `minimum: 0`.
 func TestAggregateRolloutUsage_NegativeClamped(t *testing.T) {
-	tokens, _ := aggregateRolloutUsage([]byte(tokenLine(-5, 4, -1) + "\n"))
+	tokens, _ := rollupOf(t, []byte(tokenLine(-5, 4, -1)+"\n"))
 	if *tokens.Input != 0 || *tokens.Output != 4 || *tokens.Total != 4 {
 		t.Fatalf("negatives must clamp to 0 (total falls back to in+out), got %d/%d/%d",
 			*tokens.Input, *tokens.Output, *tokens.Total)
@@ -304,7 +308,7 @@ func TestAggregateRolloutUsage_NegativeClamped(t *testing.T) {
 // 0.
 func TestAggregateRolloutUsage_TotalFallsBackToSum(t *testing.T) {
 	body := `{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10,"output_tokens":4}}}}` + "\n"
-	tokens, _ := aggregateRolloutUsage([]byte(body))
+	tokens, _ := rollupOf(t, []byte(body))
 	if *tokens.Total != 14 {
 		t.Fatalf("Total should fall back to Input+Output=14, got %d", *tokens.Total)
 	}
@@ -322,18 +326,89 @@ func TestReadRolloutUsage_Errors(t *testing.T) {
 	}
 }
 
-func TestReadRolloutUsage_OversizedSkipped(t *testing.T) {
+func rollupOf(t *testing.T, raw []byte) (*client.Tokens, string) {
+	t.Helper()
+	tokens, model, err := aggregateRolloutUsage(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tokens, model
+}
+
+// A chat's file has no size limit. Only a single line too long to hold is
+// skipped, and what comes before and after it still counts.
+func TestReadRolloutUsage_LargeFileAndLongLine(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "huge.jsonl")
 	f, err := os.Create(p)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if err := f.Truncate(maxRolloutBytes + 1); err != nil {
-		t.Fatalf("truncate: %v", err)
+	defer f.Close()
+	write := func(s string) int64 {
+		if _, err := f.WriteString(s); err != nil {
+			t.Fatal(err)
+		}
+		at, err := f.Seek(0, io.SeekCurrent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at
 	}
-	_ = f.Close()
-	if _, _, err := readRolloutUsage(p); err == nil {
-		t.Error("oversized rollout should be skipped with an error")
+	write(tokenLine(100, 10, 110) + "\n")
+	at, err := f.Seek(maxRolloutLine+4096, io.SeekCurrent) // one line of zeros
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := write("\n")
+	if first <= at {
+		t.Fatal("setup")
+	}
+	write(`{"timestamp":"2026-01-01T00:00:00Z","payload":{"type":"turn_context","model":"gpt-5.5"}}` + "\n")
+	write(`{"timestamp":"2026-01-01T00:00:00Z","payload":{"type":"reasoning","summary":[{"text":"thought"}]}}` + "\n")
+	size := write(tokenLine(300, 30, 330) + "\n")
+
+	tokens, model, err := readRolloutUsage(p)
+	if err != nil || tokens == nil || *tokens.Total != 330 || model != "gpt-5.5" {
+		t.Fatalf("rollup: %+v %q %v", tokens, model, err)
+	}
+	for _, offset := range []int64{first, first - 1, first - 5000, 200, 0} {
+		window, next, err := readTurnUsage(p, hookflow.TurnPos{Offset: offset})
+		want := 220
+		if offset == 0 {
+			want = 330
+		}
+		if err != nil || window.Total != want || window.Model != "gpt-5.5" || window.Thinking != "thought" || next.Offset != size {
+			t.Errorf("turn from %d: %+v %+v %v", offset, window, next, err)
+		}
+	}
+}
+
+// Reading from any position gives what reading the whole file gives: lines
+// that end at or before it are behind it.
+func TestTurnWindowFromEveryOffset(t *testing.T) {
+	raw := []byte(tokenLine(10, 1, 11) + "\n\n" + `{"payload":{"model":"m"}}` + "\n" + tokenLine(30, 2, 32) + "\n" + tokenLine(50, 4, 54))
+	ends := map[int]int{}
+	at := 0
+	for _, line := range bytes.Split(raw, []byte{'\n'}) {
+		at += len(line)
+		for i, total := range []int{11, 32, 54} {
+			if bytes.Contains(line, []byte(fmt.Sprintf(`"total_tokens":%d`, total))) {
+				ends[i] = at
+			}
+		}
+		at++
+	}
+	for offset := 0; offset <= len(raw); offset++ {
+		want := 54
+		for i, total := range []int{11, 32, 54} {
+			if ends[i] <= offset {
+				want = 54 - total
+			}
+		}
+		w, err := readRolloutWindow(bytes.NewReader(raw), int64(len(raw)), int64(offset), capturepause.Intervals{})
+		if err != nil || w.Total != want {
+			t.Fatalf("offset %d: total %d, want %d (%v)", offset, w.Total, want, err)
+		}
 	}
 }
 

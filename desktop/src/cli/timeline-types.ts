@@ -50,6 +50,8 @@ const timelineRetryExecution = ["not_observed", "succeeded", "failed", "cancelle
 export interface TimelineHoldDecision {
   actor: "coding_agent" | "developer"; outcome: typeof timelineHoldDecisions[number]; reason?: string; reason_availability?: string;
   protection_bypass?: boolean;
+  /** How a developer's answer was established. Absent on older records. */
+  confirmation?: "system_prompt" | "unverified_chat";
 }
 export interface TimelineHoldOutcome {
   source?: "catalyst";
@@ -63,6 +65,8 @@ export interface TimelineFinding {
 }
 export interface TimelineItem {
   activity_id: string; kind: TimelineKind; source: TimelineSource; title: string; preview?: string; preview_truncated?: boolean;
+  /** The files an apply_patch names, as it wrote them. */
+  changed_files?: string[];
   thread_id?: string; turn_id?: string; occurred_at?: string; recorded_at: string;
   governance: TimelineGovernance[]; execution: TimelineResult; delivery: string[]; evidence_count: number;
   content_availability: Record<string, TimelineAvailability>; provenance: Record<string, string[]>; conflicts?: string[];
@@ -177,7 +181,8 @@ function holdDecision(v: unknown): boolean {
   if (!obj(v) || !member(v.outcome, timelineHoldDecisions)) return false;
   const developer = v.outcome === "developer_allow_once" || v.outcome === "developer_declined";
   return v.actor === (developer ? "developer" : "coding_agent") && optional(v, "reason", filled(4096)) &&
-    optional(v, "reason_availability", filled(128)) && optional(v, "protection_bypass", boolean);
+    optional(v, "reason_availability", filled(128)) && optional(v, "protection_bypass", boolean) &&
+    optional(v, "confirmation", (how) => developer && (how === "system_prompt" || how === "unverified_chat"));
 }
 function holdOutcome(v: unknown): boolean {
   return obj(v) && optional(v, "source", (source) => source === "catalyst") &&
@@ -191,6 +196,7 @@ function finding(v: unknown): boolean {
 function item(v: unknown): boolean {
   return obj(v) && activityID(v.activity_id) && member(v.kind, timelineKinds) && member(v.source, timelineSources) && text(v.title, 512) &&
     optional(v, "preview", (s) => text(s, 512)) && optional(v, "preview_truncated", boolean) &&
+    optional(v, "changed_files", (s) => Array.isArray(s) && s.length <= 500 && s.every(filled(512))) &&
     ["thread_id", "turn_id"].every((k) => optional(v, k, (s) => text(s, 512) && s !== "")) && optional(v, "occurred_at", instant) && instant(v.recorded_at) &&
     list(v.governance, governance) && member(v.execution, timelineResults) && list(v.delivery, delivery) && integer(v.evidence_count) &&
     dictionary(v.content_availability, availability) && dictionary(v.provenance, (ids) => list(ids, evidenceID)) && optional(v, "conflicts", (s) => list(s, text)) &&

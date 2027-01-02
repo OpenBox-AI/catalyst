@@ -3,6 +3,8 @@ package claudecode
 import (
 	"os"
 	"path/filepath"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 )
 
 // writeHooks merges OpenBox's managed hooks into the settings file at path,
@@ -28,7 +30,7 @@ func writeHooksNotes(path, engine string) ([]string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	return notes, writeFileAtomic(path, out, 0o644)
+	return notes, hookflow.AtomicWriteFile(path, out, 0o644)
 }
 
 // managedEventEntry is one event's matcher-group array holding OpenBox's

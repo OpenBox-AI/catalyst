@@ -151,7 +151,7 @@ func (a *app) rollbackSetupLocked(dir string) error {
 func rollbackSetupFiles(dir string, entries []setuptransaction.Entry) error {
 	path, err := consentPath(analyticsConsentFile)
 	if err != nil || !slices.ContainsFunc(entries, func(e setuptransaction.Entry) bool { return e.Path == path }) {
-		return setuptransaction.Rollback(dir)
+		return restoreSettings(dir, nil)
 	}
 	home := filepath.Dir(path)
 	lock := flock.New(filepath.Join(home, usageanalytics.ConsentLock))
@@ -159,7 +159,7 @@ func rollbackSetupFiles(dir string, entries []setuptransaction.Entry) error {
 		return err
 	}
 	defer lock.Unlock()
-	restoreErr := setuptransaction.Rollback(dir)
+	restoreErr := restoreSettings(dir, nil)
 	return errors.Join(restoreErr, syncAnalyticsQueue(home, usageanalytics.Read(home)))
 }
 

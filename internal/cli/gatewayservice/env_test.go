@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -306,5 +307,40 @@ func TestOurOwnGatewayURLIsNotRememberedAsTheOrgs(t *testing.T) {
 	}
 	if restored != "" {
 		t.Errorf("uninstall restored %q; there was nothing of the org's to restore", restored)
+	}
+}
+
+// Removing the gateway edits the file a settings link leads to, and keeps the
+// link and the permissions the user chose.
+func TestRemoveEnvKeepsALinkedSettingsFile(t *testing.T) {
+	home := t.TempDir()
+	real := filepath.Join(home, "dotfiles", "settings.json")
+	path := filepath.Join(home, ".claude", "settings.json")
+	for _, dir := range []string{filepath.Dir(real), filepath.Dir(path)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(real, []byte(`{"model":"opus"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, path); err != nil {
+		t.Skip("links are not available:", err)
+	}
+	if _, err := WriteEnv(home, "127.0.0.1:8787"); err != nil {
+		t.Fatal(err)
+	}
+	if removed, _, err := RemoveEnvDetailed(home); err != nil || len(removed) == 0 {
+		t.Fatalf("removed %v, %v", removed, err)
+	}
+	if target, err := os.Readlink(path); err != nil || target != real {
+		t.Fatalf("the link is gone: %q, %v", target, err)
+	}
+	raw, err := os.ReadFile(real)
+	if err != nil || strings.Contains(string(raw), EnvKey) || !strings.Contains(string(raw), "opus") {
+		t.Fatalf("the linked file holds %s, %v", raw, err)
+	}
+	if info, err := os.Stat(real); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v, %v", info.Mode(), err)
 	}
 }

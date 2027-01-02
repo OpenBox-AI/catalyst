@@ -292,7 +292,7 @@ func TestFinopsWritesWaitOutAnIngestHoldingTheStore(t *testing.T) {
 	t.Cleanup(func() { storeBusyTimeout = prev })
 
 	s, status := keptLedger(t)
-	other, err := sql.Open("sqlite", "file:"+s.storePath+"?_pragma=busy_timeout(5000)&_txlock=immediate")
+	other, err := sql.Open("sqlite", storeURI(t, s.storePath)+"_pragma=busy_timeout(5000)&_txlock=immediate")
 	if err != nil {
 		t.Fatal(err)
 	}

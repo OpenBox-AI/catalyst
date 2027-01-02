@@ -221,6 +221,10 @@ func TestManaged_ShippedTemplateLoadsAndLocks(t *testing.T) {
 	if !got || src != SourceManaged {
 		t.Errorf("template secret_detection = (%v, %q), want (true, managed)", got, src)
 	}
+	t.Setenv(EnvMode, ModeStandalone)
+	if mode, locked := ManagedModeLock(); mode != ModeCloud || !locked || ResolveMode() != ModeCloud {
+		t.Errorf("template mode = (%v, %v), resolved %v, want cloud locked", mode, locked, ResolveMode())
+	}
 	t.Setenv(EnvContentCapture, "1")
 	got, src = resolveBoolWithSource("content_capture",
 		func(c DevConfig) *bool { return c.ContentCapture }, true, EnvContentCapture)

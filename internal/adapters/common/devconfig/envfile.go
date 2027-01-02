@@ -1,6 +1,7 @@
 package devconfig
 
 import (
+	"errors"
 	"fmt"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/setuptransaction"
 	"os"
@@ -11,16 +12,23 @@ import (
 	"github.com/joho/godotenv"
 )
 
+const (
+	plaintextNote = `# PLAINTEXT. 0600 on macOS/Linux; on Windows 0600 is a no-op and other local
+# accounts can read this file. Anything running as you can read the
+# signing key below and sign governance events as this agent.
+`
+	sealedNote = `# ENCRYPTED. Only OpenBox's signed programs can reach the key, which is in the
+# macOS Keychain. The values are useless on another Mac or after an uninstall.
+`
+)
+
 const envFileHeader = `# OpenBox credentials, written by ` + "`openbox init --provider <tool>`" + `.
 # One store per governed tool, at ~/.openbox/<tool>/.env. The org-level
 # ~/.openbox/.env holds your OpenBox login instead (an offline refresh token
 # that can only enrol developer agents as you), and that one is written by
 # ` + "`openbox auth`" + `.
 #
-# PLAINTEXT. 0600 on macOS/Linux; on Windows 0600 is a no-op and other local
-# accounts can read this file. Anything running as you can read the
-# signing key below and sign governance events as this agent.
-#
+%s#
 # This is the ONLY copy. OpenBox shows the API key and signing key once, at
 # registration, and does not store them. If you lose this file, re-run
 # ` + "`openbox init --provider <tool>`" + `; it registers a new agent, or offers to
@@ -39,7 +47,21 @@ const envFileHeader = `# OpenBox credentials, written by ` + "`openbox init --pr
 //   - `$VAR` and `${VAR}` are expanded in unquoted and double-quoted values,
 //     and `\n`-style escapes are expanded in double-quoted ones.
 //   - A `#` after a value starts a comment, so `KEY=abc # note` yields `abc`.
+//
+// Encrypted values come back decrypted (sealedenv.go).
 func ParseEnvFile(path string) (map[string]string, error) {
+	kv, err := readEnvFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := openValues(path, kv); err != nil {
+		return nil, err
+	}
+	return kv, nil
+}
+
+// readEnvFile is ParseEnvFile without decryption.
+func readEnvFile(path string) (map[string]string, error) {
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
 			return map[string]string{}, nil
@@ -60,8 +82,11 @@ func ParseEnvFile(path string) (map[string]string, error) {
 // legacy credential (a seed, an old-name alias) outright rather than leaving
 // it beside the new one; WriteConfig's setString cannot express that either,
 // which is why both write paths need an explicit clear.
+//
+// A file that already holds encrypted values gets the new ones encrypted too.
+// Values this process cannot decrypt are kept as they are.
 func WriteEnvFile(path string, kv map[string]string, remove ...string) error {
-	existing, err := ParseEnvFile(path)
+	existing, err := readEnvFile(path)
 	if err != nil {
 		// Surface it so the user fixes or moves it deliberately.
 		return fmt.Errorf("refusing to overwrite %s: %w", path, err)
@@ -76,7 +101,17 @@ func WriteEnvFile(path string, kv map[string]string, remove ...string) error {
 	for _, k := range remove {
 		delete(merged, k)
 	}
+	if anySealed(existing) {
+		if err := sealValues(merged); err != nil && !errors.Is(err, ErrCredentialKeyGone) {
+			return fmt.Errorf("encrypt the credentials for %s: %w", path, err)
+		}
+	}
+	return replaceEnvFile(path, merged, func() error { return nil })
+}
 
+// replaceEnvFile writes merged to path atomically. ready runs just before the
+// new file takes the old one's place and can still stop it.
+func replaceEnvFile(path string, merged map[string]string, ready func() error) error {
 	keys := make([]string, 0, len(merged))
 	for k := range merged {
 		keys = append(keys, k)
@@ -84,7 +119,11 @@ func WriteEnvFile(path string, kv map[string]string, remove ...string) error {
 	sort.Strings(keys)
 
 	var b strings.Builder
-	b.WriteString(envFileHeader)
+	note := plaintextNote
+	if anySealed(merged) {
+		note = sealedNote
+	}
+	fmt.Fprintf(&b, envFileHeader, note)
 	for _, k := range keys {
 		if strings.ContainsAny(merged[k], "'\n\r") {
 			return fmt.Errorf("cannot write %s to %s: its value contains a quote or newline, which this "+
@@ -116,6 +155,9 @@ func WriteEnvFile(path string, kv map[string]string, remove ...string) error {
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp credential file: %w", err)
+	}
+	if err := ready(); err != nil {
+		return err
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		return fmt.Errorf("commit %s: %w", path, err)

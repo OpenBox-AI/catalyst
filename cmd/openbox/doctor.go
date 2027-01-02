@@ -49,6 +49,25 @@ func (a *app) runDoctor(args []string) int {
 	return a.runDoctorReport()
 }
 
+// captureOffWarning is what turning content capture off costs an organization.
+const captureOffWarning = "organization policies that read command text or file content can no longer check this tool's actions. " +
+	"Those actions reach OpenBox marked content_withheld, and only a policy that looks for the mark holds them. Ask your administrator first."
+
+// cloudToolsWithoutCapture are the installed organization-mode tools whose
+// events carry no content.
+func cloudToolsWithoutCapture() (out []string) {
+	for _, tool := range installedTools() {
+		mode, err := devconfig.ResolveModeFor(tool)
+		if err != nil || mode != devconfig.ModeCloud {
+			continue
+		}
+		if capture, err := devconfig.ResolveContentCaptureFor(tool); err == nil && !capture {
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
 // runDoctorReport is the human report; in JSON mode its rows are collected
 // as findings instead of read.
 func (a *app) runDoctorReport() int {
@@ -158,6 +177,10 @@ func (a *app) runDoctorReport() int {
 		a.row("decided by", "%s", orUnset(p.DecisionAuthority))
 		a.row("if offline", "%s", orUnset(p.FailurePolicy))
 		a.row("", "gated calls are DENIED and the run halts when OpenBox cannot record an event")
+		if tools := cloudToolsWithoutCapture(); len(tools) > 0 {
+			a.wrapRow("", "WARNING: content capture is off for %s, so an organization policy that reads command text or file content "+
+				"may never match there. Rules on this machine still see the action", strings.Join(tools, ", "))
+		}
 	}
 	a.row("last verdict", "%s", lastDecisionSummary())
 
@@ -443,7 +466,7 @@ func (a *app) reportLogin() {
 	case err != nil:
 		a.row("login", "unavailable: %v", err)
 	case refresh != "" && alias != "":
-		a.row("login", "saved for %s  (used by `openbox init`; plaintext, enrols developer agents only)", alias)
+		a.row("login", "saved for %s  (used by `openbox init`; %s, enrols developer agents only)", alias, credentialStorage())
 	case refresh != "":
 		a.row("login", "saved, but no organization is configured; run openbox auth")
 	default:
@@ -836,6 +859,9 @@ func (a *app) reportLanes() {
 			if fileExists(managedRootPEM()) {
 				a.row("relay CA", "%s", managedRootPEM())
 			}
+			if notice := managedRelayRenewal(); notice != "" {
+				a.row("WARNING", "%s", notice)
+			}
 			cert, key := transport.CAPaths(openboxHome)
 			if fileExists(cert) || fileExists(key) {
 				a.row("WARNING", "Legacy Relay files remain. Run openbox relay disable to retire old trust or enable to migrate.")
@@ -896,6 +922,7 @@ func (a *app) reportLanes() {
 	// that loop's iteration without running Codex's answer through the CC
 	// reader. Appended rather than interleaved so a Claude-Code-only machine's
 	// lane section stays byte-identical to before this existed.
+	a.reportSharedMac(a.homeDir())
 	a.reportCodexLane()
 	a.reportCodexProxy()
 	a.reportDeliveryDrops()

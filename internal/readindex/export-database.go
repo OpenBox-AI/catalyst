@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/sealvfs"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -32,7 +33,11 @@ func BackupStore(ctx context.Context, home, output string) (resultErr error) {
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() < 100 {
 		return timelineError("index_unavailable", err)
 	}
-	src, err := sql.Open("sqlite", devconfig.SQLiteFileURI(path)+"?mode=ro&_pragma=busy_timeout(200)&_pragma=query_only(ON)")
+	sealed, err := sealvfs.FileURI(path)
+	if err != nil {
+		return timelineError("index_unavailable", err)
+	}
+	src, err := sql.Open("sqlite", sealed+"mode=ro&_pragma=busy_timeout(200)&_pragma=query_only(ON)")
 	if err != nil {
 		return timelineError("index_unavailable", err)
 	}

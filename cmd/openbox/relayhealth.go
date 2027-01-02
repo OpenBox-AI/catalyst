@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"io"
 	"net/http"
 	"os"
@@ -91,4 +93,36 @@ func verifyRelayRoute(ctx context.Context, entry *activation.SystemEntry, caPEM 
 		return "The active macOS proxy is not using OpenBox. Check your network or VPN proxy settings."
 	}
 	return ""
+}
+
+// relayRenewalNotice is how long before its end the relay's certificate is
+// reported.
+const relayRenewalNotice = 30 * 24 * time.Hour
+
+// relayRenewal says when the relay's certificate must be renewed, or "" while
+// that is far off. An unreadable certificate is reported elsewhere.
+func relayRenewal(certPEM []byte, now time.Time) string {
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		return ""
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || cert.NotAfter.Sub(now) > relayRenewalNotice {
+		return ""
+	}
+	verb := "ends"
+	if !now.Before(cert.NotAfter) {
+		verb = "ended"
+	}
+	return "The relay certificate " + verb + " on " + cert.NotAfter.Local().Format("2 January 2006") +
+		". Run `openbox relay disable`, then `openbox relay enable`, to renew it."
+}
+
+// managedRelayRenewal is relayRenewal for the certificate this Mac trusts.
+func managedRelayRenewal() string {
+	raw, err := os.ReadFile(managedRootPEM())
+	if err != nil {
+		return ""
+	}
+	return relayRenewal(raw, time.Now())
 }

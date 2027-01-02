@@ -27,6 +27,7 @@ func newReplyFixture(t *testing.T) *replyFixture {
 	if !ok {
 		t.Fatal("no goal scope")
 	}
+	t.Cleanup(SetSessionProbeForTest(map[string]string{claudeAttended: "1"}, "sh", "claude", "zsh", "login"))
 	return &replyFixture{gate: g, in: ReplyInput{
 		Contract:       reasonContract{},
 		Scope:          scope,

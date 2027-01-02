@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/finops"
 )
 
 // A transcript read again after collection goes through the collector's own
@@ -15,12 +17,18 @@ func TestFinopsSourceRereadUsesTheCollectorGuards(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	raw, identity, err := ReadFinopsSource(path)
-	if err != nil || string(raw) != "{}\n" {
-		t.Fatalf("read %q (%v)", raw, err)
+	read := ""
+	parse := func(raw []byte, c FinopsSourceCursor) ([]finops.Observation, FinopsSourceCursor) {
+		read = string(raw)
+		c.Offset = c.Base + int64(len(raw))
+		return []finops.Observation{{}}, c
 	}
-	if got, err := FinopsSourceIdentity(path); err != nil || got != identity {
-		t.Fatalf("identity %q (%v), want %q", got, err, identity)
+	if calls, err := ReadFinopsSourceCalls(path, parse); err != nil || read != "{}\n" || len(calls) != 1 {
+		t.Fatalf("read %q (%v)", read, err)
+	}
+	identity, err := FinopsSourceIdentity(path)
+	if err != nil {
+		t.Fatal(err)
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
@@ -55,7 +63,7 @@ func TestFinopsSourceRereadUsesTheCollectorGuards(t *testing.T) {
 	if err = os.Symlink(path, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = ReadFinopsSource(link); err == nil {
+	if _, err = ReadFinopsSourceCalls(link, parse); err == nil {
 		t.Fatal("read a transcript through a symlink")
 	}
 	if _, err = FinopsSourceIdentity(link); err == nil {

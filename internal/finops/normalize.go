@@ -235,6 +235,71 @@ func (s *Store) Source(key string) (SourceState, error) {
 	})
 	return out, err
 }
+
+// Sources are the stored positions of the current epoch.
+func (s *Store) Sources() ([]SourceState, error) {
+	var out []SourceState
+	err := s.withExistingLock(func() error {
+		h, err := s.loadHead()
+		if err != nil {
+			return err
+		}
+		for _, v := range h.Control.Sources {
+			if v.Epoch == h.Control.Epoch {
+				out = append(out, v)
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// CallSources are the keys of the positions that recorded a chat's calls for
+// one agent, or for the chat itself when agentID is empty.
+func (s *Store) CallSources(provider, sessionID, agentID string) (map[string]bool, error) {
+	out := map[string]bool{}
+	err := s.withExistingLock(func() error {
+		st, err := s.loadState(0)
+		if err != nil {
+			return err
+		}
+		for _, o := range st.Observations {
+			if o.Granularity != "observation" && o.Provider == provider && o.SessionID == sessionID && o.ParentID == agentID {
+				out[o.SourceID] = true
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// CallFolder is where a call was made.
+type CallFolder struct{ Project, Checkout, SessionRef string }
+
+// CallFolders are the folders of a chat's recorded calls, by the agent's own
+// call id. A call recorded in several keeps the first.
+func (s *Store) CallFolders(provider, sessionID, agentID string) (map[string]CallFolder, error) {
+	out := map[string]CallFolder{}
+	err := s.withExistingLock(func() error {
+		st, err := s.loadState(0)
+		if err != nil {
+			return err
+		}
+		first := map[string]Observation{}
+		for _, o := range st.Observations {
+			if o.NativeID == "" || o.Provider != provider || o.SessionID != sessionID || o.ParentID != agentID || o.Purpose != "coding" {
+				continue
+			}
+			if f, ok := first[o.NativeID]; !ok || o.ObservedAt.Before(f.ObservedAt) || o.ObservedAt.Equal(f.ObservedAt) && o.ID < f.ID {
+				first[o.NativeID] = o
+				out[o.NativeID] = CallFolder{o.Project, o.Checkout, o.SessionRef}
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
 func (s *Store) UpdateSource(u SourceUpdate) (err error) {
 	defer func() { s.noteFailure(err) }()
 	return s.withExistingLock(func() error {

@@ -371,6 +371,9 @@ func TestDoctorMuseFlagsAnEngineThatIsGone(t *testing.T) {
 	path := providers.MuseSettingsPath()
 	raw, _ := os.ReadFile(path)
 	exe, _ := os.Executable()
+	if providers.AdminEngineOnly("muse") {
+		exe = devconfig.AdminEnginePath()
+	}
 	gone := strings.ReplaceAll(string(raw), exe, filepath.Join(t.TempDir(), "no-such-openbox"))
 	if gone == string(raw) {
 		t.Fatal("the installed handlers do not name this binary")

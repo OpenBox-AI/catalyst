@@ -61,8 +61,25 @@ func matchSegments(pat, segs []string) bool {
 	return len(segs) == 0
 }
 
+// BalancedBraces reports that each brace of a pattern has its other half. A
+// pattern with half a brace matches only a file with that brace in its name.
+func BalancedBraces(p string) bool {
+	depth := 0
+	for _, r := range p {
+		switch r {
+		case '{':
+			depth++
+		case '}':
+			if depth--; depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
 // ExpandBraces turns "a.{ts,tsx}" into ["a.ts", "a.tsx"]. An unbalanced
-// brace is left as written (path.Match then treats it literally).
+// brace is left as written, and white space around an alternative is dropped (path.Match then treats it literally).
 func ExpandBraces(p string) []string {
 	out := []string{p}
 	for {
@@ -82,7 +99,7 @@ func ExpandBraces(p string) []string {
 			end += open
 			expanded = true
 			for _, alt := range strings.Split(s[open+1:end], ",") {
-				next = append(next, s[:open]+alt+s[end+1:])
+				next = append(next, s[:open]+strings.TrimSpace(alt)+s[end+1:])
 			}
 		}
 		if len(next) > maxBraceExpansions {

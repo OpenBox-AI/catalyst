@@ -731,7 +731,9 @@ impl Desktop {
         let mut docs = match workspace::accept_history(self, result) {
             Ok(docs) => docs,
             Err(error) => {
-                self.error = Some(error);
+                if !crate::history::start_over(self, &error) {
+                    self.error = Some(error);
+                }
                 return;
             }
         };

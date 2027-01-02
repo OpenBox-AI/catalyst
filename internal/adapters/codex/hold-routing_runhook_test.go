@@ -36,6 +36,7 @@ func TestHeldActionThatOnlyTheDeveloperMayAllow_Codex(t *testing.T) {
 					autonomousOff(t)
 				}
 				settingstest.LockAtBlock(t, settingstest.PreviousDefaultBlocks...)
+				started := hardBlockConfirmer(t)
 				t.Setenv(devconfig.EnvGuidedRouting, "on")
 				shell := func(agent, id, command string) string {
 					return s.payload(agent, "Bash", id, map[string]string{"command": command})
@@ -78,7 +79,15 @@ func TestHeldActionThatOnlyTheDeveloperMayAllow_Codex(t *testing.T) {
 				if m == nil {
 					t.Fatalf("the question is gone: %s", reason)
 				}
-				if out := s.prompt("answer-turn", "", m[1]+": Allow once"); !strings.Contains(out, "recorded the developer's Allow once") {
+				out := s.prompt("answer-turn", "", m[1]+": Allow once")
+				if name == "private data" {
+					if len(*started) != 1 {
+						t.Fatalf("a secret was released without the system prompt: %s", out)
+					}
+					if err := confirmInSystemPrompt(t, (*started)[0], false); err != nil {
+						t.Fatal(err)
+					}
+				} else if !strings.Contains(out, "recorded the developer's Allow once") {
 					t.Fatalf("the developer's answer was not taken: %s", out)
 				}
 				s.admitted(shell("", "call-retry", tc.command), "call-retry")

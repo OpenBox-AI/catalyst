@@ -50,3 +50,34 @@ it("keeps code selectable on clipboard failure", async () => {
   await screen.findByText(/Copy failed/);
   expect(screen.getByText("hello")).toBeTruthy();
 });
+
+/** The number each item shows: its marker, or none for a bullet. */
+const numbers = (container: HTMLElement) => [...container.querySelectorAll("li")].map((li) => li.getAttribute("value"));
+
+it("keeps the numbers the agent wrote across blank lines, points and code", () => {
+  const text = "1. First\n\n2. Second\n   - point\n   - another\n\n```sh\nmake\n```\n\n3. Third\n\nSome words.\n\n4. Fourth";
+  const { container } = render(<AgentResponse text={text} onFile={vi.fn()} />);
+  expect(numbers(container)).toEqual(["1", "2", null, null, "3", "4"]);
+  const second = container.querySelector('li[value="2"]')!;
+  expect([...second.querySelectorAll("ul > li")].map((li) => li.textContent)).toEqual(["point", "another"]);
+  expect(container.querySelectorAll("ol")).toHaveLength(3);
+});
+
+it("keeps steps numbered when their points are not indented", () => {
+  const { container } = render(<AgentResponse text={"1. One\n- a\n2. Two\n- b"} onFile={vi.fn()} />);
+  expect(numbers(container)).toEqual(["1", null, "2", null]);
+});
+
+it("counts on when every step is written as 1.", () => {
+  const { container } = render(<AgentResponse text={"1. One\n1. Two\n1. Three"} onFile={vi.fn()} />);
+  expect(numbers(container)).toEqual(["1", "2", "3"]);
+});
+
+it("shows huge numbers and deep points without failing", () => {
+  const huge = "9".repeat(400);
+  const deep = Array.from({ length: 200 }, (_, i) => " ".repeat(i * 2) + "- p" + i).join("\n");
+  const { container } = render(<AgentResponse text={`${huge}. Big\n\nText\n\n${deep}`} onFile={vi.fn()} />);
+  expect(container.textContent).toContain(`${huge}. Big`);
+  expect(container.querySelectorAll("ul li")).toHaveLength(200);
+  expect(container.querySelectorAll("ul").length).toBeLessThanOrEqual(6);
+});

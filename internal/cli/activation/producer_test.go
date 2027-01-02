@@ -129,7 +129,7 @@ func TestTheElectionReadsTheSettingsFile(t *testing.T) {
 	if got := ResolveElection(settingsPath(home)).Elected; got != "" {
 		t.Fatalf("elected %q with no settings file at all", got)
 	}
-	activate(t, home, LaneTelemetry, TelemetryKeys("127.0.0.1:8789"))
+	activate(t, home, LaneTelemetry, TelemetryKeys("127.0.0.1:8789", true, nil))
 	if got := ResolveElection(settingsPath(home)).Elected; got != LaneTelemetry {
 		t.Fatalf("after activating telemetry the election says %q", got)
 	}
@@ -163,12 +163,12 @@ func TestTelemetryKeysAreTheProvenSet(t *testing.T) {
 		"OTEL_METRICS_EXPORTER",
 		"OTEL_TRACES_EXPORTER",
 	}
-	got := KeyNames(TelemetryKeys("127.0.0.1:8789"))
+	got := KeyNames(TelemetryKeys("127.0.0.1:8789", true, nil))
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Fatalf("telemetry key set drifted from the set that produced the evidence corpus (-want +got):\n%s", diff)
 	}
 
-	keys := TelemetryKeys("127.0.0.1:8789")
+	keys := TelemetryKeys("127.0.0.1:8789", true, nil)
 	if keys["OTEL_EXPORTER_OTLP_PROTOCOL"] != "http/protobuf" {
 		t.Errorf("protocol = %q; the corpus the mapper was built against is http/protobuf", keys["OTEL_EXPORTER_OTLP_PROTOCOL"])
 	}
@@ -224,7 +224,7 @@ func merge(maps ...map[string]string) map[string]string {
 // Nothing today overlaps; this exists so a key added to one set later cannot
 // create that state silently.
 func TestLaneKeySetsDoNotOverlap(t *testing.T) {
-	telemetry := TelemetryKeys("127.0.0.1:8789")
+	telemetry := TelemetryKeys("127.0.0.1:8789", true, nil)
 	transport := TransportKeys("127.0.0.1:8790", "/x/ca.pem", nil)
 	const gatewayKey = "ANTHROPIC_BASE_URL"
 
@@ -262,5 +262,20 @@ func TestTheReasonDoesNotClaimAnOutrankingThatDidNotHappen(t *testing.T) {
 	}
 	if !strings.Contains(e.Reason, "cannot see the call") {
 		t.Errorf("the reason does not say why the relay lost: %q", e.Reason)
+	}
+}
+
+// With a certified receiver the tool is sent to it and given its authority,
+// and the lane still counts as routed to this computer.
+func TestTelemetryKeysCertified(t *testing.T) {
+	keys := TelemetryKeys("127.0.0.1:8789", true, &CertifiedReceiver{Addr: "127.0.0.1:8791", Authority: "/home/telemetry-ca.pem"})
+	if keys["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] != "https://127.0.0.1:8791/v1/logs" || keys[ExtraAuthoritiesKey] != "/home/telemetry-ca.pem" {
+		t.Fatalf("keys: %v", keys)
+	}
+	if !laneIsRouted(LaneTelemetry, keys) {
+		t.Fatal("a certified receiver does not count as routed")
+	}
+	if _, named := TelemetryKeys("127.0.0.1:8789", true, nil)[ExtraAuthoritiesKey]; named {
+		t.Fatal("the plain connection names an authority")
 	}
 }

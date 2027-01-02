@@ -464,6 +464,68 @@ describe("prerequisite-only onboarding", () => {
     await waitFor(() => expect(platform.finishOnboarding).toHaveBeenCalledExactlyOnceWith({ providers: ["claude-code", "codex"], mode: "standalone", default_model: { provider: "claude-code", model: "claude-opus-5-5", effort: "default" }, notifications: true, analytics: true }));
   });
 
+  // On a Mac, Muse Code has no administrator-owned settings, so no line may promise that only an
+  // administrator can change its setting. On Windows it has.
+  const LOCKED = "Only an administrator can change it.";
+  const KEPT = "Kept as they are. Catalyst adds its checks beside them.";
+  const KEPT_OWN = "What you set stays as it is. Catalyst adds its checks beside it.";
+  const setting = (names: string) => `A setting in ${names} so Catalyst sees each action`;
+  const OWN = `${setting("Muse Code")}Added to your own settings. Muse Code has no administrator-owned settings on this Mac.`;
+  it.each([
+    ["Mac", macosStrings, ["Claude Code", "Codex"], [setting("Claude Code and Codex") + LOCKED], KEPT],
+    ["Mac", macosStrings, ["Claude Code", "Codex", "Muse Code"], [setting("Claude Code and Codex") + LOCKED, OWN], KEPT_OWN],
+    ["Mac", macosStrings, ["Muse Code"], [OWN], KEPT_OWN],
+    ["PC", windowsStrings, ["Claude Code", "Codex", "Muse Code"], [setting("Claude Code, Codex and Muse Code") + LOCKED], KEPT],
+    ["PC", windowsStrings, ["Muse Code"], [setting("Muse Code") + LOCKED], KEPT],
+  ] as const)("says on a %s who can change each agent's setting, case %#", async (device, strings, agents, settings, kept) => {
+    const model = agents.length > 1 ? ready().default_model! : { provider: "muse", model: "muse-example", effort: "default" };
+    const all = (): SetupPrerequisites => ({ ...ready(), default_model: model, tools: ready().tools.map((t) => ({ ...t, installed: true, sign_in: "signed_in" as const })),
+      checker_options: [...ready().checker_options!, { provider: "muse", available: true, models: [{ model: "muse-example", efforts: ["default"] }] }] });
+    const { emit } = setup("welcome", { strings, setupPrerequisites: vi.fn(async () => all()), answerAdminAccess: vi.fn(async () => undefined), finishOnboarding: vi.fn(() => new Promise(() => undefined)) } as Partial<Platform>);
+    await heading(SCREEN1);
+    await only(...agents);
+    await waitFor(() => expect(button("Turn on Catalyst").disabled).toBe(false));
+    fireEvent.click(button("Turn on Catalyst"));
+    await heading(APPROVAL);
+    const settingRows = (dialog: HTMLElement) => {
+      const rows = [...within(dialog).getByRole("region", { name: "What turning on changes" }).querySelectorAll('[data-slot="setting-row"]')].map((r) => r.textContent);
+      expect(rows).toHaveLength(settings.length + 3);
+      expect(rows.slice(1, -2)).toEqual(settings);
+      expect(rows.at(-1)).toBe(`Your agents’ own settings${kept}`);
+    };
+    const question = `What changes on this ${device}?`;
+    fireEvent.click(screen.getByRole("button", { name: question }));
+    const changes = await screen.findByRole("dialog", { name: question });
+    settingRows(changes);
+    fireEvent.click(within(changes).getByRole("button", { name: "Done" }));
+    // The same list, where setup asks before the system's prompt.
+    await waitFor(() => expect(button("Continue").disabled).toBe(false));
+    fireEvent.click(button("Continue"));
+    emit({ phase: "running", message: "", awaiting_admin: "hooks" });
+    fireEvent.click(await screen.findByRole("button", { name: "Why does Catalyst need administrator access?" }));
+    const why = await screen.findByRole("dialog", { name: "Why does Catalyst need administrator access?" });
+    settingRows(why);
+    const own = device === "Mac" && agents.some((a) => a === "Muse Code");
+    expect(why.textContent!.includes("The setting in Muse Code is in your own settings, where other programs can change it.")).toBe(own);
+    expect(why.textContent!.includes("so an agent can’t switch them off")).toBe(!own || agents.length > 1);
+  });
+
+  // A window reopened during setup does not know which agents that setup is for.
+  it.each([
+    [macosStrings, "Only an administrator can change it, except in Muse Code, where it is in your own settings.", KEPT_OWN],
+    [windowsStrings, LOCKED, KEPT],
+  ] as const)("names no agent in a setup it did not start, case %#", async (strings, who, kept) => {
+    const { emit } = setup("welcome", { strings, setupPrerequisites: vi.fn(async () => ready()), answerAdminAccess: vi.fn(async () => undefined) } as Partial<Platform>);
+    await heading(SCREEN1);
+    emit({ phase: "running", message: "", awaiting_admin: "hooks" });
+    fireEvent.click(await screen.findByRole("button", { name: "Why does Catalyst need administrator access?" }));
+    const why = await screen.findByRole("dialog", { name: "Why does Catalyst need administrator access?" });
+    const rows = [...why.querySelectorAll('[data-slot="setting-row"]')].map((r) => r.textContent);
+    expect(rows[1]).toBe(`A setting in your agents so Catalyst sees each action${who}`);
+    expect(rows).toHaveLength(4);
+    expect(rows.at(-1)).toBe(`Your agents’ own settings${kept}`);
+  });
+
   it("declines background checks without installing anything, then tries approval again or goes back to the agents", async () => {
     const { platform } = setup("welcome", { setupPrerequisites: vi.fn(async () => ready()) });
     await waitFor(() => expect(button("Turn on Catalyst").disabled).toBe(false));

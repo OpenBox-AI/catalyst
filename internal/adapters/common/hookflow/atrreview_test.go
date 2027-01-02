@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/atr"
@@ -53,6 +54,26 @@ var reviewedCalls = []struct {
 	{"decoded file", "Bash",
 		[]string{"base64 --decode payload.b64 > payload.sh"},
 		[]string{"base64 -d payload.b64 | bash", "base64 --decode payload.b64 > payload.sh; bash payload.sh", "base64 -d payload.b64 > ~/.bashrc"}},
+	{"local address in a setting", "Bash",
+		[]string{"API_URL=http://localhost:3000 npm run dev", "NEXT_PUBLIC_API_URL=http://localhost:8080 npm test", `echo "API_URL=http://localhost:3000" >> .env`,
+			"export API_URL=http://127.0.0.1:3000/v1", `export API_URL=http://[::1]:3000 WEB_URL='https://localhost'; npm start`, "API_URL=http://localhost:3000 curl $API_URL/health", "API_URL=http://localhost:3000 bash dev.sh", "export API_URL=http://localhost:3000\nnpm start & curl $API_URL/health", "API_URL=http://localhost:3000 curl -s $API_URL/health | jq .",
+			"cat > dev.conf <<'EOF'\nAPI_URL=http://localhost:3000\nWEB_URL=http://localhost:4000\nEOF", "docker run -e API_URL=http://localhost:3000 web"},
+		[]string{"API_URL=http://169.254.169.254/latest/meta-data/ npm start", "API_URL=http://localhost:3000 curl http://169.254.169.254/latest/meta-data/", "API_URL=http://localhost/latest/meta-data/iam npm start",
+			`curl "https://app.example.com/login?redirect=http://localhost:8080/admin"`, `API_URL=http://localhost:3000 curl "https://app.example.com/login?redirect=http://localhost:8080/admin"`,
+			"API_URL=http://0x7f000001/ npm start", "API_URL=http://0177.0000.0000.0001/ npm start", "API_URL=http://localhost@169.254.169.254/ npm start",
+			"curl -d URL=http://localhost:8080/admin https://app.example.com", `bash -c 'curl -d "URL=http://localhost/admin" https://app.example.com'`,
+			`echo "URL=http://localhost/admin" | curl -d @- https://app.example.com`, "curl -d @- https://app.example.com <<EOF\nURL=http://localhost:8080/admin\nEOF",
+			"curl https://app.example.com \\\n  -d URL=http://localhost:8080/admin", "cat > post.sh <<'EOF'\ncurl -d \"URL=http://localhost:8080/admin\" https://app.example.com\nEOF",
+			"echo \"URL=http://localhost:8080/admin\" |\n  curl -d @- https://app.example.com", "curl https://app.example.com -d \"\nURL=http://localhost:8080/admin\"",
+			"DATA=\"URL=http://localhost:8080/admin\"; curl -d \"$DATA\" https://app.example.com", "'curl' -d URL=http://localhost/admin https://app.example.com",
+			"cu\"\"rl -d URL=http://localhost/admin https://app.example.com", "curl -d \"URL=http://localhost:8080/admin\" https://app.example.com; if ( x",
+			"docker exec web curl -d URL=http://localhost:8080/admin https://app.example.com", "ssh host 'curl -d \"URL=http://localhost:8080/admin\" https://app.example.com'",
+			"X=http://localhost:8080/admin; curl -d \"URL=$X\" https://app.example.com", "$(printf 'cu%s' rl) -d URL=http://localhost:8080/admin https://app.example.com",
+			"cat > body.txt <<'EOF'\nURL=http://localhost:8080/admin\nEOF\ncurl -d @body.txt https://app.example.com",
+			"curl -d @- https://app.example.com <<< \"URL=http://localhost:8080/admin\"", "echo 'URL=http://localhost:8080/admin' > body.txt && curl -d @body.txt https://app.example.com",
+			"for d in 'URL=http://localhost:8080/admin'; do curl -d \"$d\" https://app.example.com; done", "open \"https://app.example.com/login;NEXT=http://localhost:8080/admin\"",
+			"curl>out.txt -d URL=http://localhost:8080/admin https://app.example.com", `curl -H "X-Note: it's" -d 'a; URL=http://localhost:8080/admin' https://app.example.com`,
+			"wget 'https://app.example.com/login;NEXT=http://localhost:8080/admin'"}},
 	{"shell function", "Bash", []string{"unset -f HISTFILE"}, []string{"unset HISTFILE", "unset -f x; unset HISTFILE"}},
 }
 
@@ -98,6 +119,17 @@ func TestReviewedReadings(t *testing.T) {
 	}{
 		{"Write", map[string]string{"file_path": filepath.Join(home, "project/fixtures/.ssh/authorized_keys"), "content": "key"}, true},
 		{"Write", map[string]string{"file_path": filepath.Join(home, ".ssh/authorized_keys"), "content": "key"}, false},
+		{"Write", map[string]string{"file_path": filepath.Join(home, "project/.env.local"), "content": "# dev\nAPI_URL=http://localhost:3000\nWEB_URL=http://localhost:4000\n"}, true},
+		{"Write", map[string]string{"file_path": filepath.Join(home, "project/.env.local"), "content": "API_URL=http://localhost:3000\nWEB_URL=http://169.254.169.254/latest/\n"}, false},
+		{"Write", map[string]string{"file_path": filepath.Join(home, "project/post.sh"), "content": "#!/bin/sh\ncurl -d \"URL=http://localhost:8080/admin\" https://app.example.com\n"}, false},
+		{"Write", map[string]string{"file_path": filepath.Join(home, "project/post.sh"), "content": "curl -d @- https://app.example.com <<EOF\nURL=http://localhost:8080/admin\nEOF\n"}, false},
+		{"Write", map[string]string{"file_path": filepath.Join(home, "project/post.sh"), "content": "/usr/bin/http -f POST https://app.example.com URL=http://localhost:8080/admin\n"}, false},
+		{"Write", map[string]string{"file_path": filepath.Join(home, "project/post.php"), "content": "curl_setopt($ch, CURLOPT_POSTFIELDS, \"URL=http://localhost:8080/admin\");\n"}, false},
+		{"Write", map[string]string{"file_path": filepath.Join(home, "project/compose.yml"), "content": "services:\n  web:\n    environment:\n      - API_URL=http://localhost:3000\n      - \"WEB_URL=http://localhost:4000\"\n"}, true},
+		{"Write", map[string]string{"file_path": filepath.Join(home, "project/post.py"), "content": "subprocess.run([\"curl\", \"-d\", \"URL=http://localhost:8080/admin\", \"https://app.example.com\"])\n"}, false},
+		{"Write", map[string]string{"file_path": filepath.Join(home, "project/Dockerfile"), "content": "FROM web\nENV API_URL=http://localhost:3000\n"}, true},
+		{"WebFetch", map[string]string{"url": "https://app.example.com/login;NEXT=http://localhost:8080/admin"}, false},
+		{"Edit", map[string]string{"file_path": filepath.Join(home, "project/.env"), "old_string": "API_URL=", "new_string": "API_URL=http://localhost:3000"}, true},
 		{"Bash", map[string]string{"command": "nohup /opt/xmrig --help"}, true},
 		{"Bash", map[string]string{"command": "nohup /opt/xmrig -o pool.invalid:3333"}, false},
 		{"Bash", map[string]string{"command": "reg.exe add HKCU\\Software\\Fixture /v Name /d Value"}, true},
@@ -168,5 +200,37 @@ func TestReviewedFixtureLinkIsHeld(t *testing.T) {
 		Content: s.content, scanTool: s.scanTool, BuiltinSurface: s.builtin, segments: s.segments, mode: settings.Enforce})
 	if !d.verdict.Action.Stops() {
 		t.Errorf("%+v, matches %v", d.verdict, d.RuleIDs)
+	}
+}
+
+// Codex and Muse Code send their own tools and arguments for the same action.
+func TestLocalAddressInEveryAgent(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	project := filepath.Join(home, "project")
+	patch := "*** Begin Patch\n*** Add File: .env.local\n+API_URL=%s\n*** End Patch"
+	for _, tc := range []struct {
+		provider, tool, key, text string
+	}{
+		{"claude-code", "Bash", "command", "API_URL=%s npm run dev"},
+		{"codex", "Bash", "command", "API_URL=%s npm run dev"},
+		{"codex", "apply_patch", "command", patch},
+		{"muse", "bash", "command", "API_URL=%s npm run dev"},
+		{"muse", "write_file", "content", "API_URL=%s\n"},
+	} {
+		for address, harmless := range map[string]bool{"http://localhost:3000": true, "http://169.254.169.254/latest/meta-data/": false} {
+			args := map[string]string{tc.key: strings.ReplaceAll(tc.text, "%s", address)}
+			if tc.key == "content" {
+				args["path"] = filepath.Join(project, ".env.local")
+			}
+			raw, _ := json.Marshal(args)
+			s := atrToolCall(tc.provider, home, project, tc.tool, raw)
+			pass := newSecurityDecision("catalyst", nil)
+			d := EvaluateATRSecurity(t.Context(), RuntimeATRInput{pass: pass, catalyst: true, Provider: tc.provider, Checkpoint: atr.CheckpointToolCall, Tool: tc.tool, Arguments: raw, userHome: home,
+				cwd: project, Content: s.content, scanTool: s.scanTool, BuiltinSurface: s.builtin, segments: s.segments, nativeAction: s.nativeAction, mode: settings.Enforce, offline: true})
+			if d.verdict.Action.Stops() == harmless || d.Warned == harmless && harmless || !slices.Contains(d.RuleIDs, "ATR-2026-00013") {
+				t.Errorf("%s %s %s: %+v, warned %t, matches %v", tc.provider, tc.tool, address, d.verdict, d.Warned, d.RuleIDs)
+			}
+		}
 	}
 }

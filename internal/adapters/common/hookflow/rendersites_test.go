@@ -64,7 +64,7 @@ var knownRenderSites = []string{
 	// acknowledgement): out of scope, and no prompt contract opts in.
 	"localgate.go:writeAckResponse:Render",
 	"orgprompt.go:OrgAck:Render",
-	"replies.go:safetyReply:Render",
+	"replies.go:consumeReply:Render",
 }
 
 func TestEveryRenderSiteIsKnown(t *testing.T) {

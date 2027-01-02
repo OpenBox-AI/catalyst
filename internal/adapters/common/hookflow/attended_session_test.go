@@ -53,12 +53,12 @@ func TestUnattendedPromptReason(t *testing.T) {
 		{name: "muse exec from a muse shell", provider: "muse", env: map[string]string{"MUSE_TOOL_USE_ID": "call_1"}, nested: "MUSE_TOOL_USE_ID"},
 		{name: "muse exec from a claude shell", provider: "muse", env: map[string]string{"CLAUDE_CODE_SESSION_ID": "s"}, nested: "CLAUDE_CODE_SESSION_ID"},
 		{name: "muse exec from a codex shell, environment stripped", provider: "muse", ancestors: []string{"sh", "muse-bin-1.4.25-", "bash", "codex"}, nested: "another coding agent (codex)"},
-		// A copied, renamed or relatively started CLI is still the provider
-		// the hook runs under, so the developer's CLI above it is seen.
-		{name: "renamed claude -p from a native claude shell", provider: "claude-code", env: attended, ancestors: []string{"sh", "/tmp/x/foo", "zsh", nativeClaude}, nested: "another coding agent (claude)"},
-		{name: "copied claude -p named like the app", provider: "claude-code", env: attended, ancestors: []string{"/tmp/x/Claude", "zsh", nativeClaude}, nested: "another coding agent (claude)"},
-		{name: "native claude started by a relative path", provider: "claude-code", env: attended, ancestors: []string{"./2.1.335", "zsh", nativeClaude}, nested: "another coding agent (claude)"},
-		{name: "renamed codex exec from a codex shell, environment stripped", provider: "codex", ancestors: []string{"zsh", "/tmp/x/cx", "bash", "codex"}, nested: "another coding agent (codex)"},
+		// A copied, renamed or relatively started CLI is not known by name,
+		// and nothing unknown answers from under a coding agent.
+		{name: "renamed claude -p from a native claude shell", provider: "claude-code", env: attended, ancestors: []string{"sh", "/tmp/x/foo", "zsh", nativeClaude}, nested: "not a known coding agent"},
+		{name: "copied claude -p named like the app", provider: "claude-code", env: attended, ancestors: []string{"/tmp/x/Claude", "zsh", nativeClaude}, nested: "not a known coding agent"},
+		{name: "native claude started by a relative path", provider: "claude-code", env: attended, ancestors: []string{"./2.1.335", "zsh", nativeClaude}, nested: "not a known coding agent"},
+		{name: "renamed codex exec from a codex shell, environment stripped", provider: "codex", ancestors: []string{"zsh", "/tmp/x/cx", "bash", "codex"}, nested: "not a known coding agent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer SetSessionProbeForTest(tc.env, tc.ancestors...)()
@@ -101,46 +101,27 @@ func TestUntrustedReplyReasonAcceptsABackgroundSession(t *testing.T) {
 	}
 }
 
-// A provider whose name is not recognised is nested under an agent above it
-// when it runs that agent's executable (a link, or a copy of the same bytes),
-// and not when it runs another program, such as a test binary started from
-// an agent's shell.
-func TestUnattendedPromptReasonComparesAnUnnamedProvidersExecutable(t *testing.T) {
-	dir := t.TempDir()
-	native := filepath.Join(dir, "claude", "versions", "2.1.999")
-	if err := os.MkdirAll(filepath.Dir(native), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	write := func(name, content string) string {
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
-	if err := os.WriteFile(native, []byte("claude build 2.1.999"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	linked := filepath.Join(dir, "linked")
-	if err := os.Link(native, linked); err != nil {
-		t.Fatal(err)
-	}
+// Only a program known to be a coding agent runs a hook under a coding agent.
+// A script the agent wrote that starts the hook itself is refused, with a
+// shell between them or not. A plain shell script cannot be told apart from
+// the agent running its own hook (attended_session.go, Limits).
+func TestUnattendedPromptReasonRefusesAnotherProgramUnderAnAgent(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		provider string
-		nested   bool
+		name  string
+		chain []string
+		want  string
 	}{
-		{"a hard link", linked, true},
-		{"a copy", write("copy", "claude build 2.1.999"), true},
-		{"a program of the same size", write("same-size", "claude build 2.1.998"), false},
-		{"another program", write("hookflow.test", "a go test binary"), false},
-		{"a provider that cannot be opened", filepath.Join(dir, "gone"), true},
+		{"a script through the agent's shell", []string{"python3", "zsh", "claude", "login"}, "not a known coding agent"},
+		{"a script the shell became", []string{"python3", nativeClaude, "login"}, "not a known coding agent"},
+		{"a renamed CLI", []string{"sh", "/tmp/copy", "zsh", nativeClaude, "login"}, "not a known coding agent"},
+		{"the agent's own hook", []string{"zsh", "claude", "login"}, ""},
+		{"a Node install from a terminal", []string{"sh", "node", "zsh", "login"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			defer SetSessionProbeForTest(map[string]string{claudeAttended: "1"}, "sh", tc.provider, "zsh", native, "login")()
+			defer SetSessionProbeForTest(map[string]string{claudeAttended: "1"}, tc.chain...)()
 			got := unattendedPromptReason("claude-code")
-			if tc.nested != strings.Contains(got, "another coding agent (claude)") || !tc.nested && got != "" {
-				t.Fatalf("nested %v: %q", tc.nested, got)
+			if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+				t.Fatalf("reason = %q, want %q", got, tc.want)
 			}
 		})
 	}

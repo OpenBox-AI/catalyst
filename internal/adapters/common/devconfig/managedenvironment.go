@@ -123,14 +123,19 @@ func EnvironmentOverrideAllowed() bool {
 
 // OrganizationGoverns reports that something other than the environment says an
 // organization governs this account: a managed config that fixes cloud mode
-// (one that cannot be read counts), or an enrollment in the account's home or
+// (one that cannot be read counts), an administrator's record of an enrollment
+// (enrollmentrecord.go), or an enrollment in the account's home or
 // in the one this process uses. An account whose home cannot be looked up
 // counts too, because nothing can show it is not enrolled. A managed hook with
 // no identity denies then.
 // Without either it is another account on a shared machine, or what a personal
 // uninstall left behind, and nothing here can say it should have one.
 func OrganizationGoverns() bool {
-	if mode, locked := ManagedModeLock(); locked && mode == ModeCloud {
+	if mode, locked := ManagedModeLock(); locked {
+		if mode == ModeCloud {
+			return true
+		}
+	} else if anyRecordedEnrollment() {
 		return true
 	}
 	if home, err := Home(); err == nil && Enrolled(home) {
@@ -142,8 +147,8 @@ func OrganizationGoverns() bool {
 
 // followsAccount reports whether this engine, run as a hook, takes its install
 // from the account and not from the environment. Every released engine does,
-// wherever it is: Muse on macOS and Linux has no administrator-owned hooks, so
-// it runs the developer's copy, as a hook left by an earlier release does. A
+// wherever it is: Muse on Linux has no administrator-owned hooks, so it runs
+// the developer's copy, as a hook left by an earlier release does. A
 // development build outside the administrator's folder keeps the environment,
 // which is how contributors and tests give it a home of its own.
 func followsAccount() bool { return RunningAdminEngine() || ReleaseBuild() }
@@ -159,6 +164,7 @@ func followsAccount() bool { return RunningAdminEngine() || ReleaseBuild() }
 // with: the agent's shell expands ~ from them, and the checks must read a
 // command the way that shell will.
 func PinManagedEnvironment(home string) bool {
+	managedHook = RunningAdminEngine()
 	if !followsAccount() || EnvironmentOverrideAllowed() {
 		return false
 	}
@@ -169,7 +175,7 @@ func PinManagedEnvironment(home string) bool {
 	if home == "" {
 		home = filepath.Join(account, ".openbox")
 	}
-	if !installed(home) {
+	if !installed(home) && !anyRecordedEnrollment() {
 		return false
 	}
 	accountPin.suppliedHome = os.Getenv(EnvHome)

@@ -602,6 +602,46 @@ async fn project_preview_and_send_require_the_same_live_selection() {
 }
 
 #[tokio::test]
+async fn words_are_checked_against_the_chosen_project_before_an_agent_starts() {
+    let (h, dir, project) = setup();
+    std::fs::write(dir.path().join("file.txt"), "one\ntwo\n").unwrap();
+    let check = |project: String, paths: Vec<String>| Action::CheckFiles { project, paths };
+    let words = vec!["types/node".to_owned(), "file.txt".to_owned()];
+    let Ok(Reply::Files { present }) = h.files(check(project.clone(), words.clone())).await else {
+        panic!()
+    };
+    assert_eq!(present, [false, true]);
+    let Ok(Reply::Context { text }) = h
+        .files(Action::PreviewFile {
+            project: project.clone(),
+            path: "file.txt".into(),
+            start: Some(2),
+            end: None,
+        })
+        .await
+    else {
+        panic!()
+    };
+    assert_eq!(text, "two\n");
+    assert!(h.sessions.lock().await.runs.is_empty());
+    assert_eq!(
+        h.files(check(token(), words.clone())).await.err(),
+        Some(Reason::ProjectChanged)
+    );
+    assert_eq!(
+        h.files(check(project.clone(), vec![String::new(); 65]))
+            .await
+            .err(),
+        Some(Reason::Invalid)
+    );
+    h.drain().await;
+    assert_eq!(
+        h.files(check(project, words)).await.err(),
+        Some(Reason::Closed)
+    );
+}
+
+#[tokio::test]
 async fn only_a_qualified_current_plan_can_start_one_edited_execution() {
     let (h, _dir, key) = setup();
     let mut p = profile();

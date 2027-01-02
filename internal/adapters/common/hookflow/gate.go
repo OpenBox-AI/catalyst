@@ -243,6 +243,7 @@ func (g EnforceGate) Run(ctx context.Context, logger *log.Logger, stdout io.Writ
 
 	dec.RedactedContent = local.RedactedContent
 	dec.RedactionCategories = local.RedactionCategories
+	dec.InFile = local.InFile
 
 	policy := ResolveFailurePolicy()
 	dec = ApplyFailurePolicy(dec, policy)
@@ -435,6 +436,7 @@ func (g EnforceGate) awaitApproval(ctx context.Context, logger *log.Logger, t En
 	ClaimPendingApproval(key)
 	answered.RedactedContent = dec.RedactedContent
 	answered.RedactionCategories = dec.RedactionCategories
+	answered.InFile = dec.InFile
 	return answered
 }
 
@@ -458,11 +460,18 @@ func SessionHaltReplay(logger *log.Logger, stdout io.Writer, info SessionHaltInf
 	return dec, res
 }
 
+// heldSecretText answers a write that Catalyst would redact without knowing
+// which of its secrets the file already holds.
+const heldSecretText = "DENY — This change contains secrets, and Catalyst could not read the file that is already there to tell which of them are new. Nothing was changed, so that no existing value is lost. Edit only the lines you need to change and leave the lines with secrets out of the edit."
+
 func (g EnforceGate) validateProceed(ctx context.Context, dec decision.Decision, redact bool, input json.RawMessage) decision.Decision {
-	if g.ValidateProceed == nil {
+	if d, _ := MapVerdict(dec.Evaluation, g.Contract); d != "" {
 		return dec
 	}
-	if d, _ := MapVerdict(dec.Evaluation, g.Contract); d != "" {
+	if redact && mayLoseSecret(dec, contentFieldValue(input, g.Contract.ContentFieldKeys())) {
+		return EvaluationDecision(client.Evaluation{Verdict: client.VerdictBlock, Reason: heldSecretText})
+	}
+	if g.ValidateProceed == nil {
 		return dec
 	}
 	updated := ApplyInputRedaction(dec, redact, input, g.Contract.ContentFieldKeys())

@@ -45,9 +45,13 @@ var (
 // A dev.json that exists but does not parse is treated like a registered
 // cloud install here: OPENBOX_MODE=standalone is ignored, because the file
 // that would say whether the install is registered cannot be read.
+//
+// In a managed hook, a tool an administrator recorded as enrolled is in cloud
+// mode whatever its dev.json says (enrollmentrecord.go); only an IT policy
+// that locks mode decides before that.
 func ResolveMode() string {
 	u := cachedUser()
-	return resolveMode(u.cfg.Mode, u.cfg.AgentID, u.err != nil)
+	return resolveMode(BoundProvider(), u.cfg.Mode, u.cfg.AgentID, u.err != nil)
 }
 
 // ResolveModeFor is ResolveMode scoped to one named tool's own dev.json rather
@@ -62,11 +66,12 @@ func ResolveModeFor(tool string) (string, error) {
 
 // ResolveModeAt applies mode precedence to an explicitly selected config file.
 func ResolveModeAt(path string) (string, error) {
+	tool := filepath.Base(filepath.Dir(path))
 	cfg, err := Load(path)
 	if err != nil {
-		return resolveMode("", "", true), err
+		return resolveMode(tool, "", "", true), err
 	}
-	return resolveMode(cfg.Mode, cfg.AgentID, false), nil
+	return resolveMode(tool, cfg.Mode, cfg.AgentID, false), nil
 }
 
 // Standalone reports whether the bound tool runs in standalone mode.
@@ -111,7 +116,7 @@ func Personal() bool {
 }
 
 // userBroken is a dev.json that exists but cannot be read or parsed.
-func resolveMode(userMode, userAgentID string, userBroken bool) string {
+func resolveMode(tool, userMode, userAgentID string, userBroken bool) string {
 	raw, source := "", ""
 	m := cachedManaged()
 	if m.broken {
@@ -137,6 +142,8 @@ func resolveMode(userMode, userAgentID string, userBroken bool) string {
 	switch {
 	case m.locked["mode"] && managedMode != "":
 		raw, source = managedMode, "the managed config ("+ManagedConfigPath()+")"
+	case recordedCloud(tool):
+		return ModeCloud
 	case env != "":
 		raw, source = env, "the "+EnvMode+" environment variable"
 	case userMode != "":

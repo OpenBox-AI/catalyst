@@ -114,10 +114,14 @@ describe("timeline item: hold decisions", () => {
     expect(isTimeline(withDecision({ actor: "coding_agent", outcome: "agent_proceed_once" }))).toBe(true);
     expect(isTimeline(withDecision({ actor: "developer", outcome: "developer_allow_once", protection_bypass: true }))).toBe(true);
     expect(isTimeline(withDecision({ actor: "developer", outcome: "developer_declined" }))).toBe(true);
+    for (const confirmation of ["system_prompt", "unverified_chat"])
+      expect(isTimeline(withDecision({ actor: "developer", outcome: "developer_allow_once", confirmation }))).toBe(true);
   });
   it("rejects an answer attributed to the wrong actor or a malformed bypass mark", () => {
     expect(isTimeline(withDecision({ actor: "coding_agent", outcome: "developer_allow_once" }))).toBe(false);
     expect(isTimeline(withDecision({ actor: "developer", outcome: "agent_proceed_once" }))).toBe(false);
     expect(isTimeline(withDecision({ actor: "developer", outcome: "developer_allow_once", protection_bypass: "yes" }))).toBe(false);
+    expect(isTimeline(withDecision({ actor: "developer", outcome: "developer_allow_once", confirmation: "probably" }))).toBe(false);
+    expect(isTimeline(withDecision({ actor: "coding_agent", outcome: "agent_proceed_once", confirmation: "system_prompt" }))).toBe(false);
   });
 });

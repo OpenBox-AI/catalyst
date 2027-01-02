@@ -458,7 +458,7 @@ func TestOtelKeepsWhatSomebodyElseSetInItsTable(t *testing.T) {
 			if !onlyOwnOtelChanged([]byte(others), paused, false, extra) {
 				t.Fatalf("removal lost something:\n%s", paused)
 			}
-			resumed, conflict, ok := MergePausedOtel(installed, paused, paused)
+			resumed, conflict, _, ok := MergeOtel(installed, paused, paused)
 			if !ok || conflict || !onlyOwnOtelChanged([]byte(others), resumed, true, extra) {
 				t.Fatalf("resume: conflict=%v ok=%v\n%s", conflict, ok, resumed)
 			}
@@ -541,7 +541,7 @@ func TestResumeOfAPauseAnEarlierVersionBegan(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := head + "\n" + otelBeginMarker + "\n" + ours + other + otelEndMarker + "\n"
-			got, conflict, ok := MergePausedOtel([]byte(before), []byte(head), []byte(current))
+			got, conflict, _, ok := MergeOtel([]byte(before), []byte(head), []byte(current))
 			if !ok || conflict {
 				t.Fatalf("conflict=%v ok=%v", conflict, ok)
 			}
@@ -552,7 +552,7 @@ func TestResumeOfAPauseAnEarlierVersionBegan(t *testing.T) {
 			if doc, err := decodeTOMLDoc(got, ""); err != nil || !reflect.DeepEqual(doc, want) {
 				t.Fatalf("resume lost something (%v):\n%s", err, got)
 			}
-			if again, conflict, ok := MergePausedOtel([]byte(before), []byte(head), got); !ok || conflict || string(again) != string(got) {
+			if again, conflict, _, ok := MergeOtel([]byte(before), []byte(head), got); !ok || conflict || string(again) != string(got) {
 				t.Fatalf("a second resume: conflict=%v ok=%v\n%s", conflict, ok, again)
 			}
 		})
@@ -560,7 +560,60 @@ func TestResumeOfAPauseAnEarlierVersionBegan(t *testing.T) {
 	// The same project was trusted again during the pause: refused, not broken.
 	project := "\n[projects.\"/home/dev/a\"]\ntrust_level = \"trusted\"\n"
 	before := head + "\n" + otelBeginMarker + "\n" + ours + project + otelEndMarker + "\n"
-	if got, _, ok := MergePausedOtel([]byte(before), []byte(head), []byte(head+project)); ok {
+	if got, _, _, ok := MergeOtel([]byte(before), []byte(head), []byte(head+project)); ok {
 		t.Fatalf("wrote a table twice:\n%s", got)
+	}
+}
+
+// Setup that failed takes its table out again, also after Codex rewrote the
+// file without the markers, and puts an older table back.
+func TestUndoOfASetupKeepsLaterEdits(t *testing.T) {
+	written := func(seed, endpoint string) string {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteOtel(path, endpoint); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	const plain, edit = "model = \"o3\"\n", "\n[projects.\"/home/dev/a\"]\ntrust_level = \"trusted\"\n"
+	const foreign = "[otel]\nenvironment = \"mine\"\n"
+	first := written(plain, testEndpoint)
+	second := written(first, "http://127.0.0.1:2/v1/logs")
+	bare := strings.NewReplacer(otelBeginMarker+"\n", "", otelEndMarker+"\n", "").Replace
+	for name, c := range map[string]struct {
+		before, after, current, want string
+		conflict, removable          bool
+	}{
+		"a new table":               {plain, first, first + edit, plain + edit, false, true},
+		"without its markers":       {plain, first, bare(first) + edit, plain + edit, false, true},
+		"already gone":              {plain, first, plain + edit, plain + edit, false, true},
+		"now somebody else's":       {plain, first, plain + foreign, plain + foreign, true, true},
+		"changed since":             {plain, first, second, second, true, true},
+		"an older table":            {first, second, second + edit, first + edit, false, false},
+		"an older table, gone":      {first, second, plain + edit, plain + edit, true, false},
+		"an older table, back":      {first, second, first + edit, first + edit, false, false},
+		"no table before nor after": {plain, plain, foreign, foreign, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, conflict, removable, ok := MergeOtel([]byte(c.before), []byte(c.after), []byte(c.current))
+			if !ok || conflict != c.conflict || removable != c.removable {
+				t.Fatalf("conflict=%v removable=%v ok=%v", conflict, removable, ok)
+			}
+			doc, err := decodeTOMLDoc(got, "")
+			want, wantErr := decodeTOMLDoc([]byte(c.want), "")
+			if err != nil || wantErr != nil || !reflect.DeepEqual(doc, want) {
+				t.Fatalf("%v %v\n%s\nwant\n%s", err, wantErr, got, c.want)
+			}
+		})
+	}
+	if _, _, _, ok := MergeOtel([]byte(plain), []byte(first), []byte("model = ")); ok {
+		t.Fatal("merged into a file that does not parse")
 	}
 }

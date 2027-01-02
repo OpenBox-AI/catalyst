@@ -47,6 +47,8 @@ function rangeProblem(r: { from: string; to: string }): string | null {
 }
 
 /** When a partly recorded period's records start: "Nov 18, 6:29 PM". */
+// A chat's file, or one line of it, that Catalyst could not read.
+const missingUsage = (s: FinopsSummary) => !!(s.coverage.reasons.source_unreadable || s.coverage.reasons.source_line_too_long);
 const recordsStart = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 /**
@@ -241,6 +243,7 @@ export default function Finops() {
      <Note>If you pay for a monthly plan with your agent, this isn’t an extra bill.</Note>
      {!wholePeriod && <Note>Commit totals show when all the period’s tasks fit on one page.</Note>}
      {summary.partial && summary.earliest_available && <Note>Records start {recordsStart(summary.earliest_available)}.</Note>}
+     {missingUsage(summary) && <Note>Some usage is missing: Catalyst couldn’t read all of a chat’s file.</Note>}
      {summary.unassigned.units > 0 && <Note>{summary.unassigned.tokens.total == null ? 'Some usage isn’t' : `${count(summary.unassigned.tokens.total)} tokens aren’t`} linked to a task yet. Catalyst groups prompts sent a few minutes apart.</Note>}
     </div>
     <ListCard label={`Cost by ${groupLabel.toLowerCase()}`} title={`Cost by ${groupLabel.toLowerCase()}`} tour="finops-cost-by"

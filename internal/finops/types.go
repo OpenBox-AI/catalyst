@@ -468,8 +468,8 @@ type Rate struct {
 	// PublishedAt is when a downloaded price list was fetched; zero for the
 	// packaged file, so any downloaded list covering a time takes precedence.
 	PublishedAt time.Time `json:"published_at,omitzero"`
-	// MaxPromptTokens bounds a size-tiered price: a larger prompt is unpriced
-	// rather than charged the cheaper tier.
+	// MaxPromptTokens bounds a size-tiered price: a larger prompt takes the
+	// model's row for that size (see largerPromptRate), never the cheaper one.
 	MaxPromptTokens *int64 `json:"max_prompt_tokens,omitempty"`
 }
 

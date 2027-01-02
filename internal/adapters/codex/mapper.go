@@ -327,6 +327,8 @@ func toolCall(e *HookEvent) hookflow.ToolCall {
 		Function:        function,
 		Command:         e.command,
 		FileText:        e.fileText,
+		Cwd:             e.Cwd,
+		Patch:           true,
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 
 	claudecode "github.com/openbox-ai/openbox-shift-left/internal/adapters/claude-code"
 	codex "github.com/openbox-ai/openbox-shift-left/internal/adapters/codex"
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	muse "github.com/openbox-ai/openbox-shift-left/internal/adapters/muse"
 	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/provider"
@@ -92,6 +93,11 @@ func Lookup(name string) (provider.Installer, error) {
 			if stable := setuptransaction.EnginePath(); stable != "" {
 				inst.EngineBinary = stable
 			}
+		}
+		// Once an administrator has installed the engine, a repeated install
+		// keeps the hooks on it. The first one is moved to it by that step.
+		if admin := devconfig.AdminEnginePath(); AdminEngineOnly(name) && devconfig.CheckAdminOwned(admin) == nil {
+			inst.EngineBinary = admin
 		}
 		return inst, nil
 	default:
@@ -353,9 +359,22 @@ func NeedsCodexOtelRepair(path string) bool { return codex.NeedsOtelRepair(path)
 // RepairCodexOtel undoes exactly that and nothing else.
 func RepairCodexOtel(path string) (bool, error) { return codex.RepairOtel(path) }
 
-// MergePausedCodexOtel restores Codex's owned block while preserving foreign bytes.
-func MergePausedCodexOtel(before, after, current []byte) ([]byte, bool, bool) {
-	return codex.MergePausedOtel(before, after, current)
+// MergeCodexOtel undoes one change to the OpenBox block in an edited config.toml.
+func MergeCodexOtel(before, after, current []byte) (out []byte, conflict, removable, ok bool) {
+	return codex.MergeOtel(before, after, current)
+}
+
+// SettingsFiles are the named provider's own settings files setup can change.
+func SettingsFiles(name string) []string {
+	switch provider.Name(name) {
+	case provider.ClaudeCode:
+		return []string{ClaudeUserSettingsPath()}
+	case provider.Codex:
+		return []string{CodexConfigTOMLPath(), CodexHooksPath()}
+	case provider.Muse:
+		return []string{MuseSettingsPath()}
+	}
+	return nil
 }
 
 // HasOwnedCodexOtel reports whether config.toml carries an OpenBox-owned

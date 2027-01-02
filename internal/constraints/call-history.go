@@ -27,6 +27,10 @@ type PastCall struct {
 	// Withheld marks a target that was not kept: a private call, a secret in
 	// the text, content capture off, or a text over the limit.
 	Withheld bool `json:"withheld,omitempty"`
+	// Failed marks a call that the agent reported as failed. Codex reports it
+	// in its session log and not to the hook, so its calls get the mark at the
+	// next call (MarkFailedCalls).
+	Failed bool `json:"failed,omitempty"`
 }
 
 // pastEntry is what one call did, under a digest of its identifier. A call
@@ -111,8 +115,9 @@ func ProposeCall(s *State, toolUseID string, calls []PastCall) {
 
 // FinishCall moves a call into the history once the provider reports that it
 // ran, or forgets it when the provider refused it. A call that ran and was
-// never recorded is lost.
-func FinishCall(s *State, toolUseID string, refused bool) {
+// never recorded is lost. failed is the provider's report that it did not
+// succeed.
+func FinishCall(s *State, toolUseID string, refused, failed bool) {
 	h := &s.Calls
 	if !h.Recording() {
 		return
@@ -127,10 +132,43 @@ func FinishCall(s *State, toolUseID string, refused bool) {
 	case !refused:
 		e := h.Running[i]
 		e.At = nowFn().UTC().Round(0)
+		if failed {
+			e.Calls = slices.Clone(e.Calls)
+			for i := range e.Calls {
+				e.Calls[i].Failed = true
+			}
+		}
 		h.Ran = append(slices.Clone(h.Ran), e)
 	}
 	h.Running = slices.Delete(slices.Clone(h.Running), i, i+1)
 	h.trim()
+}
+
+// MarkFailedCalls marks the calls that ran and failed, where the outcome was
+// not known when they finished, and reports whether it changed any.
+func MarkFailedCalls(s *State, toolUseIDs []string) bool {
+	failed := make(map[string]bool, len(toolUseIDs))
+	for _, id := range toolUseIDs {
+		if id != "" {
+			failed[pastKey(id)] = true
+		}
+	}
+	changed := false
+	ran := slices.Clone(s.Calls.Ran)
+	for i, e := range ran {
+		if !failed[e.Key] || !slices.ContainsFunc(e.Calls, func(c PastCall) bool { return !c.Failed }) {
+			continue
+		}
+		ran[i].Calls = slices.Clone(e.Calls)
+		for j := range ran[i].Calls {
+			ran[i].Calls[j].Failed = true
+		}
+		changed = true
+	}
+	if changed {
+		s.Calls.Ran = ran
+	}
+	return changed
 }
 
 func (h *CallHistory) trim() {

@@ -346,6 +346,7 @@ func toolCall(e *HookEvent) hookflow.ToolCall {
 		Command:         e.command,
 		DecisionCommand: e.shellText,
 		FileText:        e.fileText,
+		Cwd:             e.Cwd,
 	}
 }
 

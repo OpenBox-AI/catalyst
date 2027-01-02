@@ -45,8 +45,8 @@ export function placeOf(section: Section): SectionGroup | null {
  * meanwhile, but the agent could switch them off.
  *
  * `lifecycle` is status's `protection_lifecycle`. Pause leaves the administrator-owned hooks in place,
- * so an agent stays governed while its hooks stand down: Paused while OpenBox is paused, and Changing…
- * while a pause or resume is under way, never Protected.
+ * so an agent stays governed while its hooks stand down: Paused while OpenBox is paused, Changing…
+ * while a pause is under way and Not resumed yet until a resume finishes, never Protected.
  */
 export function toolState(tool: Pick<StatusTool, "governed" | "hooks_state">, lifecycle?: string): { tone: Extract<Tone, "ok" | "warn" | "gray">; label: string } {
   if (!tool.governed) return { tone: "gray", label: "Off" };
@@ -56,11 +56,12 @@ export function toolState(tool: Pick<StatusTool, "governed" | "hooks_state">, li
   return { tone: "ok", label: "On" };
 }
 
-/** How a governed agent reads while a pause stands its hooks down: Paused, or Changing… while a pause or
- *  resume is under way; null when no pause holds (no phase, or one that needs recovery, whose hooks check). */
+/** How a governed agent reads while a pause stands its hooks down: Paused, Changing… while a pause is
+ *  under way, or Not resumed yet until a resume finishes; null when no pause holds (no phase, or one that needs recovery, whose hooks check). */
 function lifecycleLabel(lifecycle: string | undefined): string | null {
   if (lifecycle === "paused") return "Paused";
-  if (lifecycle === "preparing" || lifecycle === "pausing" || lifecycle === "resuming") return "Changing…";
+  if (lifecycle === "preparing" || lifecycle === "pausing") return "Changing…";
+  if (lifecycle === "resuming") return "Not resumed yet";
   return null;
 }
 
@@ -102,6 +103,8 @@ export function hooksNote(tool: Pick<StatusTool, "provider" | "governed" | "hook
     case "managed":
       return "Catalyst’s checks are locked, so agents can’t turn them off.";
     case "needs_migration":
+      if (tool.provider === "muse" && device === "Mac")
+        return "Muse Code’s checks run a copy of Catalyst that an agent could change. Fixing that needs an administrator password once. Catalyst keeps checking until then.";
       return MOVE_HOOKS_NOTE;
     case "user_level":
       return `${toolName(tool.provider)} has no administrator-owned settings on this ${device}, so its hooks are in your own settings.`;

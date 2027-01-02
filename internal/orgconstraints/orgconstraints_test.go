@@ -521,6 +521,11 @@ func TestCELChecksDecideCallsOfTheirKind(t *testing.T) {
 	if r := celResult(t, Input{Pack: npm, RepoRoot: root, Tool: "Edit", Changes: []constraints.FileChange{front}}); r.Result != ResultNotApplicable {
 		t.Fatalf("a change is not a command = %+v", r)
 	}
+	order := celPack(t, map[string]any{"engine": "cel", "input_version": 1, "expr": `command_matches("^git commit") && !session.history.exists(h, h.target.startsWith("go test"))`,
+		"applies_to": map[string]any{"kinds": []string{"command"}}})
+	if r := celResult(t, Input{Pack: order, RepoRoot: root, Tool: "Bash", ToolInput: json.RawMessage(`{"command": "set -e; go test ./...; git commit -m x"}`)}); r.Result != ResultPass {
+		t.Fatalf("commands in an unknown order = %+v", r)
+	}
 	broken := celPack(t, map[string]any{"engine": "cel", "input_version": 1, "expr": `command_matches("(")`,
 		"applies_to": map[string]any{"kinds": []any{"command"}}})
 	if r := celResult(t, Input{Pack: broken, RepoRoot: root, Tool: "Bash", ToolInput: cmd}); r.Result != ResultUnavailable {
@@ -546,6 +551,12 @@ func TestCELChecksReadTheSessionHistory(t *testing.T) {
 		ResultPass:        {History: test},
 		ResultUnavailable: {History: []checkinput.Call{checkinput.UnknownCalls()}},
 	} {
+		if want == ResultPass {
+			failed := Session{History: []checkinput.Call{test[0].AsFailed()}}
+			if r := celResult(t, Input{Pack: pack, RepoRoot: t.TempDir(), Tool: "Bash", ToolInput: commit, Session: failed}); r.Result != ResultViolation {
+				t.Errorf("a failed test run = %+v", r)
+			}
+		}
 		if r := celResult(t, Input{Pack: pack, RepoRoot: t.TempDir(), Tool: "Bash", ToolInput: commit, Session: s}); r.Result != want {
 			t.Errorf("%+v = %+v, want %s", s, r, want)
 		}

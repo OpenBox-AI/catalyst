@@ -23,6 +23,7 @@ const STATUS: Record<Exclude<TimelineStatus, "allowed" | "ok" | "denied" | "not_
 };
 export function statusOf(key: TimelineStatus | undefined, agent: Agent, hold?: TimelineHoldOutcome): Status {
   if (!key) return null;
+  if (key === "allowed" && hold?.decision?.confirmation === "unverified_chat") return { label: "A chat reply allowed one retry", short: "Retry allowed · Chat reply", tone: "ok", attention: false };
   if (key === "allowed" && hold?.decision?.actor === "developer") return { label: "You allowed one retry in the chat", short: "Retry allowed · You", tone: "ok", attention: false };
   if (key === "allowed") return { label: "One retry allowed by the coding agent", short: "Retry allowed · Coding agent", tone: "ok", attention: false };
   if (key === "ok") return "ok";
@@ -85,6 +86,48 @@ export function targetOf(raw: string | undefined, projectRoot?: string): string 
   return local(text);
 }
 
+/** The text of a patch in a tool's input, which can be cut off anywhere. */
+function patchOf(raw: string): string {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== "object") return typeof parsed === "string" ? parsed : "";
+    return Object.values(parsed).flat().find((value): value is string => typeof value === "string" && value.includes("*** ")) ?? "";
+  } catch {
+    if (!/^\s*[[{]/.test(raw)) return raw;
+    const cut = /"((?:\*\*\* |[^"\\]*\\n\*\*\* )(?:[^"\\]|\\(?:u[0-9a-fA-F]{4}|[^u]))*)/.exec(raw);
+    try { return cut ? JSON.parse(`"${cut[1]}"`) as string : ""; } catch { return ""; }
+  }
+}
+
+/** The files a patch names, as it wrote them; a moved file by its new name. Empty when the input names none. */
+export function patchFiles(raw: string | undefined): string[] {
+  const lines = patchOf(raw ?? "").split("\n");
+  const files: string[] = [];
+  lines.forEach((line, i) => {
+    const header = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/.exec(line.trimEnd());
+    // The input was cut off in the middle of this name.
+    if (!header || (i > 0 && i === lines.length - 1)) return;
+    const path = header[2]!.trim();
+    if (header[1] === "Move to") files.pop();
+    files.push(path);
+  });
+  return files;
+}
+
+/** Paths the way rows show them: inside the project, each once. */
+function shownFiles(files: string[], projectRoot?: string): string[] {
+  const root = projectRoot ? `${projectRoot.replace(/[\\/]+$/, "")}/` : "";
+  return [...new Set(files.map((file) => (root && file.startsWith(root) ? file.slice(root.length) : file.replace(/^\.\//, ""))))];
+}
+
+/** What a patch changed: its first file and how many more, never the patch itself. */
+function patchTarget(files: string[], cut: boolean): string {
+  const [first, ...more] = files;
+  if (!first) return "";
+  if (cut) return `${files.join(", ")} and possibly more`;
+  return more.length ? `${first} and ${more.length} more` : first;
+}
+
 /** Preserve every captured argument. Shell commands get their original lines in a separate snippet. */
 export function CapturedText({ value, tool, className, slot }: { value: string; tool?: string; className: string; slot: string }) {
   let text = value;
@@ -128,9 +171,9 @@ export const executionText: Record<TimelineResult, string> = {
 /** How a routine action is counted in a folded run, Claude-style: "Ran 3 commands, read 2 files". */
 export function verbOf(tool: string): { key: string; one: string; many: (n: number) => string; icon: IconName } {
   if (isCommand(tool)) return { key: "cmd", one: "Ran a command", many: (n) => `ran ${n} commands`, icon: "tools" };
-  if (tool === "Read") return { key: "read", one: "Read a file", many: (n) => `read ${n} files`, icon: "book" };
-  if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(tool)) return { key: "edit", one: "Edited a file", many: (n) => `edited ${n} files`, icon: "clip" };
-  if (/^(Grep|Glob|LS)$/.test(tool)) return { key: "search", one: "Searched the code", many: (n) => `searched ${n} times`, icon: "scan" };
+  if (/^(Read|read_file|NotebookRead)$/.test(tool)) return { key: "read", one: "Read a file", many: (n) => `read ${n} files`, icon: "book" };
+  if (isEdit(tool)) return { key: "edit", one: "Edited a file", many: (n) => `edited ${n} files`, icon: "clip" };
+  if (/^(Grep|Glob|LS|grep|glob|search)$/.test(tool)) return { key: "search", one: "Searched the code", many: (n) => `searched ${n} times`, icon: "scan" };
   if (/^(WebFetch|WebSearch)$/.test(tool)) return { key: "web", one: "Looked something up", many: (n) => `made ${n} web lookups`, icon: "ext" };
   if (/^mcp__ccd_/.test(tool)) return { key: "app", one: "Updated its task list", many: (n) => `updated its task list ${n} times`, icon: "check" };
   if (/^(Agent|Task)$/.test(tool)) return { key: "agent", one: "Ran a subagent", many: (n) => `ran ${n} subagents`, icon: "sessions" };
@@ -142,7 +185,7 @@ export function verbOf(tool: string): { key: string; one: string; many: (n: numb
   }
   return { key: `tool:${tool}`, one: `Used ${toolLabel(tool)}`, many: (n) => `used ${toolLabel(tool)} ${n} times`, icon: "gear" };
 }
-type ActionOutcome = Pick<TimelineAction, "tool" | "execution" | "key">;
+type ActionOutcome = Pick<TimelineAction, "tool" | "execution" | "key" | "files">;
 
 export function actionVerbKind(action: ActionOutcome): "performed" | "called" | "attempted" {
   if (isStopped(action.key)) return "attempted";
@@ -165,7 +208,8 @@ export function summarise(actions: ActionOutcome[], kinds = 2): string {
       key: `${verb}:${action.tool}`, one: `${verb} ${label}`, many: (n: number) => `${verb} ${label} ${n} times`, icon: verbOf(action.tool).icon,
     };
     const c = counts.get(v.key) ?? { n: 0, v };
-    c.n += 1;
+    // A patch can change several files at once.
+    c.n += v.key === "edit" ? action.files?.length || 1 : 1;
     counts.set(v.key, c);
   }
   // Most first; a tie keeps the order they first came in.
@@ -211,7 +255,7 @@ export const timeOf = (item: TimelineItem) => item.occurred_at ?? item.recorded_
 
 /** A tool call as the timeline shows it: what ran, on what, when, and what OpenBox and the agent made of it.
  *  `key` is the CLI's own status, kept for the views that tell a block from a failure. */
-export type TimelineAction = { id: string; label: string; at: string; status: Status; tool: string; target: string; inputPreview?: string; commandNotice?: string; execution: TimelineResult; allowed: boolean; key?: TimelineStatus; checkReason?: string; decider?: Decider; goalCheck?: TimelineGoalCheck; snapshot?: TimelineSnapshot; moreSnapshots?: TimelineSnapshot[]; snapshotPartial?: boolean; holdOutcome?: TimelineHoldOutcome; findings?: TimelineFinding[] };
+export type TimelineAction = { id: string; label: string; at: string; status: Status; tool: string; target: string; /** What a patch changes. */ files?: string[]; inputPreview?: string; commandNotice?: string; execution: TimelineResult; allowed: boolean; key?: TimelineStatus; checkReason?: string; decider?: Decider; goalCheck?: TimelineGoalCheck; snapshot?: TimelineSnapshot; moreSnapshots?: TimelineSnapshot[]; snapshotPartial?: boolean; holdOutcome?: TimelineHoldOutcome; findings?: TimelineFinding[] };
 
 /**
  * Who decided an action that needs a look, from the decision's recorded source: an OpenBox safety check
@@ -270,7 +314,10 @@ export function actionOf(item: TimelineItem, agent: Agent, projectRoot: string |
   const previewIsInput = item.content_availability.input?.state === "captured" &&
     item.content_availability.prompt?.state !== "captured";
   const inputPreview = item.kind === "tool" && !previewIsInput ? undefined : item.preview;
-  return { id: item.activity_id, label: toolLabel(tool), tool, at: timeOf(item), target: targetOf(inputPreview, projectRoot), inputPreview, commandNotice: commandNotice(item), allowed: item.governance.some(emittedAllow), status, execution: item.execution, ...(item.check_reason && { checkReason: item.check_reason }), ...(item.status ? { key: item.status } : {}), ...(decider && { decider }), ...(item.goal_check && { goalCheck: item.goal_check }), ...(item.snapshot && { snapshot: item.snapshot }), ...(item.more_snapshots?.length && { moreSnapshots: item.more_snapshots }), ...(item.snapshot_partial && { snapshotPartial: true }), ...(item.hold_outcome && { holdOutcome: item.hold_outcome }), ...(item.findings?.length && { findings: item.findings }) };
+  // The list names every file. Without it, the preview names only the first ones.
+  const files = tool === "apply_patch" ? shownFiles(item.changed_files ?? patchFiles(inputPreview), projectRoot) : undefined;
+  const target = files ? patchTarget(files, !item.changed_files && Boolean(item.preview_truncated)) : targetOf(inputPreview, projectRoot);
+  return { id: item.activity_id, label: toolLabel(tool), tool, at: timeOf(item), target, ...(files && { files }), inputPreview, commandNotice: commandNotice(item), allowed: item.governance.some(emittedAllow), status, execution: item.execution, ...(item.check_reason && { checkReason: item.check_reason }), ...(item.status ? { key: item.status } : {}), ...(decider && { decider }), ...(item.goal_check && { goalCheck: item.goal_check }), ...(item.snapshot && { snapshot: item.snapshot }), ...(item.more_snapshots?.length && { moreSnapshots: item.more_snapshots }), ...(item.snapshot_partial && { snapshotPartial: true }), ...(item.hold_outcome && { holdOutcome: item.hold_outcome }), ...(item.findings?.length && { findings: item.findings }) };
 }
 
 const FINDING_CATEGORY: Record<TimelineFinding["category"], string> = {
@@ -297,11 +344,13 @@ export function HoldOutcomeDetails({ outcome, loading }: { outcome: TimelineHold
   const decision = outcome.decision;
   // The developer answers in the coding-agent chat, with no recorded reason.
   const developer = decision?.actor === "developer";
-  const who = developer ? "Developer" : "Coding agent";
-  const allowed = developer ? "You allowed one retry in the chat" : "One retry allowed by the coding agent";
+  const unverified = decision?.confirmation === "unverified_chat";
+  const who = unverified ? "Chat reply" : developer ? "Developer" : "Coding agent";
+  const allowed = unverified ? "A chat reply allowed one retry" : developer ? "You allowed one retry in the chat" : "One retry allowed by the coding agent";
   return <KeyValue variant="plain" items={[
     ...(outcome.source === "catalyst" ? [{ label: "Initial decision", value: "Denied" }] : []),
     { label: "Decision", value: outcome.final_decision === "allow" ? allowed : decision ? `${decisionOutcome(decision.outcome).label} · ${who}` : "No decision was recorded." },
+    ...(decision?.confirmation ? [{ label: "Confirmation", value: unverified ? "Not confirmed. Catalyst can’t tell who typed the reply." : "Confirmed outside the chat, in a system prompt." }] : []),
     ...(decision?.protection_bypass ? [{ label: "Protection", value: "This allowed retry bypassed a Catalyst protection." }] : []),
     ...(decision && !developer ? [{ label: "Decision reason", value: decision.reason?.trim() || (loading ? "Reading…" : "Decision reason unavailable.") }] : []),
     { label: "Retry", value: RETRY_EXECUTION[outcome.retry_execution] },
@@ -319,7 +368,7 @@ export function goalCheckText(check: TimelineGoalCheck): string {
 }
 /** An action OpenBox or the agent stopped before it did anything: the reader wants to know what came after. */
 export const isStopped = (key: TimelineStatus | undefined) => key === "held" || key === "blocked" || key === "halted" || key === "denied";
-/** A file the agent changed. */
-export const isEdit = (tool: string) => /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(tool);
+/** A call that changes files: Claude Code's names, then those of Codex and Muse. */
+export const isEdit = (tool: string) => /^(Edit|Write|MultiEdit|NotebookEdit|apply_patch|write_file|create_file|edit_file|multi_edit|patch_file)$/.test(tool);
 /** A shell command. */
 export const isCommand = (tool: string) => /^(Bash|bash|shell|exec_command|local_shell)$/.test(tool);

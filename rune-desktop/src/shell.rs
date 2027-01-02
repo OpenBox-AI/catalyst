@@ -1064,11 +1064,16 @@ pub fn view(s: &Desktop, size: (f32, f32), dark: bool) -> El {
             }
             _ => "Catalyst couldn’t load this page.",
         };
-        col()
+        let error = col()
             .center()
             .gap(12.)
             .child(label(message, 14., 500., p.foreground).wrap())
-            .child(button(&k, "Try again", Desktop::refresh))
+            .child(button(&k, "Try again", crate::history::try_again));
+        if current == Section::Decisions {
+            crate::history::failed(s, p, &k, width, error)
+        } else {
+            error
+        }
     } else if s.loading
         && current != Section::Workspace
         && !crate::data::shows(current, &s.filters, &s.docs)

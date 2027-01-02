@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -198,16 +197,6 @@ const ManagedHookArg = "--managed"
 // file.
 func managedHookCommand(engine, event string) string {
 	return localHookCommand(engine, "hook claude-code "+ManagedHookArg+" "+event)
-}
-
-// writeFileAtomic claude Code then cannot parse the settings for that project
-// at all: every hook in the file stops applying, which is a governance failure
-// that reports itself as nothing. The same reasoning is why the commit goes
-// through hookflow's writer: this copy renamed without an fsync, so after a
-// crash the settings file could come back zero-length -- unparseable, which is
-// the failure above by another route.
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	return hookflow.AtomicWriteFile(path, data, perm)
 }
 
 // LocalHookAudit is the read-only view of one settings file's OpenBox hook

@@ -184,13 +184,24 @@ func (s *protectionRecord) restore(home string) error {
 	if err != nil {
 		return err
 	}
-	return setuptransaction.RestoreWithMerge(dir, func(path string, before, after, current []byte) ([]byte, bool, bool) {
-		if path == s.CodexConfigPath {
-			return providers.MergePausedCodexOtel(before, after, current)
+	return restoreSettings(dir, s.Surfaces)
+}
+
+// restoreSettings undoes the changes recorded in dir, for Resume and for a
+// setup that failed. Settings the user edited since are kept.
+func restoreSettings(dir string, surfaces []protectionHookSurface) error {
+	return setuptransaction.RestoreWithMerge(dir, func(path string, before, after, current []byte) ([]byte, []setuptransaction.Conflict, bool) {
+		if filepath.Ext(path) == ".toml" {
+			out, conflict, removable, ok := providers.MergeCodexOtel(before, after, current)
+			if !conflict {
+				return out, nil, ok
+			}
+			return out, []setuptransaction.Conflict{{Name: "otel", Removable: removable}}, ok
 		}
-		for _, surface := range s.Surfaces {
-			if path == surface.Path {
-				return setuptransaction.MergeSettings(path, before, after, current, func(group any) bool {
+		for _, surface := range surfaces {
+			// The journal can name the real file behind the user's link.
+			if real, err := setuptransaction.UserFile(surface.Path); path == surface.Path || (err == nil && path == real) {
+				return setuptransaction.MergeSettings(before, after, current, func(group any) bool {
 					raw, err := json.Marshal(group)
 					return err == nil && !slices.ContainsFunc(providers.HookMarkers(surface.Provider), func(marker string) bool {
 						return strings.Contains(string(raw), marker)
@@ -198,8 +209,78 @@ func (s *protectionRecord) restore(home string) error {
 				})
 			}
 		}
-		return setuptransaction.MergeSettings(path, before, after, current, nil)
+		return setuptransaction.MergeSettings(before, after, current, nil)
 	})
+}
+
+// resumeAdvice says, for each file Resume left alone, what is in the way and
+// what to do. It names settings and never shows their values.
+func resumeAdvice(err error) string {
+	var files []*setuptransaction.RecoveryError
+	var collect func(error)
+	collect = func(err error) {
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, e := range joined.Unwrap() {
+				collect(e)
+			}
+			return
+		}
+		var file *setuptransaction.RecoveryError
+		if !errors.As(err, &file) {
+			return
+		}
+		i := slices.IndexFunc(files, func(f *setuptransaction.RecoveryError) bool { return f.Path == file.Path })
+		if i < 0 {
+			files = append(files, file)
+			return
+		}
+		// Pause changes one file in several steps, each of which can report it.
+		for _, c := range file.Changed {
+			if !slices.ContainsFunc(files[i].Changed, func(seen setuptransaction.Conflict) bool { return seen.Name == c.Name }) {
+				files[i].Changed = append(files[i].Changed, c)
+			}
+		}
+	}
+	collect(err)
+	if len(files) == 0 {
+		return "Catalyst couldn't put your settings back. Try resuming again."
+	}
+	slices.SortFunc(files, func(a, b *setuptransaction.RecoveryError) int { return strings.Compare(a.Path, b.Path) })
+	var out []string
+	for _, f := range files {
+		path := setuptransaction.DisplayPath(f.Path)
+		switch f.Reason {
+		case setuptransaction.Edited:
+			out = append(out, editedAdvice(path, f.Changed))
+		case setuptransaction.Unreadable:
+			out = append(out, "Catalyst can't read "+path+". Fix the file, then resume again.")
+		case setuptransaction.Moved:
+			out = append(out, path+" no longer leads to the same file. Put the file or link back, then resume again.")
+		default:
+			out = append(out, "Catalyst can't change "+path+". Check the file's permissions, then resume again.")
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+func editedAdvice(path string, changed []setuptransaction.Conflict) string {
+	names := make([]string, len(changed))
+	removable := true
+	for i, c := range changed {
+		names[i], removable = c.Name, removable && c.Removable
+	}
+	slices.Sort(names)
+	value, them := "value", "it"
+	list := strings.Join(names, ", ")
+	if n := len(names); n > 1 {
+		value, them = "values", "them"
+		list = strings.Join(names[:n-1], ", ") + " and " + names[n-1]
+	}
+	advice := "Change " + them + " back"
+	if removable {
+		advice = "Remove " + them + ", or change " + them + " back"
+	}
+	return list + " in " + path + " changed during Pause, so Catalyst kept your " + value + ". " + advice + ", then resume again."
 }
 
 func (a *app) detachProtectionFiles(userHome, openboxHome string, s *protectionRecord) error {

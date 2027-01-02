@@ -201,6 +201,29 @@ describe("Overview", () => {
     expect(props.onOpenSettings).toHaveBeenCalledWith("general");
   });
 
+  it.each(["resuming", "recovery_required"] as const)("says why Resume didn't finish (%s), with a retry, and never that Catalyst is updating", async (phase) => {
+    const tools = [{ provider: "codex", installed: true, selected: true, governed: true, hooks_state: "managed" }];
+    const reason = "Catalyst can't read ~/.claude/settings.json. Fix the file, then resume again.";
+    const stopped = { phase, eligible: true, busy: false, message: reason, reason: "" };
+    const change = vi.fn(async () => stopped);
+    const platform: Partial<Platform> = { protectionLifecycle: { status: async () => stopped, subscribe: async () => () => undefined, change } };
+    show(fakeCli({ ...routes, status: { lines: [doc({ ...STATUS, tools, protection_lifecycle: phase })] } }), platform);
+    // The host gives recovery_required also when it can't read the state, so it isn't a failed Resume yet.
+    await screen.findByText(reason);
+    const callout = screen.getByRole("region", { name: phase === "resuming" ? "Catalyst couldn’t resume" : "Catalyst needs your attention" });
+    expect(document.body.textContent).not.toContain("is updating");
+    expect(screen.queryByText("Catalyst needs attention")).toBeNull();
+    fireEvent.click(within(callout).getByRole("button", { name: "Try resuming again" }));
+    expect(change).toHaveBeenCalledWith("resume");
+    expect((await screen.findByRole("region", { name: "Catalyst couldn’t resume" })).textContent).toContain(reason);
+  });
+
+  it("says when the app couldn't confirm protection, though the status document has no pause", async () => {
+    const unread = { phase: "recovery_required" as const, eligible: false, busy: false, message: "Catalyst could not verify the operation.", reason: "" };
+    show(fakeCli(routes), { protectionLifecycle: { status: async () => unread, subscribe: async () => () => undefined, change: vi.fn() } });
+    expect((await screen.findByRole("region", { name: "Catalyst needs your attention" })).textContent).toContain(unread.message);
+  });
+
   it("offers Run Security Check when none has run", async () => {
     const props = show();
     await screen.findByText("Goal 0");

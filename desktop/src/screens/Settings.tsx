@@ -55,7 +55,7 @@ const PRESET_TEXT: Record<string, string> = {
 };
 /** General's Built-in checks line while the preset is not known yet. */
 const BUILT_IN_CHECKS = "Catalyst warns about risky actions and about private data leaving your device. Agents can’t change protected files.";
-/** The one check Personal mode can block with: the four clear harms. */
+/** The one check Personal mode can block with: the clear harms. */
 const CLEAR_HARM = "safety.checks.clear_harm";
 /** A preset's sentence; Personal mode blocks clear harms only, so Lockdown warns on the rest there. */
 function presetSentence(preset: string, personalOnly: boolean): string | null {
@@ -119,7 +119,7 @@ const SENT: [string, string][] = [
 ];
 const SENT_ABOUT: Record<"org" | "personal", Record<string, string>> = {
   org: {
-    content_capture: "On: your prompts, the agent’s replies and the commands it runs are sent to your organization’s OpenBox dashboard and kept on this {device}. Passwords and keys are hidden first, though Catalyst may miss some. Off: only which files were touched, and when, is kept.",
+    content_capture: "On: your prompts, the agent’s replies and the commands it runs are sent to your organization’s OpenBox dashboard and kept on this {device}. Passwords and keys are hidden first, though Catalyst may miss some. A command your organization’s rules check is sent as written unless Catalyst finds a secret in it. Off: only which files were touched, and when, is kept, so your organization’s rules can’t check what a command or file says. Ask your administrator first.",
     telemetry: "How much {tool} uses its AI model, so Costs can show what you spend. Off: Costs won’t include {tool}.",
     finops: "How much each reply cost and which model wrote it is sent to your organization’s OpenBox dashboard. Off: it’s still kept on this {device} for Costs.",
   },

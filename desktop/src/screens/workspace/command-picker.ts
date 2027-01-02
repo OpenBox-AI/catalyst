@@ -1,3 +1,4 @@
+import { mentions } from "./attachments";
 import type { WorkspaceAttachment, WorkspaceCommand, WorkspaceProvider, WorkspaceReply } from "../../platform/workspace";
 
 export type Catalog = Extract<WorkspaceReply, { kind: "catalog" }>;
@@ -5,7 +6,8 @@ export interface Draft {
   text: string;
   attachments?: WorkspaceAttachment[];
   preparing?: boolean;
-  literalReferences?: boolean;
+  /** The @ mentions to send as written: the developer chose it, or they name no project file. */
+  asText?: string[];
   selection?: { entry: string; revision: string; start: number; end: number };
 }
 
@@ -52,7 +54,10 @@ export function insert(text: string, token: Token, command: WorkspaceCommand, re
 }
 
 export function edit(draft: Draft, text: string): Draft {
-  const { selection, text: previous, literalReferences: _literal, ...rest } = draft;
+  const { selection, text: previous, asText, ...rest } = draft;
+  // A choice holds as long as the same mention stays in the message.
+  const kept = asText?.filter(raw => mentions(text).some(m => m.raw === raw));
+  if (kept?.length) Object.assign(rest, { asText: kept });
   if (!selection) return { ...rest, text };
   const { start, end } = selection;
   if (text.startsWith(previous.slice(0, end))) return { ...rest, text, selection };

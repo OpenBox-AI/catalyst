@@ -1230,3 +1230,39 @@ func TestQuerySizedPagesHoldTheSameLines(t *testing.T) {
 		}
 	}
 }
+
+// The list names every file of a patch, also those after its preview ends.
+func TestListNamesEveryPatchedFile(t *testing.T) {
+	b, _ := NewBuilder(testScope, Options{BodyLimit: 512, ListOnly: true})
+	patch := "*** Begin Patch\n*** Add File: src/a.ts\n" + strings.Repeat("+line\n", 400) +
+		"*** Update File: src/b.ts\n*** Move to: src/new.ts\n@@\n-*** Delete File: fake.ts\n+x\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** Delete File: src/c.ts\n*** End Patch"
+	add := func(id, tool string) {
+		input, err := json.Marshal(map[string]string{"command": patch})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := toolRecord("codex", id, id, "result_received")
+		r.Activity.Tool = tool
+		f := trace.CaptureField(string(input), true, true)
+		r.Activity.Content = map[string]trace.ContentAvailability{"input": f.Availability()}
+		r.Detail = map[string]any{"content": map[string]trace.ContentField{"input": f}}
+		if err := b.Add(id, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("1", "apply_patch")
+	add("2", "Bash")
+	acts, err := b.Build(context.Background())
+	if err != nil || len(acts) != 2 {
+		t.Fatalf("%d activities, %v", len(acts), err)
+	}
+	for _, a := range acts {
+		var want []string
+		if a.Item.Tool == "apply_patch" {
+			want = []string{"src/a.ts", "src/new.ts", "src/c.ts"}
+		}
+		if !slices.Equal(a.Item.ChangedFiles, want) {
+			t.Errorf("%s changed %q, want %q", a.Item.Tool, a.Item.ChangedFiles, want)
+		}
+	}
+}

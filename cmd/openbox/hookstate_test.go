@@ -90,6 +90,13 @@ func TestToolHookStateIsWhereTheHooksAre(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeManagedForTest(t, musePath, []byte(`{"schema_version":1,"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"\"`+engine+`\" hook muse PreToolUse","timeout":30}]}]}}`))
+		// Not every hook is there, so the next install has to finish it.
+		if state, _, detail := toolHookState("muse"); state != hookStateNeedsMigration || detail == "" {
+			t.Fatalf("incomplete muse on macOS: state = %s (%s)", state, detail)
+		}
+		if err := providers.PointUserHooksAtAdminEngine("muse"); err != nil {
+			t.Fatal(err)
+		}
 		if state, _, detail := toolHookState("muse"); state != hookStateUserLevel || detail == "" {
 			t.Fatalf("muse on macOS: state = %s (%s)", state, detail)
 		}

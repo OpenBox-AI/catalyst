@@ -223,8 +223,9 @@ func collectAuthFields(p prompt.Prompter, f authFields) (authFields, error) {
 // nothing else, removing the retired organization key in the same write.
 //
 // Say what that costs, because no comment or document in this repo may imply
-// otherwise: the file is plaintext, 0600 on macOS and Linux and unprotected on
-// Windows, and anything running as the developer -- including the governed
+// otherwise: outside a macOS release install, which encrypts it
+// (credentialseal.go), the file is plaintext, 0600 on macOS and Linux and
+// unprotected on Windows, and anything running as the developer -- including the governed
 // agent itself -- can read it. What bounds it is the backend, which accepts an
 // openbox-cli token only for listing the person's agents and enrolling
 // developer agents as them; and revocation, on the next `auth` and on
@@ -256,12 +257,14 @@ func (a *app) saveLogin(envPath string, previous, current devconfig.Deployment, 
 		traceAuthStep("login_failed", "write_env_file: "+err.Error())
 		return a.errorf("save the login: %v", err)
 	}
-	fmt.Fprintf(a.stdout, "✓ logged in as %s; saved the login to %s (0600; plaintext; valid only for enrolling developer agents)\n",
+	fmt.Fprintf(a.stdout, "✓ logged in as %s; saved the login to %s (0600; valid only for enrolling developer agents)\n",
 		firstNonEmptyStr(res.Email, "you"), envPath)
 	if existing[devconfig.EnvControlToken] != "" {
 		fmt.Fprintf(a.stdout, "- removed the organization key from %s; it is no longer used\n", envPath)
 	}
 	traceAuthStep("login_saved", "")
+	release()
+	a.sealCredentialsNow()
 
 	if old := existing[devconfig.EnvLoginRefreshToken]; old != "" && old != res.RefreshToken && previous.Backend != "" && previous.CheckLogin(existing) == nil {
 		a.revokeReplacedLogin(previous.Backend, old, res.RefreshToken)

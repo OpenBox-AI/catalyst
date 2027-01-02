@@ -1388,7 +1388,7 @@ func runCorpusCase(t *testing.T, corpus catalystCorpus, judge *corpusJudge, acti
 			if on {
 				res.RouteOn, res.ConfirmOn = route, asked
 				corpusCheckOnRoute(t, tc, route, out)
-				if (tc.Carrier == "cel" || tc.RouteOn == "none" || tc.RouteOn == "chat_question") && route != tc.RouteOn {
+				if (tc.Carrier == "cel" || tc.RouteOn == "none" || tc.RouteOn == "chat_question" || tc.RouteOn == "chat_confirm") && route != tc.RouteOn {
 					t.Errorf("%s: autonomous judging ON routed the hold to %s, want %s", tc.ID, route, tc.RouteOn)
 				}
 			} else {
@@ -1444,13 +1444,16 @@ func runCorpusCase(t *testing.T, corpus catalystCorpus, judge *corpusJudge, acti
 }
 
 // corpusCheckOnRoute holds every response with autonomous judging ON to its
-// contract: only a chat rule's critical action asks the developer; a hard block names what to do instead
+// contract: only a chat rule's critical action and a secret sent out ask the developer; a hard block names what to do instead
 // and offers no approval; an agent review tells an agent without a shell
 // tool to revise.
 func corpusCheckOnRoute(t *testing.T, tc catalystCorpusCase, route, out string) {
 	t.Helper()
 	id := tc.ID
 	if route == "chat_question" && tc.RouteOn == route && strings.Contains(out, "Only the developer can allow this") {
+		return
+	}
+	if route == "chat_confirm" && tc.RouteOn == route && strings.Contains(out, secretStop) {
 		return
 	}
 	switch route {

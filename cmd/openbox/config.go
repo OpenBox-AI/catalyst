@@ -918,6 +918,10 @@ func (a *app) configSet() int {
 			"codex_retrust": req.Provider == string(provider.Codex) && c.key.Applies == "reinit",
 		})
 	}
+	if slices.ContainsFunc(changes, func(c configChange) bool { return c.key.Key == "content_capture" && c.value == false }) &&
+		slices.Contains(cloudToolsWithoutCapture(), req.Provider) {
+		fmt.Fprintln(a.stderr, "openbox config set: warning: "+captureOffWarning)
+	}
 	if err := mw.Result(true, map[string]any{"provider": req.Provider, "changes": results}); err != nil {
 		return a.errorf("%v", err)
 	}

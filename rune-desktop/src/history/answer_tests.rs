@@ -460,3 +460,71 @@ fn back_returns_to_the_decision_a_chat_was_opened_from() {
     rt.update(|s, _| s.go(Section::Workspace));
     rt.update(|s, tx| assert!(!crate::pages::return_to_origin(s, tx)));
 }
+
+/// Answered with three pages, where the read of page 2 has just failed.
+fn later_page(agent: Option<&str>, error: &str) -> Page {
+    let mut rt = page(question("codex"));
+    rt.update(|s, _| {
+        s.filters.resolved = true;
+        s.filters.provider = agent.map(str::to_owned);
+        let doc = s.docs.get_mut("attention").unwrap();
+        doc["history_snapshot"] = json!("TOKEN1");
+        doc["page"] = json!({"number":1,"pages":3,"total":60,"as_of":"2026-12-07T09:00:00Z"});
+        assert!(set_page(s, 2, false, "2026-12-07T09:00:00Z"));
+        s.refresh();
+        assert_eq!(s.filters.history_snapshot.as_deref(), Some("TOKEN1"));
+        let generation = s.generation;
+        s.accept(generation, Err(error.into()));
+    });
+    settled(&mut rt);
+    rt
+}
+fn asks(s: &Desktop) -> String {
+    queries(Section::Decisions, &s.filters)[0].args.join(" ")
+}
+
+#[test]
+fn an_expired_page_of_answers_starts_over_by_itself_once() {
+    for agent in [None, Some("claude-code"), Some("codex"), Some("muse")] {
+        for error in ["snapshot_expired", "invalid_snapshot"] {
+            let mut rt = later_page(agent, error);
+            assert!(rt.state.loading && rt.state.error.is_none());
+            assert_eq!(rt.state.filters.page, 1);
+            assert_eq!(rt.state.filters.provider.as_deref(), agent);
+            assert!(!asks(&rt.state).contains("TOKEN1"));
+            rt.update(|s, _| {
+                let generation = s.generation;
+                let docs = [("attention", queue(vec![question("codex")]))];
+                s.accept(generation, Ok(crate::data::Documents::from(docs)));
+            });
+            settled(&mut rt);
+            assert!(shows(&rt, "This list was updated"));
+
+            let mut rt = later_page(agent, error);
+            rt.update(|s, _| {
+                let generation = s.generation;
+                s.accept(generation, Err(error.into()));
+                assert_eq!(s.generation, generation, "no second try");
+            });
+            settled(&mut rt);
+            assert!(shows(&rt, "couldn’t load this page"));
+        }
+    }
+}
+
+#[test]
+fn a_failed_page_of_answers_keeps_its_tabs_and_tries_the_first_page() {
+    let mut rt = later_page(None, "cli_failed");
+    assert!(shows(&rt, "couldn’t load this page"));
+    assert_eq!(rt.state.filters.page, 2);
+    let tabs = |rt: &Page| {
+        let all = rt.elements();
+        all.iter()
+            .filter(|e| e.role == "tab" && e.focusable && !e.inert)
+            .count()
+    };
+    assert_eq!(tabs(&rt), 2, "Waiting and Answered");
+    press(&mut rt, "Try again");
+    assert_eq!(rt.state.filters.page, 1);
+    assert!(rt.state.loading && !asks(&rt.state).contains("TOKEN1"));
+}

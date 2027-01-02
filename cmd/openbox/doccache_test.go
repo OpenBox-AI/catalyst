@@ -325,16 +325,16 @@ func TestDocCacheRebuildsOnlyWhatChanged(t *testing.T) {
 		t.Fatalf("nothing changed, yet: %+v", st)
 	}
 
-	// New evidence in the newest session: its timeline and the session
-	// lists move; the other session's timeline is proven current without a
-	// rebuild; FinOps did not change.
+	// New evidence in the newest session: its timeline moves; the other
+	// session's timeline is proven current without a rebuild, and so are the
+	// session lists, where only a time moved; FinOps did not change.
 	newest := "timeline\x00--session-ref\x00" + w.refs[0] + "\x00--from-end"
 	older := "timeline\x00--session-ref\x00" + w.refs[1] + "\x00--from-end"
 	before := storedDoc(t, w.home, docKindTimelineList, older)
 	w.activity(t, w.refs[0], "call-2", w.now)
 	w.now = w.now.Add(time.Second)
 	st := w.refresh(t)
-	if st.Built != 7 || st.Updated != 1 || st.Kept != 1 {
+	if st.Built != 1 || st.Updated != 7 || st.Kept != 1 {
 		t.Fatalf("after new evidence: %+v", st)
 	}
 	after := storedDoc(t, w.home, docKindTimelineList, older)
@@ -362,6 +362,70 @@ func TestDocCacheRebuildsOnlyWhatChanged(t *testing.T) {
 	w.now = w.now.Add(time.Minute)
 	if st := w.refresh(t); st.Built != 6 || st.Kept != 3 {
 		t.Fatalf("a minute later: %+v", st)
+	}
+}
+
+// A working agent moves its session's time with every action. The lists are
+// written for that at most once in sessionListLag, and at once for anything
+// else they say.
+func TestSessionListsAreNotRewrittenForEveryAction(t *testing.T) {
+	w := newDocCacheWorld(t, time.Now().Truncate(time.Minute).Add(10*time.Second))
+	w.refresh(t)
+	key := docKey(allActivityArgs...)
+	first := storedDoc(t, w.home, docKindSessionList, key)
+	writes, last := 0, first.BuiltAt
+	for i := range 15 { // thirty seconds of passes
+		w.now = w.now.Add(2 * time.Second)
+		w.activity(t, w.refs[0], fmt.Sprintf("call-%d", i+2), w.now)
+		w.refresh(t)
+		doc := storedDoc(t, w.home, docKindSessionList, key)
+		if !doc.CheckedAt.Equal(w.now) {
+			t.Fatalf("pass %d did not serve the list", i)
+		}
+		if age := w.now.Sub(doc.BuiltAt); age >= sessionListLag {
+			t.Fatalf("pass %d serves a list from %s ago", i, age)
+		}
+		if !doc.BuiltAt.Equal(last) {
+			writes, last = writes+1, doc.BuiltAt
+		}
+	}
+	if writes != 3 {
+		t.Errorf("the list was written %d times in 30 seconds", writes)
+	}
+
+	stored := map[string]readindex.StoredDoc{key: storedDoc(t, w.home, docKindSessionList, key)}
+	db, err := readindex.Open(w.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	plan := func(change func(*sessionListEntry)) readindex.DocPlan {
+		r := &docCacheRun{db: db, home: w.home, now: w.now, a: &app{getenv: os.Getenv, stdout: io.Discard, stderr: io.Discard}}
+		entries, err := r.sessionEntries("all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(&entries[0])
+		was := stored[key]
+		was.Inputs = strings.Replace(was.Inputs, `"history":"`, `"history":"older`, 1)
+		plans, err := r.planSessionLists(map[string]readindex.StoredDoc{key: was})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plans[len(plans)-1]
+	}
+	if !plan(func(e *sessionListEntry) { e.UpdatedAt = w.now }).Verify() {
+		t.Error("a newer time alone wrote the list")
+	}
+	for name, change := range map[string]func(*sessionListEntry){
+		"question": func(e *sessionListEntry) { e.PendingQuestion = !e.PendingQuestion },
+		"block":    func(e *sessionListEntry) { e.RecentBlocks++ },
+		"goal":     func(e *sessionListEntry) { e.Goal.Text += " and more" },
+		"session":  func(e *sessionListEntry) { e.SessionRef += "x" },
+	} {
+		if plan(change).Verify() {
+			t.Errorf("a changed %s waited", name)
+		}
 	}
 }
 
@@ -621,6 +685,9 @@ func TestTimelineDocumentOverBudgetWaitsForAShrinkingChange(t *testing.T) {
 // A pass can overlap an ingest after it has planned and built documents. The
 // direct reader must fall back until another pass checks the newer evidence.
 func TestDocCacheMixedPassOvertakenByIngest(t *testing.T) {
+	lag := sessionListLag
+	sessionListLag = 0
+	t.Cleanup(func() { sessionListLag = lag })
 	w := newDocCacheWorld(t, time.Now().UTC().Truncate(time.Second))
 	w.refresh(t)
 	path := readindex.Path(w.home)
@@ -658,7 +725,7 @@ func TestDocCacheMixedPassOvertakenByIngest(t *testing.T) {
 		// Keep list 0, rebuild list 1, fail list 2, exhaust the read
 		// budget for list 3 and remove the others.
 		for i := 1; i <= 3; i++ {
-			plans[i].Inputs = "new"
+			plans[i].Inputs, plans[i].Verify = "new", nil
 		}
 		plans[2].Build = func() ([]byte, error) { return nil, errors.New("fixture build failed") }
 		plans[3].Build = func() ([]byte, error) { return nil, &timeline.Error{Code: "query_budget_exceeded"} }

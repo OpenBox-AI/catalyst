@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useAttachments, type ReadContext } from "./useAttachments";
-import { hasReference } from "./attachments";
+import type { CheckFiles } from "./attachments";
 import { Icon } from "../../ui/icons";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -21,6 +21,8 @@ interface Props {
   onReload?: () => void;
   disabled?: boolean;
   readContext?: ReadContext;
+  /** Tells which @ words name a project file. Must stay the same function between renders. */
+  checkFiles?: CheckFiles;
   initial?: boolean;
   autoFocus?: boolean;
   /** The message box's accessible name and placeholder, when the caller words them itself. */
@@ -42,7 +44,7 @@ function origin(source: string) {
   }
 }
 
-export default function Composer({ provider, draft, onChange, catalog, onSend, onStop, onQueue, onReload, disabled, initial, autoFocus, readContext, label, placeholder, extra, sendButton, sendDisabled }: Props) {
+export default function Composer({ provider, draft, onChange, catalog, onSend, onStop, onQueue, onReload, disabled, initial, autoFocus, readContext, checkFiles, label, placeholder, extra, sendButton, sendDisabled }: Props) {
   const id = useId();
   const area = useRef<HTMLTextAreaElement>(null);
   const restore = useRef<number | null>(null);
@@ -58,9 +60,9 @@ export default function Composer({ provider, draft, onChange, catalog, onSend, o
   const activeId = selected && id + "-" + options.indexOf(selected);
   const result = submission(draft, current, provider);
   const error = "error" in result ? result.error : undefined;
-  const canSend = !disabled && !sendDisabled && !composing && !error && (initial || ((draft.literalReferences || !hasReference(draft.text)) && (!!draft.text.trim() || !!draft.attachments?.length)));
   const name = toolName(provider);
-  const files = useAttachments(draft, onChange, name, disabled, readContext);
+  const files = useAttachments(draft, onChange, name, disabled, readContext, checkFiles);
+  const canSend = !disabled && !sendDisabled && !composing && !error && !files.undecided && (initial || !!draft.text.trim() || !!draft.attachments?.length);
 
   useLayoutEffect(() => {
     if (restore.current !== null) {

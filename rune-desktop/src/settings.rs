@@ -204,13 +204,25 @@ fn keep_preferences(s: &mut Desktop) -> bool {
 /// Everything is saved. Goes where the developer was headed, or stays and
 /// shows what the CLI now holds.
 fn moved_on(s: &mut Desktop, reread: bool) {
+    // A setting that didn't take effect is said here before anything closes.
+    if !s.settings.held.unconfirmed.is_empty() && (s.nav.pending().is_some() || s.close_held) {
+        held::stay(s);
+        return s.reload();
+    }
     let pending = s
         .settings
         .pending
         .take()
         .filter(|_| s.nav.pending().is_none() && !s.close_held);
     if let Some(tab) = pending {
-        activate(s, &tab)
+        let off = std::mem::take(&mut s.settings.held.unconfirmed);
+        let before = s.generation;
+        activate(s, &tab);
+        s.settings.held.unconfirmed = off;
+        // An agent's own tab reads the page already.
+        if reread && s.generation == before {
+            s.reload()
+        }
     } else if s.nav.pending().is_some() || !reread {
         if !reread {
             s.settings.discard();

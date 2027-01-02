@@ -305,6 +305,23 @@ describe("session timeline", () => {
     expect(within(detail).queryByText("Allowed and succeeded")).toBeNull();
   });
 
+  it("does not credit you with a chat reply that nobody confirmed", async () => {
+    const released = action(32, at(16), "Bash", '{"command":"printf unconfirmed"}', "allowed", {
+      governance: [governance("deny", { source: "catalyst" })], execution: "prevented",
+      hold_outcome: { source: "catalyst", final_decision: "allow", decision: { actor: "developer", outcome: "developer_allow_once", confirmation: "unverified_chat" }, retry_execution: "succeeded" },
+    });
+    const cli = fakeCli({
+      [newest]: reply(listDoc([turn([released])], [released])),
+      [detailKey(released)]: reply(activityDoc(released)),
+    });
+    show(cli, "codex");
+    fireEvent.click(await rowOf(/printf unconfirmed.*Retry allowed · Chat reply/));
+    const detail = await screen.findByRole("dialog");
+    expect((await within(detail).findAllByText("A chat reply allowed one retry")).length).toBeGreaterThan(0);
+    expect(within(detail).getAllByText(/Not confirmed. Catalyst can’t tell who typed the reply/).length).toBeGreaterThan(0);
+    expect(within(detail).queryByText("You allowed one retry in the chat")).toBeNull();
+  });
+
   it("shows a hold the developer allowed once in chat, marking a protection bypass", async () => {
     const released = action(30, at(12), "Bash", '{"command":"printf released"}', "allowed", {
       governance: [governance("deny", { source: "catalyst" })], execution: "prevented",

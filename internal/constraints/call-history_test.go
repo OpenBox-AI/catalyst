@@ -15,7 +15,7 @@ func command(target string) []PastCall {
 func TestCallIsHistoryOnlyAfterItRan(t *testing.T) {
 	scope := historyScope(t, "calls-join")
 	s := historyUpdate(t, scope, func(s *State) {
-		FinishCall(s, "before-any-rule", false)
+		FinishCall(s, "before-any-rule", false, false)
 		ProposeCall(s, "ran", command("go test"))
 		ProposeCall(s, "refused", command("npm test"))
 	})
@@ -23,9 +23,9 @@ func TestCallIsHistoryOnlyAfterItRan(t *testing.T) {
 		t.Fatalf("calls before a result: %+v", s.Calls)
 	}
 	s = historyUpdate(t, scope, func(s *State) {
-		FinishCall(s, "refused", true)
-		FinishCall(s, "ran", false)
-		FinishCall(s, "ran", false) // The same result, reported twice.
+		FinishCall(s, "refused", true, false)
+		FinishCall(s, "ran", false, false)
+		FinishCall(s, "ran", false, false) // The same result, reported twice.
 	})
 	if got := s.Calls.Finished(); len(got) != 1 || got[0].Target != "go test" || len(s.Calls.Unfinished("")) != 0 || s.Calls.Lost {
 		t.Fatalf("calls after their results: %+v", s.Calls)
@@ -36,10 +36,10 @@ func TestCallIsHistoryOnlyAfterItRan(t *testing.T) {
 func TestLostCallsAreMarked(t *testing.T) {
 	ran := func(s *State, id, target string) {
 		ProposeCall(s, id, command(target))
-		FinishCall(s, id, false)
+		FinishCall(s, id, false, false)
 	}
 	for name, change := range map[string]func(*State, func(time.Duration)){
-		"never proposed": func(s *State, _ func(time.Duration)) { FinishCall(s, "other", false) },
+		"never proposed": func(s *State, _ func(time.Duration)) { FinishCall(s, "other", false, false) },
 		"no identifier":  func(s *State, _ func(time.Duration)) { ProposeCall(s, "", command("ls")) },
 		"too many": func(s *State, _ func(time.Duration)) {
 			for i := range MaxPastCalls {
@@ -84,7 +84,7 @@ func TestLostCallsAreMarked(t *testing.T) {
 
 func TestSessionWithoutAHistoryRuleKeepsNoCalls(t *testing.T) {
 	s := &State{}
-	FinishCall(s, "call", false)
+	FinishCall(s, "call", false, false)
 	s.clearActions()
 	if raw, _ := json.Marshal(s); strings.Contains(string(raw), `"calls"`) {
 		t.Fatalf("state: %s", raw)

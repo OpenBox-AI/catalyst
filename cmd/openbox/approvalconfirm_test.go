@@ -36,6 +36,7 @@ func confirmSeams(t *testing.T, answer *error) (started, shown *[]string) {
 		*shown = append(*shown, summary)
 		return *answer
 	}
+	t.Cleanup(hookflow.SetSessionProbeForTest(map[string]string{"CLAUDE_CODE_SESSION_ATTENDED": "1"}, "sh", "claude", "zsh", "login"))
 	t.Cleanup(func() {
 		hookflow.StartConfirmation, hookflow.ConfirmPromptName, replyPrompt, hookflow.OutOfBandConfirmCapable = prevStart, prevName, prevPrompt, prevCapable
 	})

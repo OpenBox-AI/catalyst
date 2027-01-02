@@ -20,7 +20,7 @@ const legacyUnitsSchema = `CREATE TABLE IF NOT EXISTS units (id TEXT PRIMARY KEY
 
 func openStoreDB(t *testing.T, s *Store) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+s.storePath+"?_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", storeURI(t, s.storePath)+"_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestStoreSharedWithAnotherWriter(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(s.storePath), 0700); err != nil {
 		t.Fatal(err)
 	}
-	other, err := sql.Open("sqlite", "file:"+s.storePath+"?_pragma=busy_timeout(5000)&_pragma=auto_vacuum(INCREMENTAL)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
+	other, err := sql.Open("sqlite", storeURI(t, s.storePath)+"_pragma=busy_timeout(5000)&_pragma=auto_vacuum(INCREMENTAL)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		t.Fatal(err)
 	}

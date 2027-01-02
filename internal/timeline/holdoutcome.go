@@ -333,6 +333,7 @@ func (h holdEvidence) applyOutcome(activity *Activity, rows []*compactEvidence, 
 	if DeveloperChatAnswer(reply.record.Outcome) {
 		out.Decision.Actor = "developer"
 		out.Decision.ProtectionBypass = reply.protectionBypass
+		out.Decision.Confirmation = reply.confirmation
 	}
 	for _, entry := range reply.content {
 		if entry.name == "reason" {

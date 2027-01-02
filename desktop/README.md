@@ -179,7 +179,9 @@ In a qualified native session you can also do the following.
   frames stay out of the message. The composer accepts up to eight items
   within an 88 KiB encoded attachment budget. Use a smaller crop if needed.
 - Type `@src/main.rs:2-8` to preview lines from the trusted project. Confirm
-  the selection before sending. A changed selection needs a fresh preview.
+  the selection before sending, or choose **Keep @ mentions as text**. A changed
+  selection needs a fresh preview. Words that name no project file, such as
+  `@types/node`, are sent as you wrote them.
 - Queue a follow-up during a turn. Editing pauses the queue. Check pending
   decisions, interruptions and connection errors before resuming it.
   Ask and Plan stay unavailable without verified provider tool restrictions.

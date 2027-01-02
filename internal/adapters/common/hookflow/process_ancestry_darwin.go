@@ -2,7 +2,6 @@ package hookflow
 
 import (
 	"bytes"
-	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
@@ -34,14 +33,4 @@ func readExecutable(pid int) string {
 		path = path[:i]
 	}
 	return string(path)
-}
-
-// osExecutableImage is a path that opens a process's executable: the path it
-// was started from when that is absolute, "" otherwise (a relative path is
-// relative to a working folder the hook cannot read).
-var osExecutableImage = func(pid int) string {
-	if exe := readExecutable(pid); filepath.IsAbs(exe) {
-		return exe
-	}
-	return ""
 }

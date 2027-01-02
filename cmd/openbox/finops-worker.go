@@ -400,25 +400,44 @@ func finopsCollectionKey(ctx context.Context, req finops.CollectionRequest) (str
 	return finops.DispatchKey("", req.Provider, project, req.SessionID), nil
 }
 
+// finopsFolderWait is how long one folder's failed event holds back the others
+// of its chat.
+const finopsFolderWait = 10 * time.Minute
+
 func processFinopsCollections(ctx context.Context, store *finops.Store, epoch uint64, requests []finops.CollectionRequest, process func(context.Context, finops.CollectionRequest) error) (map[string]bool, error) {
 	blocked := map[string]bool{}
+	// A chat's folders share one position in its file, so one folder's event
+	// that has to wait holds back the others: each call is counted for the
+	// folder it was made in. Not for long, and not for a folder that is gone.
+	waiting := map[string]bool{}
+	wait := func(req finops.CollectionRequest) {
+		if req.Kind != "source" || time.Since(req.ObservedAt) >= finopsFolderWait {
+			return
+		}
+		if _, err := os.Stat(req.Checkout); err == nil {
+			waiting[req.Provider+"\x00"+req.SessionID] = true
+		}
+	}
 	for _, req := range requests {
 		key, keyErr := finopsCollectionKey(ctx, req)
 		if keyErr != nil {
 			key = finops.DispatchKey("", req.Provider, req.Checkout, req.SessionID)
 		}
 		if blocked[key] {
+			wait(req)
 			continue
 		}
 		if err := ctx.Err(); err != nil {
 			return blocked, err
 		}
-		if keyErr != nil {
+		if keyErr != nil || req.Kind == "source" && waiting[req.Provider+"\x00"+req.SessionID] {
 			blocked[key] = true
+			wait(req)
 			continue
 		}
 		if err := process(ctx, req); err != nil {
 			blocked[key] = true
+			wait(req)
 			continue
 		}
 		if err := store.CompleteCollection(epoch, req.ID); err != nil {

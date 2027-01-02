@@ -9,7 +9,7 @@ import { useProtectAgents } from "./Tools";
 
 /** The sharing settings an agent's tab lists first, as Settings names them. */
 export const SENT: [string, string, string?][] = [
-  ["content_capture", "Send prompts and command text", "Passwords and keys are removed first. When off, only times and file names are sent."],
+  ["content_capture", "Send prompts and command text", "Passwords and keys that Catalyst recognizes are removed first. When off, only times and file names are sent, and your organization’s rules can’t check what a command or file says."],
   ["telemetry", "Send activity to OpenBox"],
   ["finops", "Send token usage"],
 ];

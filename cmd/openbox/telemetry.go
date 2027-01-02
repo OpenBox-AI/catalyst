@@ -142,6 +142,7 @@ func (a *app) runTelemetry(args []string) int {
 	}
 
 	logger := tracedLogger(a.stderr, "", 0)
+	cfg.TLS = certifiedListener(cfg.Addr, logger.Printf)
 
 	// Pre-resolved ONCE at startup, never per record: this daemon serves every
 	// configured tool for its whole life, so there is no BindProvider dance on
@@ -277,6 +278,9 @@ func (a *app) runTelemetry(args []string) int {
 	defer startTraceSweeps(ctx, logger)()
 	go reportDeliveryStatusPeriodically(ctx, statusPersister, dropped)
 	go startTokenWarmers(ctx, logger)
+	if home := a.homeDir(); home != "" {
+		go stopSharedContentWhileRunning(ctx, home, settingsPath, *codexSettings, logger.Printf)
+	}
 
 	if err := rec.StartStandalone(ctx); err != nil {
 		return a.errorf("starting the telemetry receiver: %v", err)

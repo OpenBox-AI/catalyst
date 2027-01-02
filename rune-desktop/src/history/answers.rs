@@ -48,9 +48,7 @@ fn here(s: &Desktop) -> bool {
 /// Shows the first page again, with whatever is waiting now.
 fn reread(s: &mut Desktop) {
     if here(s) {
-        s.filters.page = 1;
-        s.filters.as_of = None;
-        s.filters.history_snapshot = None;
+        first_page(s);
         s.reload();
     }
 }

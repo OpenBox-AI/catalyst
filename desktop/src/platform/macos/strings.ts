@@ -44,6 +44,7 @@ export const macosStrings: PlatformStrings = {
     laterUpdates: "Later updates to these checks install by themselves. Catalyst accepts only newer versions signed by OpenBox.",
     enginePath: "/Library/Application Support/OpenBox/bin/openbox",
     museFound: "Found · set up in your own settings",
+    userHooks: ["muse"],
     cancelledTitle: "The password prompt was closed",
     cancelledBody: "Catalyst needs an administrator’s password once, so agents can’t switch its checks off.",
     notAdmin: "Setting up Catalyst needs an administrator account, and this one isn’t. Ask whoever manages this Mac.",

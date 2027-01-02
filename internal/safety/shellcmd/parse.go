@@ -99,6 +99,12 @@ type Call struct {
 	// Wrappers lists what was stripped, outermost first: "sudo", "env",
 	// "timeout", "xargs", "bash -c", "VAR=" for a leading assignment, …
 	Wrappers []string
+	// Source is the command as the script that runs it spells it, with its
+	// assignments, wrappers and redirects, and without a here-document's body.
+	Source string
+	// launched is the command from each program that runs it on, in the normal
+	// form of Spellings: "sudo -n rm x" of FOO=1 /usr/bin/sudo -n rm x.
+	launched []string
 	// Cwd is the directory the call runs in; empty when a cd to a non-literal
 	// made it unknown.
 	Cwd       string
@@ -113,6 +119,9 @@ type Call struct {
 	Substitutions map[int][]string
 	// Heredoc is the here-document fed to the call, when it is literal.
 	Heredoc string
+	// HeredocTexts are all here-documents of the call, also those that are not
+	// literal: then with a NUL for each expansion.
+	HeredocTexts []string
 	// Homes are the values a prefix assignment (NAME=v cmd) or an env
 	// wrapper (env NAME=v cmd) gives a home variable for this call only.
 	Homes []HomeAssign
@@ -130,6 +139,24 @@ type Call struct {
 	// Repeats reports a call in the body of a loop or a function, which can
 	// run more than once.
 	Repeats bool
+	// Ran reports a call that runs when the command does, as far as its text can
+	// tell: one in a plain sequence (;, a pipe, a group, && after a cd or the
+	// like), with nothing before it that could end the shell.
+	Ran bool
+	// Shows reports an option before the subcommand that has the call run
+	// nothing (npm --help test).
+	Shows bool
+	// Chain are the numbers of the && chains that a call of a plain sequence is in,
+	// the innermost last. A call ran when a later one in that chain runs.
+	Chain []int
+	// Pipes are the sides of the pipes that the call is in: 2n for the left one of
+	// pipe n and 2n+1 for the right one, which run at the same time.
+	Pipes []int
+	// Reorders reports a call that may run after one that follows it in the text: in
+	// a loop, a function or the background.
+	Reorders bool
+	// placeholders are the texts that xargs -I replaces in its words.
+	placeholders []string
 	// Vars are the variables this call is given on its own command line: a
 	// prefix assignment (NAME=v cmd), an env wrapper's NAME=v, and those of a
 	// wrapper that runs it (NAME=v sh -c 'cmd', NAME=v env -S 'cmd').
@@ -262,6 +289,8 @@ type Parsed struct {
 	// Background reports a part that can keep running after the command: a
 	// background job or a coprocess, in nested scripts too.
 	Background bool
+	// Declarations are the commands that are no Call, in order.
+	Declarations []Declaration
 }
 
 // HomeVars are the variables that say where a tool keeps its own files:
@@ -296,6 +325,23 @@ type HomeAssign struct {
 	// At is the index in Parsed.Calls of the first call the value can
 	// reach (a bare assignment or a declaration only).
 	At int
+}
+
+// Declaration is an export, declare, local or readonly command or an assignment
+// on its own, which is no Call, or a shell whose script's commands are the Calls.
+type Declaration struct {
+	// At is the index in Parsed.Calls of the first call after it.
+	At int
+	// Until is the index of the first call that is not in a Shell's script.
+	Until int
+	// Spellings are the ways to write it (Call.Spellings).
+	Spellings []string
+	Ran       bool  // Call.Ran
+	Chain     []int // Call.Chain
+	Pipes     []int // Call.Pipes
+	Reorders  bool  // Call.Reorders
+	// Shell is set for a shell, and the like (bash -lc '...', eval).
+	Shell bool
 }
 
 // onPanic lets tests see a recovered walker panic.
@@ -334,7 +380,7 @@ var pwdRead = regexp.MustCompile(`\$(?:PWD\b|\{PWD\})`)
 // parse reads cmd as Bash; Parse recovers a walker defect.
 func parse(cmd, cwd, home string) Parsed {
 	w := &walker{home: home, tmp: os.Getenv("TMPDIR")}
-	st := &state{cwd: cwd, cwdKnown: cwd != ""}
+	st := &state{cwd: cwd, cwdKnown: cwd != "", plain: true}
 	names := shellQuoting.Replace(cmd)
 	w.loaderNamed = interpreterVar.MatchString(names)
 	if filepath.IsAbs(cwd) && !strings.Contains(pwdRead.ReplaceAllLiteralString(names, ""), "PWD") {
@@ -351,7 +397,9 @@ type state struct {
 	cwdKnown bool
 	wrappers []string
 	depth    int
-	locals   map[string]string
+	// src is the script being walked, which the syntax tree's offsets are in.
+	src    string
+	locals map[string]string
 	// A command with unknown shell-wide effects may change variable
 	// attributes or install hooks. Later assignments are then uncertain too.
 	localsOpaque bool
@@ -366,6 +414,15 @@ type state struct {
 	captured bool
 	// repeats is set while the walk is inside a loop or a function (Call.Repeats).
 	repeats bool
+	// plain is set while the walk is in a plain sequence (Call.Ran), and guarded
+	// after an && whose left side may fail. chain is Call.Chain.
+	plain, guarded bool
+	chain          []int
+	pipes          []int // Call.Pipes
+	// background is set for what the shell does not wait for.
+	background bool
+	// inChain is set for the left side of an && that is in a chain already.
+	inChain bool
 	// vars are the variables a wrapper that runs the script being walked
 	// gave it (NAME=v sh -c '...'): every call of the script has them.
 	vars []VarAssign
@@ -399,6 +456,11 @@ func (s *state) with(wrappers ...string) *state {
 }
 
 type walker struct {
+	// mutating and succeeding keep the answers of mutates and succeeds.
+	mutating, succeeding map[*syntax.Stmt]bool
+	// aborting are the statements with a ${X:?}, which ends the shell when X is not
+	// set. mutates finds them.
+	aborting   map[*syntax.Stmt]bool
 	background bool
 	home       string
 	// tmp is the environment's TMPDIR ("" when unset): what $TMPDIR in a
@@ -422,6 +484,12 @@ type walker struct {
 	// loaderNamed is set when the text names a variable that may change what
 	// an interpreter loads.
 	loaderNamed bool
+	// declarations: see Parsed.Declarations.
+	declarations []Declaration
+	// unsure is set by what may keep the rest of the command from running.
+	unsure bool
+	// chains and pipes count the numbers given out for Call.Chain and Call.Pipes.
+	chains, pipes int
 	// nested is set by any construct that makes the command not Flat.
 	nested  bool
 	visited map[*syntax.CallExpr]bool
@@ -434,7 +502,7 @@ func (w *walker) fail(reason string) {
 }
 
 func (w *walker) result() Parsed {
-	out := Parsed{Unavailable: w.failed, Reason: w.reason, Assigned: w.assigned, Homes: w.homes, Vars: w.vars, HomeEdits: w.homeEdits, UnreadAssign: w.unreadAssign, Flat: !w.failed && !w.nested, Background: w.background}
+	out := Parsed{Unavailable: w.failed, Reason: w.reason, Assigned: w.assigned, Homes: w.homes, Vars: w.vars, HomeEdits: w.homeEdits, UnreadAssign: w.unreadAssign, Declarations: w.declarations, Flat: !w.failed && !w.nested, Background: w.background}
 	if len(w.calls) == 0 {
 		return out
 	}
@@ -462,13 +530,20 @@ func (w *walker) result() Parsed {
 // parseSyntax parses src in the grammar of lang, each comment ended at its
 // newline (shellcomment.End).
 func parseSyntax(src string, lang syntax.LangVariant) (*syntax.File, error) {
+	f, _, err := parseScript(src, lang)
+	return f, err
+}
+
+// parseScript is parseSyntax with the text that the file's offsets are in.
+func parseScript(src string, lang syntax.LangVariant) (*syntax.File, string, error) {
 	src, err := shellcomment.End(src, func(text string) (*syntax.File, error) {
 		return syntax.NewParser(syntax.Variant(lang), syntax.KeepComments(true)).Parse(strings.NewReader(text), "")
 	})
 	if err != nil {
-		return nil, err
+		return nil, src, err
 	}
-	return syntax.NewParser(syntax.Variant(lang)).Parse(strings.NewReader(src), "")
+	f, err := syntax.NewParser(syntax.Variant(lang)).Parse(strings.NewReader(src), "")
+	return f, src, err
 }
 
 // script parses src and walks it. Every CallExpr in the tree must be reached
@@ -479,7 +554,7 @@ func (w *walker) script(src string, st *state, depth int) (head, tail *Call) {
 		w.fail(ReasonTooDeep)
 		return nil, nil
 	}
-	f, err := parseSyntax(src, syntax.LangBash)
+	f, src, err := parseScript(src, syntax.LangBash)
 	if err != nil {
 		w.fail(ReasonParseFailure)
 		return nil, nil
@@ -491,7 +566,11 @@ func (w *walker) script(src string, st *state, depth int) (head, tail *Call) {
 		w.nested = true
 	}
 	st = st.copy()
-	st.depth = depth
+	st.depth, st.src = depth, src
+	if depth > 0 {
+		defer w.keepUnsure()()
+		st.plain = false
+	}
 	if depth > 0 {
 		// An explicit shell or wrapper has its own environment. The model
 		// does not infer which caller bindings it inherits.
@@ -570,15 +649,35 @@ func (w *walker) stmts(list []*syntax.Stmt, st *state) (head, tail *Call) {
 	return head, tail
 }
 
+// maxNested bounds the numbers that one call keeps in Call.Chain and Call.Pipes.
+const maxNested = 64
+
+// group walks ( … ) or { … }, which succeeds when its last command does.
+func (w *walker) group(list []*syntax.Stmt, st *state, inChain bool) (head, tail *Call) {
+	last := max(len(list)-1, 0)
+	head, tail = w.stmts(list[:last], st)
+	st.inChain = inChain
+	h, t := w.stmts(list[last:], st)
+	st.inChain = false
+	return first(head, h), first(t, tail)
+}
+
 func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 	if s == nil {
 		return nil, nil
 	}
 	if s.Background || s.Coprocess {
 		st = st.copy()
+		st.plain, st.background = false, true // it may not have run yet when the next command does
 	}
-	if mutatingExpansion(s) {
+	if w.mutates(s) {
 		st.locals = nil
+	}
+	switch s.Cmd.(type) {
+	case *syntax.BinaryCmd, *syntax.Subshell, *syntax.Block, *syntax.TimeClause:
+		w.unsure = w.unsure || len(s.Redirs) > 0 && w.aborting[s]
+	default:
+		w.unsure = w.unsure || w.aborting[s]
 	}
 	var redirectState *state
 	if _, simple := s.Cmd.(*syntax.CallExpr); !simple && len(s.Redirs) > 0 {
@@ -588,6 +687,18 @@ func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 			st.captured = true
 			defer func() { st.captured = false }()
 		}
+	}
+	inChain := st.inChain && !s.Negated
+	st.inChain = false
+	switch s.Cmd.(type) {
+	case *syntax.TestClause, *syntax.ArithmCmd, *syntax.LetClause:
+	case nil, *syntax.CallExpr, *syntax.BinaryCmd, *syntax.Subshell, *syntax.Block, *syntax.TimeClause, *syntax.DeclClause:
+	default:
+		// A branch, a loop or a function: its calls may not run, and may end the
+		// shell.
+		plain := st.plain
+		st.plain, w.unsure = false, true
+		defer func(st *state) { st.plain = plain }(st)
 	}
 	switch cmd := s.Cmd.(type) {
 	case nil:
@@ -601,7 +712,12 @@ func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 		return c, c
 	case *syntax.BinaryCmd:
 		if cmd.Op == syntax.Pipe || cmd.Op == syntax.PipeAll {
-			sx := st.copy()
+			sx, sy := st.copy(), st.copy()
+			if w.pipes++; len(st.pipes) < maxNested {
+				sx.pipes, sy.pipes = append(slices.Clip(st.pipes), 2*w.pipes), append(slices.Clip(st.pipes), 2*w.pipes+1)
+			} else {
+				sx.plain, sy.plain = false, false
+			}
 			if _, simple := cmd.X.Cmd.(*syntax.CallExpr); !simple {
 				// Every call of a piped compound writes into the pipe, not
 				// only the one PipeFrom names.
@@ -609,7 +725,7 @@ func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 			}
 			hx, tx := w.stmt(cmd.X, sx)
 			before := len(w.calls)
-			hy, ty := w.stmt(cmd.Y, st.copy())
+			hy, ty := w.stmt(cmd.Y, sy)
 			if hy != nil && tx != nil && hy.PipeFrom == nil {
 				hy.PipeFrom = tx
 			}
@@ -629,12 +745,26 @@ func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 				st.locals = nil
 			}
 		} else {
+			plain, guarded, chain := st.plain, st.guarded, st.chain
+			if cmd.Op == syntax.AndStmt {
+				if !inChain {
+					w.chains++
+					if len(st.chain) == maxNested {
+						st.chain = nil
+					}
+					st.chain = append(slices.Clip(st.chain), w.chains)
+				}
+				st.inChain = !cmd.X.Negated
+			}
 			hx, tx := w.stmt(cmd.X, st)
 			left := st.copy()
 			if cmd.Op != syntax.AndStmt {
 				st.locals = nil
 			}
+			st.plain = plain && cmd.Op == syntax.AndStmt
+			st.guarded = guarded || !w.succeeds(cmd.X)
 			hy, ty := w.stmt(cmd.Y, st)
+			st.plain, st.guarded, st.chain = plain, guarded, chain
 			head, tail = first(hx, hy), first(ty, tx)
 			st.localsOpaque = st.localsOpaque || left.localsOpaque
 			if cmd.Op == syntax.OrStmt && endsInExit(cmd.Y) {
@@ -649,9 +779,9 @@ func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 			}
 		}
 	case *syntax.Subshell:
-		head, tail = w.stmts(cmd.Stmts, st.copy())
+		head, tail = w.group(cmd.Stmts, st.copy(), inChain)
 	case *syntax.Block:
-		head, tail = w.stmts(cmd.Stmts, st)
+		head, tail = w.group(cmd.Stmts, st, inChain)
 	case *syntax.IfClause:
 		for ic := cmd; ic != nil; ic = ic.Else {
 			st.locals = nil
@@ -714,8 +844,11 @@ func (w *walker) stmt(s *syntax.Stmt, st *state) (head, tail *Call) {
 		timed.wrappers = st.wrappers
 		*st = *timed
 	case *syntax.CoprocClause:
-		head, tail = w.stmt(cmd.Stmt, st.copy())
+		sub := st.copy()
+		sub.background = true
+		head, tail = w.stmt(cmd.Stmt, sub)
 	case *syntax.DeclClause:
+		w.declare(cmd, st)
 		for _, a := range cmd.Args {
 			if a.Name == nil {
 				continue
@@ -788,6 +921,144 @@ func plainProgram(s *syntax.Stmt) bool {
 		!precommandWords[name] && !statefulBuiltin(name)
 }
 
+// text is what the script being walked says from one place to another.
+func (s *state) text(from, to syntax.Pos) string {
+	if from, to := from.Offset(), to.Offset(); from < to && to <= uint(len(s.src)) {
+		return s.src[from:to]
+	}
+	return ""
+}
+
+// declare records a command that is no Call.
+func (w *walker) declare(n syntax.Node, st *state) {
+	if text := st.text(n.Pos(), n.End()); text != "" {
+		w.declarations = append(w.declarations, Declaration{At: len(w.calls), Spellings: []string{text}, Ran: w.ran(st), Chain: w.chain(st), Pipes: st.pipes, Reorders: st.reorders()})
+	}
+}
+
+// reorders is Call.Reorders for a call walked now.
+func (s *state) reorders() bool { return s.repeats || s.background }
+
+// ran is Call.Ran for a call walked now.
+func (w *walker) ran(st *state) bool { return st.plain && !st.guarded && !w.unsure }
+
+// chain is Call.Chain for a call walked now.
+func (w *walker) chain(st *state) []int {
+	if st.plain && !w.unsure {
+		return st.chain
+	}
+	return nil
+}
+
+// mutates is mutatingExpansion, which reads each part of a nested command once.
+func (w *walker) mutates(s *syntax.Stmt) bool {
+	if got, known := w.mutating[s]; known {
+		return got
+	}
+	if w.mutating == nil {
+		w.mutating, w.aborting = map[*syntax.Stmt]bool{}, map[*syntax.Stmt]bool{}
+	}
+	var open []syntax.Node
+	mark := func(in map[*syntax.Stmt]bool) {
+		for _, n := range slices.Backward(open) {
+			if s, is := n.(*syntax.Stmt); is {
+				if in[s] {
+					break // and so are those around it
+				}
+				in[s] = true
+			}
+		}
+	}
+	syntax.Walk(s, func(n syntax.Node) bool {
+		if n == nil {
+			open = open[:len(open)-1]
+			return true
+		}
+		open = append(open, n)
+		if in, is := n.(*syntax.Stmt); is {
+			w.mutating[in] = false
+		}
+		if mutatingNode(n) {
+			mark(w.mutating)
+		}
+		if p, is := n.(*syntax.ParamExp); is && p.Exp != nil && (p.Exp.Op == syntax.ErrorUnset || p.Exp.Op == syntax.ErrorUnsetOrNull) {
+			mark(w.aborting)
+		}
+		return true
+	})
+	return w.mutating[s]
+}
+
+// succeeds reports a command taken to succeed: one that only prepares the next.
+func (w *walker) succeeds(s *syntax.Stmt) (ok bool) {
+	if got, known := w.succeeding[s]; known {
+		return got
+	}
+	defer func() {
+		if w.succeeding == nil {
+			w.succeeding = map[*syntax.Stmt]bool{}
+		}
+		w.succeeding[s] = ok
+	}()
+	if s.Negated || len(s.Redirs) > 0 {
+		return false
+	}
+	switch cmd := s.Cmd.(type) {
+	case *syntax.BinaryCmd:
+		return cmd.Op == syntax.AndStmt && w.succeeds(cmd.X) && w.succeeds(cmd.Y)
+	case *syntax.DeclClause:
+		// declare -F name fails when there is no such function.
+		return cmd.Variant.Value != "local" && !slices.ContainsFunc(cmd.Args, func(a *syntax.Assign) bool {
+			return a.Name == nil && (a.Value == nil || a.Value.Lit() == "" || strings.ContainsAny(a.Value.Lit(), "fFp"))
+		})
+	case *syntax.CallExpr:
+		if len(cmd.Args) > 1 && cmd.Args[0].Lit() == "mkdir" {
+			return cmd.Args[1].Lit() == "-p"
+		}
+		if len(cmd.Args) == 0 {
+			substitutes := false // X=$(make gen) fails when make does
+			syntax.Walk(cmd, func(n syntax.Node) bool {
+				_, is := n.(*syntax.CmdSubst)
+				substitutes = substitutes || is
+				return !substitutes
+			})
+			return !substitutes
+		}
+		return slices.Contains([]string{"cd", "pushd", "echo", "printf", "true", ":", "pwd"}, cmd.Args[0].Lit())
+	}
+	return false
+}
+
+// endings are the programs after which the rest of the command may not run, or
+// which change what runs.
+var endings = strings.Fields("exit return break continue exec kill false logout bye set shopt trap alias eval source . enable")
+
+// harmlessOptions are zsh's options after which every command still runs.
+var harmlessOptions = strings.Fields("match nomatch nullglob cshnullglob extendedglob globdots dotglob globstarshort globsubst numericglobsort bareglobqual caseglob casematch kshglob shglob badpattern shwordsplit ksharrays kshtypeset interactivecomments rcquotes rcexpandparam pipefail localoptions localtraps localpatterns autocd autopushd pushdsilent pushdignoredups multios beep notify histignoredups histignorealldups histignorespace sharehistory appendhistory incappendhistory banghist promptsubst warncreateglobal")
+
+// mayStop reports zsh's setopt, unsetopt or emulate with a word that may end the
+// shell or skip commands.
+func mayStop(name string, ws *words, i int) bool {
+	if name != "setopt" && name != "unsetopt" && name != "emulate" {
+		return false
+	}
+	for ; i < ws.len(); i++ {
+		word := strings.ToLower(strings.ReplaceAll(ws.val[i], "_", ""))
+		emulates := name == "emulate" && slices.Contains([]string{"-l", "-r", "-lr", "zsh", "sh", "ksh", "bash"}, word)
+		if !ws.lit[i] || !emulates && word != "-o" && !slices.Contains(harmlessOptions, strings.TrimPrefix(word, "no")) &&
+			!slices.Contains(harmlessOptions, word) {
+			return true
+		}
+	}
+	return false
+}
+
+// keepUnsure returns a func to call after what runs in a shell of its own.
+func (w *walker) keepUnsure() func() {
+	unsure := w.unsure
+	return func() { w.unsure = unsure }
+}
+
 // endsInExit reports a statement that always leaves the shell: exit, or a
 // block whose last command is exit.
 func endsInExit(s *syntax.Stmt) bool {
@@ -838,8 +1109,10 @@ func (w *walker) substitutionsIn(n syntax.Node, st *state) []string {
 		}
 		before := len(w.calls)
 		sub := st.copy()
-		sub.captured = true
+		sub.captured, sub.plain = true, false
+		keep := w.keepUnsure()
 		w.stmts(list, sub)
+		keep()
 		for _, c := range w.calls[before:] {
 			names = append(names, c.Name)
 		}
@@ -862,6 +1135,26 @@ func (s *state) cwdIf() string {
 		return ""
 	}
 	return s.cwd
+}
+
+// leadingTabs are what <<- removes from a here-document.
+var leadingTabs = regexp.MustCompile(`(?m)^\t+`)
+
+// literalParts is a here-document's text with a NUL for each expansion.
+func literalParts(word *syntax.Word, mode wordMode) string {
+	var b strings.Builder
+	for _, part := range word.Parts {
+		if lit, is := part.(*syntax.Lit); is {
+			if text := lit.Value; mode == heredocBody {
+				b.WriteString(unescapeHeredoc(text))
+			} else {
+				b.WriteString(text)
+			}
+		} else {
+			b.WriteByte(0)
+		}
+	}
+	return b.String()
 }
 
 func (w *walker) redirects(c *Call, redirs []*syntax.Redirect, st *state) {
@@ -895,17 +1188,22 @@ func (w *walker) redirects(c *Call, redirs []*syntax.Redirect, st *state) {
 			}
 		}
 		if r.Hdoc != nil {
+			text := ""
 			c.HeredocStart, c.HeredocEnd = 0, 0
 			if st.depth == 0 && r.Hdoc.Pos().IsValid() && r.Hdoc.End().IsValid() {
 				c.HeredocStart, c.HeredocEnd = int(r.Hdoc.Pos().Offset()), int(r.Hdoc.End().Offset())
 			}
 			v, lit, _ := w.wordValueMode(r.Hdoc, st, heredocMode(r))
 			if lit {
-				c.Heredoc = v
+				c.Heredoc, text = v, v
 			} else {
-				c.Heredoc = ""
+				c.Heredoc, text = "", literalParts(r.Hdoc, heredocMode(r))
 				rd.Literal = false
 			}
+			if rd.Op == "<<-" {
+				text = leadingTabs.ReplaceAllString(text, "")
+			}
+			c.HeredocTexts = append(c.HeredocTexts, text)
 			rd.Target = ""
 		}
 		c.Redirects = append(c.Redirects, rd)

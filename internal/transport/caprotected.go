@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 )
@@ -18,13 +19,30 @@ const maxProtectedHosts = 256
 
 var errSigningHost = errors.New("transport: host outside relay signing policy")
 
+// protectedCALifetime is how long the relay's certificate is trusted. A new
+// one needs an administrator, and an update of the engine asks for one anyway.
+const protectedCALifetime = 365 * 24 * time.Hour
+
 // NewProtectedRoot creates the public certificate during managed provisioning.
-// The caller owns key generation and custody.
-func NewProtectedRoot(signer crypto.Signer) ([]byte, error) {
+// The caller owns key generation and custody. The certificate itself is limited
+// to the hosts approved for providers, so its key cannot impersonate any other
+// site, whatever program uses it.
+func NewProtectedRoot(signer crypto.Signer, providers []string) ([]byte, error) {
 	if p256Public(signer) == nil {
 		return nil, errors.New("transport: expected P-256 relay signer")
 	}
-	cert, err := newRoot(signer)
+	var hosts []string
+	for _, rules := range ApprovedRules(providers) {
+		for _, rule := range rules {
+			hosts = append(hosts, asciiLower(rule.Host))
+		}
+	}
+	slices.Sort(hosts)
+	hosts = slices.Compact(hosts)
+	if len(hosts) == 0 {
+		return nil, errors.New("transport: no approved host for the relay certificate")
+	}
+	cert, err := newRoot(signer, protectedCALifetime, hosts)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +93,8 @@ func NewProtectedCA(certPEM []byte, signer crypto.Signer, approved map[string][]
 	pub := p256Public(signer)
 	if pub == nil || !pub.Equal(cert.PublicKey) || !ca.validAt(time.Now()) ||
 		!cert.IsCA || !cert.MaxPathLenZero || cert.KeyUsage&x509.KeyUsageCertSign == 0 ||
-		!bytes.Equal(cert.RawSubject, cert.RawIssuer) || cert.CheckSignatureFrom(cert) != nil || CANeedsReissue(ca) {
+		!bytes.Equal(cert.RawSubject, cert.RawIssuer) || cert.CheckSignatureFrom(cert) != nil ||
+		len(cert.PermittedDNSDomains) == 0 || !cert.PermittedDNSDomainsCritical || cert.NotAfter.Sub(cert.NotBefore) > protectedCALifetime {
 		return nil, errors.New("transport: invalid or mismatched protected CA")
 	}
 	policy := &protectedPolicy{rows: make(map[string][]HostRule)}

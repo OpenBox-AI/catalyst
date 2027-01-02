@@ -32,6 +32,7 @@ export const windowsStrings: PlatformStrings = {
     laterUpdates: null,
     enginePath: "C:\\Program Files\\OpenBox\\openbox.exe",
     museFound: "Found on this PC",
+    userHooks: [],
     cancelledTitle: "The administrator prompt was closed",
     cancelledBody: "Catalyst needs an administrator’s approval once, so agents can’t switch its checks off.",
     notAdmin: "Setting up Catalyst needs an administrator account, and this one isn’t. Ask whoever manages this PC.",

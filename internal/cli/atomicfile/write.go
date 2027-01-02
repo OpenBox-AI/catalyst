@@ -28,5 +28,19 @@ func Write(path string, data []byte, perm os.FileMode) error {
 	if err := setuptransaction.BeforeWrite(path, data, perm); err != nil {
 		return err
 	}
+	return replace(path, data, perm)
+}
+
+// WriteUserFile replaces an agent's settings file, which the user owns: the
+// real file when path is a link, with the permissions the file already has.
+func WriteUserFile(path string, data []byte) error {
+	target, perm, err := setuptransaction.PrepareUserWrite(path, data)
+	if err != nil {
+		return err
+	}
+	return replace(target, data, perm)
+}
+
+func replace(path string, data []byte, perm os.FileMode) error {
 	return renameio.WriteFile(path, data, perm)
 }

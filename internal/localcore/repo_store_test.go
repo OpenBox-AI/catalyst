@@ -251,3 +251,61 @@ func TestRepoRuleStoreIdentity(t *testing.T) {
 		t.Fatal("equivalent worktree path changed the rule store identity")
 	}
 }
+
+// What Git's own files say is what Git says, for each kind of checkout.
+func TestRulePathWithoutGitIsGits(t *testing.T) {
+	root, linked, legacy, store := repoStoreFixture(t)
+	separate := filepath.Join(t.TempDir(), "separate")
+	repoStoreGit(t, filepath.Dir(separate), "init", "-q", "--template=", "--separate-git-dir", separate+".git", separate)
+	seedRepoStoreLegacy(t, legacy)
+	check := func() {
+		t.Helper()
+		for _, checkout := range []string{root, linked, separate} {
+			want, err := PreviewRepoRulePath(checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := rulePathWithoutGit(checkout, filepath.Join(checkout, filepath.FromSlash(RepoRuleFile)), migrateRepoStore)
+			if err != nil || got != want {
+				t.Errorf("%s = %q, %v; want %q", checkout, got, err, want)
+			}
+		}
+	}
+	check()
+	if _, err := os.Stat(store); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("looking wrote the store: %v", err)
+	}
+	if _, err := RepoRulePath(root); err != nil { // moves the rules into the store
+		t.Fatal(err)
+	}
+	check()
+	// Files that Git does not put there change nothing.
+	writeFile(t, filepath.Join(root, ".git", "worktrees", ".DS_Store"), "x")
+	check()
+	// A worktree that Git pruned still has the rules of its repository.
+	want, err := PreviewRepoRulePath(linked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := os.ReadFile(filepath.Join(linked, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(strings.TrimSpace(strings.TrimPrefix(string(record), "gitdir:"))); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := RepoRulePath(linked); err != nil || got != want {
+		t.Errorf("a pruned worktree = %q, %v; want %q", got, err, want)
+	}
+	if _, err := rulePathWithoutGit(root, legacy, createRepoStore); err == nil {
+		t.Error("a rule can be saved without Git")
+	}
+	for _, text := range []string{"", "gitdir:", "nonsense"} {
+		bad := t.TempDir()
+		writeFile(t, filepath.Join(bad, ".git"), text)
+		var problem *GitProblem
+		if _, err := RepoRulePath(bad); !errors.As(err, &problem) || problem.OtherOwner {
+			t.Errorf("a .git file with %q = %v", text, err)
+		}
+	}
+}

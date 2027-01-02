@@ -126,7 +126,7 @@ func TestAlignmentInterventionsMigration(t *testing.T) {
 	if baks, _ := filepath.Glob(Path(home) + ".bak-*"); len(baks) != 0 {
 		t.Fatalf("a refused store was backed up: %v", baks)
 	}
-	raw, err := sql.Open("sqlite", "file:"+Path(home)+"?mode=ro")
+	raw, err := sql.Open("sqlite", storeURI(t, Path(home))+"mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}

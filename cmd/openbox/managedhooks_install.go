@@ -4,14 +4,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/activation"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/providers"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/setuptransaction"
+	"github.com/openbox-ai/openbox-shift-left/internal/safety/store"
 )
 
 // OpenBox's hooks live in each agent's admin-owned managed file (decision 1 of
@@ -34,7 +37,41 @@ import (
 //
 // There is no user-level fallback (decision 1), with one documented
 // exception: Muse on macOS has no admin-owned hooks lane, so its user-level
-// registration stays (devconfig.MuseNoMacLane).
+// registration stays (devconfig.MuseNoMacLane). It runs the
+// administrator-owned engine all the same (providers.AdminEngineOnly): the
+// administrator step installs that engine and records the enrollment, and the
+// developer's own process then points the hooks at it.
+
+// needsAdminStep reports a tool whose hooks an administrator step installs or
+// supports here.
+func needsAdminStep(tool string) bool {
+	return devconfig.ManagedHooksFileHere(tool).HasLane() || providers.AdminEngineOnly(tool)
+}
+
+// hooksCurrent reports a tool whose hooks need no administrator step.
+func hooksCurrent(tool string) bool {
+	if providers.AdminEngineOnly(tool) {
+		return providers.UserHooksAtAdminEngine(tool) && checkAdminEngine() == nil && devconfig.EnrollmentRecordCurrent(tool)
+	}
+	return managedUpToDate(tool) && !userHooksLeft(tool)
+}
+
+// pointUserHooks moves tool's own hooks to the administrator-owned engine and
+// has the scanner keep them there.
+func pointUserHooks(tool string) error {
+	if err := checkAdminEngine(); err != nil {
+		return err
+	}
+	home, err := devconfig.Home()
+	if err != nil {
+		return err
+	}
+	dir := store.Dir(home)
+	if err := disarmHookGuard(dir, tool); err != nil {
+		return err
+	}
+	return errors.Join(providers.PointUserHooksAtAdminEngine(tool), armHookGuard(dir, tool))
+}
 
 // elevation is how an attempt to run the admin step ended.
 type elevation int
@@ -68,14 +105,17 @@ func needsAdministratorMessage(tools []string) string {
 func managedInstallOps(tools []string) []activation.AdminOp {
 	var ops []activation.AdminOp
 	for _, tool := range tools {
-		if !devconfig.ManagedHooksFileHere(tool).HasLane() {
+		if !needsAdminStep(tool) {
 			continue
 		}
 		var args map[string]string
 		if home := providers.ManagedHome(tool); home != "" {
 			args = map[string]string{"openbox_home": home}
 		}
-		ops = append(ops, activation.AdminOp{Kind: activation.ManagedHookOp(tool, false), Args: args})
+		op := activation.AdminOp{Kind: activation.ManagedHookOp(tool, false), Args: args}
+		rec, enrolled := devconfig.EnrollmentToRecord(tool)
+		op.SetEnrollment(enrolled, rec.BaseURL, rec.AgentID)
+		ops = append(ops, op)
 	}
 	return ops
 }
@@ -117,15 +157,15 @@ func (a *app) installManagedHooks(tool string) bool {
 	mf := devconfig.ManagedHooksFileHere(tool)
 	var tools []string
 	switch {
-	case !mf.HasLane():
+	case !needsAdminStep(tool):
 		a.row("hooks", "%s: in your own settings (%s: %s)", tool, "no admin-owned hooks location on this system", mf.NoLaneReason)
 		// No managed hook runs the engine, so it is copied only for the
 		// approval key's administrator step, which runs it.
 		if len(keyOps) == 0 {
 			ops = nil
 		}
-	case managedUpToDate(tool) && !userHooksLeft(tool):
-		a.row("hooks", "%s: installed in %s (administrator-owned)", tool, mf.Path)
+	case hooksCurrent(tool):
+		a.hooksRow(tool, "installed")
 	default:
 		ops = append(ops, managedInstallOps([]string{tool})...)
 		tools = []string{tool}
@@ -223,9 +263,17 @@ func (a *app) runHooksPlan(plan activation.AdminPlan, tools []string) bool {
 		return false
 	}
 	for _, tool := range tools {
-		a.row("hooks", "%s: %s in %s (administrator-owned)", tool, done, devconfig.ManagedHooksFileHere(tool).Path)
+		a.hooksRow(tool, done)
 	}
 	return true
+}
+
+func (a *app) hooksRow(tool, done string) {
+	if providers.AdminEngineOnly(tool) {
+		a.row("hooks", "%s: %s in your own settings; they run the administrator-owned engine", tool, done)
+		return
+	}
+	a.row("hooks", "%s: %s in %s (administrator-owned)", tool, done, devconfig.ManagedHooksFileHere(tool).Path)
 }
 
 // stepStatus is an administrator operation's outcome in the machine
@@ -256,11 +304,12 @@ func (a *app) removeManagedHooks() bool {
 	var tools []string
 	for _, tool := range devconfig.ManagedProviders() {
 		mf := devconfig.ManagedHooksFileHere(tool)
-		if !mf.HasLane() {
+		if !needsAdminStep(tool) {
 			continue
 		}
 		raw, err := os.ReadFile(mf.Path)
-		if err != nil || !providers.ManagedHooksMentioned(tool, raw) {
+		_, recorded, _ := devconfig.RecordedEnrollment(tool)
+		if !recorded && (err != nil || !providers.ManagedHooksMentioned(tool, raw)) {
 			continue
 		}
 		ops = append(ops, activation.AdminOp{Kind: activation.ManagedHookOp(tool, true)})
@@ -287,11 +336,12 @@ func (a *app) removeManagedHooks() bool {
 
 // managedUpToDate reports whether tool's managed file already holds OpenBox's
 // complete install, every entry at the administrator-owned engine and in the
-// form this version writes.
+// form this version writes, and the administrator's record of the tool's
+// enrollment is the one its install needs.
 func managedUpToDate(tool string) bool {
 	raw, err := os.ReadFile(devconfig.ManagedHooksFileHere(tool).Path)
 	return err == nil && providers.ManagedHooksAt(tool, raw, devconfig.AdminEnginePath(), providers.ManagedHome(tool)) &&
-		!providers.ManagedHooksOutdated(tool, raw)
+		!providers.ManagedHooksOutdated(tool, raw) && devconfig.EnrollmentRecordCurrent(tool)
 }
 
 // userHooksLeft reports OpenBox entries an older user-level install left in
@@ -349,6 +399,18 @@ func finalizeHooksPlan(ap activation.AdminPlan) ([]activation.AdminOpResult, boo
 		if !ok {
 			return results, false, fmt.Errorf("%s is not a hooks operation", op.Kind)
 		}
+		if providers.AdminEngineOnly(tool) {
+			res := activation.AdminOpResult{Op: op, Status: "applied"}
+			if !enrollmentRecordApplied(tool, op, remove) {
+				res.Status, confirmed = "missing", false
+			} else if !remove {
+				if err := pointUserHooks(tool); err != nil {
+					res.Status, res.Detail, confirmed = "missing", "the hooks still run a copy the agent can replace: "+err.Error(), false
+				}
+			}
+			results = append(results, res)
+			continue
+		}
 		mf := devconfig.ManagedHooksFileHere(tool)
 		raw, err := os.ReadFile(mf.Path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -358,7 +420,7 @@ func finalizeHooksPlan(ap activation.AdminPlan) ([]activation.AdminOpResult, boo
 		if remove {
 			installed = providers.ManagedHooksMentioned(tool, raw)
 		}
-		done := installed != remove
+		done := installed != remove && enrollmentRecordApplied(tool, op, remove)
 		if done && !remove {
 			if err := removeUserHooks(tool); err != nil {
 				results = append(results, activation.AdminOpResult{Op: op, Status: "applied",
@@ -492,6 +554,25 @@ func applyHooksPlan(ap activation.AdminPlan, report func(activation.AdminOpResul
 			return fmt.Errorf("%s is not a hooks operation", op.Kind)
 		}
 		mf := devconfig.ManagedHooksFileHere(tool)
+		if providers.AdminEngineOnly(tool) {
+			if !remove {
+				if err := checkAdminEngine(); err != nil {
+					report(activation.AdminOpResult{Op: op, Status: "failed", Detail: err.Error()})
+					return fmt.Errorf("%s: %w", op.Kind, err)
+				}
+			}
+			changed, err := applyEnrollmentRecord(tool, op, ap, remove)
+			if err != nil {
+				report(activation.AdminOpResult{Op: op, Status: "failed", Detail: err.Error()})
+				return fmt.Errorf("%s: %w", op.Kind, err)
+			}
+			status, detail := "skipped", "already as it should be"
+			if changed {
+				status, detail = "applied", "the enrollment record"
+			}
+			report(activation.AdminOpResult{Op: op, Status: status, Detail: detail})
+			continue
+		}
 		if !mf.HasLane() {
 			report(activation.AdminOpResult{Op: op, Status: "failed", Detail: mf.NoLaneReason})
 			return fmt.Errorf("%s has no administrator-owned hooks location on this system", tool)
@@ -499,6 +580,12 @@ func applyHooksPlan(ap activation.AdminPlan, report func(activation.AdminOpResul
 		fail := func(err error) error {
 			report(activation.AdminOpResult{Op: op, Status: "failed", Detail: err.Error()})
 			return fmt.Errorf("%s: %w", op.Kind, err)
+		}
+		// The record goes first when hooks are written, so no hook runs
+		// without it, and is removed with them.
+		recorded, err := applyEnrollmentRecord(tool, op, ap, remove)
+		if err != nil {
+			return fail(err)
 		}
 		before, existed, err := readManagedFile(mf.Path)
 		if err != nil {
@@ -509,6 +596,10 @@ func applyHooksPlan(ap activation.AdminPlan, report func(activation.AdminOpResul
 			var had bool
 			if out, had, err = providers.RemoveManagedHooks(tool, before); err != nil {
 				return fail(err)
+			}
+			if !had && recorded {
+				report(activation.AdminOpResult{Op: op, Status: "applied", Detail: "the enrollment record"})
+				continue
 			}
 			if !had {
 				report(activation.AdminOpResult{Op: op, Status: "skipped", Detail: "no OpenBox hooks in " + mf.Path})
@@ -523,7 +614,11 @@ func applyHooksPlan(ap activation.AdminPlan, report func(activation.AdminOpResul
 			}
 		}
 		if existed && string(out) == string(before) {
-			report(activation.AdminOpResult{Op: op, Status: "skipped", Detail: "already as it should be"})
+			status, detail := "skipped", "already as it should be"
+			if recorded {
+				status, detail = "applied", "the enrollment record"
+			}
+			report(activation.AdminOpResult{Op: op, Status: status, Detail: detail})
 			continue
 		}
 		if err := writeManagedFile(mf.Path, out); err != nil {
@@ -543,4 +638,57 @@ func applyHooksPlan(ap activation.AdminPlan, report func(activation.AdminOpResul
 		report(activation.AdminOpResult{Op: op, Status: "applied", Detail: mf.Path})
 	}
 	return nil
+}
+
+// applyEnrollmentRecord writes or removes, elevated, the administrator's
+// record of tool's enrollment for the plan's owner (devconfig.EnrollmentRecord),
+// and reports whether it changed it. The account comes from the plan's checked
+// owner, never from its arguments.
+func applyEnrollmentRecord(tool string, op activation.AdminOp, ap activation.AdminPlan, remove bool) (changed bool, err error) {
+	organization, server, agent, set := op.Enrollment()
+	if !set && !remove {
+		return false, nil
+	}
+	account := ap.SID
+	if account == "" {
+		account = strconv.Itoa(ap.UID)
+	}
+	path := devconfig.EnrollmentRecordPath(account, tool)
+	if path == "" {
+		return false, fmt.Errorf("this system has no administrator-owned place for %s's enrollment record", tool)
+	}
+	before, existed, err := readManagedFile(path)
+	if err != nil {
+		return false, err
+	}
+	if remove || !organization {
+		if !existed {
+			return false, nil
+		}
+		if err := os.Remove(path); err != nil {
+			return false, err
+		}
+		// Only when nothing else is recorded there.
+		_ = os.Remove(filepath.Dir(path))
+		_ = os.Remove(filepath.Dir(filepath.Dir(path)))
+		return true, nil
+	}
+	raw, err := devconfig.EnrollmentRecord{BaseURL: server, AgentID: agent}.Encode()
+	if err != nil || existed && string(raw) == string(before) {
+		return false, err
+	}
+	return true, writeManagedFile(path, raw)
+}
+
+// enrollmentRecordApplied reports whether the record reads back as op asked.
+func enrollmentRecordApplied(tool string, op activation.AdminOp, remove bool) bool {
+	organization, server, agent, set := op.Enrollment()
+	if !set && !remove {
+		return true
+	}
+	have, recorded, err := devconfig.RecordedEnrollment(tool)
+	if remove || !organization {
+		return err == nil && !recorded
+	}
+	return err == nil && recorded && have.BaseURL == server && have.AgentID == agent
 }

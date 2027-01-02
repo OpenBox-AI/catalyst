@@ -455,6 +455,11 @@ func RunHook(sub string, stdin io.Reader, stdout io.Writer, logger *log.Logger) 
 		ad.Mapper.SafetyPosture = hookflow.SafetyPosture(logger)
 	}
 
+	if hook == HookPreToolUse {
+		// Before any rule reads the session's earlier calls.
+		hookflow.MarkFailedCalls(hookCtx, logger, ruleScope, func() []string { return failedCalls(ev.TranscriptPath) })
+	}
+
 	if gated {
 		// The latch is keyed by session id because the gate below sets no RunID,
 		// so EnforceGate.runID falls through to t.SessionID(). Reader and writer

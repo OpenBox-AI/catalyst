@@ -26,6 +26,8 @@ import (
 // routedFixture makes identified calls in one thread through the security
 // checks and the review.
 type routedFixture struct {
+	// started are the system prompts that the hooks asked for, if the test has them.
+	started *[]string
 	*guidedFixture
 	t    *testing.T
 	next int
@@ -169,6 +171,7 @@ func TestAlwaysAskItemsNeedTheDeveloper(t *testing.T) {
 			t.Run(tc.name+"/"+strconv.FormatBool(autonomous), func(t *testing.T) {
 				f := newRouted(t, autonomous, tc.packs...)
 				f.file("example-backend/old/a.txt", "x")
+				started := hardBlockConfirmer(t)
 				input := bashInput(tc.command)
 				// A clear rule set to Ask asks at once.
 				if asksAtOnce := !autonomous && strings.Contains(tc.command, "example-backend"); !tc.stop && !asksAtOnce {
@@ -183,7 +186,7 @@ func TestAlwaysAskItemsNeedTheDeveloper(t *testing.T) {
 					t.Fatalf("the agent may release it, or %d questions: %s", len(f.questions()), out)
 				}
 				q := f.questions()[0].Summary
-				if autonomous && !strings.Contains(out, q) {
+				if autonomous && !strings.Contains(out, q) && tc.item != sendsPrivateData.label {
 					t.Errorf("the agent does not get the question: %s", out)
 				}
 				if strings.Count(q, ". ") != 0 || !strings.Contains(q, "recommended answer is No") || strings.Contains(q, tc.command) {
@@ -200,7 +203,14 @@ func TestAlwaysAskItemsNeedTheDeveloper(t *testing.T) {
 				if askedLabel(t, again) != label || len(f.questions()) != 1 {
 					t.Errorf("the same action was asked twice: %s", again)
 				}
-				if ok, line := replyInChat(t, f.scope, label+": Allow once"); !ok || !strings.Contains(line, "recorded the developer's Allow once") {
+				ok, line := replyInChat(t, f.scope, label+": Allow once")
+				if tc.item == sendsPrivateData.label {
+					if len(*started) != 1 {
+						t.Fatalf("a secret was released without the system prompt: %s", line)
+					}
+					line, _, _ = confirmInSystemPrompt(t, (*started)[0], false)
+				}
+				if !ok || !strings.Contains(line, "recorded the developer's Allow once") {
 					t.Fatalf("the answer was not taken: %s", line)
 				}
 				f.released("Bash", input)
@@ -720,6 +730,13 @@ func TestRoutingOffLeavesThePresentRoute(t *testing.T) {
 		}
 		if strings.Contains(out, "Nothing was released.") || strings.Contains(out, "Only the developer can allow this") {
 			t.Errorf("%s: %s", tc.name, out)
+		}
+		if tc.item == sendsPrivateData.label {
+			// A secret needs the system prompt in every mode.
+			if strings.Contains(out, "catalyst-review") || !strings.Contains(out, secretStop) {
+				t.Errorf("%s: %s", tc.name, out)
+			}
+			continue
 		}
 		if said := f.approveAsAgent(out); !strings.Contains(said, "recorded Proceed once") {
 			t.Errorf("%s: %s", tc.name, said)

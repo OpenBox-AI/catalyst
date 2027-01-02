@@ -91,6 +91,9 @@ func activeTunnelRoute(routes string) bool {
 }
 
 func relayEnableProblem() string {
+	if sharedMacFn() {
+		return sharedMacRelayProblem
+	}
 	vpn := relayVPNState()
 	if vpn == nil {
 		return "Cannot check VPN status. Try enabling the relay again."

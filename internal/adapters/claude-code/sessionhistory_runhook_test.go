@@ -43,6 +43,13 @@ func TestSessionHistory_Claude(t *testing.T) {
 	claudeSessionHistory(t, s.sid, s.w.root, func(verdict string) { url, _ := serveEvaluate(t, verdict, 200, 0); evalCreds(t, url) }).Run(t)
 }
 
+func TestCommandLineRule_Claude(t *testing.T) {
+	s := newClaudeReviewSession(t, "command-line")
+	url, _ := serveEvaluate(t, `{"verdict":"allow"}`, 200, 0)
+	evalCreds(t, url)
+	claudeSessionHistory(t, s.sid, s.w.root, nil).RunCommandLine(t)
+}
+
 // Personal mode checks the rule a second time, from the developer's own
 // rule files, with the same calls.
 func TestSessionHistoryPersonal_Claude(t *testing.T) {
@@ -61,4 +68,49 @@ func TestLateRuleCheckPersonal_Claude(t *testing.T) {
 		t.Fatal(err)
 	}
 	claudeSessionHistory(t, "late-rule-check", root, nil).RunLateRuleCheck(t)
+}
+
+func TestBrokenGitPersonal_Claude(t *testing.T) {
+	standaloneHookEnv(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeSessionHistory(t, "broken-git", root, nil).RunBrokenGit(t)
+}
+
+func TestHeldSecretsPersonal_Claude(t *testing.T) {
+	standaloneHookEnv(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeSessionHistory(t, "held-secrets", root, nil).RunHeldSecrets(t, "Write", "Edit", "old_string", "new_string", false)
+}
+
+func TestLostWorkPersonal_Claude(t *testing.T) {
+	standaloneHookEnv(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeSessionHistory(t, "lost-work", root, nil).RunLostWork(t)
+}
+
+func TestOwnCorrectionsPersonal_Claude(t *testing.T) {
+	standaloneHookEnv(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeSessionHistory(t, "own-corrections", root, nil).RunOwnCorrections(t)
+}
+
+func TestRecentProjectPersonal_Claude(t *testing.T) {
+	standaloneHookEnv(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeSessionHistory(t, "recent-project", root, nil).RunRecentProject(t)
 }

@@ -65,7 +65,7 @@ func TestSessionCallsArePlacedInTheRulesRepository(t *testing.T) {
 	run := func(id, tool string, fields map[string]string) {
 		in.Tool, in.Input = tool, toolInput(fields)
 		constraints.ProposeCall(&s, id, keptCall(in))
-		constraints.FinishCall(&s, id, false)
+		constraints.FinishCall(&s, id, false, false)
 	}
 	run("1", "Write", map[string]string{"file_path": filepath.Join(one, "src", "a.go"), "content": "x"})
 	run("2", "Read", map[string]string{"file_path": filepath.Join(two, "docs", "b.md")})
@@ -113,7 +113,7 @@ func BenchmarkSessionHistory(b *testing.B) {
 			for i := range size {
 				id := fmt.Sprint("seed-", i)
 				constraints.ProposeCall(s, id, []constraints.PastCall{{Tool: "Bash", Kind: "command", Target: fmt.Sprintf("npm run step-%d -- %s", i, strings.Repeat("x", 500))}})
-				constraints.FinishCall(s, id, false)
+				constraints.FinishCall(s, id, false, false)
 			}
 			return nil
 		})

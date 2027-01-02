@@ -131,7 +131,7 @@ func (e *WorktreeEffect) record(logger *log.Logger, scope constraints.Scope, act
 		}
 	}
 	var drift []string
-	var messages, findings []string
+	var messages, findings, open []string
 	stateGap := false
 	area := "unavailable"
 	group := e.Window != nil && !e.Window.Single
@@ -153,9 +153,10 @@ func (e *WorktreeEffect) record(logger *log.Logger, scope constraints.Scope, act
 					return (f.ToolUseID == t.ID || group && slices.Contains(e.Window.Members, f.ToolUseID)) && f.Kind == constraints.SignalUnavailable && f.Path == ""
 				})
 			}
+			e.owed = slices.Clone(s.LateChecks)
 			constraints.SettleRuleChecks(s, repaired)
 			if len(e.Changes) == 0 {
-				e.settleLate(s, t, nil)
+				open = e.settleLate(s, t, rules, nil)
 				if e.Outcome == "no_change" {
 					area = "no_visible_changes"
 				}
@@ -250,9 +251,19 @@ func (e *WorktreeEffect) record(logger *log.Logger, scope constraints.Scope, act
 					continue
 				}
 				outcome, violations, uncertain := item.evaluate(*e)
-				late[r.UID] = lateOutcome{outcome, violations}
-				if outcome == outcomeBreaks && onlyBrokenPaths(repaired, e.evidenceRoot(scope.Checkout), r, violations) {
-					outcome, violations = celcheck.OutcomeOK, nil // The change put the file back.
+				var paths []constraints.LatePath
+				putBack := false
+				if outcome == outcomeBreaks {
+					evidence := e.evidenceRoot(scope.Checkout)
+					paths, putBack = e.latePaths(evidence, t.ID, r, violations)
+					if putBack = putBack || onlyBrokenPaths(repaired, evidence, r, violations); putBack {
+						outcome, violations = celcheck.OutcomeOK, nil
+					}
+				}
+				late[r.UID] = lateOutcome{outcome, paths, putBack}
+				if outcome == "unavailable" && observedExact(item.call, r).Err == nil {
+					// The text that is missing is not text the rule asks for.
+					late[r.UID] = lateOutcome{outcome: celcheck.OutcomeOK}
 				}
 				// A refused attempt is not a violation in the checkout. Record
 				// contradictory evidence only after the receiver sees the change.
@@ -284,8 +295,7 @@ func (e *WorktreeEffect) record(logger *log.Logger, scope constraints.Scope, act
 					findings = append(findings, line)
 				}
 			}
-			owed := e.settleLate(s, t, late)
-			findings, messages = append(findings, owed...), append(messages, owed...)
+			open = e.settleLate(s, t, rules, late)
 			return nil
 		})
 		if err != nil {
@@ -295,6 +305,14 @@ func (e *WorktreeEffect) record(logger *log.Logger, scope constraints.Scope, act
 			messages = append(messages, "Goal and rule evaluation unavailable.")
 		}
 	}
+	if !e.evaluated {
+		// Nothing above read the checks this action owes, or kept what it read.
+		if s, err := constraints.Load(scope); err == nil {
+			open = e.settleLate(&s, t, rules, nil)
+		}
+	}
+	// First, as the rest can be cut.
+	findings, messages = append(slices.Clone(open), findings...), append(open, messages...)
 	root := e.evidenceRoot(scope.Checkout)
 	summary := worktreeSummary(root, *e)
 	detail := map[string]any{"evaluated": e.evaluated, "changed_files": len(e.Changes), "reason": e.Reason, "drift": drift, "considered": considered,
@@ -332,7 +350,7 @@ func (e *WorktreeEffect) record(logger *log.Logger, scope constraints.Scope, act
 			e.Findings = append(e.Findings, findingNotice("observation", "worktree-observation", t.Tool,
 				TruncateBytes(redact(strings.Join(findings, "\n")), 1200), "Inspect the reported worktree changes and verify they match the authorized task."))
 		}
-	} else if e.Outcome != "no_change" && e.Reason != "worktree_unavailable" && e.Reason != "no_checkout" && e.Reason != "missing_baseline" && e.Reason != "missing_native_identity" {
+	} else if len(open) > 0 || e.Outcome != "no_change" && e.Reason != "worktree_unavailable" && e.Reason != "no_checkout" && e.Reason != "missing_baseline" && e.Reason != "missing_native_identity" {
 		// The organization hook already delivers the complete observation in
 		// its native context. Keep those bytes, including all coverage detail.
 		messages = append(messages, "Goal area observation: "+strings.ReplaceAll(area, "_", " ")+".")

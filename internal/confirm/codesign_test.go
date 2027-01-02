@@ -173,3 +173,19 @@ func TestVaultRequirementPinsTeamOrHash(t *testing.T) {
 		t.Fatal("an unpinned build claimed a vault helper identity")
 	}
 }
+
+// The update service accepts the released desktop app only: the app's own
+// identifier, the team, and a Developer ID certificate.
+func TestDesktopRequirement(t *testing.T) {
+	withTeam(t, "ABCDE12345")
+	req, err := DesktopRequirement()
+	want := `identifier "ai.openbox.desktop" and anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345"` +
+		` and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`
+	if err != nil || req != want {
+		t.Fatalf("team build: %q, %v", req, err)
+	}
+	withTeam(t, "")
+	if _, err := DesktopRequirement(); !errors.Is(err, ErrEngineNotPinned) {
+		t.Errorf("a build with no team: %v, want ErrEngineNotPinned", err)
+	}
+}

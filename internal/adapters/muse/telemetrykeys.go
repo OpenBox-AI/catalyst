@@ -160,28 +160,24 @@ func (rec priorSettings) isElsewhere(current string) bool {
 }
 
 // resolvedSettings returns the real path behind a settings file (a dotfiles
-// manager often makes it a symlink, and renaming over the link would replace
-// it with a regular file), its bytes, whether it exists, and its permissions.
+// manager often makes it a symlink), its bytes, and whether it exists.
 // A file Muse could not read is refused, because Muse drops every hook in it.
-func resolvedSettings(path string) (resolved string, before []byte, existed bool, perm os.FileMode, err error) {
-	resolved, perm = resolveSettingsPath(path), 0o600
+func resolvedSettings(path string) (resolved string, before []byte, existed bool, err error) {
+	resolved = resolveSettingsPath(path)
 	before, err = os.ReadFile(resolved)
 	switch {
 	case err == nil:
 		existed = true
-		if info, statErr := os.Stat(resolved); statErr == nil {
-			perm = info.Mode().Perm()
-		}
 		if _, vErr := ValidateSettings(before); vErr != nil {
-			return "", nil, false, 0, fmt.Errorf("muse: refusing to modify %s: %w; Muse drops every setting in a file it "+
+			return "", nil, false, fmt.Errorf("muse: refusing to modify %s: %w; Muse drops every setting in a file it "+
 				"cannot read, so fix or remove it and run init again. Nothing was written", resolved, vErr)
 		}
 	case os.IsNotExist(err):
 		before, err = nil, nil
 	default:
-		return "", nil, false, 0, fmt.Errorf("muse: read %s: %w", resolved, err)
+		return "", nil, false, fmt.Errorf("muse: read %s: %w", resolved, err)
 	}
-	return resolved, before, existed, perm, nil
+	return resolved, before, existed, nil
 }
 
 // telemetryPlan is a write worked out but not yet made: everything a refusal
@@ -191,7 +187,6 @@ type telemetryPlan struct {
 	before    []byte
 	out       []byte
 	existed   bool
-	perm      os.FileMode
 	desired   string
 	replaced  string
 	current   gjson.Result
@@ -211,7 +206,7 @@ func (p *telemetryPlan) previousRecord(homeDir string) priorSettings {
 }
 
 func planTelemetry(settingsPath, homeDir, endpoint string) (*telemetryPlan, error) {
-	path, before, existed, perm, err := resolvedSettings(settingsPath)
+	path, before, existed, err := resolvedSettings(settingsPath)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +217,7 @@ func planTelemetry(settingsPath, homeDir, endpoint string) (*telemetryPlan, erro
 	if rec.isElsewhere(path) {
 		return nil, recordElsewhere(rec, path)
 	}
-	p := &telemetryPlan{path: path, before: before, existed: existed, perm: perm, prevKeys: map[string]priorValue{}, prevPath: rec.SettingsPath, prevMade: rec.SettingsCreated}
+	p := &telemetryPlan{path: path, before: before, existed: existed, prevKeys: map[string]priorValue{}, prevPath: rec.SettingsPath, prevMade: rec.SettingsCreated}
 	for k, v := range rec.Keys {
 		p.prevKeys[k] = v
 	}
@@ -319,10 +314,7 @@ func WriteTelemetry(settingsPath, homeDir, endpoint string) (replaced string, er
 		_ = savePriorSettings(homeDir, p.previousRecord(homeDir))
 		return "", fmt.Errorf(format, args...)
 	}
-	if err := os.MkdirAll(filepath.Dir(p.path), 0o700); err != nil {
-		return fail("muse: settings dir: %w", err)
-	}
-	if err := hookflow.AtomicWriteFile(p.path, p.out, p.perm); err != nil {
+	if err := hookflow.WriteUserFile(settingsPath, p.out); err != nil {
 		return fail("muse: commit %s: %w", p.path, err)
 	}
 	// Re-read what landed: a short or altered write is a machine that reads as
@@ -336,7 +328,7 @@ func WriteTelemetry(settingsPath, homeDir, endpoint string) (replaced string, er
 		}
 	}
 	if rerr != nil {
-		restoreSettingsFile(p.path, p.before, p.existed, p.perm)
+		restoreSettingsFile(settingsPath, p.before, p.existed)
 		return fail("muse: %s did not read back as written (%w); the previous file was restored", p.path, rerr)
 	}
 	return p.replaced, nil
@@ -355,12 +347,14 @@ func finishSettingsWrite(out, before []byte, existed bool) []byte {
 	return out
 }
 
-func restoreSettingsFile(path string, before []byte, existed bool, perm os.FileMode) {
+// restoreSettingsFile puts the previous settings back, or removes the file
+// this run made.
+func restoreSettingsFile(path string, before []byte, existed bool) {
 	if !existed {
 		_ = os.Remove(path)
 		return
 	}
-	_ = hookflow.AtomicWriteFile(path, before, perm)
+	_ = hookflow.WriteUserFile(path, before)
 }
 
 // HasOwnedTelemetry reports whether settingsPath still carries the value
@@ -430,7 +424,7 @@ func RestoreTelemetry(settingsPath, homeDir string) (TelemetryRestored, error) {
 		return settleCreatedSettings(homeDir, rec, resolveSettingsPath(settingsPath))
 	}
 
-	path, before, existed, perm, err := resolvedSettings(settingsPath)
+	path, before, existed, err := resolvedSettings(settingsPath)
 	if err != nil {
 		return TelemetryRestored{}, err
 	}
@@ -466,7 +460,7 @@ func RestoreTelemetry(settingsPath, homeDir string) (TelemetryRestored, error) {
 	if _, err := ValidateSettings(next); err != nil {
 		return TelemetryRestored{}, fmt.Errorf("muse: refusing to write %s: %w", path, err)
 	}
-	if err := hookflow.AtomicWriteFile(path, next, perm); err != nil {
+	if err := hookflow.WriteUserFile(settingsPath, next); err != nil {
 		return TelemetryRestored{}, fmt.Errorf("muse: writing %s: %w", path, err)
 	}
 	removed, err := forget()

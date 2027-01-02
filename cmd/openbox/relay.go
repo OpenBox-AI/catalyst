@@ -120,6 +120,9 @@ func (a *app) runRelay(args []string) int {
 		} else if st.Pending {
 			fmt.Fprintln(a.stdout, "Waiting for administrator approval.")
 		}
+		if notice := managedRelayRenewal(); a.managedRelay && notice != "" {
+			fmt.Fprintln(a.stdout, notice)
+		}
 		return exitOK
 	}
 	if len(args) > 1 {

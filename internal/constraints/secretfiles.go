@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/safety/shellcmd"
@@ -17,8 +18,9 @@ import (
 // so a read of one is refused like a change to the home is. A command that
 // spells the home out is refused by textSelfAck; the rules here find the
 // files where a file tool names them, and where a command reaches them by a
-// relative path or a pattern, search the home itself, or copy a folder above
-// it. A search that starts above the home is ordinary work and is allowed.
+// relative path or a pattern, or search or copy the home or a folder above it.
+// A search from above is allowed when it cannot reach the files: it skips
+// hidden folders, keeps to other files, or leaves the home out by name.
 //
 // These rules read what a call says. They do not confine a program: one that
 // computes a path in code OpenBox cannot read still runs as the developer.
@@ -27,7 +29,7 @@ const whySecretFile = "the call reads OpenBox's saved credentials or signing key
 
 const (
 	secretHelp = "Only the developer can read them, from their own terminal. `openbox status` and `openbox doctor` report on the install without showing them."
-	sweepHelp  = "Name a narrower folder, or leave the OpenBox home out of the search or copy."
+	sweepHelp  = "Name a narrower folder, or leave the OpenBox home out: `--exclude-dir=.openbox` for grep, the glob `!**/.openbox/**` for rg or a search tool."
 )
 
 func secretViolation(why, help string) Violation {
@@ -64,13 +66,15 @@ func secretRel(rel string) bool {
 // trustRel reports whether rel is a public half that OpenBox trusts by its
 // content. Reading one gives nothing away; replacing one makes OpenBox trust
 // another key.
-func trustRel(rel string) bool { return rel == "approval.pub" || rel == "transport-ca.pem" }
+func trustRel(rel string) bool {
+	return rel == "approval.pub" || rel == "transport-ca.pem" || rel == "telemetry-ca.pem"
+}
 
 // secretSamples are paths that secretRel holds for, one for each place a
 // pattern or a filter may reach.
 func secretSamples() []string {
 	return []string{".env", "claude-code/.env", "codex/.env", "muse/.env", "approval-keys/device.key", "transport-ca.key",
-		"telemetry-listener.key", "safety/device.key", "standalone/identity.json", "..env1", "claude-code/..env1", ".openbox-1.tmp", "claude-code/.openbox-1.tmp"}
+		"telemetry-listener.key", "telemetry-tls.key", "safety/device.key", "standalone/identity.json", "..env1", "claude-code/..env1", ".openbox-1.tmp", "claude-code/.openbox-1.tmp"}
 }
 
 // homeRel is p relative to the OpenBox home, slash-separated, for p as given
@@ -99,9 +103,9 @@ func holdsSecrets(dir string, forms []string) bool {
 	return ok && (rel == "." || rel == approvalKeysDir || slices.ContainsFunc(secretSamples(), func(s string) bool { return path.Dir(s) == rel }))
 }
 
-// copyReaches reports that copying everything below dir copies a secret file:
+// sweepReaches reports that reading everything below dir reads a secret file:
 // dir holds one, or is a folder above the home.
-func copyReaches(dir string, forms []string) bool {
+func sweepReaches(dir string, forms []string) bool {
 	return holdsSecrets(dir, forms) || slices.ContainsFunc([]string{dir, Canonical(dir)}, func(q string) bool {
 		return slices.ContainsFunc(forms, func(h string) bool { return atOrBelow(filepath.ToSlash(h), filepath.ToSlash(filepath.Clean(q))) })
 	})
@@ -120,12 +124,135 @@ func filterKeepsSecret(filter string) bool {
 	})
 }
 
+// codeTypes are the file types of ripgrep, which a Grep call's type names too,
+// that hold no secret file. Any other type (all, json, a name the search
+// defines itself) may keep one, and limits nothing here.
+var codeTypes = map[string]bool{"c": true, "cpp": true, "cs": true, "csharp": true, "css": true, "dart": true, "elixir": true, "go": true,
+	"h": true, "haskell": true, "html": true, "java": true, "js": true, "kotlin": true, "lua": true, "markdown": true, "md": true, "perl": true,
+	"php": true, "protobuf": true, "py": true, "python": true, "ruby": true, "rust": true, "scala": true, "sql": true, "svelte": true,
+	"swift": true, "ts": true, "typescript": true, "vue": true, "zig": true}
+
+func codeType(name string) bool { return codeTypes[name] }
+
+// onlyCodeTypes reports an rg that searches the files of code types only. A
+// search that defines or clears a type (--type-add, --type-clear) can make
+// any name mean any file.
+func onlyCodeTypes(c shellcmd.Call) bool {
+	found := false
+	for k := 1; k < len(c.Argv); k++ {
+		a, value := c.Argv[k], ""
+		switch {
+		case strings.HasPrefix(a, "--type-add"), strings.HasPrefix(a, "--type-clear"):
+			return false
+		case a == "-t" || a == "--type":
+			if k++; k < len(c.Argv) && !slices.Contains(c.NonLiteral, k) {
+				value = c.Argv[k]
+			}
+		case strings.HasPrefix(a, "--type="):
+			value = strings.TrimPrefix(a, "--type=")
+		case strings.HasPrefix(a, "-t"):
+			value = strings.TrimPrefix(strings.TrimPrefix(a, "-t"), "=")
+		default:
+			continue
+		}
+		if !codeType(value) {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+// madeLink is a link that a command makes before it uses it: the check runs
+// before the command, so the link is not on the disk to be resolved.
+type madeLink struct{ from, to string }
+
+// madeLinks are the links the command's ln and mklink calls make. A link
+// named after an existing folder goes inside it, so both places count.
+func madeLinks(p shellcmd.Parsed, cwd, userHome string) (out []madeLink) {
+	for _, c := range p.Calls {
+		if c.Name != "ln" && c.Name != "mklink" {
+			continue
+		}
+		dir := c.Cwd
+		if dir == "" {
+			dir = cwd
+		}
+		vars := slices.Concat(p.Vars, c.Vars)
+		var words [][]string // what each operand may be
+		into := []string{}
+		add := func(k int) []string {
+			if !slices.Contains(c.NonLiteral, k) {
+				return []string{c.Argv[k]}
+			}
+			return slices.DeleteFunc(shellcmd.WordPatterns(c.Argv[k], vars, userHome), func(w string) bool { return strings.Contains(w, shellcmd.Wildcard) })
+		}
+		for k := 1; k < len(c.Argv); k++ {
+			a := c.Argv[k]
+			switch v, joined := strings.CutPrefix(a, "--target-directory="); {
+			case joined:
+				into = []string{v}
+			case c.Name == "ln" && (a == "-t" || a == "--target-directory") && k+1 < len(c.Argv):
+				k++
+				into = add(k)
+			case c.Name == "ln" && len(a) > 1 && a[0] == '-', c.Name == "mklink" && len(a) == 2 && a[0] == '/':
+			default:
+				words = append(words, add(k))
+			}
+		}
+		if c.Name == "mklink" {
+			slices.Reverse(words) // the link comes first
+		}
+		if len(words) == 0 {
+			continue
+		}
+		targets := words
+		if len(into) == 0 {
+			into = []string{"."}
+			if len(words) > 1 {
+				targets, into = words[:len(words)-1], words[len(words)-1]
+			}
+		}
+		for _, i := range into {
+			from := placeWord(i, dir, userHome)
+			for _, target := range slices.Concat(targets...) {
+				to := placeWord(target, filepath.Dir(from), userHome)
+				if from == "" || to == "" {
+					continue
+				}
+				out = append(out, madeLink{filepath.Join(from, filepath.Base(to)), to})
+				if len(words) > 1 && len(targets) == 1 {
+					out = append(out, madeLink{from, to})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// throughLinks is the placed path p with the links the command makes followed.
+func throughLinks(p string, links []madeLink) string {
+	for range links {
+		var best madeLink
+		for _, l := range links {
+			if len(l.from) > len(best.from) && l.from != l.to && (p == l.from || strings.HasPrefix(p, l.from+string(filepath.Separator))) {
+				best = l
+			}
+		}
+		if best.from == "" {
+			break
+		}
+		p = filepath.Join(best.to, p[len(best.from):])
+	}
+	return p
+}
+
 // textTools take prose or a web address, never a file to read, so a path in
 // their input is only a mention.
 var textTools = map[string]bool{"task": true, "agent": true, "todowrite": true, "websearch": true, "webfetch": true, "askuserquestion": true}
 
 // secretToolRead is the refusal of a file tool, an MCP tool included, that
-// names a secret file or searches the home folder holding one. Any
+// names a secret file or searches a folder that holds one or is above it. Any
 // value of the call that is such a path counts, whatever its key: MCP servers
 // name their arguments as they like.
 func secretToolRead(tool string, input json.RawMessage, cwd, home string) Violation {
@@ -146,17 +273,22 @@ func secretToolRead(tool string, input json.RawMessage, cwd, home string) Violat
 		return Violation{}
 	}
 	str := func(key string) string { s, _ := args[key].(string); return s }
-	if str("type") != "" {
+	// A glob that names files adds them to a type's, so a type limits the
+	// search only when no such glob may keep a secret file.
+	if filter := str("glob"); codeType(str("type")) && (filter == "" || strings.HasPrefix(filter, "!") || !filterKeepsSecret(filter)) {
 		return Violation{} // a language's files: none of the secret ones is
 	}
-	if filter := str("glob"); filter != "" && !filterKeepsSecret(filter) {
-		return Violation{}
+	if filter := str("glob"); filter != "" {
+		// A glob starting with ! leaves files out, so it is no limit to others.
+		if out, negated := strings.CutPrefix(filter, "!"); negated && excludesHome(out, forms) || !negated && !filterKeepsSecret(filter) {
+			return Violation{}
+		}
 	}
 	root := cwd
 	if p := str("path"); p != "" {
 		root = place(p)
 	}
-	if root != "" && holdsSecrets(root, forms) {
+	if root != "" && sweepReaches(root, forms) {
 		return secretViolation("the search reads the folder that holds OpenBox's saved credentials and signing keys", sweepHelp)
 	}
 	return Violation{}
@@ -217,18 +349,21 @@ func secretShellRead(script string, p shellcmd.Parsed, cwd, userHome, home strin
 	}
 	named := secretViolation(strings.Replace(whySecretFile, "the call", "the command", 1), secretHelp)
 	dots := setsDotGlob.MatchString(script)
+	links := madeLinks(p, cwd, userHome)
+	place := func(word, dir, userHome string) string { return throughLinks(placeWord(word, dir, userHome), links) }
 	for _, c := range p.Calls {
 		dir := c.Cwd
 		if dir == "" {
 			dir = cwd
 		}
+		dir = throughLinks(dir, links)
 		vars := slices.Concat(p.Vars, c.Vars)
 		unread := func(word string) bool {
 			return slices.ContainsFunc(shellcmd.WordPatterns(word, vars, userHome), func(pat string) bool {
 				if strings.Contains(pat, shellcmd.Wildcard) {
 					return patternInHome(pat, dir, home)
 				}
-				w := placeWord(pat, dir, userHome)
+				w := place(pat, dir, userHome)
 				return w != "" && secretPath(w, forms)
 			})
 		}
@@ -242,7 +377,7 @@ func secretShellRead(script string, p shellcmd.Parsed, cwd, userHome, home strin
 			}
 			_, glob := c.Glob(k)
 			for _, w := range pathsInWord(word) {
-				placed := placeWord(w, dir, "")
+				placed := place(w, dir, "")
 				switch {
 				case placed == "":
 				case glob && patternReaches(placed, forms, secretSamples(), dots), !glob && secretPath(placed, forms):
@@ -254,13 +389,13 @@ func secretShellRead(script string, p shellcmd.Parsed, cwd, userHome, home strin
 			if r.Output() || strings.HasPrefix(r.Op, "<<") {
 				continue
 			}
-			placed := placeWord(r.Target, dir, "")
+			placed := place(r.Target, dir, "")
 			if !r.Literal && unread(r.Target) || r.Literal && placed != "" &&
 				(r.Glob && patternReaches(placed, forms, secretSamples(), dots) || !r.Glob && secretPath(placed, forms)) {
 				return named
 			}
 		}
-		if sweepsSecrets(c, dir, forms, dots) {
+		if sweepsSecrets(c, feedsAnother(c, p), dir, forms, dots, links) {
 			return secretViolation("the command reads or copies the folder that holds OpenBox's saved credentials and signing keys", sweepHelp)
 		}
 	}
@@ -313,10 +448,50 @@ func segmentsMatch(ps, ts []string, dots bool) bool {
 	return len(ps) == len(ts)
 }
 
-// sweepsSecrets reports a call that reads everything below a folder holding a
-// secret file: a recursive grep, a find that runs a program on what it finds,
-// or a recursive copy or archive, which also counts from a folder above.
-func sweepsSecrets(c shellcmd.Call, dir string, forms []string, dots bool) bool {
+// aboveHome reports that the placed pattern may match a folder above the home.
+func aboveHome(pattern string, forms []string, dots bool) bool {
+	return slices.ContainsFunc(forms, func(h string) bool {
+		for dir := filepath.Dir(h); ; dir = filepath.Dir(dir) {
+			if patternReaches(pattern, []string{dir}, []string{"."}, dots) {
+				return true
+			}
+			if dir == filepath.Dir(dir) {
+				return false
+			}
+		}
+	})
+}
+
+// searchesHidden reports an rg or ag that also searches hidden folders.
+func searchesHidden(c shellcmd.Call) bool {
+	unrestricted := 0
+	for _, a := range c.Argv[1:] {
+		switch {
+		case a == "--hidden":
+			return true
+		case a == "--unrestricted":
+			unrestricted++
+		case len(a) > 1 && a[0] == '-' && a[1] != '-':
+			for _, letter := range a[1:] {
+				if letter == '.' {
+					return true
+				}
+				if strings.ContainsRune("ABCEfgejmMtTr", letter) {
+					break // the rest is this option's value
+				}
+				if letter == 'u' {
+					unrestricted++
+				}
+			}
+		}
+	}
+	return unrestricted > 1 || unrestricted == 1 && c.Name == "ag"
+}
+
+// sweepsSecrets reports a call that reads everything below a folder that holds
+// a secret file or is above the home: a recursive grep, a find that runs a
+// program on what it finds, or a recursive copy or archive.
+func sweepsSecrets(c shellcmd.Call, fed bool, dir string, forms []string, dots bool, links []madeLink) bool {
 	if !c.NameLiteral() {
 		return false
 	}
@@ -335,20 +510,38 @@ func sweepsSecrets(c shellcmd.Call, dir string, forms []string, dots bool) bool 
 			roots = append(roots, k)
 		}
 	}
-	search := false
+	search, hidden := false, true
 	switch c.Name {
 	case "find":
-		return findSweepsSecrets(c, dir, forms, dots)
+		return findSweepsSecrets(c, fed, dir, forms, dots, links)
+	case "fd", "fdfind":
+		// fd lists names: it reads when it runs a program on them, or when
+		// another command takes the list.
+		if !fed && !short("xX") && !long("--exec", "--exec-batch") {
+			return false
+		}
+		hidden = short("HIu") || long("--hidden", "--no-ignore", "--unrestricted")
+	case "diff":
+		if !short("r") && !long("--recursive") {
+			return false
+		}
+	case "git":
+		// Outside a repository, git grep searches any folder it is given.
+		if !long("grep") || !long("--no-index") && !long("--untracked") {
+			return false
+		}
+		hidden = true
 	case "grep", "egrep", "fgrep", "rgrep":
 		if c.Name != "rgrep" && !short("rR") && !long("--recursive", "--dereference-recursive", "--directories=recurse") {
 			return false
 		}
 		search = true
 	case "rg", "ag":
-		if long("--files", "--type") || c.Name == "rg" && short("t") {
+		// A glob that names files adds them to a type's.
+		if long("--files") || c.Name == "rg" && onlyCodeTypes(c) && !slices.ContainsFunc(searchFilters(c), filterKeepsSecret) {
 			return false // names only, or a language's files
 		}
-		search = true
+		search, hidden = true, searchesHidden(c)
 	case "cp", "scp":
 		if !short("rRa") && !long("--recursive", "--archive") {
 			return false
@@ -389,7 +582,8 @@ func sweepsSecrets(c shellcmd.Call, dir string, forms []string, dots bool) bool 
 		}
 	}
 	reaches := func(root string) bool {
-		return root != "" && (holdsSecrets(root, forms) || !search && copyReaches(root, forms))
+		// A search that skips hidden folders still searches one it is given.
+		return root != "" && (holdsSecrets(root, forms) || hidden && sweepReaches(root, forms))
 	}
 	if search && len(roots) == 0 {
 		return reaches(dir)
@@ -397,14 +591,45 @@ func sweepsSecrets(c shellcmd.Call, dir string, forms []string, dots bool) bool 
 	for _, k := range roots {
 		_, glob := c.Glob(k)
 		for _, base := range bases {
-			placed := placeWord(c.Argv[k], base, "")
-			if glob && placed != "" && patternReaches(placed, forms, []string{".", approvalKeysDir, "claude-code", "codex", "muse", "safety", "standalone"}, dots) ||
+			placed := throughLinks(placeWord(c.Argv[k], base, ""), links)
+			if glob && placed != "" && (patternReaches(placed, forms, []string{".", approvalKeysDir, "claude-code", "codex", "muse", "safety", "standalone"}, dots) ||
+				hidden && aboveHome(placed, forms, dots)) ||
 				!glob && k != flagValue(c, "-C") && reaches(placed) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// nameFilters are commands that pass a list of names on, or count it, and
+// open none of the files named.
+var nameFilters = map[string]bool{"wc": true, "head": true, "tail": true, "sort": true, "uniq": true, "grep": true, "egrep": true,
+	"fgrep": true, "rg": true, "cut": true, "tr": true, "less": true, "more": true, "column": true, "nl": true, "fzf": true}
+
+// feedsAnother reports that another command takes what c prints: it is
+// captured in a $(…), or a call reads it through a pipe. A list of names is
+// a read of those files once a command that can open them is given it. A
+// command that only counts or filters the names passes the question on to
+// the one that reads from it.
+func feedsAnother(c shellcmd.Call, p shellcmd.Parsed) bool {
+	for range len(p.Calls) + 1 {
+		var next *shellcmd.Call
+		for k := range p.Calls {
+			if from := p.Calls[k].PipeFrom; from != nil && slices.Equal(from.Argv, c.Argv) {
+				next = &p.Calls[k]
+				break
+			}
+		}
+		if next == nil {
+			return c.Captured && c.Name != "" && !nameFilters[c.Name]
+		}
+		if !next.NameLiteral() || !nameFilters[next.Name] {
+			return true
+		}
+		c = *next
+	}
+	return true
 }
 
 // flagValue is the index of the word after flag, or -1.
@@ -426,23 +651,31 @@ func dropDestination(c shellcmd.Call, roots []int) []int {
 	return roots[:len(roots)-1]
 }
 
+// excludesHome reports an exclusion that names the home folder itself.
+func excludesHome(s string, forms []string) bool {
+	return slices.ContainsFunc(forms, func(h string) bool { return path.Base(strings.Trim(s, "/!*'\"")) == filepath.Base(h) })
+}
+
 // leavesHomeOut reports an option that excludes the home by its name.
 func leavesHomeOut(c shellcmd.Call, forms []string) bool {
-	names := func(s string) bool {
-		return slices.ContainsFunc(forms, func(h string) bool { return path.Base(strings.Trim(s, "/!*'\"")) == filepath.Base(h) })
-	}
+	grep := strings.HasSuffix(c.Name, "grep")
 	for k, a := range c.Argv[1:] {
 		option, value, joined := strings.Cut(a, "=")
 		if !joined && k+2 < len(c.Argv) {
 			value = c.Argv[k+2]
 		}
 		switch option {
-		case "--exclude", "--exclude-dir", "-x", "--ignore-dir", "--ignore":
-			if names(value) {
+		case "--exclude", "-x":
+			// grep's --exclude skips files, never a folder, and its -x is no exclusion.
+			if !grep && excludesHome(value, forms) {
+				return true
+			}
+		case "--exclude-dir", "--ignore-dir", "--ignore":
+			if excludesHome(value, forms) {
 				return true
 			}
 		case "-g", "--glob", "--iglob":
-			if strings.HasPrefix(value, "!") && names(value) {
+			if strings.HasPrefix(value, "!") && excludesHome(value, forms) {
 				return true
 			}
 		}
@@ -469,8 +702,10 @@ func searchFilters(c shellcmd.Call) (out []string) {
 
 // findSweepsSecrets reports a find that runs a program on a secret file it
 // may find. Listing names is no read.
-func findSweepsSecrets(c shellcmd.Call, dir string, forms []string, dots bool) bool {
-	if !slices.ContainsFunc(c.Argv, func(a string) bool { return a == "-exec" || a == "-execdir" || a == "-ok" || a == "-okdir" }) {
+//
+// fed reports that another command takes the names: a pipe, or a $(…).
+func findSweepsSecrets(c shellcmd.Call, fed bool, dir string, forms []string, dots bool, links []madeLink) bool {
+	if !fed && !slices.ContainsFunc(c.Argv, func(a string) bool { return a == "-exec" || a == "-execdir" || a == "-ok" || a == "-okdir" }) {
 		return false
 	}
 	var roots []int
@@ -480,7 +715,7 @@ func findSweepsSecrets(c shellcmd.Call, dir string, forms []string, dots bool) b
 			roots = append(roots, k)
 		}
 	}
-	filtered, keeps := false, false
+	filtered, keeps, depth := false, false, -1
 	for ; k+1 < len(c.Argv); k++ {
 		value := c.Argv[k+1]
 		not := c.Argv[k-1] == "!" || c.Argv[k-1] == "-not"
@@ -492,27 +727,51 @@ func findSweepsSecrets(c shellcmd.Call, dir string, forms []string, dots bool) b
 			filtered = true
 			keeps = keeps || slices.Contains(c.NonLiteral, k+1) || filterKeepsSecret(value)
 		case "-path", "-ipath", "-wholename":
-			reaches := slices.Contains(c.NonLiteral, k+1) || slices.ContainsFunc(forms, func(h string) bool {
-				return slices.ContainsFunc(secretSamples(), func(s string) bool { return matchAcross(value, filepath.ToSlash(filepath.Join(h, s))) })
-			})
+			matches := func(h, s string) bool { return matchAcross(value, filepath.ToSlash(filepath.Join(h, s))) }
 			if not {
+				// Left out only when every place a secret file is kept is.
+				if !slices.Contains(c.NonLiteral, k+1) && slices.ContainsFunc(forms, func(h string) bool {
+					return !slices.ContainsFunc(secretSamples(), func(s string) bool { return !matches(h, s) })
+				}) {
+					return false
+				}
 				continue
 			}
+			reaches := slices.Contains(c.NonLiteral, k+1) || slices.ContainsFunc(forms, func(h string) bool {
+				return slices.ContainsFunc(secretSamples(), func(s string) bool { return matches(h, s) })
+			})
 			filtered = true
 			keeps = keeps || reaches
+		case "-maxdepth":
+			if n, err := strconv.Atoi(value); err == nil {
+				depth = n
+			}
 		}
 	}
 	if filtered && !keeps {
 		return false
 	}
-	reaches := func(root string) bool { return root != "" && holdsSecrets(root, forms) }
+	reaches := func(root string) bool {
+		if root == "" || !sweepReaches(root, forms) {
+			return false
+		}
+		if _, inHome := homeRel(root, forms); inHome || depth < 0 {
+			return true
+		}
+		// From above, the first secret file is one level below the home.
+		return slices.ContainsFunc(forms, func(h string) bool {
+			rel, err := filepath.Rel(root, h)
+			return err != nil || strings.HasPrefix(rel, "..") || strings.Count(filepath.ToSlash(rel), "/")+2 <= depth
+		})
+	}
 	if len(roots) == 0 {
 		return reaches(dir)
 	}
 	return slices.ContainsFunc(roots, func(k int) bool {
-		placed := placeWord(c.Argv[k], dir, "")
+		placed := throughLinks(placeWord(c.Argv[k], dir, ""), links)
 		if _, glob := c.Glob(k); glob {
-			return placed != "" && patternReaches(placed, forms, []string{".", approvalKeysDir, "safety", "standalone"}, dots)
+			return placed != "" && (patternReaches(placed, forms, []string{".", approvalKeysDir, "claude-code", "codex", "muse", "safety", "standalone"}, dots) ||
+				depth < 0 && aboveHome(placed, forms, dots))
 		}
 		return reaches(placed)
 	})

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -420,6 +421,23 @@ func (st Store) List() ([]Entry, int, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
 	return out, skipped, nil
+}
+
+// RecentCheckouts is the folders this store's sessions worked in within
+// GCMaxAge, newest first. A session's file outlives the session, and one
+// excluded from recording has none that List returns.
+func (st Store) RecentCheckouts(now time.Time) ([]string, error) {
+	entries, _, err := st.List()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if now.Sub(e.UpdatedAt) <= GCMaxAge && !slices.Contains(out, e.Scope.Checkout) {
+			out = append(out, e.Scope.Checkout)
+		}
+	}
+	return out, nil
 }
 
 // GC deletes at most GCMaxFiles state and orphan lock files untouched for

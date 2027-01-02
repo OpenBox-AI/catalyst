@@ -139,7 +139,8 @@ func (d *DB) RetireJournalsIfDue(src Sources, now time.Time) ([]string, error) {
 
 // pruneBackups deletes the migration backups in the store folder taken
 // before cutoff: the store's own (<store>.bak-<ns>) and those of an adopted
-// older index (index-backup-<ns>.db). A name whose time does not parse is
+// older index (index-backup-<ns>.db), and a store set aside because no key
+// opens it (<store>.unreadable-<ns>). A name whose time does not parse is
 // not a backup this package wrote and stays.
 func (d *DB) pruneBackups(cutoff time.Time) error {
 	if d.dir == "" {
@@ -154,6 +155,9 @@ func (d *DB) pruneBackups(cutoff time.Time) error {
 	for _, e := range entries {
 		name := e.Name()
 		stamp, ok := strings.CutPrefix(name, storeBackup)
+		if !ok {
+			stamp, ok = strings.CutPrefix(name, filepath.Base(d.path)+".unreadable-")
+		}
 		if !ok {
 			if stamp, ok = strings.CutPrefix(name, "index-backup-"); ok {
 				stamp, ok = strings.CutSuffix(stamp, ".db")

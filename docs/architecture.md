@@ -357,9 +357,10 @@ progress events. Desktop holds the report in the Scan screen's memory.
 
 ## Known limits
 
-- Local history and workload credentials are plaintext. Personal Vault keeps account secrets in the macOS Keychain. A credential handed to a command can be read by processes running as that developer. [Credential limits](credentials-and-secrets.md)
-- Administrator-owned hooks resist ordinary user edits. Muse lacks that installation boundary on macOS and Linux. Muse can allow a call if its runtime fails to invoke or interpret a hook. [Native enforcement limits](coverage.md#4-enforcement-posture)
+- Local history and workload credentials are plaintext except in a macOS release install, which encrypts the history database and the credentials. Records that wait to be added to the database, per-session findings and the signing key files stay plaintext there too. Personal Vault keeps account secrets in the macOS Keychain. A credential handed to a command can be read by processes running as that developer. [Credential limits](credentials-and-secrets.md)
+- Administrator-owned hooks resist ordinary user edits. Muse has no administrator-owned hooks file on macOS and Linux. On macOS its hooks stay in your Muse settings but run the administrator-owned engine, and the scanner puts them back if they are removed. Muse can allow a call if its runtime fails to invoke or interpret a hook. [Native enforcement limits](coverage.md#4-enforcement-posture)
 - The resource lane fails open. A session ending without a close hook can leave scratch files behind. Storage cleanup
+- A rule against pushing or publishing is checked by reading the command and the scripts it runs. A compiled program, or one that builds its command from pieces of text, is not read. Branch protection on the repository is the control that holds there. [Rules from the chat](operations.md#rules-from-the-chat)
 - Missing events do not prove inactivity. Relay bypass, incomplete captures and native provider gaps limit what policy and history can see. [Evidence ladder](coverage.md#5-evidence-what-is-proven-and-by-what)
 
 ## How it is verified

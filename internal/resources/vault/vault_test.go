@@ -270,6 +270,28 @@ func TestProxyPutsTheKeyOn(t *testing.T) {
 	if code := do("POST", "Authorization", "Bearer "+tok); code != 403 {
 		t.Fatalf("a read-only grant could POST: %d", code)
 	}
+	for _, tc := range []struct {
+		query, header string
+		want          int
+	}{
+		{"", "X-HTTP-Method-Override", 403}, {"", "x-http-method", 403}, {"", "X_Method_Override", 403},
+		{"?_method=DELETE", "", 403}, {"?a=1&%5Fmethod=DELETE", "", 403}, {"?method=x&a=1", "", 200}, {"", "X-Request-Method", 200},
+	} {
+		req, _ := http.NewRequest("GET", p.URL+"/v1/models"+tc.query, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if tc.header != "" {
+			req.Header[tc.header] = []string{"DELETE"}
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Errorf("a read-only GET with %q %q got %d, want %d", tc.query, tc.header, resp.StatusCode, tc.want)
+		}
+	}
+	uses -= 7
 	if uses != 5 {
 		t.Fatalf("uses %d", uses)
 	}

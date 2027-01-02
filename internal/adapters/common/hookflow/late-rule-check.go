@@ -28,6 +28,12 @@ const (
 	// the files one owed check reads. Over either the check is not decided.
 	lateCheckBudget = 3 * time.Second
 	lateMaxFiles    = 400
+	// linkDigest marks the digest of a link's target, which is no file's text,
+	// and execDigest that of a file that can be run.
+	linkDigest = "link:"
+	execDigest = "exec:"
+	// lfsPointer starts what Git LFS commits for a file: its digest and size.
+	lfsPointer = "version https://git-lfs.github.com/spec/"
 )
 
 // lateChecks decides, for one action, which exact file rules can wait for
@@ -176,6 +182,15 @@ func headCommit(ctx context.Context, root string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
+// gitSetOff reports a setting of the repository that is false.
+func gitSetOff(ctx context.Context, root, key string) (bool, error) {
+	value, err := gitOutput(ctx, root, "config", "--type=bool", "--get", key)
+	if gitExit(err, 1) {
+		return false, nil
+	}
+	return strings.TrimSpace(value) == "false", err
+}
+
 var globSample = strings.NewReplacer("**", "x", "*", "x", "?", "x")
 
 // gitListsMatches reports that Git would list a file each glob names. A rule
@@ -305,25 +320,69 @@ func changeSince(ctx context.Context, l constraints.LateRuleCheck, p constraints
 	file := filepath.Join(l.Root, filepath.FromSlash(p.Path))
 	now, err := devconfig.ReadRegularNoFollow(file, maxObservedFile)
 	gone := errors.Is(err, fs.ErrNotExist)
-	if err != nil && !gone {
-		return nil, err
+	unread, digest := "", ""
+	switch {
+	case gone:
+	case err == nil:
+		info, err := os.Lstat(file)
+		if err != nil {
+			return nil, err
+		}
+		digest = digestMark(info.Mode()) + worktreeBytesDigest(now)
+	default:
+		// Too large to read, or a link. Its digest still shows it put back.
+		if digest, err = unreadDigest(ctx, l.Root, p.Path); err != nil {
+			return nil, err
+		}
+		unread = "content_unavailable"
 	}
-	if len(l.Paths) > 0 && (gone && p.Before == "" || !gone && p.Before == worktreeBytesDigest(now)) {
+	if len(l.Paths) > 0 && p.Before == digest {
 		return nil, nil
 	}
 	before, had := "", false
 	if l.Base != "" {
-		listed, err := gitOutput(ctx, l.Root, "ls-tree", "--name-only", "-z", l.Base, "--", ":(literal)"+p.Path)
+		listed, err := gitOutput(ctx, l.Root, "ls-tree", "-z", l.Base, "--", ":(literal)"+p.Path)
 		if err != nil {
 			return nil, err
 		}
-		if had = listed != ""; had {
-			if before, err = gitOutput(ctx, l.Root, "show", "--no-textconv", l.Base+":"+p.Path); err != nil {
+		entry := strings.Fields(listed) // Its mode, type, object name and path.
+		had = len(entry) > 3
+		wasLink, isLink := had && entry[0] == "120000", strings.HasPrefix(digest, linkDigest)
+		if had && entry[1] == "blob" && (unread == "" || wasLink) {
+			if before, err = gitOutput(ctx, l.Root, "cat-file", "blob", entry[2]); err != nil {
 				return nil, err
 			}
 		}
+		same := false
+		switch {
+		case !had || gone || entry[1] != "blob" || isLink && !wasLink:
+		case wasLink && !isLink:
+			if unread == "" && before == string(now) {
+				// Git writes the target as a file.
+				if same, err = gitSetOff(ctx, l.Root, "core.symlinks"); err != nil {
+					return nil, err
+				}
+			}
+		case wasLink:
+			same = linkDigest+worktreeBytesDigest([]byte(before)) == digest
+		case unread == "" && before == string(now):
+			same = true
+		case len(l.Paths) > 0 && (unread != "" || strings.Contains(string(now), "\r\n") || strings.HasPrefix(before, lfsPointer)):
+			// Without recorded files Git has listed the ones that differ.
+			if same, err = asCommitted(ctx, l.Root, p.Path, digest, entry[2]); err != nil {
+				return nil, err
+			}
+		}
+		if same && !wasLink && (entry[0] == "100755") != strings.HasPrefix(digest, execDigest) {
+			if same, err = gitSetOff(ctx, l.Root, "core.fileMode"); err != nil {
+				return nil, err
+			}
+		}
+		if same {
+			return nil, nil
+		}
 	}
-	if had && !gone && before == string(now) || !had && gone {
+	if !had && gone {
 		return nil, nil
 	}
 	op := constraints.OpEdit
@@ -333,8 +392,63 @@ func changeSince(ctx context.Context, l constraints.LateRuleCheck, p constraints
 	case !had:
 		op = constraints.OpWrite
 	}
-	change := constraints.ObservedChange(file, "", op, "", before, string(now))
+	change := constraints.ObservedChange(file, "", op, unread, before, string(now))
 	return &change, nil
+}
+
+// unreadDigest is the digest an observation keeps of a file whose text it
+// does not: that of a link's target, or of a file of any size.
+func unreadDigest(ctx context.Context, root, path string) (string, error) {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	info, err := dir.Lstat(filepath.FromSlash(path))
+	switch {
+	case err != nil:
+		return "", err
+	case info.Mode()&fs.ModeSymlink != 0:
+		target, err := dir.Readlink(filepath.FromSlash(path))
+		return linkDigest + worktreeBytesDigest([]byte(target)), err
+	case !info.Mode().IsRegular():
+		return "", devconfig.ErrNotRegular
+	}
+	digest, err := streamWorktreeDigest(ctx, dir, filepath.FromSlash(path), info, nil)
+	return digestMark(info.Mode()) + digest, err
+}
+
+// asCommitted reports that a regular file is what Git writes for an object of
+// the commit, which need not be the bytes Git keeps. It compares content, as
+// the index can be told to overlook a file, and runs no filter a repository
+// names.
+func asCommitted(ctx context.Context, root, path, digest, object string) (bool, error) {
+	attr, err := gitOutput(ctx, root, "check-attr", "-z", "filter", "--", path)
+	if err != nil {
+		return false, err
+	}
+	value := strings.Split(attr, "\x00")
+	switch {
+	case len(value) < 3:
+		return false, nil
+	case value[2] == "lfs":
+		kept, err := gitOutput(ctx, root, "cat-file", "blob", object)
+		return err == nil && strings.HasPrefix(kept, lfsPointer) && strings.Contains(kept, "\noid sha256:"+strings.TrimPrefix(digest, execDigest)+"\n"), nil
+	case value[2] != "unspecified" && value[2] != "unset":
+		return false, nil
+	}
+	// A driver can have the name of either state.
+	hash := append(gitexec.FiltersOff(map[string]bool{"unspecified": true, "unset": true}), "hash-object")
+	for _, as := range []string{"--no-filters", "--path=" + path} {
+		name, err := gitOutput(ctx, root, append(slices.Clone(hash), as, "--", path)...)
+		if err != nil {
+			return false, err
+		}
+		if strings.TrimSpace(name) == object {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // checkOwed holds a commit or a push while a rule that was to be checked
@@ -384,23 +498,25 @@ func onlyBrokenPaths(owed []constraints.LateRuleCheck, root string, rule constra
 	}
 	globs, found := checker.ObservedPathGlobs(), false
 	for _, c := range changes {
-		if c.Path == "" || c.OldPath != "" {
+		if c.Path == "" {
 			return false
 		}
-		rel, err := filepath.Rel(root, c.Path)
-		if err != nil || !filepath.IsLocal(rel) {
-			continue
+		for _, file := range []string{c.OldPath, c.Path} {
+			rel, err := filepath.Rel(root, file)
+			if file == "" || err != nil || !filepath.IsLocal(rel) {
+				continue
+			}
+			rel = filepath.ToSlash(rel)
+			if !slices.ContainsFunc(globs, func(g string) bool { return constraints.Match(g, rel) }) {
+				continue
+			}
+			if !slices.ContainsFunc(owed, func(l constraints.LateRuleCheck) bool {
+				return l.Rule == rule.UID && l.Root == root && slices.ContainsFunc(l.Paths, func(p constraints.LatePath) bool { return p.Path == rel })
+			}) {
+				return false
+			}
+			found = true
 		}
-		rel = filepath.ToSlash(rel)
-		if !slices.ContainsFunc(globs, func(g string) bool { return constraints.Match(g, rel) }) {
-			continue
-		}
-		if !slices.ContainsFunc(owed, func(l constraints.LateRuleCheck) bool {
-			return l.Rule == rule.UID && l.Root == root && slices.ContainsFunc(l.Paths, func(p constraints.LatePath) bool { return p.Path == rel })
-		}) {
-			return false
-		}
-		found = true
 	}
 	return found
 }
@@ -454,47 +570,141 @@ func (e *CatalystActionEvaluation) owe(ctx context.Context, l *lateChecks, rules
 // lateOutcome is what an observed result says about one rule.
 type lateOutcome struct {
 	outcome string
-	changes []constraints.FileChange
+	paths   []constraints.LatePath // The files that broke it.
+	putBack bool                   // All the action did was undo earlier breaks.
 }
 
 // settleLate closes the checks this action owed, from the files it was seen
-// to change. What the observation did not cover stays owed. It returns the
-// lines that tell the agent what to fix.
-func (e *WorktreeEffect) settleLate(s *constraints.State, t WorktreeTool, outcomes map[string]lateOutcome) (lines []string) {
+// to change. What the observation did not cover stays owed: without the text
+// of a file a break can be known, but not that a rule is kept. It returns the
+// lines that tell the agent what to fix and which checks are still open.
+func (e *WorktreeEffect) settleLate(s *constraints.State, t WorktreeTool, rules []orgconstraints.Rule, outcomes map[string]lateOutcome) (lines []string) {
 	key := constraints.LateKey(t.ID)
-	if key == "" || e.Outcome != "verified" && e.Outcome != "no_change" || e.pathGap || slices.ContainsFunc(e.sets, func(w windowRuleSet) bool { return w.err != nil }) {
+	if key == "" {
 		return nil
 	}
+	// listed: every changed file is known and the rules were evaluated on them.
+	listed := e.evaluated && e.Outcome != "unavailable" && !e.pathGap && !slices.ContainsFunc(e.sets, func(w windowRuleSet) bool { return w.err != nil })
+	measured := listed && (e.Outcome == "verified" || e.Outcome == "no_change")
 	root := e.evidenceRoot(s.ProjectRoot)
+	if e.Window == nil && !listed {
+		root = e.root
+	}
 	for _, l := range slices.Clone(s.LateChecks) {
-		if l.Key != key || l.Root != root {
+		// With no checkout to observe, root is empty and any check is open.
+		if l.Key != key || l.Root != root && root != "" {
 			continue
 		}
 		// A rule with no outcome names none of the changed files.
 		switch got, seen := outcomes[l.Rule]; {
-		case !seen || got.outcome == celcheck.OutcomeOK:
-			constraints.SettleRuleChecks(s, []constraints.LateRuleCheck{l})
-		case got.outcome == outcomeBreaks:
-			for _, c := range got.changes {
-				rel, err := filepath.Rel(root, c.Path)
-				if err != nil || !filepath.IsLocal(rel) {
-					continue
-				}
-				p := constraints.LatePath{Path: filepath.ToSlash(rel)}
-				if e.before != nil {
-					p.Before = e.before.Files[rel].Digest
-				}
-				l.Paths = append(l.Paths, p)
+		case listed && (!seen || got.outcome == celcheck.OutcomeOK):
+			if measured || got.putBack {
+				constraints.SettleRuleChecks(s, []constraints.LateRuleCheck{l})
 			}
+		case listed && got.outcome == outcomeBreaks:
+			l.Paths = got.paths
+			files := brokenFiles([]constraints.LateRuleCheck{l}, l.Rule)
 			if len(l.Paths) > constraints.MaxLatePaths {
 				l.Paths = nil // Every change since the base counts.
 			}
 			constraints.BreakRuleCheck(s, l)
-			lines = append(lines, "This command broke rule "+l.Rule+" in "+brokenFiles([]constraints.LateRuleCheck{l}, l.Rule)+
+			lines = append(lines, "This command broke rule "+e.ruleLabel(*s, rules, l.Rule)+" in "+files+
 				". Undo or fix that change now. OpenBox holds git commit and git push until the files follow the rule.")
+		default:
+			lines = append(lines, "OpenBox could not check yet whether this command kept rule "+e.ruleLabel(*s, rules, l.Rule)+
+				". It checks the files at the next git commit or git push, and holds it unless they follow the rule.")
 		}
 	}
 	return lines
+}
+
+// ruleLabel is the name a developer knows a rule by.
+func (e *WorktreeEffect) ruleLabel(s constraints.State, rules []orgconstraints.Rule, uid string) string {
+	rules = slices.Clone(rules)
+	for _, set := range e.sets {
+		rules = append(rules, set.rules...)
+	}
+	for _, r := range activeRules(rules, s) {
+		if r.UID == uid && r.Label != "" {
+			return r.Label
+		}
+	}
+	return uid
+}
+
+// beforeBreaks is what a file was before the first of the breaks in it that
+// were open when this result came. A later command found it broken already.
+func (e *WorktreeEffect) beforeBreaks(root, toolUseID, uid, path string) (before string, found bool) {
+	for _, l := range e.owed {
+		if l.Rule != uid || l.Root != root || l.Key == constraints.LateKey(toolUseID) {
+			continue
+		}
+		if i := slices.IndexFunc(l.Paths, func(p constraints.LatePath) bool { return p.Path == path }); i >= 0 {
+			return l.Paths[i].Before, true
+		}
+	}
+	return "", false
+}
+
+// digest is what the snapshot knows of a file: "" when it is not there, and
+// not known when it could not be measured.
+func (s *worktreeSnapshot) digest(rel string) (digest string, known bool) {
+	if s == nil {
+		return "", false
+	}
+	f, there := s.Files[rel]
+	if !there {
+		return "", true
+	}
+	return digestMark(f.Mode) + f.Digest, f.Digest != ""
+}
+
+func digestMark(mode fs.FileMode) string {
+	switch {
+	case mode&fs.ModeSymlink != 0:
+		return linkDigest
+	case mode&0o100 != 0: // The bit Git keeps.
+		return execDigest
+	}
+	return ""
+}
+
+// latePaths are the files a broken rule is about, each with what it was
+// before. A file moved away is still missing where it was. One that this
+// result put back is left out, and putBack reports that all of them were.
+func (e *WorktreeEffect) latePaths(root, toolUseID string, rule constraints.ActiveRule, changes []constraints.FileChange) (paths []constraints.LatePath, putBack bool) {
+	var globs []string
+	if checker, err := celcheck.Compile(rule.Expr); err == nil {
+		globs = checker.ObservedPathGlobs()
+	}
+	for _, named := range []bool{true, false} {
+		for _, c := range changes {
+			for _, file := range []string{c.OldPath, c.Path} {
+				rel, err := filepath.Rel(root, file)
+				if file == "" || err != nil || !filepath.IsLocal(rel) {
+					continue
+				}
+				p := constraints.LatePath{Path: filepath.ToSlash(rel)}
+				if named && !slices.ContainsFunc(globs, func(g string) bool { return constraints.Match(g, p.Path) }) {
+					continue
+				}
+				if before, found := e.beforeBreaks(root, toolUseID, rule.UID, p.Path); found {
+					p.Before = before
+					if now, known := e.after.digest(rel); known && now == before {
+						putBack = true
+						continue
+					}
+				} else {
+					p.Before, _ = e.before.digest(rel)
+				}
+				paths = append(paths, p)
+			}
+		}
+		if len(paths) > 0 || putBack {
+			break
+		}
+	}
+	return paths, putBack && len(paths) == 0
 }
 
 // keptSince are the broken checks that a later action's changes repaired.
@@ -510,7 +720,8 @@ func (e *WorktreeEffect) keptSince(scope constraints.Scope, rules []orgconstrain
 	owed := slices.DeleteFunc(slices.Clone(s.LateChecks), func(l constraints.LateRuleCheck) bool {
 		return !slices.ContainsFunc(l.Paths, func(p constraints.LatePath) bool {
 			return slices.ContainsFunc(e.Changes, func(c constraints.FileChange) bool {
-				return c.Path == filepath.Join(root, filepath.FromSlash(p.Path))
+				file := filepath.Join(root, filepath.FromSlash(p.Path))
+				return c.Path == file || c.OldPath == file
 			})
 		})
 	})

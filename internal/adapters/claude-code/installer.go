@@ -3,6 +3,7 @@ package claudecode
 import (
 	"fmt"
 	"github.com/openbox-ai/openbox-shift-left/internal/cli/atomicfile"
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/setuptransaction"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,6 +191,12 @@ func (i Installer) placeEngineBinary() error {
 	binDir := filepath.Join(i.pluginDir(), "bin")
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return fmt.Errorf("claude-code install: bin dir: %w", err)
+	}
+	// ~/.claude may be the user's link to their dotfiles; the copy goes into
+	// the real folder, which a recovery can check.
+	binDir, err := setuptransaction.UserFile(binDir)
+	if err != nil {
+		return fmt.Errorf("claude-code install: %w", err)
 	}
 	dst := filepath.Join(binDir, "openbox")
 

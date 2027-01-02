@@ -753,6 +753,9 @@ func structuralActivityInput(ev DevEvent, cut *cutLog) json.RawMessage {
 		key := contentKeyFor(ev.Tool.Kind, sem)
 		m[key] = capBodyInto(cut, "activity_input", key, ev.Content.ToolInput)
 	}
+	if ev.ContentWithheld {
+		m["content_withheld"] = true
+	}
 	return marshalOrNil(m)
 }
 
@@ -844,6 +847,9 @@ func buildSignalArgs(ev DevEvent, cut *cutLog) json.RawMessage {
 // stripContent the caller's event is never mutated.
 func stripContent(ev DevEvent) DevEvent {
 	ev.contentStripped = true
+	if ev.Content != nil && ev.Content.ToolInput != "" {
+		ev.ContentWithheld = true
+	}
 	ev.Content = nil
 	if ev.Span != nil {
 		s := *ev.Span // copy so the caller's Span is untouched

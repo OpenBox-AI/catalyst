@@ -27,9 +27,11 @@ func (r *SafeReader) loadInventory(dir string) (*inventory.Inventory, SkipReason
 	return inv, ""
 }
 
-func (r *SafeReader) knownRoots(inv *inventory.Inventory) (roots []string, omitted int, issues []SkipReason) {
+// knownRoots is the projects of the inventory, then the recent ones, in the order given.
+// A recent project that is gone is nothing left to check; an inventory one is reported.
+func (r *SafeReader) knownRoots(inv *inventory.Inventory, recent []string) (roots []string, omitted int, issues []SkipReason) {
 	if inv == nil {
-		return nil, 0, nil
+		inv = &inventory.Inventory{}
 	}
 	candidates := make(map[string]struct{})
 	add := func(path string) {
@@ -48,6 +50,12 @@ func (r *SafeReader) knownRoots(inv *inventory.Inventory) (roots []string, omitt
 		}
 	}
 	paths := sortedKeys(candidates)
+	recorded := len(paths)
+	for _, path := range recent {
+		if path = filepath.Clean(path); !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+	}
 	for i, path := range paths {
 		if len(roots) == r.limits.Roots {
 			omitted = len(paths) - i
@@ -63,7 +71,9 @@ func (r *SafeReader) knownRoots(inv *inventory.Inventory) (roots []string, omitt
 		}
 		dir, err := r.open(path, true, false)
 		if err != nil {
-			issues = append(issues, reasonFor(err))
+			if reason := reasonFor(err); i < recorded || reason != Absent {
+				issues = append(issues, reason)
+			}
 			continue
 		}
 		dir.Close()

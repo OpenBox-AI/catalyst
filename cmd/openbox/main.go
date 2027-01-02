@@ -880,6 +880,11 @@ func (a *app) runDevInit(args []string) int {
 	if err := checkEarlierWindowsSetup(a.homeDir()); err != nil {
 		return a.errorf("%v", err)
 	}
+	for _, path := range providers.SettingsFiles(o.Provider) {
+		if _, err := setuptransaction.UserFile(path); err != nil {
+			return a.errorf("%v", err)
+		}
+	}
 	// Before anything is written or registered: a refusal here leaves no agent
 	// behind that nothing can be installed for.
 	if pf, ok := inst.(provider.Preflighter); ok {
@@ -1152,6 +1157,7 @@ func (a *app) runDevInit(args []string) int {
 	// somebody looking for them goes; repeating them on every success turned
 	// three facts into three paragraphs.
 	a.printGovernedScope(o)
+	a.sealCredentialsNow()
 
 	fmt.Fprintf(a.stdout, "\nDone. `openbox doctor` explains every value above, and where it came from.\n")
 	return exitOK
@@ -1253,7 +1259,7 @@ Each governed tool carries its OWN agent identity, in its own
 already has an agent is reused offline, with no control-plane call at all.
 
 'auth' needs a terminal once: it logs you in through your browser and saves the
-login (plaintext, 0600, in ~/.openbox/.env; it can only list your agents and
+login (0600, in ~/.openbox/.env, encrypted on macOS and plaintext elsewhere; it can only list your agents and
 enrol developer agents as you). 'init' then registers each tool's agent with it,
 with no browser and no terminal. A machine where nobody can log in (a CI image)
 exports an existing agent's identity instead:
@@ -1267,7 +1273,7 @@ Environment:
                           default and one override sends events to the hosted core and
                           surfaces later as a 401.
 
-Each tool's credentials live in ~/.openbox/<tool>/.env (plaintext, 0600), with
+Each tool's credentials live in ~/.openbox/<tool>/.env (0600), with
 its posture and coordinates in ~/.openbox/<tool>/dev.json. The org-level
 ~/.openbox/.env holds your saved login and ~/.openbox/dev.json the
 organization's URLs and alias. OPENBOX_HOME relocates all of it. A real

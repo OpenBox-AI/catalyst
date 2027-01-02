@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/sealvfs"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
 
@@ -310,6 +311,9 @@ func TestHookLookupsIgnoreTraceSize(t *testing.T) {
 func TestStoreConnectionsMapTheFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("memory-mapped reads are not asserted on windows")
+	}
+	if sealvfs.Key != nil {
+		t.Skip("an encrypted store is read through its cipher, never mapped")
 	}
 	f := newFixture(t)
 	if n := count(t, f.db, `PRAGMA mmap_size`); n != storeMmapBytes {

@@ -122,7 +122,7 @@ func TestLegacyMigrationFailureLeavesEverythingUsable(t *testing.T) {
 		t.Fatalf("Open = %v, want the injected failure", err)
 	}
 	// The store holds no half-written read-index tables.
-	s, err := sql.Open("sqlite", "file:"+Path(home))
+	s, err := sql.Open("sqlite", storeURI(t, Path(home)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestOpenLeavesAStoreWithOtherTablesInItsVacuumMode(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(Path(home)), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	s, err := sql.Open("sqlite", "file:"+Path(home))
+	s, err := sql.Open("sqlite", storeURI(t, Path(home)))
 	if err != nil {
 		t.Fatal(err)
 	}

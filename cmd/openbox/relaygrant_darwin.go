@@ -150,12 +150,16 @@ func runRelayProcess(role string) int {
 		return exitOK
 	}
 	if role == "relay-create" {
+		var providers []string
+		if json.NewDecoder(io.LimitReader(os.Stdin, 4096)).Decode(&providers) != nil {
+			return exitError
+		}
 		key, ref, err := relaykey.Generate(relayBridge())
 		if err != nil {
 			return exitError
 		}
 		defer clear(ref)
-		cert, err := transport.NewProtectedRoot(key)
+		cert, err := transport.NewProtectedRoot(key, providers)
 		if err != nil || json.NewEncoder(os.Stdout).Encode(relayGrant{Certificate: cert, Wrapped: ref}) != nil {
 			return exitError
 		}
@@ -211,6 +215,11 @@ func provisionRelayGrant(uid int, providers []string) (relayGrant, error) {
 		return g, err
 	}
 	cmd.Args[1] = "relay-create"
+	names, err := json.Marshal(providers)
+	if err != nil {
+		return g, err
+	}
+	cmd.Stdin = bytes.NewReader(names)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	defer func() { clear(out.Bytes()) }()

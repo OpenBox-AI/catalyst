@@ -659,7 +659,7 @@ func emitCatalystChatAnswer(ctx context.Context, r constraints.CatalystReceipt) 
 		outcome = "developer_declined"
 	}
 	for _, ref := range r.Refs {
-		detail := map[string]any{"finding_ref": ref, "actor": "developer", "channel": "chat"}
+		detail := map[string]any{"finding_ref": ref, "actor": "developer", "channel": "chat", "confirmation": catalystConfirmation(r)}
 		if r.Bypass != "" {
 			detail["protection_bypass"] = true
 		}

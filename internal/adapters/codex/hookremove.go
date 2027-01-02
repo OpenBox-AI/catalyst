@@ -134,7 +134,7 @@ func handlerEngine(raw json.RawMessage) string {
 // function exists to prevent.
 func writeHooksFile(path string, out []byte, commitErr string) error {
 	out = append(bytes.TrimRight(out, "\n"), '\n')
-	if err := hookflow.AtomicWriteFile(path, out, 0o600); err != nil {
+	if err := hookflow.WriteUserFile(path, out); err != nil {
 		return fmt.Errorf("%s: %w", commitErr, err)
 	}
 	return nil

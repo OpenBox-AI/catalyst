@@ -8,7 +8,7 @@ import { FEATURES, PINS_CHANGED, readPins } from "../ui/features";
 import { Button } from "../ui/controls";
 import { headlineOf } from "../ui/findings";
 import { CardBody, Page, SettingRow, metricRow } from "../ui/layout";
-import { Badge, Card, ErrorNote, Loading, PanelError, Spinner, ToolLogo, clock, toolName } from "../ui/parts";
+import { Badge, Card, Loading, PanelError, Spinner, ToolLogo, clock, toolName } from "../ui/parts";
 import { protectedProviders, projectName, toolState } from "../ui/sections";
 import { SessionRow } from "../ui/session-row";
 import { Toolbar, Window, useShell } from "../ui/window";
@@ -18,6 +18,7 @@ import { OpenInTerminal } from "./open-agent";
 import { AgentNotSupported, useAgentSupport } from "./workspace/support";
 import { SUGGESTIONS } from "./workspace/NewSession";
 import { protectionIndicatorOf } from "./Protection";
+import { PausedCallout, pausedOrUnfinished } from "./ProtectionLifecycle";
 
 /** A figure that is still loading, or has no value. */
 const NONE = "—";
@@ -66,7 +67,7 @@ function RetryBody({ title, message, onRetry }: { title: string; message: string
 }
 
 /** What stops Catalyst checking, ahead of everything else: an agent setup chose whose hooks are not
- *  running, or a protection failure. A pause has its own banner, with Resume. */
+ *  running, or a protection failure. A pause has its own callout, with Resume. */
 function problemOf(s: StatusDoc | null): { tone: "err" | "warn"; title: string; text: string } | null {
   if (!s) return null;
   const lost = s.tools.filter((tool) => tool.installed && tool.selected && !tool.governed);
@@ -74,7 +75,7 @@ function problemOf(s: StatusDoc | null): { tone: "err" | "warn"; title: string; 
     const names = lost.map((tool) => toolName(tool.provider)).join(" and ");
     return { tone: "err", title: `Catalyst can’t see ${names}`, text: "Actions from it aren’t checked until this is fixed." };
   }
-  if (s.protection_lifecycle === "paused") return null;
+  if (pausedOrUnfinished(s.protection_lifecycle)) return null;
   const indicator = protectionIndicatorOf(s);
   if (!indicator) return null;
   // The title already says it needs attention, so the line under it is the reason alone.
@@ -84,36 +85,6 @@ function problemOf(s: StatusDoc | null): { tone: "err" | "warn"; title: string; 
 /** The agent the first chat opens: the first one Catalyst checks, else the first chosen, else Claude Code. */
 function firstAgent(s: StatusDoc | null): string {
   return protectedProviders(s)[0] ?? s?.tools.find((tool) => tool.installed && tool.selected)?.provider ?? "claude-code";
-}
-
-/** Catalyst is paused: said at the top of Home, with the way back. Resume uses the pause control where this
- *  build has one, and otherwise opens Settings › General, where it lives. */
-function PausedCallout() {
-  const shell = useShell();
-  const { platform, documents } = useApp();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const bridge = platform.protectionLifecycle;
-  async function resume() {
-    if (!bridge) { shell.openSettings("general"); return; }
-    setBusy(true);
-    setError(null);
-    try {
-      await bridge.change("resume");
-      documents.reloadArgs(STATUS_SUMMARY_ARGS);
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Callout tone="warn" title="Catalyst is paused"
-      action={<Button size="sm" variant="primary" disabled={busy} onClick={() => void resume()}>{busy && <Spinner />}Resume</Button>}>
-      Agents aren’t being checked. Actions run without Catalyst until you resume.
-      {error && <ErrorNote message={error} />}
-    </Callout>
-  );
 }
 
 /** Try your first chat: Open <agent>, then "Waiting for <agent>'s first action…" until the first session
@@ -236,6 +207,7 @@ function ProtectionCard({ status: s, sessions, error, onRetry }: { status: Statu
  *  history yet) or recent sessions, the latest block and protection. */
 export default function Overview({ onOpenFinding }: { /** Opens a finding's detail, from Latest block's View. */ onOpenFinding?: (entry: TodayEntry) => void } = {}) {
   const shell = useShell();
+  const { platform, documents } = useApp();
   const status = useDocument(STATUS_SUMMARY_ARGS, isStatus);
   const attention = useDocument(["attention"], isAttention);
   const recent = useDocument(["session", "list"], isSessionList);
@@ -260,7 +232,9 @@ export default function Overview({ onOpenFinding }: { /** Opens a finding's deta
     <Window toolbar={<Toolbar title="Overview" page="overview" />}>
       <Page gap="lg">
         {status.error && <PanelError title="Couldn't load what Catalyst is checking" message={status.error} onRetry={status.reload} />}
-        {s?.protection_lifecycle === "paused" && <PausedCallout />}
+        {/* Shows nothing unless the host or the document says so; the host alone knows when it couldn't read the state. */}
+        <PausedCallout bridge={platform.protectionLifecycle} phase={s?.protection_lifecycle}
+          onResumed={() => documents.reloadArgs(STATUS_SUMMARY_ARGS)} onOpenSettings={() => shell.openSettings("general")} />
         {problem && (
           <Callout tone={problem.tone} title={problem.title}
             action={<Button size="sm" variant="primary" onClick={() => shell.navigate("protection")}>Fix it</Button>}>

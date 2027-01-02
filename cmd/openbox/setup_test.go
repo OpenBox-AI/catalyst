@@ -193,6 +193,131 @@ func TestSetupSecondProviderFailureRestoresClaudeInstallation(t *testing.T) {
 	}
 }
 
+// Dotfiles managers link an agent's settings file, or the whole folder it is in.
+func TestSetupKeepsLinkedSettingsFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need a privilege on Windows")
+	}
+	for _, tool := range []string{"claude-code", "codex", "muse"} {
+		for _, folder := range []bool{false, true} {
+			for _, mode := range []os.FileMode{0o600, 0o644} {
+				t.Run(fmt.Sprintf("%s folder=%t %o", tool, folder, mode), func(t *testing.T) {
+					home := isolateStandaloneHome(t)
+					withMuseRunner(t, museVersion("1.4.0"))
+					stable := filepath.Join(os.Getenv("HOME"), ".local", "bin", "openbox")
+					doctorWrite(t, stable, "#!/bin/sh\nexit 0\n")
+					if err := os.Chmod(stable, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					file := providers.SettingsFiles(tool)[0]
+					before := map[string]string{
+						"claude-code": "{\n  \"zebra\": \"a && b\",\n  \"apple\": 12345678901234567890\n}\n",
+						"codex":       "# mine\nmodel = \"first\"\n",
+						"muse":        "{\n  \"schema_version\": 1\n}\n",
+					}[tool]
+					link, target := file, filepath.Join(os.Getenv("HOME"), "dotfiles", tool, filepath.Base(file))
+					if folder {
+						link = filepath.Dir(file)
+					}
+					if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(target, []byte(before), mode); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Chmod(target, mode); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					leads := target
+					if folder {
+						leads = filepath.Dir(target)
+					}
+					if err := os.Symlink(leads, link); err != nil {
+						t.Fatal(err)
+					}
+					check := func(when string, unchanged bool) {
+						t.Helper()
+						if got, err := os.Readlink(link); err != nil || got != leads {
+							t.Fatalf("%s: the link is gone: %q %v", when, got, err)
+						}
+						raw, err := os.ReadFile(target)
+						if err != nil || (string(raw) == before) != unchanged {
+							t.Fatalf("%s: dotfiles copy is %q, %v", when, raw, err)
+						}
+						if info, err := os.Stat(target); err != nil || info.Mode().Perm() != mode {
+							t.Fatalf("%s: mode %v, want %v", when, info.Mode().Perm(), mode)
+						}
+					}
+					id, err := setuptransaction.Begin(home, os.Getpid(), nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					runStep := func(provider string) (int, string) {
+						a, out, errb := testApp(nil)
+						a.stdin = strings.NewReader(`{"args":["init","--provider","` + provider + `","--standalone"]}`)
+						code := a.run([]string{"setup", "run", "--transaction", id, "--json"})
+						return code, out.String() + errb.String()
+					}
+					if code, out := runStep(tool); code != 0 {
+						t.Fatalf("setup: %d %s", code, out)
+					}
+					check("after setup", tool == "codex" && runtime.GOOS != "darwin" && !providers.HasOwnedCodexOtel(file))
+					if code, _ := runStep("unknown"); code == 0 {
+						t.Fatal("second provider unexpectedly succeeded")
+					}
+					check("after the failed setup", true)
+				})
+			}
+		}
+	}
+}
+
+func TestSetupNamesALinkThatLeadsNowhere(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need a privilege on Windows")
+	}
+	for _, tool := range []string{"claude-code", "codex", "muse"} {
+		for _, loop := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s loop=%t", tool, loop), func(t *testing.T) {
+				home := isolateStandaloneHome(t)
+				withMuseRunner(t, museVersion("1.4.0"))
+				file := providers.SettingsFiles(tool)[0]
+				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				before := setupTree(t, home)
+				leads := filepath.Join(os.Getenv("HOME"), "missing")
+				if loop {
+					leads = file
+				}
+				if err := os.Symlink(leads, file); err != nil {
+					t.Fatal(err)
+				}
+				a, out, errb := testApp(nil)
+				if code := a.run([]string{"init", "--provider", tool, "--standalone"}); code == 0 {
+					t.Fatal("setup wrote through a broken link")
+				}
+				said := out.String() + errb.String()
+				if !strings.Contains(said, setuptransaction.DisplayPath(file)) || !strings.Contains(said, "Fix or remove the link") {
+					t.Fatalf("message: %s", said)
+				}
+				if got, err := os.Readlink(file); err != nil || got != leads {
+					t.Fatalf("the link changed: %q %v", got, err)
+				}
+				if left, err := os.ReadDir(filepath.Dir(file)); err != nil || len(left) != 1 {
+					t.Fatalf("files were written: %v %v", left, err)
+				}
+				if after := setupTree(t, home); !reflect.DeepEqual(before, after) {
+					t.Fatalf("Catalyst wrote its own state: %v", after)
+				}
+			})
+		}
+	}
+}
+
 func TestSetupRequiredLaneFailureCannotBorrowAnExistingListenersHealth(t *testing.T) {
 	home := isolateStandaloneHome(t)
 	stable := filepath.Join(os.Getenv("HOME"), ".local", "bin", "openbox")

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,7 @@ func TestMain(m *testing.M) {
 		return
 	}
 	scrubAmbientSessionEnv()
+	sharedMacFn = func() bool { return false }
 	relayVPNState = func() *bool { return new(false) }
 	// The Windows scheduler belongs to the login account, independently of HOME.
 	listUninstallTasks = nil
@@ -86,6 +88,7 @@ func TestMain(m *testing.M) {
 		quote = `"`
 	}
 	testBuildLdflags = "-ldflags=" + testBuildX + " -X " + quote + "github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig.managedRoot=" + managed + quote
+	testBuildLdflags += " -X github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow.ancestryRootForTest=" + strconv.Itoa(os.Getpid())
 	elevateFn = elevateInProcessForTest
 	standInEngine(filepath.Join(systemRoot, "bin", "openbox"))
 	// No test may show the real Touch ID or password prompt: by default the

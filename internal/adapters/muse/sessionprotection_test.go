@@ -73,6 +73,23 @@ func TestSessionProtectionPolicyOffAdapter(t *testing.T) {
 	if out := shell("apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: protected/new\n+x\n*** End Patch\nEOF"); !strings.Contains(out, "Session file protection is active") {
 		t.Errorf("a patch sent through the shell passed: %s", out)
 	}
+	// An in-place edit by Perl or Ruby names its files as sed -i does.
+	for command, held := range map[string]bool{
+		`perl -pi -e s/a/b/ protected/file`:         true,
+		`perl -i -pe 's/a/b/' other protected/file`: true,
+		`perl -i.bak -pe 's/a/b/' protected/file`:   true,
+		`perl -0pi -e 's/a/b/' protected/file`:      true,
+		`ruby -pi -e 'x' protected/file`:            true,
+		`perl -i fix.pl protected/file`:             true,
+		`perl -pi -e s/a/b/ other`:                  false,
+		`perl -pe s/a/b/ protected/file`:            false,
+		`perl -ne print protected/file`:             false,
+		`perl -i protected/fix.pl other`:            false,
+	} {
+		if out := shell(command); strings.Contains(out, "Session file protection is active") != held {
+			t.Errorf("%s: held %t, want %t: %s", command, !held, held, out)
+		}
+	}
 	run("SessionStart", map[string]any{"source": "clear"})
 	s, _ := constraints.Load(scope)
 	if constraints.ActiveProtectionCount(s) != 0 {

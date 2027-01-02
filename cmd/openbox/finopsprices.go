@@ -45,6 +45,8 @@ type pricesState struct {
 	CheckedAt time.Time `json:"checked_at,omitzero"`
 	ETag      string    `json:"etag,omitempty"`
 	LastError string    `json:"last_error,omitempty"`
+	// Parser is the finops.PriceListParser that read the list ETag names.
+	Parser int `json:"parser,omitempty"`
 }
 
 var (
@@ -255,8 +257,8 @@ func refreshPrices(ctx context.Context, store priceStore, home, from string, now
 		return fail(err)
 	}
 	etag := ""
-	if inUse.Version != "" {
-		etag = prev.ETag // a cleared ledger must download again
+	if inUse.Version != "" && prev.Parser == finops.PriceListParser {
+		etag = prev.ETag // a cleared ledger must download again, and so must a newer parser
 	}
 	body, newETag, notModified, err := fetchPriceList(ctx, from, etag)
 	downloaded = true
@@ -272,7 +274,7 @@ func refreshPrices(ctx context.Context, store priceStore, home, from string, now
 		if stored, priced, err = store.AddPriceList(rates); err != nil {
 			return fail(err)
 		}
-		st.ETag = newETag
+		st.ETag, st.Parser = newETag, finops.PriceListParser
 	}
 	st.LastError = ""
 	if err = savePricesState(home, st); err != nil {

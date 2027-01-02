@@ -37,7 +37,14 @@ type Decision struct {
 	// (aws_key, entropy, …), for the durable enforcement audit. Never the secret
 	// text.
 	RedactionCategories []string
+	// InFile is the request's InFile, for the rewrite of what goes to disk.
+	InFile InFile
 }
+
+// InFile reports whether the action adds no secret by writing the value at s:
+// the file it changes already holds the value. Known is false when that file
+// exists and could not be compared.
+type InFile func(s Span) (held, known bool)
 
 // SourceLocalRedaction marks a decision produced by the local step.
 const SourceLocalRedaction = "local:redaction"
@@ -64,6 +71,7 @@ func (r *Redactor) Decide(_ context.Context, req DecisionRequest) Decision {
 	}
 	dec.RedactedContent = &client.Content{FileText: red}
 	dec.RedactionCategories = cats
+	dec.InFile = req.InFile
 	return dec
 }
 
@@ -89,4 +97,7 @@ type DecisionRequest struct {
 	// Content is gated (INV-2): present only when secret detection or content
 	// capture is on.
 	Content *client.Content
+	// InFile answers for the values in Content. Nil means that none of them is
+	// known to be in the file already.
+	InFile InFile
 }

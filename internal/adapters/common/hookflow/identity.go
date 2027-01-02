@@ -144,6 +144,10 @@ func UnidentifiedText() string {
 		return "Your organization requires OpenBox, but " + tool + " is not enrolled on this account; run `openbox init --provider " +
 			tool + "` in your own terminal."
 	}
+	if why := devconfig.EnrollmentChanged(); why != "" {
+		return "OpenBox stopped this: " + devconfig.BoundProvider() + " is enrolled with your organization, but " + why +
+			"; run `openbox init --provider " + devconfig.BoundProvider() + "` in your own terminal."
+	}
 	return IdentityUnavailableText
 }
 
@@ -186,6 +190,9 @@ func ResolveHookIdentity() (Identity, error) {
 		}
 		id, err := ensureLocalIdentity(home)
 		return Identity{DeveloperDID: id.DeveloperDID}, err
+	}
+	if why := devconfig.EnrollmentChanged(); why != "" {
+		return Identity{}, errors.New(why)
 	}
 	id, err := ResolveIdentity()
 	if err == nil {

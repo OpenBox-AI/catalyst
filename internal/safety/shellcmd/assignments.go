@@ -192,22 +192,25 @@ func mayMutateShell(node syntax.Node) bool {
 func mutatingExpansion(node syntax.Node) bool {
 	mutates := false
 	syntax.Walk(node, func(n syntax.Node) bool {
-		if mutates {
-			return false
-		}
-		switch x := n.(type) {
-		case *syntax.ArithmExp, *syntax.ArithmCmd, *syntax.LetClause:
-			mutates = true
-		case *syntax.ParamExp:
-			mutates = x.Index != nil || x.Exp != nil && (x.Exp.Op == syntax.AssignUnset || x.Exp.Op == syntax.AssignUnsetOrNull)
-		case *syntax.Assign:
-			mutates = x.Index != nil
-		case *syntax.Redirect:
-			mutates = x.N != nil && strings.HasPrefix(x.N.Value, "{")
-		}
+		mutates = mutates || mutatingNode(n)
 		return !mutates
 	})
 	return mutates
+}
+
+// mutatingNode is mutatingExpansion for a node without what is in it.
+func mutatingNode(n syntax.Node) bool {
+	switch x := n.(type) {
+	case *syntax.ArithmExp, *syntax.ArithmCmd, *syntax.LetClause:
+		return true
+	case *syntax.ParamExp:
+		return x.Index != nil || x.Exp != nil && (x.Exp.Op == syntax.AssignUnset || x.Exp.Op == syntax.AssignUnsetOrNull)
+	case *syntax.Assign:
+		return x.Index != nil
+	case *syntax.Redirect:
+		return x.N != nil && strings.HasPrefix(x.N.Value, "{")
+	}
+	return false
 }
 
 // mktempValue is the value of an assignment from $(mktemp ...) with literal

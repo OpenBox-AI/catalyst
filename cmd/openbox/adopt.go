@@ -127,7 +127,7 @@ func (a *app) adoptExistingAgent(tool string) (adopted bool, code int) {
 	// Paths only. The key reached this process from a file and goes to a 0600
 	// file; it is never echoed back, logged or put on an argv (INV-1).
 	fmt.Fprintf(a.stdout, "✓ adopted agent %s for %s\n", agentID, tool)
-	fmt.Fprintf(a.stdout, "  %s (0600; plaintext; values never printed)\n  %s\n", envPath, cfgPath)
+	fmt.Fprintf(a.stdout, "  %s (0600; values never printed)\n  %s\n", envPath, cfgPath)
 	fmt.Fprintf(a.stdout, "  %s was read, not moved; keep it safe\n", keyPath)
 	fmt.Fprintln(a.stdout, "  run `openbox doctor` to confirm")
 	return true, exitOK

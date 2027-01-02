@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/constraints"
 	"github.com/openbox-ai/openbox-shift-left/internal/trace"
 )
 
@@ -40,6 +41,8 @@ type contentEvidence struct {
 	field     trace.ContentField
 	digest    [sha256.Size]byte
 	truncated bool
+	// files are the files the input of an apply_patch names.
+	files []string
 }
 
 func (e contentEvidence) hasText() bool {
@@ -117,7 +120,9 @@ type compactEvidence struct {
 	// protectionBypass marks a developer's chat answer that released a
 	// protection hard block.
 	protectionBypass bool
-	finding          *Finding
+	// confirmation is how a developer's chat answer was established.
+	confirmation string
+	finding      *Finding
 	// advisories are the warnings a Catalyst pass let the action proceed with.
 	advisories  []Finding
 	gapReason   string
@@ -263,6 +268,9 @@ func (b *Builder) add(id string, r trace.Record, holdSupport bool) error {
 	c.workflowFinding = CatalystHoldFinding(r)
 	if r.Stage == trace.StageDecisionResponse && DeveloperChatAnswer(r.Outcome) {
 		c.protectionBypass, _ = r.Detail["protection_bypass"].(bool)
+		if how, _ := r.Detail["confirmation"].(string); how == "system_prompt" || how == "unverified_chat" {
+			c.confirmation = how
+		}
 	}
 	c.finding = recordedFinding(r)
 	if c.finding != nil {
@@ -321,6 +329,12 @@ func (b *Builder) add(id string, r trace.Record, holdSupport bool) error {
 					c.decisionReasonMatches = true
 				}
 			}
+			if name == "input" && a.Tool == "apply_patch" {
+				entry.files = patchedFiles(value)
+				for _, file := range entry.files {
+					b.bytes += len(file)
+				}
+			}
 			keep := b.limit
 			if limit := textCaps[name]; b.listOnly && limit > keep {
 				// The list shows these as conversation text, beyond its preview.
@@ -359,6 +373,41 @@ func (b *Builder) add(id string, r trace.Record, holdSupport bool) error {
 		b.rows = append(b.rows, c)
 	}
 	return nil
+}
+
+// maxChangedFiles bounds the files listed for one patch.
+const maxChangedFiles = 500
+
+// patchedFiles are the files an apply_patch input names, each once and as the
+// patch wrote it, a moved file by its new name. It reads the whole input: the
+// preview usually ends before the second file.
+func patchedFiles(input string) []string {
+	body, ok := constraints.PatchBody(json.RawMessage(input))
+	if !ok {
+		return nil
+	}
+	var files []string
+	for line := range constraints.PatchLines(body) {
+		switch line.Header {
+		case constraints.PatchAdd, constraints.PatchUpdate, constraints.PatchDelete:
+			files = append(files, clip(line.Path, 512))
+		case constraints.PatchMove:
+			if len(files) > 0 {
+				files[len(files)-1] = clip(line.Path, 512)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	files = slices.DeleteFunc(files, func(file string) bool {
+		again := file == "" || seen[file]
+		seen[file] = true
+		return again
+	})
+	files = files[:min(len(files), maxChangedFiles)]
+	for i := range files {
+		files[i] = strings.Clone(files[i]) // not the whole patch
+	}
+	return files
 }
 
 func clip(value string, limit int) string {
@@ -850,6 +899,9 @@ func projectActivity(identity string, rows []*compactEvidence, listOnly bool) Ac
 				a.Content[name] = field
 				contentDigests[name] = entry.digest
 				a.RepresentationTruncated[name] = entry.truncated
+				if name == "input" {
+					a.Item.ChangedFiles = entry.files
+				}
 				a.Item.ContentAvailability[name] = field.Availability()
 			}
 		}

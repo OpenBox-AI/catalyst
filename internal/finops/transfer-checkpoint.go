@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/devconfig"
+	"github.com/openbox-ai/openbox-shift-left/internal/sealvfs"
 )
 
 // TransferCheckpoint folds a copied ledger into its private transfer store.
@@ -96,7 +97,11 @@ type TransferAuthority struct {
 // ReadTransferAuthority verifies the checkpoint and its authority row in the
 // staged store without creating or consulting a machine ledger directory.
 func ReadTransferAuthority(ctx context.Context, home string) (*TransferAuthority, error) {
-	db, err := sql.Open("sqlite", devconfig.SQLiteFileURI(devconfig.StorePath(home))+"?mode=ro&_pragma=query_only(ON)")
+	uri, err := sealvfs.FileURI(devconfig.StorePath(home))
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", uri+"mode=ro&_pragma=query_only(ON)")
 	if err != nil {
 		return nil, err
 	}

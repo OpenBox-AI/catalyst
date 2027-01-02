@@ -1,6 +1,7 @@
 package celcheck
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -196,5 +197,269 @@ func TestScopedKeepsOnlyInRepoChangesUnderTheScope(t *testing.T) {
 	known := call(t, root, "Write", "", []constraints.FileChange{edit(root, "src/api/a.ts", nil, nil), outside}, checkinput.Session{})
 	if !known.Touches([]string{"src/**"}) || known.Touches([]string{"docs/**"}) || known.Touches([]string{"**"}) && len(known.Scoped([]string{"**"}).Changes) != 1 {
 		t.Fatal("Touches/Scoped is wrong for known paths")
+	}
+}
+
+// command_matches is asked about each command in the line, and the whole check
+// is judged for one command at a time.
+func TestCommandMatchesEachCommandInTheLine(t *testing.T) {
+	const (
+		npm    = `command_matches("^npm (i|install)\\b")`
+		push   = `command_matches("^git push")`
+		rm     = `command_matches("\\brm\\s+-rf\\b") && !command_matches("node_modules")`
+		sudoRm = `command_matches("^rm ") && !command_matches("^sudo -u ci ")`
+		inWeb  = `command_matches("^npm install") && !command_matches("^cd web && ")`
+		gen    = `changed("gen/**") && !command_matches("^make gen")`
+		venv   = `command_matches("pip install") && !command_matches("activate")`
+		lists  = `["^npm install", "^yarn add"].exists(p, command_matches(p)) && !["^cd web"].exists(p, command_matches(p))`
+		tee    = `command_matches("^go test") && !command_matches("tee")`
+		either = `(action.tool == "Bash" && !command_matches("^make")) || command_matches("^npm install")`
+		always = `action.kind == "command" && !command_matches("^ls")`
+	)
+	root := t.TempDir()
+	for _, c := range []struct {
+		expr, command string
+		breaks        bool
+	}{
+		{npm, `npm install`, true},
+		{npm, `npm i lodash`, true},
+		{npm, `cd app && npm install`, true},
+		{npm, `npm ci && npm install lodash`, true},
+		{npm, `NODE_ENV=test npm install`, true},
+		{npm, `npm --prefix app install`, true},
+		{npm, `npm -C app --loglevel error install`, true},
+		{npm, `bash -c 'npm install'`, true},
+		{npm, `(cd app; npm  install)`, true},
+		{npm, "npm \\\n  install", true},
+		{npm, `env CI=1 npm i && ls`, true},
+		{npm, `/usr/local/bin/npm install`, true},
+		{npm, `echo "$(npm install)"`, true},
+		{npm, `if true; then npm install; fi`, true},
+		{npm, `find . -name app -exec npm install {} ';'`, true},
+		{npm, "bash <<'EOF'\nnpm install\nEOF", true},
+		{npm, `npm test`, false},
+		{npm, `npm ci && npm test`, false},
+		{npm, `npm --prefix install test`, false},
+		{npm, `echo "npm install"`, false},
+		{npm, `grep "npm install" README.md`, false},
+		{npm, `git commit -m "npm install"`, false},
+		{npm, `cd app && git commit -m "docs: npm install"`, false},
+		{npm, "cat > README <<'EOF'\nnpm install\nEOF", false},
+		{npm, `ls # npm install`, false},
+		{push, `cd . && git push`, true},
+		{push, `git -C . push`, true},
+		{push, `sudo git push`, true},
+		{push, `git  push`, true},
+		{push, `cd a && GIT push`, true},
+		{npm, `npm --omit dev install`, true},
+		{`command_matches("^gh pr merge")`, `gh -R o/r pr merge 1`, true},
+		{push, `git stash push && git log`, false},
+
+		{npm, `npm --location global install x`, true},
+		{npm, `npm --new-option value install x`, true},
+		{npm, `npm --prefix="$APP" install`, true},
+		{npm, `npm --if-present run install`, false},
+		{npm, `npm -d view install`, false},
+		{`(command_matches("^git commit") && changed("other/**")) || command_matches("^npm install")`, "git add . && git commit -F - <<'EOF'\nnpm install now runs ci\nEOF", false},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql <<'EOF'\nselect * from a LIMIT 1\nEOF\npsql -c 'select * from b'", true},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "cd a && psql <<'EOF'\nselect * from a LIMIT 1\nEOF", false},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql <<EOF\nselect * from $T LIMIT 1\nEOF\npsql <<'EOF'\nselect 1 LIMIT 1\nEOF", false},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "cat <<'EOF' | psql\nselect 2 LIMIT 1\nEOF\npsql <<'EOF'\nselect 1 LIMIT 1\nEOF", true}, // a piped here-document is not read
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql -c 'delete from b'; psql <<EOF\nselect $T\nEOF\npsql <<'EOF'\nselect 1 LIMIT 1\nEOF", true},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql <<< 'delete from b'\npsql <<'EOF'\nselect 1 LIMIT 1\nEOF", true},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "cat <<'EOF' | psql\ndelete from b\nEOF\npsql <<'EOF'\nselect 1 LIMIT 1\nEOF", true},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql <<'EOF'\nEOF\npsql -c 'delete from b'\npsql <<'EOF'\nselect 1 LIMIT 1\nEOF", true},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql src <<'EOF' | psql dst\nselect stmt from todo LIMIT 1\nEOF", true},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "cat <<'EOF' | { psql -c 'select 1 LIMIT 1'; psql -c 'delete from b'; }\nselect 1 LIMIT 1\nEOF", true},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql -c 'select 1 LIMIT 1'; psql <<EOF\nselect * from a $LIMIT;\nEOF", true},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql <<EOF\ndelete from $T\nEOF\npsql <<'EOF'\nselect 1 LIMIT 1\nEOF", true},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql -c 'select 1 LIMIT 1'; { echo 'delete from b;'; cat <<'EOF'; } | psql\nselect 1 LIMIT 1\nEOF", true},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql -c 'select 1 LIMIT 1'; cat <<'EOF' | bash -c 'tee log; psql -c \"delete from b\"'\nselect 1 LIMIT 1\nEOF", true},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql -c 'select 1 LIMIT 1'; cat <<'EOF' < q.sql | psql\nselect 1 LIMIT 1\nEOF", true},
+		{`command_matches("^psql") && command_matches("DROP TABLE")`, "cd a && cat <<'EOF' > q.sql | psql\nDROP TABLE x\nEOF", false},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "cat <<'A' | psql\nselect 1 LIMIT 1\nA\ncat <<'B' | psql | tail -5\nselect 2 LIMIT 1\nB", false},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql -c 'select 1 LIMIT 1'; cat <<'EOF' | psql -c 'delete from b'\nselect 1 LIMIT 1\nEOF", true},
+		{`command_matches("^mysql") && command_matches("from ` + "`users`" + `")`, "cd a && mysql <<EOF\ndelete from \\`users\\` where ts < $T\nEOF", true},
+		{`command_matches("^psql") && command_matches("DROP TABLE")`, "cd a && psql -f /dev/fd/3 3<<'EOF'\nDROP TABLE x;\nEOF", true},
+		{`command_matches("^psql") && command_matches("DROP TABLE")`, "cd a && psql <<'EOF' < more.sql\nDROP TABLE x;\nEOF", true},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql <<'EOF' < more.sql\nselect 1 LIMIT 1\nEOF\npsql -c 'delete from b'", true},
+		{`command_matches("^psql") && !command_matches("where .+")`, "psql <<EOF\ndelete from a where id=1 and b=$B\nEOF", false},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql -c 'LIMIT'; psql 2<&- <<'EOF'\nselect 1 LIMIT 1\nEOF", false},
+		{`command_matches("^psql") && command_matches("DROP TABLE") == true`, "cd a && psql <<'EOF' < more.sql\nDROP TABLE x;\nEOF", true},
+		{`command_matches("^psql") && command_matches("(?m)^DROP TABLE")`, "cd a && psql <<-EOF\n\tDROP TABLE x;\n\tEOF", true},
+		{`command_matches("^psql") && command_matches("DROP TABLE")`, "cd a && psql <<EOF\nDROP TABLE $T;\nEOF", true},
+		{`command_matches("^psql") && command_matches("DROP TABLE")`, "psql 3<<'A' <<'EOF'\nx\nA\nDROP TABLE x;\nEOF", true},
+		{`command_matches("^psql") && command_matches("DROP TABLE")`, "cd a && psql <<'EOF'\nDROP TABLE x;\nEOF", true},
+		{`command_matches("^sudo npm install")`, `cd a; sudo npm --prefix app install`, true},
+		{`command_matches("^python3? -m pip install")`, `cd a; python3 -m pip --quiet install x`, true},
+		{npm, `cd a && sudo FOO=1 -u root npm install`, true},
+		{npm, `cd a && sudo -n FOO=1 -E BAR=2 npm install`, true},
+		{npm, `cd a && npm $FLAGS install`, true},
+		{npm, `cd a && npm run $NAME install`, false},
+		{`command_matches("^git push")`, `cd a && git $OPTS push`, true},
+		{`command_matches("^rm -rf") && !command_matches("node_modules")`, `setsid rm -rf node_modules; rm -rf src`, true},
+		{`command_matches("^rm -rf") && !command_matches("node_modules")`, `find . -name x -exec rm -rf node_modules ';' ; rm -rf src`, true},
+		{`command_matches("^rm -rf") && !command_matches("node_modules")`, `fish -c 'rm -rf node_modules; rm -rf src'`, true},
+		{`command_matches("^rm -rf") && !command_matches("node_modules")`, `find . -name node_modules -exec rm -rf {} +`, false},
+		{npm, `bash --noprofile -c 'npm install'`, true},
+		{npm, `bash -noprofile -c 'npm install'`, true},
+		{npm, `bash -login -c 'npm install'`, true},
+		{npm, `bash -noprofile -norc -c 'npm install'`, true},
+		{npm, `bash --rcfile x -c 'npm install'`, true},
+		{npm, `bash -c -- 'npm install'`, true},
+		{npm, `bash -norc 'npm install'`, false},
+		{npm, `cd a && sudo FOO=1 npm install`, true},
+		{npm, `sudo -u root FOO="$X" BAR=2 npm install`, true},
+		{`command_matches("^sudo")`, `cd a && sudo zsh -c 'print -l (a|b)'`, true},
+		{`command_matches("^sudo")`, `cd a && sudo env -S 'ls -l' "$X"`, true},
+		{`command_matches("^make deploy")`, `cd a && make -n deploy`, false},
+		{`command_matches("^make deploy")`, `cd a && make -sn deploy`, false},
+		{`command_matches("^make deploy")`, `cd a && make -Cnew deploy`, true},
+		{npm, `npm --dry-run --no-dry-run install`, true},
+		{npm, `zsh -oerrexit -c 'npm install'`, true},
+		{npm, `zsh -eo pipefail -c 'npm install'`, true},
+		{`command_matches("^rm -rf ~")`, `cd a && sudo rm -rf ~/x`, true},
+		{`command_matches("^rm -rf ~")`, `cd a && FOO=1 rm -rf ~/x`, true},
+		{`command_matches("^rm -rf ") && !command_matches("^rm -rf ~/tmp")`, `cd a && sudo rm -rf ~/tmp/x`, false},
+		{npm, `bash -euo pipefail -c 'npm install'`, true},
+		{`command_matches("^kubectl delete")`, `kubectl -nprod get delete`, false},
+		{`command_matches("^kubectl delete")`, `kubectl -A get delete-x`, false},
+		{`["rm -rf"].exists(p, command_matches("^" + p))`, strings.Repeat("echo a;", 60) + "rm -rf b", true},
+		{`command_matches("^pnpm add")`, `pnpm -w run add`, false},
+		{npm, `npm --prefix "$APP" install`, true},
+		{`command_matches("^pnpm install")`, `pnpm --reporter silent install`, true},
+		{`command_matches("^uv pip install")`, `uv --color never pip install x`, true},
+		{`command_matches("^pip3? install")`, `pip --trusted-host pypi.example install x`, true},
+		{`command_matches("^pip3? install")`, `pip3 --no-cache-dir install x`, true},
+		{`command_matches("^make deploy")`, `cd a && make -j 8 deploy`, true},
+		{`command_matches("^kubectl delete")`, `kubectl --request-timeout 5s delete pod x`, true},
+		{`command_matches("^cargo publish")`, `cargo +nightly publish`, true},
+		{`command_matches("^python3? -m pytest")`, `cd a && X=1 python3 -m pytest x`, true},
+		{`command_matches("^bash -lc")`, `cd a && bash -lc "npm test"`, true},
+		{`command_matches("^sudo -u root")`, `cd a && sudo -u root bash -c ls`, true},
+		{`command_matches("^export AWS")`, `cd a && export AWS_PROFILE=prod`, true},
+		{`command_matches("^cd /srv")`, `ls && cd /srv`, true},
+		{`["^npm install", "^yarn add"].exists(p, command_matches(p))`, `cd app && yarn add x`, true},
+		{`["^npm install", "^yarn add"].exists(p, command_matches(p))`, `cd app && yarn test`, false},
+
+		// One command under the rule does not lend its exception to another.
+		{rm, `rm -rf node_modules`, false},
+		{rm, `rm -rf node_modules && rm -rf src`, true},
+		{rm, `cd web && rm -rf node_modules`, false},
+		{rm, `bash -c 'rm -rf node_modules; rm -rf src'`, true},
+		{rm, `cat dirs | while read d; do rm -rf node_modules; rm -rf src; done`, true},
+		{sudoRm, `cd web && sudo -u ci rm x`, false},
+		{sudoRm, `sudo -u ci rm y && rm x`, true},
+		{inWeb, `cd web && npm install`, false},
+		{inWeb, `cd api && npm install`, true},
+		{`command_matches("^conda (install|create)") && !command_matches("--dry-run")`, `conda install --dry-run x && conda install y`, true},
+		{`command_matches("^source ") && !command_matches("\\.venv/")`, `source ./a.sh && source .venv/bin/activate`, true},
+		{lists, `cd api && yarn add x`, true},
+		{`command_matches("terraform") && !command_matches("plan")`, `cd terraform && terraform plan && terraform apply`, true},
+		// Any other command that meets it excuses the line, as it always did.
+		{rm, `rm -rf src; echo node_modules`, false},
+		{rm, `find . -name node_modules -exec rm -rf {} +`, false},
+		{rm, `cd a; for d in $(find . -name node_modules); do rm -rf "$d"; done`, false},
+		{venv, `source .venv/bin/activate && pip install x`, false},
+		{venv, `cd app && pip install x`, true},
+		{`command_matches("git commit") && !command_matches("go test")`, `go test ./... && git commit -m x`, false},
+		{`command_matches("git commit") && !command_matches("go test")`, `git add . && git commit -m x`, true},
+		{`command_matches("terraform") && !command_matches("plan")`, `cd terraform && terraform plan && ls`, false},
+		{`command_matches("terraform") && !command_matches("plan")`, `terraform plan | tee terraform.log`, false},
+		{`command_matches("^terraform apply") && !command_matches("^export TF_WORKSPACE=dev")`, `cd infra && export TF_WORKSPACE=dev && terraform apply`, false},
+		{`command_matches("^bash -lc") && !command_matches("^cd web")`, `(cd web && bash -lc "$CMD") | tail`, false},
+		{`command_matches("^npm install") && !command_matches("^bash -lc")`, `cd a && bash -lc "npm install"`, false},
+		{tee, `cd a && (go test ./a; go test ./b) 2>&1 | tee log`, false},
+		{`command_matches("^sudo") && !command_matches("apt-get")`, `sudo sh -c 'apt-get update'`, false},
+		{`command_matches("^sudo") && !command_matches("apt-get")`, `cd a && sudo sh -c 'rm x'`, true},
+		{`command_matches("^sudo ") && !command_matches("^sudo -n")`, `sudo -n bash -c 'ls'`, false},
+		{`command_matches("^timeout") && !command_matches("^timeout 5 ")`, `timeout 5 bash -c 'ls; pwd'`, false},
+		{`command_matches("^psql") && !command_matches("LIMIT")`, "psql <<'EOF'\nselect 1 LIMIT 1\nEOF\npsql -c 'select 1 LIMIT 3'", false},
+		{rm, "bash <<'EOF'\nrm -rf node_modules\nrm -rf src\nEOF", true},
+		{`command_matches("^eval")`, `cd a; eval "npm test"`, true},
+		{`command_matches("^sudo\\b")`, `FOO=1 sudo bash -c 'rm x'`, true},
+		{`command_matches("^sudo\\b")`, `cd a && /usr/bin/sudo sh -c 'rm x'`, true},
+		{`command_matches("^sudo -u root")`, `timeout 5 sudo -u root sh -c 'rm x'`, true},
+		{`command_matches("^sudo -u root")`, `cd a; timeout 5 sudo -u root rm x`, true},
+		{`["rm -rf"].exists(p, command_matches("^" + p)) && !command_matches("node_modules")`, `rm -rf node_modules && rm -rf src`, true},
+		{`["rm -rf"].exists(p, command_matches("^" + p)) && !command_matches("node_modules")`, `cd node_modules && rm -rf src`, false},
+		{`!command_matches("node_modules") && ["rm -rf"].exists(p, command_matches("^" + p))`, `rm -rf node_modules && rm -rf src`, true},
+		{lists, `{ cd web && yarn add x; } | tail`, false},
+
+		// A command that only misses an exception is not what breaks the rule.
+		{gen, `make gen && echo done`, false},
+		{gen, `cd app && make gen`, true},
+		{always, `ls && pwd`, false},
+		{either, `make && npm install`, true},
+		{either, `make && npm test`, false},
+		{`(changed("gen/**") && !command_matches("^make gen")) || (command_matches("^npm install") && !command_matches("--ignore-scripts"))`, `make gen && npm install`, true},
+
+		// A line that cannot be read is tested as a whole, as before.
+		{npm, `npm install "`, true},
+		{npm, `cd app && npm install "`, false},
+		{npm, `cd app && npm install && eval "$X"`, true},
+		{npm, `cd app && source "$NVM_DIR/nvm.sh" && npm install`, true},
+	} {
+		call := call(t, root, "Bash", c.command, []constraints.FileChange{edit(root, "gen/a.go", []string{"x"}, nil)}, checkinput.Session{})
+		call.Input.Action.Kind = checkinput.KindCommand
+		if res := eval(t, c.expr, call); res.Err != nil || res.Breaks != c.breaks {
+			t.Errorf("%s\n%q: %+v, want breaks %t", c.expr, c.command, res, c.breaks)
+		}
+	}
+	// PowerShell is not read as a shell command line.
+	if res := eval(t, npm, call(t, root, "PowerShell", `cd app; npm install`, nil, checkinput.Session{})); res.Breaks {
+		t.Error("a PowerShell line was read as a shell's")
+	}
+}
+
+// The text of a command is cut, and the commands in it are read before that.
+func TestCommandMatchesInALongLine(t *testing.T) {
+	root := t.TempDir()
+	for _, command := range []string{"cd app && npm install && cat > f <<'EOF'\n" + strings.Repeat("text\n", 30000) + "EOF", strings.Repeat("ls a;", 30000) + "npm install"} {
+		input, _ := json.Marshal(map[string]string{"command": command})
+		in := checkinput.Build(checkinput.Params{Tool: "Bash", RepoRoot: root, ToolInput: input})
+		if res := eval(t, `command_matches("^npm install") == true`, Call{Input: in, Root: root}); !res.Breaks && !errors.Is(res.Err, ErrCostLimit) {
+			t.Errorf("a pattern used both ways: %+v", res)
+		}
+		if res := eval(t, `command_matches("^npm install")`, Call{Input: in, Root: root}); !errors.Is(res.Err, ErrCostLimit) {
+			t.Errorf("%.40q, cut: %+v", command, res)
+		}
+	}
+	fixture, _ := json.Marshal(map[string]string{"command": "cat > f <<'EOF'\n" + strings.Repeat("text\n", 30000) + "EOF"})
+	in := checkinput.Build(checkinput.Params{Tool: "Bash", RepoRoot: root, ToolInput: fixture})
+	if res := eval(t, `command_matches("^npm publish") && changed("package.json")`, Call{Input: in, Root: root}); res != (Result{}) {
+		t.Errorf("a cut line that cannot break the rule: %+v", res)
+	}
+	for command, breaks := range map[string]bool{
+		"cd app && npm install && cat > f <<'EOF'\n" + strings.Repeat("text\n", 2000) + "EOF":     true,
+		"cd app && npm test && cat > f <<'EOF'\n" + strings.Repeat("npm install\n", 2000) + "EOF": false,
+		"cat > f <<'EOF'\n" + strings.Repeat("text\n", 2000) + "EOF\nnpm install":                 true,
+	} {
+		input, _ := json.Marshal(map[string]string{"command": command})
+		in := checkinput.Build(checkinput.Params{Tool: "Bash", RepoRoot: root, ToolInput: input})
+		if res := eval(t, `command_matches("^npm install")`, Call{Input: in, Root: root}); res.Err != nil || res.Breaks != breaks {
+			t.Errorf("%.40q: %+v, want breaks %t", command, res, breaks)
+		}
+	}
+}
+
+// A bad pattern stays an error, and what a command matches is decided even
+// where the rest of the check is not.
+func TestCommandMatchesErrors(t *testing.T) {
+	root := t.TempDir()
+	unread := []constraints.FileChange{{Op: constraints.OpWrite, Coverage: constraints.CoverageUnavailable}}
+	if res := eval(t, `command_matches("(")`, call(t, root, "Bash", "a && b", nil, checkinput.Session{})); res.Err == nil {
+		t.Error("a bad pattern passed")
+	}
+	either := `changed("x") || command_matches("^npm install")`
+	if res := eval(t, either, call(t, root, "Bash", `cd "$D" && npm install`, unread, checkinput.Session{})); !res.Breaks || res.Err != nil {
+		t.Errorf("a known match was not decided: %+v", res)
+	}
+	both := `changed("x") && command_matches("^npm install")`
+	if res := eval(t, both, call(t, root, "Bash", `cd "$D" && npm install`, unread, checkinput.Session{})); !errors.Is(res.Err, ErrUnreadChange) {
+		t.Errorf("a match with an unread change was decided: %+v", res)
+	}
+	if res := eval(t, both, call(t, root, "Bash", `cd "$D" && npm test`, unread, checkinput.Session{})); res.Err != nil || res.Breaks {
+		t.Errorf("no match was not decided: %+v", res)
 	}
 }

@@ -27,7 +27,7 @@ func TestKnownRootsContractManifest(t *testing.T) {
 		"1": {ProjectRoot: b}, "2": {ProjectRoot: a}, "3": {ProjectRoot: filepath.Join(a, ".")},
 		"4": {ProjectRoot: "relative"}, "5": {ProjectRoot: filepath.Join(root, "missing")},
 	}}
-	got, omitted, issues := r.knownRoots(inv)
+	got, omitted, issues := r.knownRoots(inv, nil)
 	if !reflect.DeepEqual(got, []string{a}) || omitted != 3 || len(issues) != 1 || issues[0] != RootBudget {
 		t.Fatalf("%v %d %v", got, omitted, issues)
 	}

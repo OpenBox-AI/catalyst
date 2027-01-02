@@ -563,6 +563,7 @@ func toolCall(e *HookEvent) hookflow.ToolCall {
 		FilePath:        e.filePath,
 		Command:         e.command,
 		FileText:        e.fileText,
+		Cwd:             e.Cwd,
 	}
 }
 

@@ -16,7 +16,7 @@ func TestOpeningAnExistingStoreTakesNoWriteLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The store as the read index creates it: incremental auto-vacuum, WAL.
-	writer, err := sql.Open("sqlite", "file:"+s.storePath+"?_pragma=busy_timeout(5000)&_pragma=auto_vacuum(INCREMENTAL)&_pragma=journal_mode(WAL)&_txlock=immediate")
+	writer, err := sql.Open("sqlite", storeURI(t, s.storePath)+"_pragma=busy_timeout(5000)&_pragma=auto_vacuum(INCREMENTAL)&_pragma=journal_mode(WAL)&_txlock=immediate")
 	if err != nil {
 		t.Fatal(err)
 	}

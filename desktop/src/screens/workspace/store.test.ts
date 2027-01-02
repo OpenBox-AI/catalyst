@@ -362,7 +362,7 @@ it("pauses on reconnect, stop, changed catalog or a rejected attachment", async 
     if (signal === "revision") host.mockResolvedValueOnce({ ...terminal, catalogRevision: "2" }).mockResolvedValueOnce({ ...catalog, revision: "2", entries: [] });
     else host.mockResolvedValueOnce(terminal);
     if (signal === "projectChanged") host.mockResolvedValueOnce({ kind: "unsupported", reason: "projectChanged" });
-    await store.refresh("a", signal === "reconnect");
+    await store.refresh("a", signal === "reconnect" ? "reconnect" : undefined);
     expect(row().queuePaused).toBe(true);
     expect(row().queue?.[0]?.draft.text).toBe("next");
     expect(host.mock.calls.filter(([r]) => r.action === "send")).toHaveLength(signal === "projectChanged" ? 1 : 0);
@@ -499,4 +499,185 @@ it("allows explicit approval again after a definite launch refusal", async () =>
   expect(host).toHaveBeenCalledTimes(4);
   expect(await store.executePlan("a", "first", "revised")).toBe("b");
   expect(host).toHaveBeenCalledTimes(5);
+});
+
+it.each(["claude-code", "codex", "muse"] as const)("keeps the %s queue when the window comes back to the same account", async provider => {
+  const { store, host, row } = await queuedStore(provider);
+  host.mockResolvedValueOnce({ ...snapshot, turn: "first", events: [] });
+  await store.verifyAccounts();
+  expect(host).toHaveBeenLastCalledWith(expect.objectContaining({ action: "reconnect" }));
+  expect(row()).toMatchObject({ queuePaused: false, busy: false });
+  // The check can also be the read that sees the agent finish.
+  host.mockResolvedValueOnce(terminal).mockImplementationOnce(async request => ({ kind: "accepted", turn: request.id }));
+  const check = store.verifyAccounts();
+  host.mockImplementationOnce(async () => ({ ...snapshot, sequence: 1, turn: row().turn, events: [] }));
+  await store.verifyAccounts(); // a second return to the window while the first check runs
+  await check;
+  await vi.waitFor(() => expect(row().busy).toBe(false));
+  expect(host.mock.calls.filter(([r]) => r.action === "send").map(([r]) => "text" in r && r.text)).toEqual(["next"]);
+  expect(row()).toMatchObject({ queuePaused: false, queue: [{ draft: { text: "later" } }] });
+});
+
+it("still pauses when the check finds a problem, and keeps a pause", async () => {
+  const problems: (WorkspaceReply | Error)[] = [new Error("lost"), { ...snapshot, turn: "first", events: [], gap: true },
+    { ...snapshot, turn: "first", events: [], disconnected: true }, { ...snapshot, turn: "first", events: [], pendingActionId: "edit" },
+    { kind: "unsupported", reason: "unavailable" }, { ...snapshot, sequence: 1, events: [{ ...completion, type: "error" }] }];
+  for (const problem of problems) {
+    const { store, host, row } = await queuedStore();
+    if (problem instanceof Error) host.mockRejectedValueOnce(problem);
+    else host.mockResolvedValueOnce(problem);
+    await store.verifyAccounts();
+    expect(row()).toMatchObject({ queuePaused: true, queue: [{}, {}] });
+    expect(host).toHaveBeenCalledTimes(3);
+  }
+  const { store, host, row } = await queuedStore();
+  store.pauseQueue("a");
+  host.mockResolvedValueOnce(terminal);
+  await store.verifyAccounts();
+  expect(row().queuePaused).toBe(true);
+  expect(host).toHaveBeenCalledTimes(3);
+});
+
+it("sends queued messages while their conversations are not on screen", async () => {
+  vi.useFakeTimers();
+  try {
+    const { store, host, row } = await queuedStore();
+    store.changeQueued("a", row().queue![1]!.id, "remove");
+    host.mockResolvedValueOnce({ ...snapshot, run: "b", turn: "first", events: [] }).mockResolvedValueOnce({ ...catalog, entries: [] });
+    store.add({ ...run, run: "b" }, folder, "codex", { text: "" });
+    await store.refresh("b");
+    store.edit("b", { text: "for b" });
+    store.enqueue("b");
+    let done = false, serving = false;
+    const sent: unknown[] = [];
+    // Like the native host: one request at a time, and a busy reply to the rest.
+    host.mockImplementation(async request => {
+      const own = "run" in request ? request.run! : "";
+      if (serving) return { kind: "unsupported", reason: "busy" };
+      serving = true;
+      await new Promise(resolve => setTimeout(resolve, 100));
+      serving = false;
+      if (request.action === "send") { sent.push([own, request.text]); return { kind: "accepted", turn: request.id }; }
+      return done ? { ...terminal, run: own, events: [{ ...completion, run: own }] } : { ...snapshot, run: own, turn: "first", events: [] };
+    });
+    host.mockClear();
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(host).toHaveBeenCalledTimes(2);
+    done = true;
+    // Another conversation keeps the host busy when the reads and the sends come.
+    await vi.advanceTimersByTimeAsync(1390);
+    serving = true;
+    await vi.advanceTimersByTimeAsync(300);
+    serving = false;
+    await vi.advanceTimersByTimeAsync(1750);
+    serving = true;
+    await vi.advanceTimersByTimeAsync(700);
+    serving = false;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(store.snapshot().some(r => r.queuePaused || r.error || r.refreshingFailed)).toBe(false);
+    expect(sent.sort()).toEqual([["a", "next"], ["b", "for b"]]);
+    // Nothing is left to release, so nothing is read.
+    host.mockClear();
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(host).not.toHaveBeenCalled();
+    store.edit("a", { text: "again" });
+    store.enqueue("a");
+    store.pauseQueue("a");
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(host).not.toHaveBeenCalled();
+    store.dispose();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+
+it("keeps the queue when the host is busy as the features are read", async () => {
+  vi.useFakeTimers();
+  try {
+    const { store, host, row } = await queuedStore();
+    host.mockResolvedValueOnce({ ...terminal, sequence: 2, events: [{ ...completion, type: "capabilities", sequence: 1 }, { ...completion, sequence: 2 }] })
+      .mockResolvedValueOnce({ kind: "unsupported", reason: "busy" })
+      .mockResolvedValueOnce({ kind: "unsupported", reason: "busy" }).mockImplementationOnce(async request => ({ kind: "accepted", turn: request.id }));
+    await store.refresh("a");
+    // Both requests found the host busy. The message is tried again, and a click goes first.
+    expect(row()).toMatchObject({ busy: false, queuePaused: false, queue: [{}, {}] });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(host.mock.calls.filter(([r]) => r.action === "send")).toHaveLength(2);
+    expect(row()).toMatchObject({ queuePaused: false, queue: [{ draft: { text: "later" } }] });
+  } finally { vi.useRealTimers(); }
+});
+
+// A host for a project that holds README.md alone.
+function projectHost() {
+  return vi.fn<WorkspaceSession>().mockImplementation(async request => request.action === "checkFiles"
+    ? { kind: "files", present: request.paths.map(path => path === "README.md") }
+    : request.action === "send" ? { kind: "accepted", turn: request.id } : { kind: "unsupported", reason: "busy" });
+}
+const sentTexts = (host: ReturnType<typeof projectHost>) => host.mock.calls.flatMap(([r]) => r.action === "send" ? [r.text] : []);
+const settled = () => new Promise(resolve => setTimeout(resolve));
+
+it.each(["claude-code", "codex", "muse"] as const)("holds a %s message only for words that name a project file", async provider => {
+  const host = projectHost();
+  const store = new WorkspaceStore(host);
+  const plain = ["Update @types/node to version 22", "Add @Injectable to the user service", "Fix the @media query in app.css",
+    "Install @tanstack/react-query and use it", "Add @Injectable() to the user service", "Ask @dana about the release"];
+  for (const [i, text] of plain.entries()) store.add({ ...run, run: "r" + i }, folder, provider, { text });
+  await settled();
+  expect(sentTexts(host)).toEqual(plain);
+
+  store.add(run, folder, provider, { text: "Check @README.md:1-2" });
+  await settled();
+  const row = () => store.snapshot().find(r => r.run === "a")!;
+  expect(sentTexts(host)).toEqual(plain);
+  expect(row()).toMatchObject({ busy: false, draft: { text: "Check @README.md:1-2" }, error: expect.stringContaining("README.md is a file in this project") });
+  store.edit("a", { ...row().draft, asText: ["@README.md:1-2"] });
+  expect(row().error).toBeUndefined();
+  await store.send("a");
+  expect(sentTexts(host).at(-1)).toBe("Check @README.md:1-2");
+
+  store.add({ ...run, run: "b" }, folder, provider, { text: "Check @READ.md:1-2" });
+  await settled();
+  expect(store.snapshot()[0]?.error).toContain("READ.md wasn’t found in this project");
+});
+
+it("keeps a message it couldn’t check, and says why", async () => {
+  const host = vi.fn<WorkspaceSession>().mockResolvedValue({ kind: "unsupported", reason: "projectChanged" });
+  const store = new WorkspaceStore(host);
+  store.add(run, folder, "codex", { text: "Update @types/node" });
+  await settled();
+  expect(host).toHaveBeenCalledTimes(1);
+  expect(store.snapshot()[0]).toMatchObject({ busy: false, draft: { text: "Update @types/node" }, error: expect.stringContaining("project changed") });
+  host.mockRejectedValue(new Error("lost"));
+  await store.send("a");
+  // Nothing was sent, so delivery is not in doubt.
+  expect(store.snapshot()[0]?.uncertainTurn).toBeUndefined();
+});
+
+it("checks a queued message while the developer is there, and again after an edit", async () => {
+  const host = projectHost();
+  const store = new WorkspaceStore(host);
+  store.add(run, folder, "codex", { text: "First" });
+  await settled();
+  const row = () => store.snapshot()[0]!;
+  store.edit("a", { text: "Read @README.md" });
+  await store.enqueue("a");
+  expect(row().queue ?? []).toHaveLength(0);
+  expect(row().error).toContain("README.md is a file");
+  store.edit("a", { text: "Update @types/node" });
+  await store.enqueue("a");
+  expect(row()).toMatchObject({ busy: false, draft: { text: "" }, queue: [{ draft: { text: "Update @types/node" } }], queuePaused: false });
+
+  const id = row().queue![0]!.id;
+  store.changeQueued("a", id, { text: "Update @README.md" });
+  await store.resumeQueue("a");
+  expect(row()).toMatchObject({ busy: false, queuePaused: true, error: expect.stringContaining("README.md is a file") });
+  store.changeQueued("a", id, { text: "Update @README.md", asText: ["@README.md"] });
+  store.changeQueued("a", id, { text: "Please update @README.md" });
+  await store.resumeQueue("a");
+  expect(row()).toMatchObject({ queuePaused: false, error: undefined });
+  const turn = row().turn!;
+  host.mockResolvedValueOnce({ ...snapshot, sequence: 1, events: [{ run: "a", generation: 3, sequence: 1, turn, type: "completed", text: "" }] });
+  host.mockResolvedValueOnce({ kind: "unsupported", reason: "busy" });
+  await store.refresh("a");
+  expect(sentTexts(host)).toEqual(["First", "Please update @README.md"]);
 });

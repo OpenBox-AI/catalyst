@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/adapters/common/hookflow"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -62,10 +62,7 @@ func writeThinkingSummaries(settingsPath, homeDir string) error {
 	}
 	out = finishClaudeSettingsWrite(out, before)
 
-	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
-		return fmt.Errorf("claude-code: creating %s: %w", filepath.Dir(settingsPath), err)
-	}
-	if err := writeFileAtomic(settingsPath, out, 0o644); err != nil {
+	if err := hookflow.WriteUserFile(settingsPath, out); err != nil {
 		return fmt.Errorf("claude-code: writing %s: %w", settingsPath, err)
 	}
 	return nil
@@ -147,7 +144,7 @@ func RestoreThinkingSummaries(settingsPath, homeDir string) (Restored, error) {
 		return Restored{}, fmt.Errorf("claude-code: restoring %s in %s: %w", ThinkingSummariesKey, settingsPath, err)
 	}
 	out = finishClaudeSettingsWrite(out, raw)
-	if err := writeFileAtomic(settingsPath, out, 0o644); err != nil {
+	if err := hookflow.WriteUserFile(settingsPath, out); err != nil {
 		return Restored{}, fmt.Errorf("claude-code: writing %s: %w", settingsPath, err)
 	}
 	return Restored{Recorded: true, Present: prior.Present, Value: prior.Raw}, nil

@@ -5,6 +5,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Estimate requires a known model and complete known rate dimensions. It never
@@ -43,8 +44,17 @@ func Estimate(o Observation, rates []Rate) *Money {
 	r := selected
 	if r.MaxPromptTokens != nil {
 		prompt := promptTokens(o)
-		if prompt == nil || *prompt > *r.MaxPromptTokens {
+		if prompt == nil {
 			return nil
+		}
+		if *prompt > *r.MaxPromptTokens {
+			// Two requests together can look like one large prompt.
+			if o.Granularity == "window" && o.Evidence != EvidenceSingleRequest {
+				return nil
+			}
+			if r = largerPromptRate(rates, r, o.SourceTime, *prompt); r == nil {
+				return nil
+			}
 		}
 	}
 	var total, cacheRead int64
@@ -94,6 +104,37 @@ func Estimate(o Observation, rates []Rate) *Money {
 		}
 	}
 	return &Money{Currency: "USD", Nanos: total, Source: r.Source, RateVersion: r.Version, CacheReadNanos: &cacheRead}
+}
+
+// EvidenceSingleRequest marks a window of usage known to be one request, so its
+// prompt size is that request's. Windows recorded before it was kept stay
+// unpriced above the limit: nobody can tell any more.
+const EvidenceSingleRequest = "single_request"
+
+// largerPromptRate is the row that prices a prompt above base's limit: the
+// size row that covers it. A list that moved its sizes leaves rows of both
+// kinds, so the one that follows base's own limit most closely wins. Size rows keep the list's
+// own id ("gpt-6-1-sol-272k"), so an older binary, which matches a call by its
+// model id alone, never charges a small prompt their price. They must come
+// from the same kind of list as base, downloaded or packaged: a packaged price
+// never fills in for what a download does not have. nil means the list has no
+// price for that size.
+func largerPromptRate(rates []Rate, base *Rate, at time.Time, prompt int64) *Rate {
+	model, maker := canonicalModel(base.Model), rateMaker(base.Provider)
+	var selected *Rate
+	var bound int64
+	for i := range rates {
+		r := &rates[i]
+		of, above, ok := promptTier(canonicalModel(r.Model))
+		if !ok || of != model || above < *base.MaxPromptTokens || above >= prompt || r.MaxPromptTokens != nil && prompt > *r.MaxPromptTokens || rateMaker(r.Provider) != maker || r.Currency != "USD" ||
+			r.PublishedAt.IsZero() != base.PublishedAt.IsZero() || at.Before(r.EffectiveAt) || (r.Until != nil && !at.Before(*r.Until)) {
+			continue
+		}
+		if selected == nil || above < bound || above == bound && preferredRate(r, selected) {
+			selected, bound = r, above
+		}
+	}
+	return selected
 }
 
 // cacheReadPart is a priced unit's re-reading cost, or nil when it is not
@@ -195,8 +236,13 @@ var datedModelSuffix = regexp.MustCompile(`-\d{8}$`)
 
 // canonicalModel lets "claude-sonnet-5.5" and a dated "claude-sonnet-5-5-20261101"
 // name the same model. Nothing looser is matched: an unmatched model stays unpriced.
+// The one exception is a model the price list names in another word order.
 func canonicalModel(id string) string {
-	return strings.ReplaceAll(datedModelSuffix.ReplaceAllString(strings.ToLower(id), ""), ".", "-")
+	id = strings.ReplaceAll(datedModelSuffix.ReplaceAllString(strings.ToLower(id), ""), ".", "-")
+	if id == "claude-4-5-haiku" {
+		return "claude-haiku-4-5"
+	}
+	return id
 }
 
 // promptTokens is everything the model read for the call, which is what a

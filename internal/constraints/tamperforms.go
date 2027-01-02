@@ -322,9 +322,9 @@ func runsGuardedScript(script, cwd, userHome, home string) (bool, Violation) {
 			// A shell script is read as the commands it runs; other program
 			// source by its whole text, as OpenBox cannot read where it
 			// writes.
-			shell := slices.Contains(scriptShells, c.Name) || c.Name == "source" || c.Name == "."
-			if head := strings.SplitN(body, "\n", 2); shell || !scriptInterpreters.MatchString(c.Name) && shellFamily(abs, head) {
-				if v := zshEqualsSelfAck(body, zshRunsScript(c, head[0]), "", home); v.hit() {
+			if runsInShell(c, abs, body) {
+				first, _, _ := strings.Cut(body, "\n")
+				if v := zshEqualsSelfAck(body, zshRunsScript(c, first), "", home); v.hit() {
 					return true, v.within("the command runs a script that would change OpenBox")
 				}
 				if v := selfAckScript(body, "", home); v.hit() {
@@ -341,6 +341,13 @@ func runsGuardedScript(script, cwd, userHome, home string) (bool, Violation) {
 		}
 	}
 	return false, Violation{}
+}
+
+// runsInShell reports that the script file at path, which c runs, is read by
+// a shell and not by another interpreter.
+func runsInShell(c shellcmd.Call, path, body string) bool {
+	return slices.Contains(scriptShells, c.Name) || c.Name == "source" || c.Name == "." ||
+		!scriptInterpreters.MatchString(c.Name) && shellFamily(path, strings.SplitN(body, "\n", 2))
 }
 
 // zshRunsScript reports a script file the call c runs in zsh: run by zsh

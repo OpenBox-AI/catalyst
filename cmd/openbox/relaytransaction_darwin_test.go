@@ -125,7 +125,7 @@ func TestRelayTransactionReissuedRootIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	issue := func() relayIdentity {
-		raw, err := transport.NewProtectedRoot(key)
+		raw, err := transport.NewProtectedRoot(key, []string{"claude-code", "codex", "muse"})
 		if err != nil {
 			t.Fatal(err)
 		}

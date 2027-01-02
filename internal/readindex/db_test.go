@@ -44,7 +44,11 @@ func TestOpenBacksUpFinOpsBeforeInitializingHistory(t *testing.T) {
 	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	finops, err := sql.Open("sqlite", storeDSN(path))
+	dsn, err := storeDSN(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finops, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +73,7 @@ func TestOpenBacksUpFinOpsBeforeInitializingHistory(t *testing.T) {
 	if err != nil || len(backups) != 1 {
 		t.Fatalf("backups = %v, error = %v, want one pre-initialization backup", backups, err)
 	}
-	backup, err := sql.Open("sqlite", "file:"+backups[0]+"?mode=ro")
+	backup, err := sql.Open("sqlite", storeURI(t, backups[0])+"mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}

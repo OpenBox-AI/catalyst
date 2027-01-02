@@ -7,7 +7,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -149,7 +151,7 @@ func (r *SafeReader) readContent(f *os.File, info fs.FileInfo, limit int64, stru
 	return data, truncated, ""
 }
 
-func (r *SafeReader) children(path string) ([]string, SkipReason) {
+func (r *SafeReader) list(path string, limit int) ([]fs.DirEntry, SkipReason) {
 	if r.ctx.Err() != nil {
 		return nil, TimeBudget
 	}
@@ -158,12 +160,39 @@ func (r *SafeReader) children(path string) ([]string, SkipReason) {
 		return nil, reasonFor(err)
 	}
 	defer f.Close()
-	entries, err := f.ReadDir(r.limits.DirectoryEntries + 1)
+	entries, err := f.ReadDir(limit + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, reasonFor(err)
 	}
-	if len(entries) > r.limits.DirectoryEntries {
+	if len(entries) > limit {
 		return nil, EntryBudget
+	}
+	return entries, ""
+}
+
+// folder names a folder's own folders and its files with the extension. A link
+// counts as either, so that it is reported when it is not followed.
+func (r *SafeReader) folder(path, extension string, limit int) (dirs, files []string, count int, reason SkipReason) {
+	entries, reason := r.list(path, limit)
+	for _, e := range entries {
+		switch {
+		case e.IsDir():
+			dirs = append(dirs, e.Name())
+		case strings.EqualFold(filepath.Ext(e.Name()), extension):
+			files = append(files, e.Name())
+		case e.Type()&os.ModeSymlink != 0:
+			dirs = append(dirs, e.Name())
+		}
+	}
+	slices.Sort(dirs)
+	slices.Sort(files)
+	return dirs, files, len(entries), reason
+}
+
+func (r *SafeReader) children(path string) ([]string, SkipReason) {
+	entries, reason := r.list(path, r.limits.DirectoryEntries)
+	if reason != "" {
+		return nil, reason
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {

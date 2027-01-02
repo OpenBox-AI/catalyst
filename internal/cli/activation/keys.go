@@ -11,11 +11,31 @@ var otelEndpointKeys = []string{
 	"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
 }
 
+// TelemetryContentKeys make Claude Code put prompts, tool details and tool
+// content in its telemetry.
+var TelemetryContentKeys = []string{"OTEL_LOG_USER_PROMPTS", "OTEL_LOG_TOOL_DETAILS", "OTEL_LOG_TOOL_CONTENT"}
+
+// ExtraAuthoritiesKey names the file of certificate authorities that Claude
+// Code trusts in addition to its own.
+const ExtraAuthoritiesKey = "NODE_EXTRA_CA_CERTS"
+
+// CertifiedReceiver is the telemetry receiver's certified listener and the
+// file that holds its authority.
+type CertifiedReceiver struct{ Addr, Authority string }
+
 // TelemetryKeys is what the telemetry lane writes, for a receiver at addr.
-// OTEL_LOG_RAW_API_BODIES is deliberately absent.
-func TelemetryKeys(addr string) map[string]string {
+// Without content the content keys are written as off, which also replaces the
+// value of an earlier setup. OTEL_LOG_RAW_API_BODIES is deliberately absent.
+//
+// With certified set, the tool sends to the receiver's certified listener and
+// is given the authority to check it against. It then sends nothing to another
+// program that holds the port.
+func TelemetryKeys(addr string, content bool, certified *CertifiedReceiver) map[string]string {
 	base := "http://" + addr
-	return map[string]string{
+	if certified != nil {
+		base = "https://" + certified.Addr
+	}
+	keys := map[string]string{
 		"CLAUDE_CODE_ENABLE_TELEMETRY":        "1",
 		"CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
 		"OTEL_LOGS_EXPORTER":                  "otlp",
@@ -27,10 +47,17 @@ func TelemetryKeys(addr string) map[string]string {
 		"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": base + "/v1/metrics",
 		// A unit suffix here is silently rejected.
 		"OTEL_LOGS_EXPORT_INTERVAL": "1000",
-		"OTEL_LOG_USER_PROMPTS":     "1",
-		"OTEL_LOG_TOOL_DETAILS":     "1",
-		"OTEL_LOG_TOOL_CONTENT":     "1",
 	}
+	if certified != nil {
+		keys[ExtraAuthoritiesKey] = certified.Authority
+	}
+	for _, key := range TelemetryContentKeys {
+		keys[key] = "0"
+		if content {
+			keys[key] = "1"
+		}
+	}
+	return keys
 }
 
 // TransportKeys is what the transport lane writes, for a relay at addr with

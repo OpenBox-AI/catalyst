@@ -90,7 +90,10 @@ func rulesTestIdentity(t *testing.T, tool string, handler http.HandlerFunc) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cache := workloadauth.FileCache{Path: path}
+		cache, err := workloadauth.NewFileCache(path, testWorkloadKeyOnce)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := cache.Store(workloadauth.Entry{
 			Binding:     workloadauth.CacheBinding(srv.URL, "obx_test_k", thumb),
 			AccessToken: "rules-test-" + p, KeyThumbprint: thumb, ExpiresAt: time.Now().Add(5 * time.Minute),

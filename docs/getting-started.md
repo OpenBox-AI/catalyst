@@ -239,7 +239,7 @@ openbox auth
 
 Confirm both API URLs, enter the organization name, then open the displayed
 device-login URL and verify its code. Keep the hosted defaults only for the
-hosted platform. The saved enrollment login is plaintext and can be read by
+hosted platform. The saved enrollment login is encrypted on macOS. On Windows and Linux it is plaintext and can be read by
 processes running as you. [Login scope and expiry](credentials-and-secrets.md#your-saved-login)
 
 ### 4. Govern a tool

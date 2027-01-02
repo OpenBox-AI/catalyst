@@ -122,6 +122,14 @@ func (r ConfirmRequest) Key() string {
 		h.Write([]byte(part))
 		h.Write([]byte{0})
 	}
+	// The same words ("yes") answer different questions at different times: a
+	// decline of one is no decline of the next.
+	for _, a := range r.Catalyst {
+		h.Write([]byte(a.QuestionID + "\x00" + a.Form + "\x00"))
+	}
+	for _, d := range r.Drift {
+		h.Write([]byte(d.QuestionID + "\x00" + d.Form + "\x00"))
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 

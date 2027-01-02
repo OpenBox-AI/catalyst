@@ -23,6 +23,25 @@ type Route struct {
 	Ended <-chan struct{}
 }
 
+// overridesMethod reports a request that asks the API to run it as another method than its own,
+// in a header or a query parameter that common web frameworks read: a GET that a server takes
+// for a DELETE is no read.
+func overridesMethod(r *http.Request) bool {
+	for name := range r.Header {
+		switch strings.ReplaceAll(strings.ToLower(name), "_", "-") {
+		case "x-http-method-override", "x-http-method", "x-method-override", "x-original-method", "x-rewrite-method":
+			return true
+		}
+	}
+	for _, pair := range strings.FieldsFunc(r.URL.RawQuery, func(c rune) bool { return c == '&' || c == ';' }) {
+		name, _, _ := strings.Cut(pair, "=")
+		if name, err := url.QueryUnescape(name); err != nil || strings.EqualFold(name, "_method") || strings.EqualFold(name, "x-http-method-override") {
+			return true
+		}
+	}
+	return false
+}
+
 // Lookup finds the live grant a proxy token belongs to, and counts the use. ok is false for a
 // token that is unknown, expired or revoked; why says which, for the agent.
 type Lookup func(token string) (r Route, why string, ok bool)
@@ -49,6 +68,10 @@ func NewProxy(lookup Lookup) http.Handler {
 		}
 		if route.ReadOnly && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
 			proxyError(w, http.StatusForbidden, "OpenBox vault: this grant is read-only (GET); ask for --scope full to "+r.Method)
+			return
+		}
+		if route.ReadOnly && overridesMethod(r) {
+			proxyError(w, http.StatusForbidden, "OpenBox vault: this grant is read-only, and the request asks the API to treat it as another method; ask for --scope full")
 			return
 		}
 		// "." and ".." are refused, not resolved: the API would resolve them, and /v1/../admin

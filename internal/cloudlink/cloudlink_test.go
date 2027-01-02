@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -506,4 +508,48 @@ func TestAnotherVersionIsNotAnAbsentComputer(t *testing.T) {
 		}
 		srv.Close()
 	}
+}
+
+// A repository name becomes folders, so it may not lead out of the link's own.
+func TestARepositoryNameStaysInItsOwnFolder(t *testing.T) {
+	l := newLink(t)
+	threads := filepath.Join(l.store.dir(), "threads")
+	before := tree(t, filepath.Dir(filepath.Dir(threads)))
+	for _, name := range []string{"../a/b", "github.com/../../code/shop", "github.com/acme/..", "github.com/./shop", "./acme/shop"} {
+		q := question("out")
+		q.Repo = name
+		if _, err := l.client.Ask(t.Context(), q, 0); err == nil {
+			t.Errorf("a question from %q was accepted", name)
+		}
+		if _, err := l.store.history(t.Context(), l.trace, false, HistoryRequest{Machine: "m1", File: "trace-2026-12-30.jsonl", Repo: name}); err == nil {
+			t.Errorf("history from %q was accepted", name)
+		}
+		if err := l.store.ConnectRepo(t.Context(), name, t.TempDir()); err == nil {
+			t.Errorf("%q was connected", name)
+		}
+		if _, err := l.store.scope("s", name); err == nil {
+			t.Errorf("%q got a folder", name)
+		}
+	}
+	if after := tree(t, filepath.Dir(filepath.Dir(threads))); !slices.Equal(before, after) {
+		t.Errorf("folders were created: %v", after)
+	}
+	for _, name := range []string{"github.com/acme/shop.js", "github.com/acme/.github", "gitlab.com/a/b/c/d", ""} {
+		scope, err := l.store.scope("s", name)
+		root, _ := filepath.EvalSymlinks(threads)
+		if err != nil || !strings.HasPrefix(scope.Checkout, root+string(filepath.Separator)) {
+			t.Errorf("%q: %q, %v", name, scope.Checkout, err)
+		}
+	}
+}
+
+func tree(t *testing.T, root string) (dirs []string) {
+	t.Helper()
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, path)
+		}
+		return nil
+	})
+	return dirs
 }

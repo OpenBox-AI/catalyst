@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -310,5 +314,158 @@ func TestFinopsResumedSweepAppliesCurrentRetention(t *testing.T) {
 	}
 	if st, _ := f.store.Status(); st.Partial {
 		t.Fatal("calls older than the current retention were counted and marked the ledger partial")
+	}
+}
+
+// folders maps each counted call to the folder it counts for.
+func (f sweepFixture) folders(t *testing.T) map[string]string {
+	t.Helper()
+	receipt, err := f.store.Receipt(finops.Query{Limit: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, u := range receipt.Units {
+		if u.Accounting == "additive" && u.Tokens.Total != nil {
+			if out[u.NativeID] != "" {
+				t.Errorf("call %s counts twice", u.NativeID)
+			}
+			out[u.NativeID] = u.Checkout
+		}
+	}
+	return out
+}
+
+func appendTranscript(t *testing.T, path, text string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err == nil {
+		_, err = f.WriteString(text)
+		f.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mainLine(id string, output int) string {
+	return fmt.Sprintf(`{"timestamp":%q,"message":{"id":%q,"model":"claude-sonnet-4-5","usage":{"input_tokens":2,"output_tokens":%d,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}`+"\n", time.Now().UTC().Format(time.RFC3339Nano), id, output)
+}
+
+// A chat and its subagent that move to another folder and back count each call
+// once, for the folder whose event read it. A call that is written again after
+// the move stays where it was made.
+func TestFinopsChatCountsOnceAcrossFolders(t *testing.T) {
+	a := newSweepFixture(t)
+	b := a
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.project = filepath.Join(repo, "main")
+	b.project = filepath.Join(repo, "tree")
+	if err = os.Mkdir(a.project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"}, {"worktree", "add", "-q", b.project}} {
+		cmd := exec.Command("git", append([]string{"-C", a.project}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Skipf("git: %v %s", err, out)
+		}
+	}
+	child := filepath.Join(a.agents, "agent-a1.jsonl")
+	a.hook(t, HookUserPromptSubmit, "", "")
+	appendTranscript(t, a.parent, mainLine("one", 5))
+	a.write(t, child, sweepLine("sub-one", time.Now()))
+	a.hook(t, HookStop, "", "")
+
+	b.hook(t, HookUserPromptSubmit, "", "")
+	appendTranscript(t, a.parent, mainLine("one", 7)+mainLine("two", 5)+mainLine("three", 5))
+	appendTranscript(t, child, sweepLine("sub-two", time.Now()))
+	b.hook(t, HookStop, "", "")
+
+	a.hook(t, HookUserPromptSubmit, "", "")
+	appendTranscript(t, a.parent, mainLine("four", 5))
+	a.hook(t, HookStop, "", "")
+
+	want := map[string]string{"one": a.project, "two": b.project, "three": b.project, "four": a.project, "sub-one": a.project, "sub-two": b.project}
+	if got := a.folders(t); !maps.Equal(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+	summary, err := a.store.Summary(finops.Query{})
+	// one at 2+7, three more at 2+5, and two subagent calls at 10+4+3+2.
+	if err != nil || *summary.Coding.Tokens.Total != 9+3*7+2*19 {
+		t.Fatalf("total %d %v", *summary.Coding.Tokens.Total, err)
+	}
+}
+
+// A copy of the chat's file that grows on its own has its own position, and
+// the original keeps the one it had.
+func TestFinopsCopiedChatKeepsBothPositions(t *testing.T) {
+	a := newSweepFixture(t)
+	a.hook(t, HookUserPromptSubmit, "", "")
+	appendTranscript(t, a.parent, mainLine("one", 5))
+	a.hook(t, HookStop, "", "")
+	b := a
+	b.project, b.parent = t.TempDir(), filepath.Join(t.TempDir(), "parent-session.jsonl")
+	b.write(t, b.parent, mainLine("one", 5))
+	b.hook(t, HookUserPromptSubmit, "", "")
+	appendTranscript(t, b.parent, mainLine("copy", 5))
+	b.hook(t, HookStop, "", "")
+	appendTranscript(t, a.parent, mainLine("two", 5))
+	a.hook(t, HookStop, "", "")
+	appendTranscript(t, b.parent, mainLine("copy-two", 5))
+	b.hook(t, HookStop, "", "")
+	got := a.folders(t)
+	if len(got) != 4 || got["one"] != got["two"] || got["copy"] != got["copy-two"] || got["one"] == got["copy"] {
+		t.Fatalf("got %v", got)
+	}
+	if summary, err := a.store.Summary(finops.Query{}); err != nil || summary.Uncertain.Units != 0 {
+		t.Fatalf("uncertain %d %v", summary.Uncertain.Units, err)
+	}
+}
+
+// A 500 MiB chat is read in pieces, a line too long to hold is skipped and
+// disclosed, and the calls around both count.
+func TestFinopsVeryLongChatStaysInBoundedMemory(t *testing.T) {
+	f := newSweepFixture(t)
+	f.hook(t, HookUserPromptSubmit, "", "")
+	grow := func(lines int, size int64) {
+		t.Helper()
+		w, err := os.OpenFile(f.parent, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w.Close()
+		at, err := w.Seek(0, io.SeekEnd)
+		for range lines {
+			at += size
+			if err == nil {
+				_, err = w.WriteAt([]byte("\n"), at-1)
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendTranscript(t, f.parent, mainLine("one", 5))
+	grow(500, 1<<20)
+	appendTranscript(t, f.parent, mainLine("two", 5))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f.hook(t, HookStop, "", "")
+	runtime.ReadMemStats(&after)
+	if used := after.TotalAlloc - before.TotalAlloc; used > 64<<20 {
+		t.Errorf("allocated %d MiB", used>>20)
+	}
+	grow(1, 65<<20)
+	appendTranscript(t, f.parent, mainLine("three", 5))
+	f.hook(t, HookStop, "", "")
+	if got := f.folders(t); len(got) != 3 {
+		t.Fatalf("counted %v", got)
+	}
+	summary, err := f.store.Summary(finops.Query{})
+	if err != nil || summary.Coverage.Reasons[hookflow.FinopsSourceLineTooLong] != 1 {
+		t.Fatalf("reasons %v %v", summary.Coverage.Reasons, err)
 	}
 }

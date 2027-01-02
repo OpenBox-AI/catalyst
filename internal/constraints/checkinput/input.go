@@ -35,6 +35,19 @@ const (
 	MaxLineBytes    = 4 << 10
 )
 
+// maxLineBytes bounds Line.
+const maxLineBytes = 128 << 10
+
+// Line is the command to find the commands of a line in, and whether it is cut
+// too. An expression reads only Command, whose cut can leave a quote or a
+// here-document open.
+func (a Action) Line() (line string, cut bool) {
+	if a.line != "" {
+		return a.line, a.lineCut
+	}
+	return a.Command, false
+}
+
 // Change is one file a call changes. Path and OldPath are repo-relative
 // with forward slashes inside the repository, absolute outside it, and
 // empty when the path is not known.
@@ -53,7 +66,10 @@ type Action struct {
 	Kind    string   `json:"kind" cel:"kind"`
 	Changes []Change `json:"changes" cel:"changes"`
 	Command string   `json:"command" cel:"command"`
-	Target  string   `json:"target" cel:"target"`
+	// line is the command before it is cut to MaxCommandBytes.
+	line    string
+	lineCut bool
+	Target  string `json:"target" cel:"target"`
 }
 
 // Call is one earlier call of the session.
@@ -64,6 +80,7 @@ type Call struct {
 	// unknown is what is not known of the call. No check can read it: a check
 	// that needs such a call to decide is an error.
 	unknown unknownPart
+	failed  bool
 }
 
 type unknownPart uint8
@@ -80,6 +97,16 @@ func UnknownTarget(tool, kind string) Call {
 
 // UnknownCalls stands for any number of earlier calls that were not kept.
 func UnknownCalls() Call { return Call{unknown: unknownCall} }
+
+// AsFailed is the call, marked as one that the agent reported as failed. No
+// check can read the mark: see celcheck's Eval for what it means.
+func (c Call) AsFailed() Call {
+	c.failed = true
+	return c
+}
+
+// Failed reports whether the agent reported the call as failed.
+func (c Call) Failed() bool { return c.failed }
 
 // Known reports whether every field of the call is known.
 func (c Call) Known() bool { return c.unknown == 0 }
@@ -142,7 +169,8 @@ func Build(p Params) Input {
 		if native, present := fields["cmd"]; p.Tool == "exec_command" && present {
 			command = native
 		}
-		in.Action.Command = capBytes(command, MaxCommandBytes)
+		in.Action.Command, in.Action.line = capBytes(command, MaxCommandBytes), capBytes(command, maxLineBytes)
+		in.Action.lineCut = len(command) > maxLineBytes
 	}
 	in.Action.Target = capBytes(target(in.Action, fields, p.RepoRoot), MaxTargetBytes)
 	s := p.Session

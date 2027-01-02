@@ -31,6 +31,7 @@ func (t enforceTarget) DevEvent(redacted *client.Content) (client.DevEvent, bool
 	ev, ok := t.mapper.Map(HookPreToolUse, t.ev)
 	if !ok || t.mapper.SafetyPrivate {
 		// A call the safety check marked private carries no content to core.
+		ev.ContentWithheld = ok
 		return ev, ok
 	}
 	if in := evaluationContext(t.ev, redacted); in != "" {

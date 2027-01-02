@@ -13,14 +13,31 @@
 | `<tool>/workload-token.json` and `<tool>/workload-token.json.ci` | Separate short-lived access token caches for enrollment and CI |
 | `dev.json` and `<tool>/dev.json` | Organization, endpoint or agent coordinates and settings |
 
-These files are plaintext. Muse keeps its own provider credentials separately.
+On macOS, a release install encrypts the login, API keys, workload keys and cached
+tokens in these files. On Windows and Linux, and in a development build, the
+login and keys are plaintext. `openbox doctor` shows which applies to the login. Muse keeps its own provider credentials separately.
 
 ### What protects them
 
-On macOS and Linux the files have owner-only permissions. Any process running as
-you can read them. Catalyst's hooks refuse a governed agent's file tool or shell
-command that names one of these files, searches the Catalyst home, or copies a
-folder that holds it. A search of a folder above it is allowed and can show them.
+**macOS.** The encryption key comes from Catalyst's approval key in the Keychain,
+which only Catalyst's signed programs can read without a prompt. Another program
+that runs as you can copy the files but cannot use the values. After an update,
+Catalyst encrypts existing files once its hooks run the new version. If the
+approval key is removed or replaced, sign in with `openbox auth` and connect
+each tool again. An older Catalyst version cannot read the encrypted files. If
+the login Keychain is locked, as in some remote sessions, Catalyst cannot use the
+credentials until it is unlocked. Encryption does not remove copies made before
+it, such as backups.
+
+**Windows and Linux.** On Linux the files have owner-only permissions. Any process
+running as you can read them.
+
+On every system, Catalyst's hooks refuse a governed agent's file tool or shell
+command that names one of these files, or that searches or copies the Catalyst
+home or a folder above it, such as your home folder. A search is allowed when it
+cannot reach these files, for example `rg` without `--hidden`, one limited to a
+code type such as `rg -t go`, or `grep -r --exclude-dir=.openbox`. A link that
+the same command creates is followed.
 That is a check of what the call says, not isolation: a program the
 agent runs can still work out the path and read them. On Windows the Unix mode bits
 do not provide equivalent isolation. Protect backups as well as the live files.
@@ -59,7 +76,7 @@ command, issue, transcript or diagnostic report.
 
 ### Leftover temp files
 
-An interrupted credential write can leave a plaintext temporary file beside the
+An interrupted credential write can leave a temporary file, on some systems in plaintext, beside the
 original. The [uninstaller](operations.md#uninstall) removes these files.
 
 ## The vault keeps your accounts' secrets in the Keychain (macOS)
@@ -96,6 +113,10 @@ The optional macOS relay requires a device-bound Secure Enclave key and SSL-only
 administrator trust. The administrator-owned launcher passes the protected key
 reference to the signed Relay worker. Keep this reference out of backups. If
 protected signing is unavailable, leave Relay off. Hooks and telemetry are independent.
+
+The Relay certificate lasts one year and is valid only for the hosts approved for
+your connected agents, so its key cannot impersonate any other site. In the last 30
+days, `openbox relay` and `openbox doctor` ask you to renew it.
 
 Older releases stored an account-readable private key in Catalyst home. Approve
 retirement only for fingerprints you recognize. Never copy the old key to a new

@@ -87,7 +87,7 @@ var (
 
 // developmentPublicKey is the throwaway key the development assets are
 // signed with. A release build that still uses it is not a release.
-const developmentPublicKey = "4f67e8890fce4bc9941341340e2f23c4e0adf64940ab248d8b4d046df7e81756"
+const developmentPublicKey = "17ff06b4e233200459e3f1da392f523ccc4d73cbc03e41b994dd732dbfd334e5"
 
 // DevelopmentPublicKey is the development key (hex), which the signing tool
 // refuses to sign a release with.

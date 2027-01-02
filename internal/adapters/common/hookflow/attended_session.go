@@ -1,12 +1,10 @@
 package hookflow
 
 import (
-	"bytes"
 	"context"
-	"errors"
-	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -49,12 +47,10 @@ import (
 //     Agents are recognised by the kernel's command name (claude, codex and
 //     codex-*, muse and muse-bin-*) or by the path of the executable: a
 //     native Claude Code install runs a file named for its version
-//     (…/claude/versions/2.1.335), whose command name is the version. A
-//     provider whose name is not recognised (a copied, renamed or
-//     relatively started CLI) is nested under such an agent when it runs
-//     the same executable (the same file, or a file of the same size and
-//     bytes) or when its executable cannot be read; another program, such as
-//     a test binary run from an agent's shell, is not. A provider process
+//     (…/claude/versions/2.1.335), whose command name is the version. Any
+//     other program that runs the hook under such an agent (a copied or
+//     renamed CLI, or a script the agent wrote that starts the hook itself)
+//     is refused too, with or without a shell between them. A provider process
 //     that starts its own helper directly, with nothing between them, is
 //     one session. A process table that cannot be read refuses the answer.
 //
@@ -71,15 +67,15 @@ import (
 //   - Claude Code installed as a Node package runs as `node`, which the
 //     ancestry check does not name.
 //   - Only the developer's own CLI above the provider is recognised by
-//     name: a session started from a renamed or copied CLI passes. A
-//     renamed copy of another agent's CLI (codex renamed and run from a
-//     Claude Code shell) passes when its environment is stripped, since its
-//     executable is not the one above it. A CLI, renamed or not, that
+//     name: a session started from a renamed or copied CLI passes. A CLI that
 //     another agent's process starts directly, with no shell left between
 //     them (a tool shell that execs its last command), is read as the
 //     agent's own helper and passes: a nested run of the same CLI has the
 //     same executable as the session that started it, so its identity
 //     does not tell them apart.
+//   - A plain shell script the agent runs that starts the hook leaves only
+//     shells between the hook and the agent, exactly as the agent running
+//     its own hook does, so it passes.
 //   - Windows has no ancestry check.
 //   - A prompt delivered into the developer's own running session through
 //     the provider's IPC (for example `codex queue`, Muse's session
@@ -122,12 +118,22 @@ type attendedSessionProbe struct {
 	getenv     func(string) string
 	process    func(pid int) (parent int, command string, ok bool)
 	executable func(pid int) string
-	image      func(pid int) string
 	self       int
 	root       int
 }
 
-var sessionProbe = attendedSessionProbe{getenv: os.Getenv, process: osProcess, executable: osExecutable, image: osExecutableImage, self: os.Getpid()}
+// ancestryRootForTest is the process id at which the ancestry check stops, set
+// at link time in the engines that tests build: a coding agent may run the
+// tests, and is no part of the session they simulate. Empty in every other
+// build.
+var ancestryRootForTest = ""
+
+func ancestryRoot() int {
+	pid, _ := strconv.Atoi(ancestryRootForTest)
+	return pid
+}
+
+var sessionProbe = attendedSessionProbe{getenv: os.Getenv, process: osProcess, executable: osExecutable, self: os.Getpid(), root: ancestryRoot()}
 
 // SetSessionProbeForTest makes the attended-session check read env instead
 // of the hook's environment and, for the ancestry, the given processes from
@@ -163,12 +169,6 @@ func SetSessionProbeForTest(env map[string]string, ancestors ...string) (restore
 		},
 		executable: func(pid int) string {
 			if a, ok := ancestor(pid); ok && strings.Contains(a, "/") {
-				return a
-			}
-			return ""
-		},
-		image: func(pid int) string {
-			if a, ok := ancestor(pid); ok && filepath.IsAbs(a) {
 				return a
 			}
 			return ""
@@ -248,7 +248,10 @@ func (p attendedSessionProbe) nestedAncestry() string {
 				}
 			case name == "":
 				gap = true
-			case gap && (named || p.sameImage(provider, pid)):
+			case gap || !named:
+				if !named {
+					return "a program that is not a known coding agent runs the hook under a coding agent (" + name + "), as a script started by the agent does"
+				}
 				return "the coding agent runs under another coding agent (" + name + "), as one started from an agent's tool shell does"
 			}
 		}
@@ -258,71 +261,6 @@ func (p attendedSessionProbe) nestedAncestry() string {
 		pid = parent
 	}
 	return "the hook's process ancestry is deeper than expected"
-}
-
-// sameImage reports whether the provider process runs the same executable
-// as the agent process above it: the same file, or a file of the same size
-// and bytes (a copy). A provider whose executable cannot be opened is
-// taken as the same: that is doubt, and doubt is no answer.
-func (p attendedSessionProbe) sameImage(provider, agent int) bool {
-	if p.image == nil {
-		return true
-	}
-	a := p.image(provider)
-	if a == "" {
-		return true
-	}
-	fa, err := os.Stat(a)
-	if err != nil {
-		return true
-	}
-	b := p.image(agent)
-	if b == "" {
-		return false
-	}
-	fb, err := os.Stat(b)
-	if err != nil {
-		return false
-	}
-	if os.SameFile(fa, fb) {
-		return true
-	}
-	if !fa.Mode().IsRegular() || !fb.Mode().IsRegular() || fa.Size() != fb.Size() {
-		return false
-	}
-	return sameBytes(a, b)
-}
-
-// sameBytes compares two files of equal size, stopping at the first
-// difference. A read error is a difference: only a provider that cannot be
-// opened at all is doubt.
-func sameBytes(a, b string) bool {
-	fa, err := os.Open(a)
-	if err != nil {
-		return false
-	}
-	defer fa.Close()
-	fb, err := os.Open(b)
-	if err != nil {
-		return false
-	}
-	defer fb.Close()
-	bufA, bufB := make([]byte, 64<<10), make([]byte, 64<<10)
-	for {
-		na, errA := io.ReadFull(fa, bufA)
-		nb, errB := io.ReadFull(fb, bufB)
-		if na != nb || !bytes.Equal(bufA[:na], bufB[:nb]) {
-			return false
-		}
-		doneA := errors.Is(errA, io.EOF) || errors.Is(errA, io.ErrUnexpectedEOF)
-		doneB := errors.Is(errB, io.EOF) || errors.Is(errB, io.ErrUnexpectedEOF)
-		switch {
-		case doneA && doneB:
-			return true
-		case errA != nil || errB != nil:
-			return false
-		}
-	}
 }
 
 // shellCommand reports a kernel command name of a POSIX shell, the way a

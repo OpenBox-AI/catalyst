@@ -1,6 +1,10 @@
 package hookflow
 
-import "os"
+import (
+	"os"
+
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/atomicfile"
+)
 
 // AtomicWriteFile exports atomicWriteFile (the renameio-backed committer on
 // !windows, the CreateTemp+Sync+Rename one on windows -- see atomicwrite.go
@@ -12,4 +16,10 @@ import "os"
 // adapters/common, never on internal/cli.
 func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	return atomicWriteFile(path, data, perm)
+}
+
+// WriteUserFile replaces an agent's settings file, following the user's own
+// link to it and keeping its permissions.
+func WriteUserFile(path string, data []byte) error {
+	return atomicfile.WriteUserFile(path, data)
 }

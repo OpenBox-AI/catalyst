@@ -65,7 +65,9 @@ func (t enforceTarget) DecisionRequest(localRedaction bool) decision.DecisionReq
 // ResolveContentCapture, so the two cannot disagree about a lock.
 func (t enforceTarget) DevEvent(redacted *client.Content) (client.DevEvent, bool) {
 	if t.mapper.SafetyPrivate {
-		return t.mapper.Map(HookPreToolUse, t.ev)
+		ev, ok := t.mapper.Map(HookPreToolUse, t.ev)
+		ev.ContentWithheld = true
+		return ev, ok
 	}
 	kind, sem, _, _, _ := classifyTool(t.ev.ToolName)
 	override := t.overrideContent(kind, sem, redacted)

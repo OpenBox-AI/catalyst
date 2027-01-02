@@ -22,6 +22,11 @@ Codex state database in read-only mode. This lookup does not request messages
 or titles. Missing or ambiguous links leave sessions separate. Hiding a row
 in Workspace does not delete records or change enforcement.
 
+**Run Security Check** reads the project folders of the last week's sessions from the
+same local session state, to check the agent settings in them. It adds no record of
+its own. Removing your local data removes these folders as well, and a session
+excluded from recording leaves none.
+
 After a completed Workspace turn, Desktop can mark an existing local session
 as launched or resumed from Workspace. It matches the provider, account scope,
 working directory and confirmed native session ID. This display hint stores
@@ -107,6 +112,7 @@ app use a session number and time spent. The ID is not your name or account, but
 it links the counts from one install, so the data is pseudonymous, not anonymous.
 Counts never include prompts, code, commands, file or project names, rule text,
 answers, costs or feedback text. The command line without the desktop app sends nothing.
+The [OpenBox privacy policy](https://openbox.ai/privacy) covers these analytics.
 Design record
 
 ## Action history
@@ -126,8 +132,8 @@ Commands and paths are kept only for [rules that read them](#earlier-actions-for
 An exact rule can read earlier actions of the session, such as "run the tests
 before committing". Only a session with such an active rule keeps them, from
 the first action that is allowed while the rule is active until the session ends.
-An entry has the tool, the kind of action and its target: the command, file
-path, URL or search pattern. The text is kept only when no secret is found in it
+An entry has the tool, the kind of action, whether the agent reported a failure
+and its target: the command, file path, URL or search pattern. The text is kept only when no secret is found in it
 and it is at most 8 KiB. A private action, an action with content capture off and
 one in a session excluded from recording keep the tool and kind without the text.
 Secret detection can miss a value. The entries stay on this machine in the
@@ -235,7 +241,14 @@ setting, then limits eligible event bodies to 64 KB. Detection can miss a secret
 2. Run `openbox doctor` to inspect the effective setting. Managed policy can lock it.
 3. Check a new event. Eligible bodies disappear from platform reports and local Timeline
    records. Paths, event types and timing remain. Local checks can still inspect
-   the action. A remote policy that needs command text may silently stop matching.
+   the action.
+
+**In Organization mode, ask your administrator first.** A policy that reads command
+text, tool arguments or file content has nothing to read once capture is off. Such an
+action arrives with `input.activity_input.content_withheld` set to `true`. So does one
+Catalyst withheld because it recognized a secret or personal data. A policy must hold
+actions with that mark if its rule is mandatory. Without such a rule the action is
+allowed as if nothing matched. `openbox doctor` names each affected tool.
 
 To turn off content capture for Codex from your own terminal:
 
@@ -315,7 +328,8 @@ these rule results. [Provider coverage](coverage.md) and [wire mapping](mapping.
 
 Personal mode keeps governance records off the organization platform. Configured
 provider-backed features, price and runtime downloads, optional relay traffic and
-vault calls can still use the network. Local storage remains plaintext.
+vault calls can still use the network. Local storage is plaintext, except the history
+database and saved credentials in a macOS release install.
 
 Switching a registered tool to Personal mode sends nothing to the organization
 platform. It does not delete the events the platform already received or the

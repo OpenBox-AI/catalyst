@@ -25,6 +25,7 @@ func managedEngineInUse() (bool, error) {
 	for _, tool := range devconfig.ManagedProviders() {
 		mf := devconfig.ManagedHooksFileHere(tool)
 		if !mf.HasLane() {
+			found = found || providers.UserHooksAtAdminEngine(tool)
 			continue
 		}
 		paths := []string{mf.Path}

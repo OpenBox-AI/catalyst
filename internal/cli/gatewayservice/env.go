@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/openbox-ai/openbox-shift-left/internal/cli/atomicfile"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -279,10 +280,7 @@ func indentIfNew(raw, before []byte) []byte {
 }
 
 func writeSettings(path string, raw []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("gatewayservice: creating %s: %w", filepath.Dir(path), err)
-	}
-	if err := writeFileAtomic(path, raw, 0o644); err != nil {
+	if err := atomicfile.WriteUserFile(path, raw); err != nil {
 		return fmt.Errorf("gatewayservice: writing %s: %w", path, err)
 	}
 	return nil

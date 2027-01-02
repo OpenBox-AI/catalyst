@@ -1111,3 +1111,74 @@ func TestPostHookRecordsClosedMembersBeforeRuleLookup(t *testing.T) {
 		t.Errorf("members after evaluation = %d, want 1", got)
 	}
 }
+
+// A file whose text was not read decides a rule about paths, and leaves a
+// rule about text open until the file is as it was committed.
+func TestLateRuleCheckOfAFileTooLargeToRead(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", root, "-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...).Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, "large.json"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	large := strings.Repeat("large\n", 100<<10)
+	write(large)
+	git("init", "-q")
+	git("add", "large.json")
+	git("commit", "-qm", "base")
+	late := constraints.LateRuleCheck{Key: "k", Rule: "r", Root: root, Base: git("rev-parse", "HEAD")}
+	// A submodule replaced by an empty file is a change.
+	git("update-index", "--add", "--cacheinfo", "160000,"+late.Base+",sub")
+	git("commit", "-qm", "submodule")
+	sub := late
+	sub.Base = git("rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(root, "sub"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if change, err := changeSince(t.Context(), sub, constraints.LatePath{Path: "sub"}); err != nil || change == nil {
+		t.Errorf("replaced submodule: %+v %v", change, err)
+	}
+	git("reset", "-q", "--hard", late.Base)
+	// Without a baseline only the check of the checkout that lacks it is open.
+	for checkout, want := range map[string]int{root: 1, "/other": 0, "": 1} {
+		effect := WorktreeEffect{Outcome: "unavailable", Reason: "missing_baseline", root: checkout}
+		state := constraints.State{LateChecks: []constraints.LateRuleCheck{{Key: constraints.LateKey("call"), Rule: "r", Root: root}}}
+		if lines := effect.settleLate(&state, WorktreeTool{ID: "call"}, nil, nil); len(lines) != want || len(state.LateChecks) != 1 {
+			t.Errorf("checkout %q: %q, owed %d", checkout, lines, len(state.LateChecks))
+		}
+	}
+	check := func(expr string) (broken, known bool) {
+		breaks, err := breaksNow(t.Context(), constraints.Scope{Checkout: root}, constraints.State{}, late, constraints.ActiveRule{UID: "r", Expr: expr, Method: constraints.MethodExact})
+		return len(breaks) > 0, err == nil
+	}
+	write(large + "password\n")
+	for _, tc := range []struct {
+		expr          string
+		broken, known bool
+	}{
+		{`changed("large.json")`, true, true},
+		{`changed("large.json") && changed("other.json")`, false, true},
+		{`added_matches("large.json", "password")`, false, false},
+	} {
+		if broken, known := check(tc.expr); broken != tc.broken || known != tc.known {
+			t.Errorf("%s: broken %t known %t", tc.expr, broken, known)
+		}
+	}
+	write(large)
+	late.Paths = []constraints.LatePath{{Path: "large.json", Before: worktreeBytesDigest([]byte("broken before"))}}
+	if broken, known := check(`added_matches("large.json", "password")`); broken || !known {
+		t.Errorf("as committed: broken %t known %t", broken, known)
+	}
+}

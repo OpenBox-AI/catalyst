@@ -29,17 +29,27 @@ var deliveredOrigins = map[string]bool{
 const (
 	// maxPromptTail is how far back from its end a transcript is searched.
 	// The prompt is recent, and pasted images make rows of several megabytes.
-	maxPromptTail   = 16 << 20
-	promptRowPoll   = 200 * time.Millisecond
-	promptRowMaxAge = 30 * time.Second
+	maxPromptTail = 16 << 20
+	promptRowPoll = 200 * time.Millisecond
 )
+
+// promptRowMaxAge is how long a prompt's row is waited for. A variable so
+// that a test need not wait for it.
+var promptRowMaxAge = 30 * time.Second
 
 // DeliveredPrompt reports that Claude Code's transcript names someone other
 // than the developer as the author of the prompt with this id and this text,
 // as it waits for extraction. The transcript is saved after the prompt hooks
 // return, up to 20 seconds later in a new session, so it waits for the
-// prompt's row within ctx. A missing row or origin is no evidence. The agent
-// can write this file, so it only ever takes trust away.
+// prompt's row within ctx. A missing origin is no evidence, and neither is a
+// transcript that cannot be found: a session may keep none.
+//
+// A transcript that is there and never gets a row of this prompt's turn, in
+// the whole time a row can take, says that Claude Code did not send the
+// prompt: a program called the hook with it. That counts as delivered. It
+// stops a forged prompt with an id of its own. It does not stop one that
+// borrows the id of the turn that is running, or a program that also writes
+// the row: the agent's account can write this file.
 //
 // A message that arrives while the agent works has the id of the running turn
 // and an author of its own. When no row has its text, the turn's opening row
@@ -53,7 +63,9 @@ func DeliveredPrompt(ctx context.Context, session, id, text string) bool {
 	if !filepath.IsAbs(dir) {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(ctx, promptRowMaxAge)
+	wait := promptRowMaxAge
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	tick := time.NewTicker(promptRowPoll)
 	defer tick.Stop()
@@ -64,6 +76,11 @@ func DeliveredPrompt(ctx context.Context, session, id, text string) bool {
 		}
 		select {
 		case <-ctx.Done():
+			// Only the full wait says the row is not coming: a caller
+			// that gave up sooner learned nothing.
+			if s.seen && !s.opened && time.Since(started) >= wait {
+				return true
+			}
 			return deliveredOrigins[s.opening]
 		case <-tick.C:
 		}
@@ -76,6 +93,7 @@ type originSearch struct {
 	session, id, text string
 	redactor          *decision.Redactor
 	read              int64  // where the last complete row ended
+	seen              bool   // the transcript was found and read
 	opened            bool   // the turn's first row was read
 	opening           string // and this is its origin
 }
@@ -97,6 +115,7 @@ func (s *originSearch) next(dir string) (origin string, found bool) {
 		return "", false
 	}
 	defer f.Close()
+	s.seen = true
 	s.read = max(s.read, info.Size()-maxPromptTail)
 	if _, err := f.Seek(s.read, io.SeekStart); err != nil {
 		return "", false

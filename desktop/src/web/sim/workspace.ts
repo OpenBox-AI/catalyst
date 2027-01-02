@@ -64,6 +64,8 @@ export function simulatedWorkspace(projects: Project[], prerequisites: () => Pro
         paths.add(path);
         return { kind: "project", project: path, path };
       }
+      case "checkFiles": return paths.has(request.project) ? { kind: "files", present: request.paths.map(path => path === "README.md") } : stale;
+      case "previewFile": return { kind: "unsupported", reason: "browser" };
       case "inspect": {
         const { project, provider } = request;
         if (!paths.has(project)) return stale;

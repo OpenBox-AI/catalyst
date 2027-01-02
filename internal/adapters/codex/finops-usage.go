@@ -29,6 +29,9 @@ type finopsRolloutLine struct {
 				Reasoning  *int64 `json:"reasoning_output_tokens"`
 				Total      *int64 `json:"total_tokens"`
 			} `json:"total_token_usage"`
+			Last *struct {
+				Input *int64 `json:"input_tokens"`
+			} `json:"last_token_usage"`
 		} `json:"info"`
 	} `json:"payload"`
 }
@@ -36,24 +39,28 @@ type finopsRolloutLine struct {
 func parseFinopsRollout(raw []byte, cursor hookflow.FinopsSourceCursor) ([]finops.Observation, hookflow.FinopsSourceCursor) {
 	next := cursor
 	var observations []finops.Observation
-	mixed := false
-	for offset := cursor.Offset; offset < int64(len(raw)); {
-		end := bytes.IndexByte(raw[offset:], '\n')
+	for offset := cursor.Offset; offset < cursor.Base+int64(len(raw)); {
+		rest := raw[offset-cursor.Base:]
+		end := bytes.IndexByte(rest, '\n')
 		if end < 0 {
 			break
 		}
 		lineEnd := offset + int64(end) + 1
-		var line finopsRolloutLine
-		err := json.Unmarshal(raw[offset:lineEnd], &line)
 		offset = lineEnd
 		next.Offset = lineEnd
+		// Most of a long chat is tool output; only these lines need decoding.
+		if !bytes.Contains(rest[:end], []byte(`"total_token_usage"`)) && !bytes.Contains(rest[:end], []byte(`"turn_context"`)) {
+			continue
+		}
+		var line finopsRolloutLine
+		err := json.Unmarshal(rest[:end], &line)
 		if err != nil || line.Payload == nil {
 			continue
 		}
 		p := line.Payload
 		if line.Type == "turn_context" {
 			if next.Model != "" && p.Model != "" && next.Model != p.Model {
-				mixed = true
+				next.Mixed = true
 			}
 			next.Model = p.Model
 			if p.TurnID != "" {
@@ -89,12 +96,15 @@ func parseFinopsRollout(raw []byte, cursor hookflow.FinopsSourceCursor) ([]finop
 			o.Overlap = "cumulative_reset"
 			o.Issues = []string{"cumulative_baseline_reset"}
 		}
-		if mixed {
+		if last := p.Info.Last; last != nil && last.Input != nil && o.Raw.Input != nil && *last.Input == *o.Raw.Input {
+			o.Evidence = finops.EvidenceSingleRequest
+		}
+		if next.Mixed {
 			o.Model = "mixed"
 			o.Issues = append(o.Issues, "mixed_model_window")
 		}
 		observations = append(observations, o)
-		mixed = false
+		next.Mixed = false
 		if len(observations) >= hookflow.FinopsSourceBatch {
 			break
 		}
